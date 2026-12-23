@@ -1218,6 +1218,9 @@ private func isNoneColor(_ c: ZRColor?) -> Bool {
 private func coerceToDouble(_ value: Any?) -> Double? {
     if let d = value as? Double { return d }
     if let i = value as? Int { return Double(i) }
+    // A Bool is not a number: bridging it through NSNumber turns flags such as `connectNulls` into 1.0,
+    //   which the *Shape's `value as? Bool` then drops.
+    if value is Bool { return nil }
     if let n = value as? NSNumber { return n.doubleValue }
     return nil
 }

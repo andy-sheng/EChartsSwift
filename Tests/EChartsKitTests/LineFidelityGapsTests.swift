@@ -175,6 +175,26 @@ final class LineFidelityGapsTests: XCTestCase {
         // And the line itself renders.
         XCTAssertNotNil(firstECPolyline(ec), "polar line renders a polyline")
     }
+
+    // ── connectNulls ────────────────────────────────────────────────────────────────────────────
+    // The flag must reach the line and area shapes as a Bool. `setShape(key, value)` used to turn it
+    // into 1.0, which the shapes' `value as? Bool` dropped, so a gap was never bridged.
+    func test_connectNulls_reaches_line_and_area_shapes() {
+        for connect in [true, false] {
+            let ec = ECharts(width: 400, height: 300)
+            ec.setOption([
+                "animation": false,
+                "xAxis": ["type": "category", "data": ["A", "B", "C", "D"]] as [String: Any],
+                "yAxis": ["type": "value"] as [String: Any],
+                "series": [["type": "line", "connectNulls": connect, "areaStyle": [:] as [String: Any],
+                            "data": [10.0, NSNull(), 15.0, 40.0] as [Any]] as [String: Any]]
+            ])
+            let line = firstECPolyline(ec)?.shape as? ECPolylineShape
+            let area = firstECPolygon(ec)?.shape as? ECPolygonShape
+            XCTAssertEqual(line?.connectNulls, connect, "line shape must keep connectNulls: \(connect)")
+            XCTAssertEqual(area?.connectNulls, connect, "area shape must keep connectNulls: \(connect)")
+        }
+    }
 }
 
 // Normalise a hex/rgb(a) colour string to a comparable `#rrggbb` (lowercase). Gradient stops may be
