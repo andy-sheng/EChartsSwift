@@ -478,7 +478,7 @@ public enum sourceHelper {
             }
         }
         else if sourceFormat == SOURCE_FORMAT_OBJECT_ROWS {
-            let dataObjectRows = (data as? [Any]) ?? []   // OptionSourceDataObjectRows
+            let dataObjectRows = util.arrayPrefix(data, maxLoop)   // OptionSourceDataObjectRows
             if dimName == nil {
                 return BE_ORDINAL.Not
             }
@@ -510,7 +510,7 @@ public enum sourceHelper {
             }
         }
         else if sourceFormat == SOURCE_FORMAT_ORIGINAL {
-            let dataOriginal = (data as? [Any]) ?? []   // OptionSourceDataOriginal
+            let dataOriginal = util.arrayPrefix(data, maxLoop)   // OptionSourceDataOriginal
             var i = 0
             while i < dataOriginal.count && i < maxLoop {
                 let item = dataOriginal[i]

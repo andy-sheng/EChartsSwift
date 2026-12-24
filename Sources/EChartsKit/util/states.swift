@@ -400,8 +400,9 @@ public enum states {
     // upstream: `setDefaultStateProxy(el)` (states.ts:348). Installs the default-state proxy on the
     //   element and its attached text/guide. `el` can be a group too: a line is a group with a label.
     public static func setDefaultStateProxy(_ el: Element) {
-        el.stateProxy = { [weak el] stateName, targetStates in
-            guard let el = el else { return nil }
+        // The element owns the closure and is the only caller. `unowned`, because a weak reference makes every
+        //   later retain and release of the element slower.
+        el.stateProxy = { [unowned el] stateName, targetStates in
             return elementStateProxy(el, stateName, targetStates)
         }
         // upstream states.ts:350-353 — install the SAME default-state proxy on the attached text/guide so
@@ -412,14 +413,12 @@ public enum states {
         //   element). `useState`/`useStates` already propagate the state name to textContent+textGuide
         //   (Element.useState), so once the proxy is installed the label restyles AND lifts with the host.
         if let textContent = el.getTextContent() {
-            textContent.stateProxy = { [weak textContent] stateName, targetStates in
-                guard let textContent = textContent else { return nil }
+            textContent.stateProxy = { [unowned textContent] stateName, targetStates in
                 return elementStateProxy(textContent, stateName, targetStates)
             }
         }
         if let textGuide = el.getTextGuideLine() {
-            textGuide.stateProxy = { [weak textGuide] stateName, targetStates in
-                guard let textGuide = textGuide else { return nil }
+            textGuide.stateProxy = { [unowned textGuide] stateName, targetStates in
                 return elementStateProxy(textGuide, stateName, targetStates)
             }
         }
@@ -431,9 +430,9 @@ public enum states {
         let store = getSavedStates(el)
         store.normalFill = el.pathStyle?.fill
         store.normalStroke = el.pathStyle?.stroke
-        let selectState = el.states["select"]
-        store.selectFill = statePaint(selectState?.style?["fill"])
-        store.selectStroke = statePaint(selectState?.style?["stroke"])
+        let selectStyle = el.states["select"]?.style
+        store.selectFill = statePaint(selectStyle?["fill"])
+        store.selectStroke = statePaint(selectStyle?["stroke"])
     }
 
     // Bridge: upstream `liftColor(fill as ColorString)` takes the style value as it is — the cast is only

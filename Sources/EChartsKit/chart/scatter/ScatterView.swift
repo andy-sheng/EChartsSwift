@@ -68,10 +68,12 @@ open class ScatterView: ChartView {
             let valueDimIdx = pointDimensionIndex(data, valueAxis.dim)
             let isValueAxisH = valueAxis.isHorizontal()
             jitterBaseAxis = baseAxis
+            let dataToPoint = coord.makeNumericDataToPoint()
             basePointAt = { i in
-                let baseVal = number.numberOrNaN(store.get(baseDimIdx, i))
-                let value = number.numberOrNaN(store.get(valueDimIdx, i))
-                return isValueAxisH ? coord.dataToPoint([value, baseVal]) : coord.dataToPoint([baseVal, value])
+                let baseVal = store.getNumeric(baseDimIdx, i)
+                let value = store.getNumeric(valueDimIdx, i)
+                let point = dataToPoint(isValueAxisH ? VectorArray(value, baseVal) : VectorArray(baseVal, value))
+                return [point[0], point[1]]
             }
         }
         else if let coord = seriesModel.coordinateSystem as? Polar {
@@ -92,9 +94,8 @@ open class ScatterView: ChartView {
             let lngIdx = pointDimensionIndex(data, "lng")
             let latIdx = pointDimensionIndex(data, "lat")
             basePointAt = { i in
-                let lng = number.numberOrNaN(store.get(lngIdx, i))
-                let lat = number.numberOrNaN(store.get(latIdx, i))
-                return geo.dataToPoint([lng, lat], false) ?? [Double.nan, Double.nan]
+                let point = geo.dataToPoint(VectorArray(store.getNumeric(lngIdx, i), store.getNumeric(latIdx, i)), false)
+                return point.map { [$0[0], $0[1]] } ?? [Double.nan, Double.nan]
             }
         }
         else if let cal = seriesModel.coordinateSystem as? Calendar {
@@ -164,16 +165,20 @@ open class ScatterView: ChartView {
             self._isLargeDraw = true
             let largeDraw = self._largeSymbolDraw!
 
-            // upstream `pointsLayout` stores the packed `points` (Float32Array [x0,y0,x1,y1,...]) as the
-            //   'points' data layout; the port computes points on the fly, so build + stash the packed
-            //   array here so LargeSymbolDraw.updateData can read `data.getLayout('points')` faithfully.
-            var packed = [Double](repeating: 0, count: store.count() * 2)
-            for i in 0..<store.count() {
-                let p = pointAt(i)
-                packed[i * 2] = p.count > 0 ? p[0] : Double.nan
-                packed[i * 2 + 1] = p.count > 1 ? p[1] : Double.nan
+            // `LargeSymbolDraw.updateData` reads the packed `points` ([x0,y0,x1,y1,...]) that the `pointsLayout`
+            //   stage has stored. They are only packed here when they are not there (a coordinate system that the
+            //   stage does not support) or not the ones to draw (`jitter`).
+            let isJittered = jitterBaseAxis.map { needFixJitter(seriesModel, $0) } ?? false
+            let hasPoints = !isJittered && (data.getLayout("points") as? [Double])?.count == store.count() * 2
+            if !hasPoints {
+                var packed = [Double](repeating: 0, count: store.count() * 2)
+                for i in 0..<store.count() {
+                    let p = pointAt(i)
+                    packed[i * 2] = p.count > 0 ? p[0] : Double.nan
+                    packed[i * 2 + 1] = p.count > 1 ? p[1] : Double.nan
+                }
+                data.setLayout("points", packed)
             }
-            data.setLayout("points", packed)
 
             var opt = SymbolDrawUpdateOpt()
             // upstream `createSymbolDrawOpt`: clip out-of-bounds points to the coord-sys area (default

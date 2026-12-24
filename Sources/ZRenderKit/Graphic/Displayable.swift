@@ -252,7 +252,7 @@ open class Displayable: Element {
     // upstream has one `this.style` per element. A subclass with a richer style struct keeps
     //   that one (`pathStyle`, `textStyle`, …) and overrides `style` as a view of its common part, so
     //   there is never a second copy that can go stale.
-    public var style: CommonStyleProps!
+    @RarelySet public var style: CommonStyleProps!
 
     // `this.style.opacity` without a copy of the style. Read for every element on every paint.
     internal var _styleOpacity: Double? {
@@ -299,7 +299,7 @@ open class Displayable: Element {
     // @deprecated.
     public var useHoverLayer: Bool?
 
-    public var __hoverStyle: CommonStyleProps?
+    @RarelySet public var __hoverStyle: CommonStyleProps?
 
     // Shapes for cascade clipping.
     // upstream `__clipPaths?: Path[]` — inherited from Element (`__clipPaths`).

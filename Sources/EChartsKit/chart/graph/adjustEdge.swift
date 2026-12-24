@@ -123,17 +123,8 @@ public func adjustEdge(_ graph: Graph, _ scale: Double) {
         let fromSymbol = edge.getVisual("fromSymbol") as? String
         let toSymbol = edge.getVisual("toSymbol") as? String
 
-        // upstream caches the pristine points on `linePoints.__original` (an attached property
-        // on the JS layout array) so repeated calls don't re-shrink. We rebuild the edge layout from
-        // scratch each pass (CONVENTIONS §5 static render), so `linePoints` is already pristine here;
-        // originalPoints is taken directly from it (equivalent to first-run behavior).
-        var originalPoints: [[Double]] = [
-            linePoints[0],
-            linePoints[1]
-        ]
-        if linePoints.count > 2 {
-            originalPoints.append(linePoints[2])
-        }
+        // upstream: linePoints.__original. The layout array is a value here, so the edge keeps it, see below.
+        let originalPoints: [[Double]] = edge.__originalLayout ?? linePoints
 
         // Quadratic curve — if (linePoints[2] != null)
         if linePoints.count > 2 {
@@ -197,6 +188,7 @@ public func adjustEdge(_ graph: Graph, _ scale: Double) {
         // adjusted points back to the store here to make the mutation visible.
         _ = idx
         edge.setLayout(linePoints)
+        edge.__originalLayout = originalPoints
     }
 }
 

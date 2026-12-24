@@ -52,8 +52,7 @@ import ZRenderKit
 //   import { ListForSymbolDraw } from '../helper/baseDraw';        -> no baseDraw file here, see SymbolDraw.swift.
 
 // upstream: class GraphView extends ChartView implements RoamHostView
-//   RoamHostView (`__updateOnOwnRoam`) NOT implemented, the `graphRoam` action renders the view.
-open class GraphView: ChartView {
+open class GraphView: ChartView, RoamHostView {
 
     // upstream: static readonly type = SERIES_TYPE_GRAPH;  /  readonly type = SERIES_TYPE_GRAPH;
     public static let graphType = SERIES_TYPE_GRAPH
@@ -69,7 +68,8 @@ open class GraphView: ChartView {
     // upstream: private _controller: RoamController;
     // nil without a zr, that is, for a chart that is rendered without a view.
     private var _controller: RoamController?
-    // TODO: private _firstRender — only used by the transform of `_mainGroup`, see `render`.
+    // upstream: private _firstRender: boolean;
+    private var _firstRender: Bool = true
     // upstream: private _layoutTimeout: number;  private _layouting: boolean;
     //   `setTimeout(step, 16)` → a main-queue `DispatchWorkItem` (this port's established `setTimeout`
     //   idiom — see util/throttle.swift and component/timeline/SliderTimelineView.swift), so
@@ -116,15 +116,30 @@ open class GraphView: ChartView {
         // upstream typed `seriesModel: GraphSeriesModel`; the base override is typed `SeriesModel`.
         let seriesModel = seriesModelBase as! GraphSeriesModel
 
-        // const ownCoordSys = getOwnRoamViewCoordSys(seriesModel);
-        //   `_mainGroup` stays at the origin, where upstream gives it the transform of the coordinate
-        //   system (`applyViewCoordSysTransToElement`). Here `_fitPoint` transforms each point.
+        let ownCoordSys = getOwnRoamViewCoordSys(seriesModel)
 
         self._model = seriesModel
         self._api = api
         // upstream: `this._active = true;` (render entry) — the guard `updateLayout` checks.
         self._active = true
+        let mainGroup = self._mainGroup
 
+        // TODO: thumbnailInfo.bridge.reset(api) — needs component/helper/thumbnailBridge.
+
+        if let ownCoordSys = ownCoordSys {
+            applyViewCoordSysTransToElement(
+                mainGroup,
+                VIEW_COORD_SYS_TRANS_OVERALL,
+                ownCoordSys,
+                self._firstRender ? nil : seriesModel
+            )
+        }
+        else {
+            // Not in upstream, where a graph that moves to another coordinate system keeps the old transform.
+            _ = mainGroup.stopAnimation()
+            mainGroup.copyTransform(Transformable())
+            mainGroup.dirty()
+        }
         // Fix edge contact point with node
         adjustEdge(seriesModel.getGraph(), graphHelper.getNodeGlobalScale(seriesModel))
 
@@ -137,31 +152,11 @@ open class GraphView: ChartView {
         //   symbolDraw.updateData / lineDraw.updateData), because `updateLayout` repositions the
         //   elements those two calls create.
 
-        // --- Nodes: symbolDraw.updateData(data) --------------------------------------------------
-        // The node/edge layouts are in the graph's DATA space; the View coord maps them onto the pixel
-        //   view rect (fit-to-fill). Apply it here so `layout:'none'` graphs (raw x/y) fill the view like
-        //   upstream, instead of rendering at their raw coordinates. `_fitPoint` is identity when there is
-        //   no view coord.
-        let viewCoord = seriesModel.coordinateSystem as? GraphViewCoordSys
-
-        // upstream: `symbolDraw.updateData(data)`. Each node → a Symbol (Group) whose child path carries
-        //   the node colour (item visual style.fill), the node label, emphasis hover-scale and the
-        //   entrance scale-in. Node layouts are in DATA space → `_fitPoint` maps them to the pixel view.
-        var nodeOpt = SymbolDrawUpdateOpt()
-        // note (ownership, PORTING §17): weak self. `_symbolDraw` stores this closure for `updateLayout`.
-        nodeOpt.getSymbolPoint = { [weak self] i in
-            guard let self = self, let raw = graphPointFromLayout(data.getItemLayout(i)) else { return nil }
-            let p = self._fitPoint(raw, viewCoord)
-            return (p.x.isFinite && p.y.isFinite) ? [p.x, p.y] : nil
-        }
-        self._symbolDraw.updateData(data, nodeOpt)
+        // The points of the nodes and edges are in the space of the data. `mainGroup` has the transform to pixels.
+        self._symbolDraw.updateData(data)
 
         // lineDraw.updateData(edgeData as SeriesData);
-        self._lineDraw.updateData(edgeData, { [weak self] point in
-            guard let self = self, point.count >= 2 else { return point }
-            let p = self._fitPoint(GraphPoint(x: point[0], y: point[1]), viewCoord)
-            return [p.x, p.y]
-        })
+        self._lineDraw.updateData(edgeData)
 
         // upstream GraphView.ts:147-153 (runs here, right after symbolDraw.updateData + lineDraw.updateData):
         //   clearTimeout(this._layoutTimeout);
@@ -247,6 +242,8 @@ open class GraphView: ChartView {
         //   this._lineDraw) — needs component/helper/thumbnailBridge.
         _ = isForceLayout
 
+        // upstream sets it before the thumbnail.
+        self._firstRender = false
     }
 
     // upstream: dispose() { this.remove(); this._controller && this._controller.dispose(); }
@@ -255,18 +252,42 @@ open class GraphView: ChartView {
         self._controller?.dispose()
     }
 
-    // upstream: __updateOnOwnRoam(payload, seriesModel, api)  — note: the `graphRoam` action renders the view, because
-    //   the transform is written into the points (see `_fitPoint`).
+    /**
+     * @implements RoamHostView['__updateOnOwnRoam']
+     */
+    public func __updateOnOwnRoam(
+        _ payload: RoamPayload,
+        _ componentOrSeries: ComponentModel,
+        _ api: ExtensionAPI
+    ) {
+        guard let seriesModel = componentOrSeries as? GraphSeriesModel,
+              let ownCoordSys = getOwnRoamViewCoordSys(seriesModel), self._active else {
+            return
+        }
+
+        applyViewCoordSysTransToElement(
+            self._mainGroup,
+            VIEW_COORD_SYS_TRANS_OVERALL,
+            ownCoordSys,
+            nil
+        )
+
+        if isRoamPayloadHasZoom(payload) {
+            self._updateNodeAndLinkScale()
+            adjustEdge(seriesModel.getGraph(), graphHelper.getNodeGlobalScale(seriesModel))
+            self._lineDraw.updateLayout()
+            // Only update label layout on zoom
+            api.updateLabelLayout()
+        }
+        // TODO: this._updateThumbnailWindow() — needs component/helper/thumbnailBridge.
+    }
 
     // upstream: private _updateNodeAndLinkScale()
     private func _updateNodeAndLinkScale() {
-        guard let seriesModel = self._model,
-              let view = (seriesModel.coordinateSystem as? GraphViewCoordSys)?.view else { return }
+        guard let seriesModel = self._model else { return }
         let data: SeriesData = seriesModel.getData()
 
-        // in pixels, upstream `_mainGroup` has the scale of the coordinate system.
         let nodeScale = graphHelper.getNodeGlobalScale(seriesModel)
-            * viewCoordSysCopyTrans(nil, view, VIEW_COORD_SYS_TRANS_OVERALL).scaleX
 
         data.eachItemGraphicEl { el, _ in
             (el as? Symbol)?.setSymbolScale(nodeScale)
@@ -293,15 +314,6 @@ open class GraphView: ChartView {
 
         self._symbolDraw.updateLayout()
         self._lineDraw.updateLayout()
-    }
-
-    // Shared graph-layout → pixel mapping: the node/edge layouts are in the graph's DATA space and the
-    //   View coord maps them onto the pixel view rect (identity when there is no view coord). Used by
-    //   the nodes and the edges.
-    fileprivate func _fitPoint(_ p: GraphPoint, _ viewCoord: GraphViewCoordSys?) -> GraphPoint {
-        guard let vc = viewCoord else { return p }
-        let m = vc.dataToPoint([p.x, p.y], nil)
-        return GraphPoint(x: m[0], y: m[1])
     }
 
     // upstream: remove() {
@@ -431,27 +443,8 @@ private final class _GraphForceStepBox {
 
 // ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
 
-// A node layout point. `node.setLayout([x, y])` stores the position as a 2-element numeric array; read
-//   it back into a struct. Returns nil when there is no layout (upstream `getLayout() == null`).
-private struct GraphPoint {
-    var x: Double
-    var y: Double
-}
-
-private func graphPointFromLayout(_ v: Any?) -> GraphPoint? {
-    guard let arr = graphNumberArray(v), arr.count >= 2 else { return nil }
-    return GraphPoint(x: arr[0], y: arr[1])
-}
-
 // Bridge the data-layer `GraphDataIndices` struct → the `{node:[…], edge:[…]}` dict form that
 //   `states.blurSeries`'s object-focus branch consumes (its keys map to `getData(.node)`/`getData(.edge)`).
 private func graphFocusDict(_ ix: GraphDataIndices) -> [String: Any] {
     return ["node": ix.node, "edge": ix.edge]
-}
-
-// Coerce a dynamic `[x, y]`-ish array (stored as `[Double]`, `[Any]`, or `[NSNumber]`) to `[Double]`.
-private func graphNumberArray(_ v: Any?) -> [Double]? {
-    if let d = v as? [Double] { return d }
-    if let arr = v as? [Any] { return arr.map { number.numberOrNaN($0) } }
-    return nil
 }

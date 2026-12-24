@@ -129,6 +129,9 @@ private func normalizedValue(_ value: Any, _ context: OptionContext) -> Any? {
 private func normalizeDictionary(_ dictionary: [String: Any], _ context: OptionContext) -> [String: Any]? {
     var result: [String: Any]?
     for (key, value) in dictionary {
+        // These never need a change, see `normalizedValue`.
+        let type = Swift.type(of: value)
+        if type == Double.self || type == String.self || type == Bool.self { continue }
         guard let valueContext = contextOfValue(key, context, value),
               let normalized = normalizedValue(value, valueContext) else { continue }
         if result == nil { result = dictionary }

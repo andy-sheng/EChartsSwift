@@ -263,6 +263,15 @@ open class LinesSeriesModel: SeriesModel {
         return linesCoords2D(coords)
     }
 
+    /// The coords of an item when all of them are plain numbers, which is what nearly every large series has.
+    /// It takes neither a model nor a conversion of the coords.
+    private func _getNumericCoordsOfItem(_ idx: Int) -> [[Double]]? {
+        let item = self.getData().getRawDataItem(idx)
+        let coords = item as? [[Double]] ?? (item as? [String: Any])?["coords"] as? [[Double]]
+        // An empty list gets the message of `_getCoordsFromItemModel`.
+        return coords?.isEmpty == false ? coords : nil
+    }
+
     // getLineCoordsCount(idx: number)
     open func getLineCoordsCount(_ idx: Int) -> Int {
         // if (this._flatCoordsOffset) { return this._flatCoordsOffset[idx * 2 + 1]; }
@@ -275,7 +284,7 @@ open class LinesSeriesModel: SeriesModel {
         }
         // else { return this._getCoordsFromItemModel(idx).length; }
         else {
-            return self._getCoordsFromItemModel(idx).count
+            return self._getNumericCoordsOfItem(idx)?.count ?? self._getCoordsFromItemModel(idx).count
         }
     }
 
@@ -328,6 +337,34 @@ open class LinesSeriesModel: SeriesModel {
             }
             return coords.count
         }
+    }
+
+    /// `getLineCoords` for a line whose coords are all numbers. nil: the line has another kind of coords.
+    func getLineCoordsNumeric(_ idx: Int, _ out: inout [VectorArray]) -> Int? {
+        let len: Int
+        if let offsets = self._flatCoordsOffset, let flat = self._flatCoords {
+            guard idx * 2 + 1 < offsets.count else { return 0 }
+            let offset = Int(offsets[idx * 2])
+            len = Int(offsets[idx * 2 + 1])
+            while out.count < len { out.append(VectorArray(0, 0)) }
+            for i in 0..<len {
+                // For the reads past the end see `getLineCoords`.
+                let ix = offset + i * 2
+                out[i][0] = ix < flat.count ? flat[ix] : Double.nan
+                out[i][1] = ix + 1 < flat.count ? flat[ix + 1] : Double.nan
+            }
+        }
+        else {
+            guard let coords = self._getNumericCoordsOfItem(idx) else { return nil }
+            len = coords.count
+            while out.count < len { out.append(VectorArray(0, 0)) }
+            for i in 0..<len {
+                let coord = coords[i]
+                out[i][0] = coord.count > 0 ? coord[0] : Double.nan
+                out[i][1] = coord.count > 1 ? coord[1] : Double.nan
+            }
+        }
+        return len
     }
 
     // _processFlatCoordsArray(data: LinesSeriesOption['data'])
@@ -433,7 +470,7 @@ open class LinesSeriesModel: SeriesModel {
         lineData.initData(opt?["data"] is [Any] ? opt!["data"]! : [Any](), [String?](), { [weak lineData] _, dataItem, _, _, dimIndex in
             // dataItem is simply coords
             // if (dataItem instanceof Array) { return NaN; }
-            if dataItem is [Any] {
+            if dataItem is [[Double]] || dataItem is [Any] {
                 return Double.nan
             }
             // else {

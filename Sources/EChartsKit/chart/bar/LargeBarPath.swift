@@ -4,9 +4,9 @@
 // (`[x, y, sizeAlongValueAxis]` per datum) — instead of one Rect element per bar (`_renderNormal`,
 // ~71s for 500k bars). Upstream's `LargePath.buildPath` emits `ctx.rect(...)` per bar into the
 // canvas path; here that same geometry backs the renderer-agnostic boost hook
-// (`largeSymbolBoostRects`). The native painter uses bounded rectangle batches for opaque
-// compound bars and individual primitive fills otherwise, avoiding one super-linear N-sub-path
-// `fillPath` (see the base `Path.largeSymbolBoostRects()` doc).
+// (`largeSymbolBoostRects`), and the outline of the bars taken together (`largeCompoundOutline`). The
+// native painter fills the outline, or bounded batches of rectangles if there is none, avoiding one
+// super-linear N-sub-path `fillPath` (see the base `Path.largeSymbolBoostRects()` doc).
 import Foundation
 import ZRenderKit
 
@@ -27,11 +27,12 @@ public struct LargeBarPathShape: PathShape {
 public final class LargeBarPath: Path {
     public override var largeRectsAreCompound: Bool { true }
     // upstream: baseDimIdx (0 when the value axis is vertical, 1 when horizontal), largeDataIndices, barWidth.
-    public var baseDimIdx: Int = 0
+    public var baseDimIdx: Int = 0 { didSet { _outline = nil } }
     // TODO: PORTING.md section 7 — upstream `Float32Array` buffer; should be
     //   `ContiguousArray<Double>` (see the note on `LargeBarPathShape.points`).
     public var largeDataIndices: [Double] = []
-    public var barWidth: Double = 0
+    public var barWidth: Double = 0 { didSet { _outline = nil } }
+    private var _outline: PathProxy??   // `.some(nil)`: the bars have no outline.
 
     public override init(_ opts: PathProps? = nil) {
         super.init(opts)
@@ -45,7 +46,8 @@ public final class LargeBarPath: Path {
     // upstream buildPath (bar/BarView.ts:1117): for each `[startX, startY, valueSize]` triple emit
     //   `ctx.rect(startPoint[0], startPoint[1], size[0], size[1])` where the base dim gets `barWidth`
     //   and the value dim gets the triple's third number. Kept faithful for hit-test / bounds paths;
-    //   the painter draws via `largeSymbolBoostRects()` (below), never this mega-path, during paint.
+    //   the painter draws via `largeCompoundOutline()` / `largeSymbolBoostRects()` (below), never this
+    //   mega-path, during paint.
     public override func buildPath(_ path: PathProxy, _ shapeIn: PathShape, _ inBatch: Bool) {
         guard let shape = shapeIn as? LargeBarPathShape else { return }
         let points = shape.points
@@ -91,6 +93,20 @@ public final class LargeBarPath: Path {
         return out
     }
 
+    public override func dirtyShape() {
+        _outline = nil
+        super.dirtyShape()
+    }
+
+    public override func largeCompoundOutline() -> PathProxy? {
+        if let outline = _outline { return outline }
+        let outline = (self.shape as? LargeBarPathShape).flatMap {
+            largeBarOutline($0.points, baseDimIdx: self.baseDimIdx, barWidth: self.barWidth)
+        }
+        _outline = .some(outline)
+        return outline
+    }
+
     // Derive bounds straight from the packed points (mirrors LargeSymbolPath's "ignore stroke, derive
     //   from points+size" rect) so a bounds request (e.g. a gradient/clip) never triggers the mega-path
     //   PathProxy build. Bar-large uses a solid fill, so this is not hit during its paint.
@@ -119,6 +135,128 @@ public final class LargeBarPath: Path {
         }
         return BoundingRect(minX, minY, maxX - minX, maxY - minY)
     }
+}
+
+/// The outline of the union of large bars, one closed polygon per run of bars that touch each other.
+///
+/// The bars have the same width and, unless they are stacked, start at the same value. If they are also in the
+/// order of the base axis, then a window of consecutive bars covers each position, and its longest bars in the
+/// two directions are the outline there. Returns nil if this does not hold, or if hardly any bars touch.
+private func largeBarOutline(_ points: [Double], baseDimIdx: Int, barWidth: Double) -> PathProxy? {
+    guard barWidth > 0, barWidth.isFinite, points.count >= 3 else { return nil }
+    let valueDimIdx = 1 - baseDimIdx
+    let maxCount = points.count / 3
+
+    var starts = ContiguousArray<Double>(), sizes = ContiguousArray<Double>()
+    starts.reserveCapacity(maxCount)
+    sizes.reserveCapacity(maxCount)
+    var valueStart = Double.nan
+    var isAscending = true, isDescending = true
+    for i in 0..<maxCount {
+        let start = points[i * 3 + baseDimIdx], value = points[i * 3 + valueDimIdx], size = points[i * 3 + 2]
+        // A missing datum has no bar.
+        if !start.isFinite || !value.isFinite || !size.isFinite { continue }
+        if let last = starts.last {
+            if value != valueStart { return nil }
+            if start < last { isAscending = false }
+            if start > last { isDescending = false }
+            if !isAscending && !isDescending { return nil }
+        }
+        else {
+            valueStart = value
+        }
+        starts.append(start)
+        sizes.append(size)
+    }
+    if !isAscending {
+        starts.reverse()
+        sizes.reverse()
+    }
+    let count = starts.count
+    guard count > 0 else { return nil }
+
+    let path = PathProxy()
+    func lineTo(_ base: Double, _ size: Double) {
+        _ = baseDimIdx == 0 ? path.lineTo(base, valueStart + size) : path.lineTo(valueStart + size, base)
+    }
+    var runCount = 0
+    let maxRunCount = Swift.min(Swift.max(count / 4, 1), 2048)
+
+    // The indices of the bars of the window that no later bar of the window hides, longest first; one list for
+    // the bars towards smaller coordinates and one for the others.
+    var minBars = ContiguousArray<Int>(repeating: 0, count: count), maxBars = minBars
+    var minHead = 0, minTail = 0, maxHead = 0, maxTail = 0
+    // The side of the smaller coordinates is written directly, the other side when the run ends.
+    var minSize = 0.0
+    var maxSide = ContiguousArray<(base: Double, size: Double)>()
+
+    func closeRun(_ end: Double) {
+        lineTo(end, minSize)
+        lineTo(end, maxSide[maxSide.count - 1].size)
+        for k in stride(from: maxSide.count - 1, through: 0, by: -1) {
+            lineTo(maxSide[k].base, maxSide[k].size)
+            if k > 0 { lineTo(maxSide[k].base, maxSide[k - 1].size) }
+        }
+        _ = path.closePath()
+    }
+
+    var next = 0    // The next bar that starts.
+    var ending = 0  // The next bar that ends.
+    while ending < count {
+        let end = starts[ending] + barWidth
+        var position = end
+        if next < count && starts[next] <= end {
+            position = starts[next]
+            while next < count && starts[next] == position {
+                let size = sizes[next]
+                if size <= 0 {
+                    while minHead < minTail && sizes[minBars[minTail - 1]] >= size { minTail -= 1 }
+                    minBars[minTail] = next
+                    minTail += 1
+                }
+                else {
+                    while maxHead < maxTail && sizes[maxBars[maxTail - 1]] <= size { maxTail -= 1 }
+                    maxBars[maxTail] = next
+                    maxTail += 1
+                }
+                next += 1
+            }
+        }
+        else {
+            if minHead < minTail && minBars[minHead] == ending { minHead += 1 }
+            if maxHead < maxTail && maxBars[maxHead] == ending { maxHead += 1 }
+            ending += 1
+            // The next bar follows without a gap, except for rounding errors.
+            if ending == next && next < count && starts[next] - end < barWidth * 1e-6 {
+                continue
+            }
+        }
+
+        let newMinSize = minHead < minTail ? sizes[minBars[minHead]] : 0
+        let newMaxSize = maxHead < maxTail ? sizes[maxBars[maxHead]] : 0
+        if maxSide.isEmpty {
+            runCount += 1
+            if runCount > maxRunCount { return nil }
+            minSize = newMinSize
+            _ = baseDimIdx == 0 ? path.moveTo(position, valueStart + minSize) : path.moveTo(valueStart + minSize, position)
+            maxSide.append((position, newMaxSize))
+        }
+        else if ending == next {
+            closeRun(position)
+            maxSide.removeAll(keepingCapacity: true)
+        }
+        else {
+            if newMinSize != minSize {
+                lineTo(position, minSize)
+                lineTo(position, newMinSize)
+                minSize = newMinSize
+            }
+            if newMaxSize != maxSide[maxSide.count - 1].size {
+                maxSide.append((position, newMaxSize))
+            }
+        }
+    }
+    return path
 }
 
 // upstream: function createLarge(seriesModel, group, progressiveEls?, incremental?) (bar/BarView.ts:1137).

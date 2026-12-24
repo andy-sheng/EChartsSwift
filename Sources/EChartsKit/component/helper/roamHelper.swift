@@ -127,9 +127,7 @@ public func createIsInSelfByPointerCheckerEl(
 public func registerRoamActionSimply(
     _ registers: EChartsExtensionInstallRegisters,
     _ mainType: ComponentMainType,
-    _ subType: ComponentSubType?,
-    // 'none' upstream, for all of them. GraphView does not support that, see the registration in `ECharts`.
-    _ update: String = "none"
+    _ subType: ComponentSubType?
 ) {
     let actionType = makeViewCoordSysActionType(mainType, subType, ROAM_ACTION_TYPE_SUFFIX)
 
@@ -140,7 +138,7 @@ public func registerRoamActionSimply(
     // If 'updateTransform' is used, the owner of VIEW_COORD_SYS update firstly
     // in the action handler as follows, and then series and components laid
     // out on this VIEW_COORD_SYS update in `View['updateTransform']`.
-    info.update = update
+    info.update = "none"
     registerAction(info) { payload, ecModel, api in
         ecModel.eachComponent(
             model.makeQueryConditionKindA(payload, mainType, subType),

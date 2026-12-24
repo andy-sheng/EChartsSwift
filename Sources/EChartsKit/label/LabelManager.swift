@@ -21,9 +21,9 @@
 import Foundation
 import ZRenderKit
 
-// `runLabelLayoutStage` stands for the two life cycle handlers of `installLabelLayout.ts`. Upstream keeps the
-//   manager until the next 'series:beforeupdate', because zooming a graph lays its labels out again
-//   (`api.updateLabelLayout`). Here that action renders the graph view, so the manager lives for one pass.
+// `runLabelLayoutStage` stands for the 'series:layoutlabels' handler of `installLabelLayout.ts`. `ECharts` owns the
+//   manager, and keeps the labels in it until the next 'series:beforeupdate', because zooming a graph lays its
+//   labels out again (`api.updateLabelLayout`).
 //
 // `LabelDesc` is `LabelLayoutData` (labelLayoutHelper.swift). Its `layoutOptionOrCb` is `layoutCallback` for a
 //   function and `layoutOption` for an object.
@@ -74,7 +74,6 @@ public final class LabelManager {
 
     public init() {}
 
-    // Not called here: every update makes its own manager, see `runLabelLayoutStage`.
     public func clearLabels() {
         self._labelList = []
         self._chartViewList = []
@@ -354,16 +353,14 @@ public final class LabelManager {
         labelLayoutHelper.hideOverlap(labelsNeedsHideOverlap)
     }
 
-    /// upstream: the handlers of 'series:beforeupdate' and 'series:layoutlabels' (installLabelLayout.ts).
-    public static func runLabelLayoutStage(_ chartViews: [ChartView], _ api: ExtensionAPI) {
-        let labelManager = LabelManager()
-
-        for chartView in chartViews {
-            labelManager.addLabelsOfSeries(chartView)
+    /// upstream: the handler of 'series:layoutlabels' (installLabelLayout.ts).
+    public func runLabelLayoutStage(_ updatedChartViews: [ChartView], _ api: ExtensionAPI) {
+        for chartView in updatedChartViews {
+            self.addLabelsOfSeries(chartView)
         }
-        labelManager.updateLayoutConfig(api.getWidth(), api.getHeight())
-        labelManager.layout(api.getWidth(), api.getHeight())
-        labelManager.processLabelsOverall()
+        self.updateLayoutConfig(api.getWidth(), api.getHeight())
+        self.layout(api.getWidth(), api.getHeight())
+        self.processLabelsOverall()
     }
 
     /**

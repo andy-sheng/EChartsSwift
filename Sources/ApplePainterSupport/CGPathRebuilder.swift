@@ -39,11 +39,17 @@ public final class CGPathRebuilder: PathRebuilder {
     /// The accumulated path. Reset via `beginPath()` before each shape's `rebuildPath`.
     public private(set) var path = CGMutablePath()
 
+    /// The number of cubic curves of the path, and whether it has drawing commands of another kind.
+    private(set) var curveCount = 0
+    private(set) var hasOtherSegments = false
+
     public init() {}
 
     /// Start a fresh path (mirrors `PathProxy.beginPath` / a `ctx.beginPath()`).
     public func beginPath() {
         self.path = CGMutablePath()
+        self.curveCount = 0
+        self.hasOtherSegments = false
     }
 
     public func moveTo(_ x: Double, _ y: Double) {
@@ -52,6 +58,7 @@ public final class CGPathRebuilder: PathRebuilder {
 
     public func lineTo(_ x: Double, _ y: Double) {
         self.path.addLine(to: CGPoint(x: x, y: y))
+        self.hasOtherSegments = true
     }
 
     public func bezierCurveTo(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x3: Double, _ y3: Double) {
@@ -61,6 +68,7 @@ public final class CGPathRebuilder: PathRebuilder {
             control1: CGPoint(x: x1, y: y1),
             control2: CGPoint(x: x2, y: y2)
         )
+        self.curveCount += 1
     }
 
     public func quadraticCurveTo(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) {
@@ -69,6 +77,7 @@ public final class CGPathRebuilder: PathRebuilder {
             to: CGPoint(x: x2, y: y2),
             control: CGPoint(x: x1, y: y1)
         )
+        self.hasOtherSegments = true
     }
 
     public func arc(_ cx: Double, _ cy: Double, _ r: Double, _ startAngle: Double, _ endAngle: Double, _ anticlockwise: Bool) {
@@ -80,6 +89,7 @@ public final class CGPathRebuilder: PathRebuilder {
             endAngle: CGFloat(endAngle),
             clockwise: anticlockwise
         )
+        self.hasOtherSegments = true
     }
 
     // eslint-disable-next-line max-len
@@ -99,14 +109,17 @@ public final class CGPathRebuilder: PathRebuilder {
             clockwise: anticlockwise,   // same convention as `arc` above
             transform: t
         )
+        self.hasOtherSegments = true
     }
 
     public func rect(_ x: Double, _ y: Double, _ w: Double, _ h: Double) {
         self.path.addRect(CGRect(x: x, y: y, width: w, height: h))
+        self.hasOtherSegments = true
     }
 
     public func closePath() {
         self.path.closeSubpath()
+        self.hasOtherSegments = true
     }
 }
 

@@ -110,7 +110,20 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     // upstream `option: Opt` (Opt = ModelOption = Dictionary<any> | any[] | string |
     //   number | boolean | function). The dynamic option tree is modeled as the `Any?` bag
     //   (CONVENTIONS): keyed access casts to `[String: Any]` in `getShallow`/`_doGet`.
-    public var option: ModelOption?
+    public var option: ModelOption? {
+        didSet { self._readOption() }
+    }
+    // `option` when it is an object. The views read several options for every item, and the cast took most of that time.
+    private var _optionDict: [String: Any]? { self._isOptionShared ? self.option as? [String: Any] : self._ownOptionDict }
+    private var _ownOptionDict: [String: Any]?
+    // An `NSMutableDictionary` changes without an assignment, see `TreemapSeriesModel.designatedVisualItemStyle`.
+    private var _isOptionShared = false
+
+    private func _readOption() {
+        let dict = self.option as? [String: Any]
+        self._isOptionShared = dict != nil && Swift.type(of: self.option!) is AnyClass
+        self._ownOptionDict = self._isOptionShared ? nil : dict
+    }
 
     // upstream `type ItemModel = Model<...> & { getAnimationDelayParams?(path): {...} }`
     //   (PictorialBarView.ts): a per-instance method monkeypatched onto the item model in
@@ -133,6 +146,7 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
         self.ecModel = ecModel
         self.option = option
         self.parentModel = parentModel
+        self._readOption()   // An initializer does not call `didSet`.
 
         // Simple optimization
         // if (this.init) {
@@ -199,10 +213,8 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     }
 
     public func getShallow(_ key: String, _ ignoreParent: Bool? = nil) -> ModelOption? {
-        let option = self.option
-
         // upstream: let val = option == null ? option : option[key];
-        var val: ModelOption? = (option == nil) ? option : (option as? [String: Any])?[key]
+        var val: ModelOption? = self._optionDict?[key]
         if util.isNull(val) {
             val = nil
         }
@@ -270,6 +282,8 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     // If path is null/undefined, return null/undefined.
     public func parsePath(_ path: String) -> [String] {
         // upstream: if (typeof path === 'string') { return path.split('.'); }
+        // Nearly every path is one key.
+        if !path.utf8.contains(UInt8(ascii: ".")) { return [path] }
         return path
             .split(separator: ".", omittingEmptySubsequences: false)
             .map(String.init)
@@ -293,7 +307,7 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
         // `env` is module-internal to ZRenderKit, and `env.node` is true there (no window), which would
         //   disable every animation. A native client counts as a browser here (`!env.node` == true).
         //   The `this.option` truthiness becomes a dict cast below.
-        if let option = self.option as? [String: Any] {
+        if let option = self._optionDict {
             // upstream: if ((this.option as AnimationOptionMixin).animation != null)
             if let animation = option["animation"], !util.isNull(animation) {
                 // upstream: return !!(this.option as AnimationOptionMixin).animation;
@@ -312,6 +326,7 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
             return obj
         }
 
+        var isOwnOption = true
         for i in 0..<pathArr!.count {
             // Ignore empty
             // upstream: if (!pathArr[i]) { continue; }  (empty string is falsy)
@@ -322,11 +337,13 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
             // upstream: obj = (obj && typeof obj === 'object') ? obj[pathArr[i]] : null;
             //   In JS an array is an object, so a numeric string key (`obj['0']`) indexes it — both the
             //   dict and the numeric-array-index branches are honored here to match `typeof === 'object'`.
-            if let dict = obj as? [String: Any] {
+            if let dict = isOwnOption ? self._optionDict : obj as? [String: Any] {
                 obj = dict[pathArr![i]]
+                isOwnOption = false
             }
             else if let arr = obj as? [Any], let idx = Int(pathArr![i]), idx >= 0, idx < arr.count {
                 obj = arr[idx]
+                isOwnOption = false
             }
             else {
                 obj = nil

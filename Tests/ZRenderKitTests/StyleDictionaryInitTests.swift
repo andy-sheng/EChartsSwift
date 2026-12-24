@@ -17,4 +17,31 @@ final class StyleDictionaryInitTests: XCTestCase {
         let image = ZRImage(["style": ["width": 5.0]])
         XCTAssertEqual(image.imageStyle.width, 5)
     }
+
+    /// The own properties of a path are set from a dictionary too.
+    func testPathPropertiesInADictionary() {
+        let path = Path(["segmentIgnoreThreshold": 2.0, "strokeContainThreshold": 8.0, "subPixelOptimize": true,
+                         "autoBatch": true])
+        XCTAssertEqual(path.segmentIgnoreThreshold, 2)
+        XCTAssertEqual(path.strokeContainThreshold, 8)
+        XCTAssertTrue(path.subPixelOptimize)
+        XCTAssertTrue(path.autoBatch)
+        path.attr(["segmentIgnoreThreshold": 0.0, "subPixelOptimize": false])
+        XCTAssertEqual(path.segmentIgnoreThreshold, 0)
+        XCTAssertFalse(path.subPixelOptimize)
+    }
+
+    /// A property that is rarely set is stored outside of the element, also when it is changed in place.
+    func testRarelySetProperties() {
+        let el = Rect()
+        XCTAssertNil(el.textConfig)
+        el.textConfig = ElementTextConfig()
+        el.textConfig?.position = "top"
+        let config = el.textConfig
+        el.textConfig?.position = "left"
+        XCTAssertEqual(config?.position as? String, "top")
+        XCTAssertEqual(el.textConfig?.position as? String, "left")
+        el.textConfig = nil
+        XCTAssertNil(el.textConfig)
+    }
 }

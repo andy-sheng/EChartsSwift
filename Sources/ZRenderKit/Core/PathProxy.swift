@@ -199,11 +199,18 @@ public final class PathProxy {
         // Compat. Previously there is no segmentIgnoreThreshold.
         let segmentIgnoreThreshold = segmentIgnoreThreshold ?? 0  // upstream: segmentIgnoreThreshold || 0
         if segmentIgnoreThreshold > 0 {
+            let oldThreshold = (self._ux, self._uy)
             let dpr = self.dpr != 0 ? self.dpr : 1   // upstream: this.dpr || 1
             let ux = mathAbs(segmentIgnoreThreshold / dpr / sx)
             self._ux = ux.isNaN ? 0 : ux             // upstream: ... || 0
             let uy = mathAbs(segmentIgnoreThreshold / dpr / sy)
             self._uy = uy.isNaN ? 0 : uy             // upstream: ... || 0
+            // The number of segment lengths depends on the threshold. `rebuildPath` would read past their end,
+            // which is `undefined` in JS and a trap here.
+            if oldThreshold != (self._ux, self._uy) && self._pathSegLen != nil {
+                self._pathSegLen = nil
+                self._pathLen = 0
+            }
         }
     }
 

@@ -35,7 +35,9 @@ public final class CALayerPainter: Painter {
     public private(set) var surfaceSize: CGSize
 
     /// Background fill of the frame (nil = transparent).
-    public var backgroundColor: CGColor?
+    public var backgroundColor: CGColor? {
+        didSet { _forgetFrame() }
+    }
 
     /// The Core Graphics paths of the drawn elements, shared by every surface this painter draws into.
     let _geometryCache = CGGeometryCache()
@@ -61,6 +63,45 @@ public final class CALayerPainter: Painter {
         var drawnInThisRefresh: Bool
     }
     private var _incrementalLayers: [ObjectIdentifier: RetainedBitmap] = [:]
+
+    // ---- What the last frame drew, to not draw it again (see `_singleLayerRefresh`). ----
+    /// The elements that the last frame drew before the first incremental one. An incremental element draws
+    /// something else each time.
+    private var _drawnElements: ContiguousArray<ObjectIdentifier> = []
+    /// The last frame drew nothing else.
+    private var _drewOnlyThese = false
+    private var _keptPixels: KeptPixels?
+    /// Keep the pixels of elements that did not change if drawing them took longer than this (in seconds).
+    var _keepPixelsThreshold: CFTimeInterval = 0.002
+
+    /// The pixels of a surface when only the first `elementCount` elements were drawn.
+    private final class KeptPixels {
+        let elementCount: Int
+        private let bytes: UnsafeMutableRawPointer
+        private let byteCount: Int
+
+        init?(_ ctx: CGContext, elementCount: Int) {
+            guard let data = ctx.data else { return nil }
+            self.elementCount = elementCount
+            self.byteCount = ctx.bytesPerRow * ctx.height
+            self.bytes = .allocate(byteCount: byteCount, alignment: 16)
+            bytes.copyMemory(from: data, byteCount: byteCount)
+        }
+
+        func copy(to ctx: CGContext) -> Bool {
+            guard let data = ctx.data, ctx.bytesPerRow * ctx.height == byteCount else { return false }
+            data.copyMemory(from: bytes, byteCount: byteCount)
+            return true
+        }
+
+        deinit { bytes.deallocate() }
+    }
+
+    private func _forgetFrame() {
+        _drawnElements = []
+        _drewOnlyThese = false
+        _keptPixels = nil
+    }
 
     public init(size: CGSize, dpr: Double? = nil, backgroundColor: CGColor? = nil) {
         installNativePlatformAPI()
@@ -157,6 +198,7 @@ public final class CALayerPainter: Painter {
 extension CALayerPainter: LayerHostedPainter {
 
     public func refresh(_ displayList: [Displayable]) {
+        _geometryCache.reserve(displayList.count)
         // No per-zlevel motion-blur config → one bitmap for everything. Every chart except the lines
         // flying-trail effect stays here.
         if _layerConfigs.isEmpty {
@@ -164,16 +206,61 @@ extension CALayerPainter: LayerHostedPainter {
             _singleLayerRefresh(displayList)
         }
         else {
+            _forgetFrame()
             _perZLevelRefresh(displayList)
         }
         _pruneIncrementalLayers()
         _geometryCache.removeUnused()
     }
 
+    /// zrender does not paint a layer in which no element is dirty (`_updateLayerStatus`), and a tooltip or the
+    /// hovered elements of a large chart are not in the layer of the series at all. Here everything is in one bitmap
+    /// that Core Graphics fills on the calling thread, so a large series would be drawn again each time the pointer
+    /// moves. An element that changed marks itself dirty, and what follows the pointer is above the series. So the
+    /// display list starts with elements that are the same as in the last frame: if they take long, their pixels are
+    /// kept and the next frame only draws the elements after them.
     private func _singleLayerRefresh(_ displayList: [Displayable]) {
+        var unchanged = 0
+        let limit = min(displayList.count, _drawnElements.count)
+        while unchanged < limit, ObjectIdentifier(displayList[unchanged]) == _drawnElements[unchanged],
+              !_isDirty(displayList[unchanged]) { unchanged += 1 }
+        if _drewOnlyThese && unchanged == displayList.count && unchanged == _drawnElements.count
+            && rootLayer.contents != nil { return }
+
         guard let renderer = beginFrame() as? CGRenderer else { return }
-        drawDisplayList(displayList, into: renderer, drawIncremental: drawIncrementalRetained)
+        var start = 0
+        if let kept = _keptPixels {
+            if kept.elementCount <= unchanged && kept.copy(to: renderer.ctx) { start = kept.elementCount }
+            else { _keptPixels = nil }
+        }
+        let startTime = CACurrentMediaTime()
+        let firstIncremental = drawDisplayList(
+            displayList, from: start, into: renderer, drawIncremental: drawIncrementalRetained,
+            pause: unchanged > start ? unchanged : nil,
+            onPause: {
+                if CACurrentMediaTime() - startTime >= _keepPixelsThreshold {
+                    _keptPixels = KeptPixels(renderer.ctx, elementCount: unchanged)
+                }
+            }
+        )
+        guard _frameRenderer != nil else { return _forgetFrame() }   // There is no surface of this size.
         endFrame()
+        // An image that a platform API of the app still loads does not make its element dirty when it is there.
+        defer { if renderer.missedImage { _forgetFrame() } }
+
+        _drawnElements.removeAll(keepingCapacity: true)
+        _drawnElements.reserveCapacity(firstIncremental)
+        for i in 0..<displayList.count {
+            let el = displayList[i]
+            if i < firstIncremental { _drawnElements.append(ObjectIdentifier(el)) }
+            // canvas/graphic.ts, "Mark as painted". A shape that was not used is still to be built.
+            if el.__dirty != 0 { el.__dirty = Double(Int(el.__dirty) & Int(SHAPE_CHANGED_BIT)) }
+        }
+        _drewOnlyThese = firstIncremental == displayList.count
+    }
+
+    private func _isDirty(_ el: Displayable) -> Bool {
+        return el.__dirty != 0 && Int(el.__dirty) & (Int(REDRAW_BIT) | Int(STYLE_CHANGED_BIT)) != 0
     }
 
     /// Faithful per-zlevel render (zrender canvas/Layer.ts): each distinct zlevel composites into its own
@@ -351,6 +438,7 @@ extension CALayerPainter: LayerHostedPainter {
         let isSameSize = size == surfaceSize
         surfaceSize = size
         self.dpr = dpr
+        _forgetFrame()
         rootLayer.bounds = _layerFrame
         rootLayer.contentsScale = CGFloat(dpr)
         for (_, sublayer) in _zSublayers {
@@ -369,6 +457,7 @@ extension CALayerPainter: LayerHostedPainter {
 
     public func clear() {
         _geometryCache.removeAll()
+        _forgetFrame()
         rootLayer.contents = nil
         _teardownZLayers()
         _incrementalLayers.removeAll()

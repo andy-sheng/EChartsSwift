@@ -84,7 +84,8 @@ public func stopPreviousKeyframeAnimationAndRestore(_ el: Element) {
 
 // upstream: export function applyKeyframeAnimation(el, animationOpts, animatableModel)
 public func applyKeyframeAnimation(_ el: Element, _ animationOptsAny: Any?, _ animatableModel: Model) {
-    if animatableModel.isAnimationEnabled() != true || !number.jsTruthy(animationOptsAny) {
+    // Few elements have the option, so test it first.
+    if !number.jsTruthy(animationOptsAny) || animatableModel.isAnimationEnabled() != true {
         return
     }
 

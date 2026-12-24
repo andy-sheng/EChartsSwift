@@ -682,7 +682,11 @@ public final class GraphEdge {
         return self.hostGraph.edgeData.getItemVisual(self.dataIndex, key)
     }
 
+    // upstream: the property `__original` that `adjustEdge` puts on the layout array. A new layout has none.
+    var __originalLayout: [[Double]]?
+
     public func setLayout(_ layout: Any?, _ merge: Bool? = nil) {
+        self.__originalLayout = nil
         if self.dataIndex >= 0 {
             self.hostGraph.edgeData.setItemLayout(self.dataIndex, layout, merge ?? false)
         }

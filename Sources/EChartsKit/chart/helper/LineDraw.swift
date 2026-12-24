@@ -29,10 +29,9 @@ import ZRenderKit
 //       `ListForLineDraw` is just `SeriesData` here, and `ILineDraw` collapses onto the concrete class.
 
 // upstream: interface LineLike extends graphic.Group
-//   for `toPixel` see `LineDrawSeriesScope`.
 public protocol LineLike: Group {
     func updateData(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?)
-    func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?)
+    func updateLayout(_ lineData: SeriesData, _ idx: Int)
 }
 
 /// upstream `LineLikeCtor` — the per-edge element factory (default `ECLine`).
@@ -49,7 +48,6 @@ public final class LineDraw: MarkerDraw {
     private let _LineCtor: LineLikeCtor
     private var _lineData: SeriesData?
     private var _seriesScope: LineDrawSeriesScope?
-    private var _toPixel: (([Double]) -> [Double])?
     private var _progressiveEls: [LineLike]?
 
     // upstream: constructor(LineCtor?) { this._LineCtor = LineCtor || LineGroup; }
@@ -58,8 +56,7 @@ public final class LineDraw: MarkerDraw {
     }
 
     // upstream: updateData(lineData)
-    //   for `toPixel` see `LineDrawSeriesScope`.
-    public func updateData(_ lineData: SeriesData, _ toPixel: (([Double]) -> [Double])? = nil) {
+    public func updateData(_ lineData: SeriesData) {
         // Remove progressive els.
         self._progressiveEls = nil
 
@@ -74,9 +71,7 @@ public final class LineDraw: MarkerDraw {
             _ = group.removeAll()
         }
 
-        var seriesScope = makeLineDrawSeriesScope(lineData)
-        seriesScope.toPixel = toPixel
-        self._toPixel = toPixel
+        let seriesScope = makeLineDrawSeriesScope(lineData)
 
         lineData.diff(oldLineData)
             .add({ [weak self] idx in
@@ -97,7 +92,7 @@ public final class LineDraw: MarkerDraw {
     public func updateLayout() {
         guard let lineData = self._lineData else { return }
         lineData.eachItemGraphicEl({ el, idx in
-            (el as? LineLike)?.updateLayout(lineData, idx, self._toPixel)
+            (el as? LineLike)?.updateLayout(lineData, idx)
         })
     }
 
@@ -152,7 +147,7 @@ public final class LineDraw: MarkerDraw {
 
     // upstream: _doAdd(lineData, idx, seriesScope)
     private func _doAdd(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope) {
-        if !lineNeedsDraw(eclinePoints(lineData, idx, seriesScope.toPixel)) {
+        if !lineNeedsDraw(eclinePoints(lineData, idx)) {
             return
         }
         let el = self._LineCtor(lineData, idx, seriesScope)
@@ -167,7 +162,7 @@ public final class LineDraw: MarkerDraw {
     ) {
         var itemEl = oldLineData?.getItemGraphicEl(oldIdx) as? LineLike
 
-        if !lineNeedsDraw(eclinePoints(newLineData, newIdx, seriesScope.toPixel)) {
+        if !lineNeedsDraw(eclinePoints(newLineData, newIdx)) {
             if let itemEl = itemEl { _ = self.group.remove(itemEl) }
             return
         }

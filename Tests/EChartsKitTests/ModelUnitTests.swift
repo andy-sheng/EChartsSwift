@@ -142,6 +142,32 @@ final class ModelUnitTests: XCTestCase {
         XCTAssertEqual(d(m.get("a")), 1.0)
     }
 
+    func test_get_seesEveryChangeOfTheOption() {
+        let m = Model(["a": 1.0] as [String: Any])
+        m.option = ["a": 2.0] as [String: Any]
+        XCTAssertEqual(d(m.get("a")), 2.0)
+        XCTAssertEqual(d(m.getShallow("a")), 2.0)
+        m.option = 3.0
+        XCTAssertNil(m.get("a"))
+        XCTAssertNil(m.getShallow("a"))
+        m.option = [4.0, 5.0]
+        XCTAssertEqual(d(m.get("1")), 5.0)
+
+        // An option that is an object of Foundation is shared with the one who changes it, as upstream's
+        // `designatedVisualItemStyle` of the treemap.
+        let shared = NSMutableDictionary()
+        let child = Model(nil, Model(shared, Model(["color": "series", "animation": true] as [String: Any])))
+        XCTAssertEqual(s(child.get("color")), "series")
+        shared["color"] = "designated"
+        shared["animation"] = false
+        XCTAssertEqual(s(child.get("color")), "designated")
+        XCTAssertEqual(s(child.getShallow("color")), "designated")
+        XCTAssertEqual(child.parentModel?.isAnimationEnabled(), false)
+        shared.removeAllObjects()
+        XCTAssertEqual(s(child.get("color")), "series")
+        XCTAssertEqual(child.parentModel?.isAnimationEnabled(), true)
+    }
+
     func test_isAnimationEnabled_truthiness() {
         XCTAssertEqual(Model(["animation": true] as [String: Any]).isAnimationEnabled(), true)
         XCTAssertEqual(Model(["animation": false] as [String: Any]).isAnimationEnabled(), false)

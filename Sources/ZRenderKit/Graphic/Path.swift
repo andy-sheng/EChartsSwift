@@ -463,7 +463,7 @@ open class Path: Displayable {
     // upstream: style: PathStyleProps. Swift cannot re-type the inherited `Displayable.style`
     //   (CommonStyleProps), so the rich style lives here (upstream `this.style` → `self.pathStyle`).
     //   See the STYLE DECISION header note.
-    public var pathStyle: PathStyleProps!
+    public final var pathStyle: PathStyleProps!
 
     /// Whether elements can be batched (call `fill()` and `stroke()` only once) if possible.
     /// Users should guarantee batched elements are consecutive in display list (sorted by
@@ -635,7 +635,7 @@ open class Path: Displayable {
                 }
             }
             else {
-                super.attrKV(key, value)
+                self._attrOwnKV(key, value)
             }
         }
 
@@ -734,6 +734,12 @@ open class Path: Displayable {
     /// accumulation); large bars instead contribute rectangles to a compound filled path.
     /// Backends may batch the latter when the paint/compositing state makes it equivalent.
     open var largeRectsAreCompound: Bool { false }
+
+    /// Renderer seam: the outline of the union of the rects of `largeSymbolBoostRects()`, for rects that are
+    /// compound. The bars of a large series overlap when there are more of them than pixels, and filling their
+    /// common outline costs a small fraction of filling every rect. A backend that gets an outline fills it like
+    /// the path of any other element. Returns nil if there is no such outline that is simpler than the rects.
+    open func largeCompoundOutline() -> PathProxy? { return nil }
 
     public func pathUpdated() {
         self.__dirty = Double(Int(self.__dirty) & ~Int(SHAPE_CHANGED_BIT))
@@ -1023,7 +1029,18 @@ open class Path: Displayable {
             }
         }
         else {
-            super.attrKV(key, value)
+            self._attrOwnKV(key, value)
+        }
+    }
+
+    // `super.attrKV`, which sets every other prop upstream. The own props of a path have to be named here.
+    private func _attrOwnKV(_ key: String, _ value: Any?) {
+        switch key {
+        case "strokeContainThreshold": if let v = util.numberValue(value) { self.strokeContainThreshold = v }
+        case "segmentIgnoreThreshold": if let v = util.numberValue(value) { self.segmentIgnoreThreshold = v }
+        case "subPixelOptimize": if let v = value as? Bool { self.subPixelOptimize = v }
+        case "autoBatch": if let v = value as? Bool { self.autoBatch = v }
+        default: super.attrKV(key, value)
         }
     }
 

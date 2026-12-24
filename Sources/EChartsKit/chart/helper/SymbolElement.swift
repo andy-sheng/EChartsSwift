@@ -319,9 +319,15 @@ open class Symbol: Group {
         var labelOpt = SetLabelStyleOpt()
         labelOpt.labelFetcher = labelFetcher
         labelOpt.labelDataIndex = Double(idx)
-        labelOpt.defaultText = useNameLabel
-            ? data.getName(idx)
-            : labelHelper.getDefaultLabel(data, Double(idx))
+        // Do not execute util needed.
+        // note (ownership, PORTING §17): weak. `data` owns the symbol and so the label, which can keep this.
+        let getLabelDefaultText: OptionalDefaultTextFn = { [weak data] _, _, _ in
+            guard let data = data else { return nil }
+            return useNameLabel
+                ? data.getName(idx)
+                : labelHelper.getDefaultLabel(data, Double(idx))
+        }
+        labelOpt.defaultText = getLabelDefaultText
         labelOpt.inheritColor = visualColor
         // `as? Double` alone would silently drop an Int-boxed opacity (the Int-vs-Double option trap).
         labelOpt.defaultOpacity = number.optionNumber(symbolStyle?["opacity"])

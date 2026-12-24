@@ -438,6 +438,10 @@ public final class SeriesData: DataStackSeriesData {
      * Can be used to index value from getRawValue.
      */
     public func getDimensionIndex(_ dim: DimensionLoose) -> DimensionIndex {
+        // A defined name, which is never taken for a number. The general way below converts it to one first.
+        if Swift.type(of: dim) == String.self, let dimInfo = self._getDimInfo(dim as! String) {
+            return dimInfo.storeDimIndex ?? -1
+        }
         let dimIdx = self._recognizeDimIndex(dim)
         if let dimIdx = dimIdx {
             return dimIdx
@@ -557,6 +561,16 @@ public final class SeriesData: DataStackSeriesData {
         _ nameList: [String?]? = nil,
         _ dimValueGetter: DimValueGetter? = nil
     ) {
+        self.initData(data, nameList, dimValueGetter, nil)
+    }
+
+    /// `dataIndexDim`: see `DataStore.initData`.
+    func initData(
+        _ data: Any,
+        _ nameList: [String?]?,
+        _ dimValueGetter: DimValueGetter?,
+        _ dataIndexDim: DimensionIndex?
+    ) {
         var store: DataStore?
         if let s = data as? DataStore {
             store = s
@@ -574,7 +588,7 @@ public final class SeriesData: DataStackSeriesData {
                     property: dimName
                 )
             }
-            store!.initData(provider, dimensionInfos, dimValueGetter)
+            store!.initData(provider, dimensionInfos, dimValueGetter, dataIndexDim)
         }
 
         self._store = store
@@ -662,22 +676,23 @@ public final class SeriesData: DataStackSeriesData {
         // [1, 2] / 2 ; if dataItem is {name: ...} or {id: ...}, it has highest priority.
         // This kind of ids and names are always stored `_nameList` and `_idList`.
         if isFormatOriginal && !provider.pure {
-            var sharedDataItem: OptionDataItem = [OptionDataValue]()
             for idx in start..<end {
                 // NOTICE: Try not to write things into dataItem
-                let dataItem = provider.getItem(Double(idx), sharedDataItem as? [OptionDataValue])
-                sharedDataItem = dataItem
-                if !self.hasItemOption && model.isDataItemOption(dataItem) {
+                // Upstream passes a shared `dataItem` to be reused, see `DataStore._initDataFromProvider`.
+                let dataItem = provider.getItem(Double(idx), nil)
+                // if (dataItem)
+                // Upstream tests `model.isDataItemOption(dataItem)` first. An item option is a dictionary here, and
+                // only that has a name and an id.
+                guard let dict = dataItem as? [String: Any] else { continue }
+                if !self.hasItemOption {
                     self.hasItemOption = true
                 }
-                // if (dataItem)
-                let dict = dataItem as? [String: Any]
-                let itemName = dict?["name"]
+                let itemName = dict["name"]
                 if (idx >= self._nameList.count || self._nameList[idx] == nil)
                     && itemName != nil && !(itemName is NSNull) {
                     sparseSet(&self._nameList, idx, model.convertOptionIdName(itemName, nil))
                 }
-                let itemId = dict?["id"]
+                let itemId = dict["id"]
                 if (idx >= self._idList.count || self._idList[idx] == nil)
                     && itemId != nil && !(itemId is NSNull) {
                     sparseSet(&self._idList, idx, model.convertOptionIdName(itemId, nil))
@@ -686,6 +701,12 @@ public final class SeriesData: DataStackSeriesData {
         }
 
         if self._shouldMakeIdFromName() {
+            if self._nameDimIdx != nil {
+                // Each item gets a name and an id.
+                self._nameList.reserveCapacity(end)
+                self._idList.reserveCapacity(end)
+                self._nameRepeatCount.reserveCapacity(self._nameRepeatCount.count + end - start)
+            }
             for idx in start..<end {
                 SeriesData.makeIdFromName(self, idx)
             }
@@ -746,17 +767,15 @@ public final class SeriesData: DataStackSeriesData {
     }
 
     private func _getCategory(_ dimIdx: Int, _ idx: Int) -> OrdinalRawValue {
-        let ordinal = self._store.get(DimensionIndex(dimIdx), idx)
-        let ordinalMeta = self._store.getOrdinalMeta(dimIdx)
-        if let ordinalMeta = ordinalMeta {
+        if let ordinalMeta = self._store.getOrdinalMeta(dimIdx) {
             // ordinalMeta.categories[ordinal as OrdinalNumber]
-            let oi = (ordinal as? Double) ?? Double.nan   // numeric coercion (CONVENTIONS §1)
+            let oi = self._store.getNumeric(DimensionIndex(dimIdx), idx)
             if oi >= 0 && oi < Double(ordinalMeta.categories.count) && oi == oi.rounded() {
                 return ordinalMeta.categories[Int(oi)]
             }
             return NSNull()   // out-of-range -> undefined in JS
         }
-        return ordinal
+        return self._store.get(DimensionIndex(dimIdx), idx)
     }
 
     /**
@@ -1081,17 +1100,17 @@ public final class SeriesData: DataStackSeriesData {
         let thisList = self
 
         return DataDiffer<SeriesData>(
-            otherList != nil ? otherList!.getStore().getIndices().map { $0 as Any } : [],
-            self.getStore().getIndices().map { $0 as Any },
+            otherList != nil ? otherList!.getStore().getIndices() : [],
+            self.getStore().getIndices(),
             // The DiffKeyGetter's FIRST arg is the value from getIndices() (the rawIndex), NOT the
             // loop position — upstream `function (idx) { return getId(list, idx); }` binds `idx` to
             // that value (DataDiffer calls keyGetter(arr[i], i)). Using the loop index instead would
             // produce wrong diff keys on FILTERED data (e.g. dataZoom).
-            { value, _ in
-                otherList != nil ? SeriesData.getId(otherList!, value as! Int) : ""
+            { value in
+                otherList != nil ? SeriesData.getId(otherList!, value) : ""
             },
-            { value, _ in
-                SeriesData.getId(thisList, value as! Int)
+            { value in
+                SeriesData.getId(thisList, value)
             }
         )
     }
@@ -1154,21 +1173,20 @@ public final class SeriesData: DataStackSeriesData {
             val = self.getVisual(key)
 
             // TODO Performance?
-            if util.isArray(val) {
-                val = (val as? [Any])   // .slice() — Swift arrays are value types
-            }
-            else if util.isObject(val) {
-                if let d = val as? [String: Any] {   // extend({}, val)
-                    var c: [String: Any] = [:]
-                    for (k, v) in d { c[k] = v }
-                    val = c
-                }
-            }
+            // upstream copies the array or the object. Swift ones are values: the first write copies them.
 
             itemVisual![key] = val
             sparseSet(&self._itemVisuals, idx, itemVisual)
         }
         return val
+    }
+    /// `data.ensureUniqueItemVisual(idx, 'style')[key] = value`, which changes the style in place.
+    func setUniqueItemVisualStyle(_ idx: Int, _ key: String, _ value: Any?) {
+        self.ensureUniqueItemVisual(idx, "style")
+        // Taken out of the item visual first, as a second reference to the style would copy it here.
+        var style = (self._itemVisuals[idx]!.removeValue(forKey: "style") as? [String: Any]) ?? [:]
+        style[key] = value
+        self._itemVisuals[idx]!["style"] = style
     }
     /**
      * Set visual property of single data item
@@ -1178,9 +1196,10 @@ public final class SeriesData: DataStackSeriesData {
      *  setItemVisual(0, { 'color': color });
      */
     public func setItemVisual(_ idx: Int, _ key: String, _ value: Any?) {
-        var itemVisual = ((idx >= 0 && idx < self._itemVisuals.count) ? self._itemVisuals[idx] : nil) ?? [:]
-        itemVisual[key] = value
-        sparseSet(&self._itemVisuals, idx, itemVisual)
+        if idx < 0 || idx >= self._itemVisuals.count || self._itemVisuals[idx] == nil {
+            sparseSet(&self._itemVisuals, idx, [:])
+        }
+        self._itemVisuals[idx]![key] = value
     }
     public func setItemVisual(_ idx: Int, _ kvObject: [String: Any]) {
         var itemVisual = ((idx >= 0 && idx < self._itemVisuals.count) ? self._itemVisuals[idx] : nil) ?? [:]
@@ -1501,8 +1520,12 @@ public final class SeriesData: DataStackSeriesData {
         }
         if id == nil && name != nil {
             let nm = name!
-            let nmCnt = (data._nameRepeatCount[nm] ?? 0) + 1
-            data._nameRepeatCount[nm] = nmCnt
+            // const nmCnt = nameRepeatCount[name] = (nameRepeatCount[name] || 0) + 1;
+            func increase(_ count: inout Double) -> Double {
+                count += 1
+                return count
+            }
+            let nmCnt = increase(&data._nameRepeatCount[nm, default: 0])
             id = nm
             if nmCnt > 1 {
                 id! += "__ec__" + String(Int(nmCnt))

@@ -56,14 +56,14 @@ open class EffectLine: Group, LineLike {
         super.init()
         _ = self.add(self.createLine(lineData, idx, seriesScope))
 
-        self._updateEffectSymbol(lineData, idx, seriesScope?.toPixel)
+        self._updateEffectSymbol(lineData, idx)
     }
 
     func createLine(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) -> LineLike {
         return ECLine(lineData, idx, seriesScope)
     }
 
-    private func _updateEffectSymbol(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) {
+    private func _updateEffectSymbol(_ lineData: SeriesData, _ idx: Int) {
         let itemModel = lineData.getItemModel(idx)
         let effectModel = itemModel.getModel("effect")
         let size = symbol.normalizeSymbolSize(effectModel.get("symbolSize") ?? 0)
@@ -108,20 +108,19 @@ open class EffectLine: Group, LineLike {
         self._symbolType = symbolType
         self._symbolScale = size
 
-        self._updateEffectAnimation(lineData, effectModel, idx, toPixel)
+        self._updateEffectAnimation(lineData, effectModel, idx)
     }
 
     private func _updateEffectAnimation(
         _ lineData: SeriesData,
         _ effectModel: Model,
-        _ idx: Int,
-        _ toPixel: (([Double]) -> [Double])?
+        _ idx: Int
     ) {
         guard let symbolEl = self.childAt(1) as? Displayable else {
             return
         }
 
-        let points = self._linePoints(lineData, idx, toPixel)
+        let points = self._linePoints(lineData, idx)
 
         var period = (number.optionNumber(effectModel.get("period")) ?? 0) * 1000
         let loop = number.jsTruthy(effectModel.get("loop"))
@@ -182,8 +181,8 @@ open class EffectLine: Group, LineLike {
         animator.start()
     }
 
-    func _linePoints(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) -> [[Double]] {
-        return eclinePoints(lineData, idx, toPixel)
+    func _linePoints(_ lineData: SeriesData, _ idx: Int) -> [[Double]] {
+        return eclinePoints(lineData, idx)
     }
 
     func _getLineLength() -> Double {
@@ -203,7 +202,7 @@ open class EffectLine: Group, LineLike {
 
     public func updateData(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         (self.childAt(0) as? LineLike)?.updateData(lineData, idx, seriesScope)
-        self._updateEffectSymbol(lineData, idx, seriesScope?.toPixel)
+        self._updateEffectSymbol(lineData, idx)
     }
 
     func _updateSymbolPosition(_ symbolEl: Displayable) {
@@ -250,11 +249,11 @@ open class EffectLine: Group, LineLike {
     }
 
 
-    public func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) {
-        (self.childAt(0) as? LineLike)?.updateLayout(lineData, idx, toPixel)
+    public func updateLayout(_ lineData: SeriesData, _ idx: Int) {
+        (self.childAt(0) as? LineLike)?.updateLayout(lineData, idx)
 
         let effectModel = lineData.getItemModel(idx).getModel("effect")
-        self._updateEffectAnimation(lineData, effectModel, idx, toPixel)
+        self._updateEffectAnimation(lineData, effectModel, idx)
     }
 }
 

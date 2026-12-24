@@ -37,6 +37,8 @@ public final class OrdinalMeta {
     // externally read-only.
 
     private var _needCollect: Bool
+    // Swift-only: `DataStore.collectOrdinalMeta` has nothing to parse when this is false and the values are numbers.
+    var needCollect: Bool { self._needCollect }
 
     private var _deduplication: Bool
 
@@ -92,9 +94,17 @@ public final class OrdinalMeta {
         // Model.option now exists (model/Model.swift) — read categories from the axis option bag
         // (e.g. `xAxis.data`) so category axes actually collect their categories.
         let option = (axisModel.option as? [String: Any]) ?? [:]
-        let data = option["data"] as? [OrdinalRawValue]   // const data = option.data;
+        // const data = option.data;
         // const categories = data && map(data, getName);
-        let categories = data != nil ? util.map(data, { (obj, _) in getName(obj) }) : nil
+        let categories: [OrdinalRawValue]?
+        if let names = option["data"] as? [String] {
+            // The name of a string is the string.
+            categories = names
+        }
+        else {
+            let data = option["data"] as? [OrdinalRawValue]
+            categories = data != nil ? util.map(data, { (obj, _) in getName(obj) }) : nil
+        }
 
         return OrdinalMeta(
             categories: categories,

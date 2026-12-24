@@ -71,6 +71,11 @@ extension dataValueHelper {
             // If given value is a category string
             return value as Any
         }
+        // Swift-only: a number stays as it is (what the tests below come to). Asking for the exact type is much
+        // cheaper than the casts.
+        if let number = value, Swift.type(of: number) == Double.self {
+            return number
+        }
 
         var value = value
         if dimType == .time

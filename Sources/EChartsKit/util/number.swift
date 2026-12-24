@@ -255,7 +255,7 @@ public enum number {
         // Avoid range error
         let precision = mathMin(mathMax(0, precision), TO_FIXED_SUPPORTED_PRECISION_MAX)
         // PENDING: 1.005.toFixed(2) is '1.00' rather than '1.01'
-        return numberCoerce(toFixedJS(x, Int(precision)))
+        return toFixedNumberJS(x, Int(precision))
     }
 
     /// JS `Number.prototype.toFixed`, tie behaviour included. `String(format: "%.*f")` is NOT a
@@ -305,8 +305,34 @@ public enum number {
 
     /// JS `+x.toFixed(p)`.
     static func toFixedNumberJS(_ x: Double, _ p: Int) -> Double {
-        return Double(toFixedJS(x, Swift.max(0, p))) ?? x
+        return toFixedNumberFast(x, p) ?? Double(toFixedJS(x, Swift.max(0, p))) ?? x
     }
+
+    /// `+x.toFixed(p)` without the decimal string. nil when the arithmetic below is not exact.
+    ///
+    /// `product + error` is exactly `|x| * 10^p`. Below 2^52 the fraction of `product` is exact, and a tie is only
+    /// possible where `error` is 0: a fraction of 0.5 with an error to either side is above or below the tie.
+    /// The digits are the integer `digits`, so `digits / 10^p` divides two exact numbers and is the same
+    /// correctly rounded value that parsing the string gives.
+    private static func toFixedNumberFast(_ x: Double, _ p: Int) -> Double? {
+        guard p >= 0 && p < exactPowersOf10.count else { return nil }
+        let power = exactPowersOf10[p]
+        let magnitude = Swift.abs(x)
+        let product = magnitude * power
+        guard product < 4503599627370496 else { return nil }   // Also false for NaN.
+        let error = (-product).addingProduct(magnitude, power)
+        let floor = product.rounded(.down)
+        let fraction = product - floor
+        let digits = fraction > 0.5 || (fraction == 0.5 && error >= 0) ? floor + 1 : floor
+        let result = digits / power
+        return x < 0 ? -result : result
+    }
+
+    /// The powers of 10 that a Double holds exactly.
+    private static let exactPowersOf10: [Double] = [
+        1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
+    ]
 
     /// The same for a number of digits that comes from an option. JS takes NaN for 0.
     static func toFixedNumberJS(_ x: Double, _ p: Double) -> Double {
@@ -1090,7 +1116,10 @@ public enum number {
 
     /// JS truthiness: `!!val`.
     static func jsTruthy(_ val: Any?) -> Bool {
-        guard let val = val, !(val is NSNull) else { return false }
+        guard let val = val else { return false }
+        // Most options that are tested are a Bool, and the casts below are slow.
+        if type(of: val) == Bool.self, let b = val as? Bool { return b }
+        if val is NSNull { return false }
         if let s = val as? String { return !s.isEmpty }
         if let n = optionNumber(val) { return n != 0 && !n.isNaN }
         return (val as? Bool) ?? true

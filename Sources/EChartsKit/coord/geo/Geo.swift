@@ -344,6 +344,16 @@ public final class Geo: Transformable, CoordinateSystemMaster {
         return nil
     }
 
+    /// The same for a loop over many numbers.
+    func dataToPoint(_ data: VectorArray, _ noRoam: Bool? = nil) -> VectorArray? {
+        guard let projection = self.projection else {
+            return self.view.dataToPoint(data, noRoam)
+        }
+        return projection.project([data[0], data[1]]).map {
+            self.view.dataToPoint(VectorArray($0[0], $0[1]), noRoam)
+        }
+    }
+
     // upstream: pointToData(point, reserved?, out?) {
     //     const projection = this.projection;
     //     if (projection) { point = projection.unproject(point); }

@@ -206,6 +206,9 @@ public final class IntervalScale: Scale, ClassManageable {
         //  the upstream `val == null` guard is not reachable in Swift's type system, and
         //  `number.numberCoerce` already returns NaN for unsupported/`nil` inputs. The `val === ''`
         //  guard is preserved because `Number('')` is `0` in JS but upstream wants `NaN`.
+        if Swift.type(of: val) == Double.self, let numVal = val as? Double {
+            return numVal   // Swift-only: the usual value first, the casts below are expensive.
+        }
         return (val as? String) == ""
             ? Double.nan
             // If string (like '-'), using '+' parse to NaN

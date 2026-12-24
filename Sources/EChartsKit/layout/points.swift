@@ -82,9 +82,9 @@ public func pointsLayout(_ seriesType: String, _ forceStoreInTypedArray: Bool = 
         let dimIdx0 = dims.count > 0 && dims[0] != nil ? data.getDimensionIndex(dims[0]!) : -1
         let dimIdx1 = dims.count > 1 && dims[1] != nil ? data.getDimensionIndex(dims[1]!) : -1
         // Swift numeric-buffer specialization. Keep the general path for ordinal strings and
-        // non-cartesian coordinate systems. Float32 quantization stays at the upstream boundary.
-        let numericCartesian = dimLen == 2 && store.isNumericDimension(dimIdx0) && store.isNumericDimension(dimIdx1)
-            ? seriesModel.coordinateSystem as? Cartesian2D : nil
+        // the other coordinate systems. Float32 quantization stays at the upstream boundary.
+        let numericCoordSys = dimLen == 2 && store.isNumericDimension(dimIdx0) && store.isNumericDimension(dimIdx1)
+            ? seriesModel.coordinateSystem : nil
 
         // return dimLen && { progress(params, data) { ... } };
         if dimLen == 0 {
@@ -102,11 +102,19 @@ public func pointsLayout(_ seriesType: String, _ forceStoreInTypedArray: Bool = 
                 ? vendor.createFloat32Array(Double(segCount * dimLen))
                 : []
 
+            let numericDataToPoint = (numericCoordSys as? Cartesian2D)?.makeNumericDataToPoint()
+                ?? (numericCoordSys as? Geo).map { geo in
+                    { geo.dataToPoint($0, nil) ?? VectorArray(Double.nan, Double.nan) }
+                }
+
             var offset = 0
             for i in start..<end {
-                if useTypedArray, let cartesian = numericCartesian {
-                    let point = cartesian.dataToPoint(VectorArray(store.getNumeric(dimIdx0, i), store.getNumeric(dimIdx1, i)))
-                    if offset + 1 < points.count {
+                if let numericDataToPoint = numericDataToPoint {
+                    let point = numericDataToPoint(VectorArray(store.getNumeric(dimIdx0, i), store.getNumeric(dimIdx1, i)))
+                    if !useTypedArray {
+                        data.setItemLayout(i, [point[0], point[1]])
+                    }
+                    else if offset + 1 < points.count {
                         points[offset] = Double(Float(point[0]))
                         points[offset + 1] = Double(Float(point[1]))
                     }
@@ -167,6 +175,8 @@ public func pointsLayout(_ seriesType: String, _ forceStoreInTypedArray: Bool = 
 struct PointsLayoutCoordSys {
     let dimensions: [DimensionName]
     let dataToPoint: (_ data: Any?, _ opt: Any?) -> [Double]
+    /// `dataToPoint` without `opt` for a loop over many pairs of numbers. nil: there is no fast one.
+    var makeNumericDataToPoint: () -> ((_ data: VectorArray) -> VectorArray)? = { nil }
 }
 
 func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
@@ -176,6 +186,9 @@ func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
             dataToPoint: { data, _ in
                 // An invalid point is `[NaN, NaN]` by the CoordinateSystem contract (never nil).
                 return geo.dataToPoint(data, nil) ?? [Double.nan, Double.nan]
+            },
+            makeNumericDataToPoint: {
+                return { geo.dataToPoint($0) ?? VectorArray(Double.nan, Double.nan) }
             }
         )
     }
@@ -184,7 +197,8 @@ func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
             dimensions: cs.dimensions,
             dataToPoint: { data, opt in
                 return cs.dataToPoint(data as CoordinateSystemDataCoord, opt)
-            }
+            },
+            makeNumericDataToPoint: { (cs as? Cartesian2D)?.makeNumericDataToPoint() }
         )
     }
     return nil

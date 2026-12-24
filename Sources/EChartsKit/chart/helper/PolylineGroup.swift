@@ -30,7 +30,7 @@ public final class PolylineGroup: Group, LineLike {
 
     private func _createPolyline(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         // let seriesModel = lineData.hostModel;
-        let points = polylineGroupPoints(lineData, idx, seriesScope?.toPixel)
+        let points = polylineGroupPoints(lineData, idx)
 
         var shape = PolylineShape()
         shape.points = points.map { VectorArray($0[0], $0[1]) }
@@ -47,7 +47,7 @@ public final class PolylineGroup: Group, LineLike {
 
         guard let line = self.childAt(0) as? Polyline else { return }
         updateProps(
-            line, ["shape": ["points": polylineGroupPoints(lineData, idx, seriesScope?.toPixel)] as [String: Any]],
+            line, ["shape": ["points": polylineGroupPoints(lineData, idx)] as [String: Any]],
             seriesModel, idx
         )
 
@@ -82,17 +82,17 @@ public final class PolylineGroup: Group, LineLike {
         EChartsKit.states.toggleHoverEmphasis(self, focus, blurScope, emphasisDisabled)
     }
 
-    public func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) {
+    public func updateLayout(_ lineData: SeriesData, _ idx: Int) {
         guard let polyline = self.childAt(0) as? Polyline else { return }
         _ = polyline.stopAnimation()
         var shape = (polyline.shape as? PolylineShape) ?? PolylineShape()
-        shape.points = polylineGroupPoints(lineData, idx, toPixel).map { VectorArray($0[0], $0[1]) }
+        shape.points = polylineGroupPoints(lineData, idx).map { VectorArray($0[0], $0[1]) }
         _ = polyline.setShape(shape)
     }
 
 }
 
 // A canvas skips points that are not finite, Core Graphics does not.
-func polylineGroupPoints(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) -> [[Double]] {
-    return eclinePoints(lineData, idx, toPixel).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
+func polylineGroupPoints(_ lineData: SeriesData, _ idx: Int) -> [[Double]] {
+    return eclinePoints(lineData, idx).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite }
 }

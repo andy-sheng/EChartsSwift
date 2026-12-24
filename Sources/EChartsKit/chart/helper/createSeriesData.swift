@@ -269,6 +269,7 @@ public func createSeriesData(
     data.setCalculationInfo(calcInfo)
 
     let dimValueGetter: DimValueGetter?
+    var dataIndexDim: DimensionIndex?
     if firstCategoryDimIndex != nil && (isNeedCompleteOrdinalData(source) == true) {
         /**
          * This serves this case:
@@ -281,6 +282,7 @@ public func createSeriesData(
          *  [[0, 555], [1, 666], [2, 777]]
          */
         let firstCategoryDim = firstCategoryDimIndex!
+        dataIndexDim = firstCategoryDim
         // upstream `this: DataStore` binding -> the store is the closure's first param.
         dimValueGetter = { (store: DataStore, itemOpt: Any?, dimName: String?, dataIndex: Int, dimIndex: DimensionIndex) -> ParsedValue in
             // Use dataIndex as ordinal value in categoryAxis
@@ -298,7 +300,8 @@ public func createSeriesData(
         // Try to reuse the data store in sourceManager if using dataset.
         isOriginalSource ? (source as Any) : (store! as Any),
         nil,
-        dimValueGetter
+        dimValueGetter,
+        dataIndexDim
     )
 
     return data
@@ -307,8 +310,9 @@ public func createSeriesData(
 private func isNeedCompleteOrdinalData(_ source: Source) -> Bool? {
     if source.sourceFormat == SOURCE_FORMAT_ORIGINAL {
         // firstDataNotNull(source.data as ArrayLike<any> || [])
-        let arr = (source.data as? [Any]) ?? []
-        let sampleItem = firstDataNotNull(arr)
+        // The first item is nearly always there: do not convert the array to look at one item.
+        let sampleItem = firstDataNotNull(util.arrayPrefix(source.data, 1))
+            ?? firstDataNotNull((source.data as? [Any]) ?? [])
         return !util.isArray(model.getDataItemValue(sampleItem as Any))
     }
     // upstream returns `undefined` when not original.

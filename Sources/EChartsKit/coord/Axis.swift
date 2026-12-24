@@ -196,6 +196,34 @@ open class Axis {
         return number.linearMap(data, NORMALIZED_EXTENT, makeExtentWithBands(self), clamp)
     }
 
+    /// Swift-only: `dataToCoord(data)` for a loop over many numbers. What does not depend on the number is read
+    /// once here, so the result is for the current extents only.
+    func makeNumericDataToCoord() -> (_ data: Double) -> Double {
+        let scale = self.scale
+        // The mapper of a log scale or of a scale with breaks is more than the linear one.
+        guard scale.brk == nil && !helper.isLogScale(scale) else {
+            return { self.dataToCoord($0) }
+        }
+        let ordinalScale = scale as? OrdinalScale
+        let isRounded = ordinalScale != nil || helper.isTimeScale(scale)
+        let ticksByOrdinalNumber = ordinalScale?.ticksByOrdinalNumber
+        let scaleExtent = getScaleExtentForMappingUnsafe(scale, nil)
+        let scaleStart = scaleExtent[0]
+        let scaleSpan = scaleExtent[1] - scaleExtent[0]
+        let isBlankSpan = scaleExtent[1] == scaleExtent[0]
+        let coordExtent = makeExtentWithBands(self)
+        return { data in
+            // scale.parse
+            var val = isRounded ? number.mathRound(data) : data
+            // scale.normalize
+            if let ticks = ticksByOrdinalNumber, val >= 0 && val < Double(ticks.count) {
+                val = ticks[Int(val)]
+            }
+            let t = isBlankSpan ? 0.5 : (val - scaleStart) / scaleSpan
+            return number.linearMap(t, SIMD2(0, 1), coordExtent, nil)
+        }
+    }
+
     /**
      * Convert coord to data. Data is the rank if it has an ordinal scale
      */

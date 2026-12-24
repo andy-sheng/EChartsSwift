@@ -57,9 +57,6 @@ public struct LineDrawSeriesScope {
     public var focus: InnerFocus?
     public var blurScope: BlurScope?
     public var emphasisDisabled: Bool = false
-    // not in upstream. Maps a layout point to pixels for a view whose group does not carry the
-    //   transform of its coordinate system (GraphView).
-    public var toPixel: (([Double]) -> [Double])?
     public init() {}
 }
 
@@ -196,7 +193,7 @@ public final class ECLine: Group, LineLike {
     // upstream: _createLine(lineData, idx, seriesScope?)
     private func _createLine(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         let seriesModel = lineData.hostModel
-        let linePoints = eclinePoints(lineData, idx, seriesScope?.toPixel)
+        let linePoints = eclinePoints(lineData, idx)
         let z2 = number.optionNumber(lineData.getItemVisual(idx, "z2"))
         let line = createLine(linePoints)
         // line.shape.percent = 0 — grow from x1,y1 toward x2,y2.
@@ -222,7 +219,7 @@ public final class ECLine: Group, LineLike {
     // upstream: updateData(lineData, idx, seriesScope)
     public func updateData(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         let seriesModel = lineData.hostModel
-        let linePoints = eclinePoints(lineData, idx, seriesScope?.toPixel)
+        let linePoints = eclinePoints(lineData, idx)
 
         var line = self.childOfName("line") as? Path
         let needCurve = pointsAreCurved(linePoints)
@@ -391,9 +388,9 @@ public final class ECLine: Group, LineLike {
     public func downplay() { EChartsKit.states.leaveEmphasis(self) }
 
     // upstream: updateLayout(lineData, idx) { this.childOfName('line').stopAnimation(); this.setLinePoints(...); }
-    public func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) {
+    public func updateLayout(_ lineData: SeriesData, _ idx: Int) {
         _ = self.childOfName("line")?.stopAnimation()
-        self.setLinePoints(eclinePoints(lineData, idx, toPixel))
+        self.setLinePoints(eclinePoints(lineData, idx))
         self._positionEndsAndLabel()
     }
 
@@ -599,12 +596,12 @@ private func tangentAtOf(_ el: Path, _ t: Double) -> [Double] {
 
 // `edge.setLayout([...])` stores `[[x1,y1],[x2,y2]]` (straight) or `[[x1,y1],[x2,y2],[cpx,cpy]]` (curved),
 //   each sub-point as `[Double]` / `[Any]` / `[NSNumber]`. Coerce to `[[Double]]`.
-func eclinePoints(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) -> [[Double]] {
+func eclinePoints(_ lineData: SeriesData, _ idx: Int) -> [[Double]] {
     let v = lineData.getItemLayout(idx)
     guard let points = (v as? [[Double]]) ?? (v as? [Any])?.map({ eclineNumArray($0) }) else {
         return [[Double.nan, Double.nan], [Double.nan, Double.nan]]
     }
-    return toPixel.map { points.map($0) } ?? points
+    return points
 }
 
 private func eclineNumArray(_ v: Any?) -> [Double] {

@@ -257,6 +257,8 @@ fileprivate func fillArray(
 }
 
 public func cloneValue(_ value: InterpolatableType?) -> InterpolatableType? {
+    // Most values are one number, and the casts below are slow.
+    if let value = value, type(of: value) == Double.self { return value }
     if util.isArrayLike(value) {
         // upstream: deep one level for arrays-of-arrays, shallow slice otherwise. Swift arrays
         // are value types, so each concrete shape is copied on return.

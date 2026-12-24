@@ -23,6 +23,8 @@
 - 内置缩放和刷选拖动期间，提示框跟随指针。
 - 阴影按像素比例缩放，与浏览器一致。`shadowBlur` 很大时重绘变慢。
 - 直角坐标系的轴线、标线和关系图的边对齐到半像素。
+- 没有变化的元素不再重复绘制。直接改写 `pathStyle`、`shape` 等属性后要调用 `dirty()`、`dirtyStyle()` 或 `dirtyShape()`，与 zrender 相同；通过 `attr`、`setStyle`、`setShape` 修改时会自动标记。重绘较慢的图表会多占一张位图的内存。
+- 折线、面积、滑块阴影和地图轮廓略过屏幕上极短的线段，与 zrender 相同。轮廓很密时线条略细，虚线的分段位置会变。
 - 像素比例参与 `sampling` 和贴花（decal）的计算：在 2x、3x 屏幕上，折线采样保留的点相应变多。只改变像素比例的 `resize` 也会更新图表。
 
 ### 系列与组件
@@ -47,6 +49,7 @@
   - 更新时没写的 `shape` 字段保留原值，`style` 则整体替换。
   - `polyline`、`arc`、`bezierCurve` 的 `style` 没写 `fill` 时填充为黑色。不需要填充时写 `"fill": NSNull()` 或 `"none"`。
   - `api.style()` 包含标签的文字样式；`api.visual("color")` 返回字符串；`setOption` 引起的渲染中 `params.actionType` 为 `nil`。
+- 关系图缩放和平移时不再重新布局，与 echarts.js 相同：节点、边和边标签按视图整体变换。同时设置了 `labelLayout` 时，边标签会随视图比例缩小，这也与 echarts.js 相同。
 - 图形组件：支持 `arc` 类型。未知类型写日志并跳过，调试版本不再中断。
 - 主题河流忽略 `label.formatter`，与 echarts.js 相同。
 
@@ -91,11 +94,14 @@
 | EChartsKit | `globalListener.register`、`unregister` | 第二个参数改为 `ExtensionAPI` |
 | EChartsKit | `Parallel.create`、`installPolarAxisModels`、`installParallelAxisModel`、各标尺的 `registerScaleClass`、`BaseBarSeriesModel` 和 `CandlestickSeriesModel` 的 `registerSeriesModelClass` | 移除，内置类型自动注册 |
 | EChartsKit | `Tree.designatedVisualModel` | 移除 |
+| EChartsKit | `LineDraw.updateData(_:_:)`、`updateLayout(_:_:_:)` 的 `toPixel` 参数，`LineDrawSeriesScope.toPixel` | 移除。关系图的线用数据坐标，由父容器变换 |
+| EChartsKit | `LabelManager.runLabelLayoutStage(_:_:)`（静态方法） | 实例方法 |
+| EChartsKit | `DataIndexMap` 的值类型 `Any` | 枚举 `DataIndexMapValue` |
 | EChartsKit | `computeMagicTypeOption` 的 `"tiled"` 类型 | 移除，再次传入 `"stack"` 即取消堆叠 |
 
 以下辅助函数随重构移除：`createIsInSelfByGraphRect`、`viewGroupRoamPointerRect`、`viewCoordSysApplyRoamPayloadSyncBack`、`CandlestickSeriesModel._hasEncodeRule`、`EffectLine.add`，以及 `TooltipView` 里以下划线开头的方法。
 
-其余变化只涉及类型：`RoamPayload` 的 `dx`、`dy`、`zoom`、`originX`、`originY` 为可选值；`Geo.convertToPixel`、`convertFromPixel` 多一个参数并返回 `Any?`；`LegendModel.isSelected` 接受 `Any?`；坐标轴指示器收集结果中的字典改为 `HashMap`，以保持顺序；`SetLabelStyleOpt` 和 `TextCommonParams` 的 `inheritColor` 为 `Any?`；`TextBackgroundColor` 多一个 `.gradient`；`SliderZoomDisplayables` 的手柄为 `Displayable?`；`SliderTimelineView` 的指针和刻度为 `TimelineSymbol`；`PRIORITY.PROCESSOR.AXIS_STATISTICS` 为 920。
+其余变化只涉及类型：`RoamPayload` 的 `dx`、`dy`、`zoom`、`originX`、`originY` 为可选值；`Geo.convertToPixel`、`convertFromPixel` 多一个参数并返回 `Any?`；`LegendModel.isSelected` 接受 `Any?`；坐标轴指示器收集结果中的字典改为 `HashMap`，以保持顺序；`SetLabelStyleOpt` 和 `TextCommonParams` 的 `inheritColor` 为 `Any?`；`TextBackgroundColor` 多一个 `.gradient`；`SliderZoomDisplayables` 的手柄为 `Displayable?`；`SliderTimelineView` 的指针和刻度为 `TimelineSymbol`；`PRIORITY.PROCESSOR.AXIS_STATISTICS` 为 920；`Path.pathStyle` 不能再重写。
 
 `setOption(_:notMerge:silent:)`、`resize(width:height:silent:animation:)` 等新增参数都有默认值，原来的调用不用改。
 

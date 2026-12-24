@@ -56,7 +56,7 @@ open class ExtensionAPI {
         // }, this);
         // Swift cannot copy methods onto an instance at runtime: `EChartsExtensionAPI` (core/ECharts.swift)
         //   overrides the forwarding methods below, so `ecInstance` is not retained here.
-        // TODO: getDom, isSSR, on, off, getDataURL, getOption, getId and updateLabelLayout are not forwarded.
+        // TODO: getDom, isSSR, on, off, getDataURL, getOption and getId are not forwarded.
         _ = ecInstance
         _ = availableMethods
     }
@@ -124,6 +124,9 @@ open class ExtensionAPI {
     }
     open func getHeight() -> Double {
         fatalError("abstract method ExtensionAPI.getHeight must be overridden") // abstract
+    }
+    open func updateLabelLayout() {
+        fatalError("abstract method ExtensionAPI.updateLabelLayout must be overridden") // abstract
     }
 
     // upstream: part of the `availableMethods` forwarding (`getZr`) — `ECharts` OWNS the ZRender

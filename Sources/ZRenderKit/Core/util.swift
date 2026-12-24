@@ -331,6 +331,22 @@ public enum util {
         return value is _SwiftArray || value is NSArray
     }
 
+    /// The first items of an array of any type. Unlike `(value as? [Any])`, it does not convert the items after
+    /// them, so that it costs the same for an array of any length. Empty when `value` is not an array.
+    public static func arrayPrefix(_ value: Any?, _ maxLength: Int) -> [Any] {
+        if let arr = value as? _SwiftArray, let items = arr._prefix(maxLength) {
+            return items
+        }
+        return ((value as? [Any]) ?? []).prefix(maxLength).map { $0 }
+    }
+
+    /// Whether the type of an array tells that no item is an object: an array of numbers or strings, or of such
+    /// arrays.
+    public static func isArrayWithoutObject(_ value: Any?) -> Bool {
+        guard let elementType = (value as? _SwiftArray).map({ type(of: $0)._elementType }) else { return false }
+        return isScalarType(elementType) || elementType is _SwiftArray.Type
+    }
+
     public static func isFunction(_ value: Any?) -> Bool {
         // typeof value === 'function'
         // Swift closures carry no protocol conformance, but a function value's dynamic type
@@ -698,6 +714,8 @@ public enum util {
         if n == n.rounded(.towardZero) && Swift.abs(n) < 9007199254740992 {
             return String(Int64(n))
         }
+        // Without an exponent, Swift prints what JS prints.
+        if Swift.abs(n) >= 1e-4 && Swift.abs(n) < 1e15 { return n.description }
         let sign = n < 0 ? "-" : ""
         let parts = String(Swift.abs(n)).split(separator: "e")
         let mantissa = parts[0].split(separator: ".")
@@ -734,7 +752,19 @@ public enum util {
 }
 
 /// Tell `util.isArray` and `util.isObject` what a value is without looking at its elements.
-private protocol _SwiftArray {}
-extension Array: _SwiftArray {}
+private protocol _SwiftArray {
+    static var _elementType: Any.Type { get }
+    func _prefix(_ maxLength: Int) -> [Any]?
+}
+extension Array: _SwiftArray {
+    static var _elementType: Any.Type { Element.self }
+    /// nil when the items are optional: then an item would be an `Any` that holds an `Optional`.
+    func _prefix(_ maxLength: Int) -> [Any]? {
+        if Element.self is _SwiftOptional.Type { return nil }
+        return self.prefix(maxLength).map { $0 as Any }
+    }
+}
+private protocol _SwiftOptional {}
+extension Optional: _SwiftOptional {}
 private protocol _SwiftDictionary {}
 extension Dictionary: _SwiftDictionary {}

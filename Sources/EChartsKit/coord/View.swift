@@ -216,6 +216,11 @@ open class View: Transformable {
         return [v[0], v[1]]
     }
 
+    /// The same for a loop over many numbers.
+    func dataToPoint(_ data: VectorArray, _ noRoam: Bool? = nil) -> VectorArray {
+        return vector.applyTransform(data, (noRoam == true) ? self.mtRaw : self.mtOverall)
+    }
+
     // upstream: pointToData(point, reserved?, out?) {
     //     out = out || [];
     //     const invTransform = inner(this).mtOverallInv;

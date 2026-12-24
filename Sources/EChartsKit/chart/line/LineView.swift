@@ -112,6 +112,29 @@ private func getStackedOnPoints(
 
     let len = data.count()
     var points = vendor.createFloat32Array(Double(len * 2))
+
+    // Swift-only: `getStackedOnPoint` for columns of numbers, without boxing each value.
+    let store = data.getStore()
+    let baseDimIdx = dataCoordInfo.baseDim.map { data.getDimensionIndex($0) } ?? -1
+    let stackedOverDimIdx = dataCoordInfo.stacked
+        ? dataCoordInfo.stackedOverDimension.map { data.getDimensionIndex($0) } ?? -1 : -1
+    if let cartesian = coordSys.asCartesian2D, store.isNumericDimension(baseDimIdx),
+       stackedOverDimIdx < 0 || store.isNumericDimension(stackedOverDimIdx) {
+        let dataToPoint = cartesian.makeNumericDataToPoint()
+        for idx in 0..<len {
+            var value = stackedOverDimIdx < 0 ? Double.nan : store.getNumeric(stackedOverDimIdx, idx)
+            if value.isNaN {
+                value = dataCoordInfo.valueStart
+            }
+            let base = store.getNumeric(baseDimIdx, idx)
+            let pt = dataToPoint(
+                dataCoordInfo.baseDataOffset == 0 ? VectorArray(base, value) : VectorArray(value, base))
+            points[idx * 2] = pt[0]
+            points[idx * 2 + 1] = pt[1]
+        }
+        return points
+    }
+
     for idx in 0..<len {
         let pt = getStackedOnPoint(dataCoordInfo, coordSys, data, idx)
         points[idx * 2] = pt.count > 0 ? pt[0] : Double.nan
@@ -1419,6 +1442,35 @@ open class LineView: ChartView {
         guard let polyline = self._polyline else { return }
         let polygon = self._polygon
         let seriesModel = data.hostModel
+
+        // Swift-only: without animation (e.g. for more points than `animationThreshold`) `updateProps` below only
+        // sets the new points. `lineAnimationDiff` gives one point per item, in the order of the raw data, so these
+        // are the points of the layout. Do not build its maps of all ids only to get them.
+        if (seriesModel as? SeriesModel)?.isAnimationEnabled() != true,
+           let points = data.getLayout("points") as? [Double],
+           points.count == data.count() * 2,
+           polygon == nil || stackedOnPointsIn.count == points.count,
+           data.getStore().isRawIndexAscending() {
+            var next = points
+            var stackedOnNext = stackedOnPointsIn
+            if number.jsTruthy(step) {
+                let stepStr = lineStepString(step)
+                stackedOnNext = turnPointsIntoStep(stackedOnPointsIn, points, coordSys, stepStr, connectNulls)
+                next = turnPointsIntoStep(points, nil, coordSys, stepStr, connectNulls)
+            }
+            _ = polyline.stopAnimation()
+            if var sh = polyline.shape as? ECPolylineShape {
+                sh.__points = points
+                polyline.shape = sh
+            }
+            _ = polyline.setShape("points", next)
+            if let polygon = polygon {
+                _ = polygon.stopAnimation()
+                _ = polygon.setShape("points", next)
+                _ = polygon.setShape("stackedOnPoints", stackedOnNext)
+            }
+            return
+        }
 
         let diffResult = lineAnimationDiff(
             self._data, data,

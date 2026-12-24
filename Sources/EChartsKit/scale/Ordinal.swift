@@ -210,6 +210,10 @@ public final class OrdinalScale: Scale, ClassManageable {
     }
 
     private static func parse(_ this: OrdinalScale, _ val: OrdinalRawValue) -> OrdinalNumber {
+        // Swift-only: the usual value first, the tests below are expensive for a boxed number.
+        if Swift.type(of: val) == Double.self, let ordinal = val as? Double {
+            return number.mathRound(ordinal)
+        }
         var val: Any? = val
         // Caution: Math.round(null) will return `0` rather than `NaN`
         // `ScaleDataValue`/`OrdinalRawValue` is `Any` (Tier1), so JS `null`/`undefined`
@@ -366,6 +370,9 @@ public final class OrdinalScale: Scale, ClassManageable {
         self._ordinalNumbersByTick = ordinalsByTick
         self._ticksByOrdinalNumber = ticksByOrdinal
     }
+
+    /// For `Axis.makeNumericDataToCoord`.
+    var ticksByOrdinalNumber: [Double]? { self._ticksByOrdinalNumber }
 
     private func _getTickNumber(_ ordinal: OrdinalNumber) -> Double {
         let ticksByOrdinalNumber = self._ticksByOrdinalNumber

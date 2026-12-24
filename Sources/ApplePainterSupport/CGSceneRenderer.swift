@@ -46,18 +46,27 @@ public func drawDisplayList(_ list: [Displayable], into renderer: CGRenderer) {
 ///
 /// `drawIncremental` paints an `IncrementalDisplayable`: all its pending elements for a one-off
 /// frame, or through a retained bitmap in the live painter.
+///
+/// A painter that kept the pixels of the first `start` elements draws the rest only. When the first `pause`
+/// elements are drawn and nothing else, `onPause` is called. Neither may be beyond the first incremental element,
+/// whose index (or the number of elements) is returned.
+@discardableResult
 package func drawDisplayList(
     _ list: [Displayable],
+    from start: Int = 0,
     into renderer: CGRenderer,
-    drawIncremental: @escaping (IncrementalDisplayable, CGRenderer) -> Void
-) {
+    drawIncremental: @escaping (IncrementalDisplayable, CGRenderer) -> Void,
+    pause: Int? = nil,
+    onPause: () -> Void = {}
+) -> Int {
+    var firstIncrementalOfList = list.count
     func isOrdinaryIncremental(_ element: Displayable) -> Bool {
         element.incremental != 0 && !(element is IncrementalDisplayable)
     }
 
     var brush = DisplayListBrush(renderer, drawIncremental: drawIncremental)
 
-    var start = 0
+    var start = start
     while start < list.count {
         let zlevel = list[start].zlevel
         var end = start
@@ -67,8 +76,16 @@ package func drawDisplayList(
             end += 1
         }
 
-        for i in start..<(firstIncremental ?? end) { brush.draw(list[i]) }
+        for i in start..<(firstIncremental ?? end) {
+            if i == pause {
+                brush.finish()
+                onPause()
+            }
+            brush.draw(list[i])
+            if brush.drewIncremental { firstIncrementalOfList = min(firstIncrementalOfList, i) }
+        }
         if let firstIncremental = firstIncremental {
+            firstIncrementalOfList = min(firstIncrementalOfList, firstIncremental)
             // The layer is composited over the whole surface, outside any element's clip.
             brush.finish()
             drawOnTransparentLayer(renderer) { layer in
@@ -81,6 +98,7 @@ package func drawDisplayList(
         start = end
     }
     brush.finish()
+    return firstIncrementalOfList
 }
 
 /// Run `draw` on a transparent bitmap with the renderer's size and base transform, then composite it.
@@ -147,6 +165,7 @@ private struct DisplayListBrush {
     private var activeClips: [Path] = []
     /// Nothing can show through the active clip, so the elements are skipped.
     private var allClipped = false
+    private(set) var drewIncremental = false
 
     init(_ renderer: CGRenderer, drawIncremental: @escaping (IncrementalDisplayable, CGRenderer) -> Void) {
         self.renderer = renderer
@@ -171,6 +190,7 @@ private struct DisplayListBrush {
             drawZRImage(img, into: renderer)
         }
         else if let inc = el as? IncrementalDisplayable {
+            drewIncremental = true
             drawIncremental(inc, renderer)
         }
         // else: unknown Displayable — nothing to paint.
@@ -241,6 +261,11 @@ private func drawPath(_ p: Path, into r: CGRenderer) {
     //     as one fill; scatter retains one fill per point to preserve alpha accumulation.
     //     The rects are element-local, so the world transform applied above (step 1) carries them into
     //     surface space exactly as the normal geometry. Fill only (upstream boost issues no stroke).
+    if p.largeRectsAreCompound, let outline = p.largeCompoundOutline() {
+        r.preparePath(outline, percent: 1)
+        r.fillPath(paint)
+        return
+    }
     if let boost = p.largeSymbolBoostRects() {
         r.fillBoostRects(
             boost, paint, compound: p.largeRectsAreCompound,
@@ -266,7 +291,16 @@ private func drawPath(_ p: Path, into r: CGRenderer) {
     // strokePercent: zrender rebuilds the path to its leading fraction (canvas/graphic.ts:225,
     // `path.rebuildPath(ctx, strokePart ? strokePercent : 1)`); fill and stroke both follow the
     // trimmed geometry ("Not support separate fill and stroke"). Mirror that here.
-    r.preparePath(p.getCachedPathProxy(false), percent: strokePercent < 1 ? strokePercent : 1)
+    let proxy = p.getCachedPathProxy(false)
+    // canvas/graphic.ts brushPath, "Update path sx, sy": a line with many points leaves out the segments that are
+    // shorter than `segmentIgnoreThreshold`. Upstream sets the dpr after the scale, so its first draw of a path
+    // still takes 1 for it; here the first draw is like the following ones.
+    if p.segmentIgnoreThreshold > 0 {
+        let scale = p.getGlobalScale()
+        proxy.setDPR(r.deviceScale)
+        proxy.setScale(scale[0], scale[1], p.segmentIgnoreThreshold)
+    }
+    r.preparePath(proxy, percent: strokePercent < 1 ? strokePercent : 1)
 
     // 3. Paint, honoring strokeFirst (SVG paint-order).
     if paint.strokeFirst {
@@ -322,6 +356,7 @@ private func drawZRImage(_ img: ZRImage, into r: CGRenderer) {
     guard let cg = resolveCGImage(img) else {
         // TODO: a remote URL is never loaded (`createOrUpdateImage` of zrender/src/graphic/helper/image.ts
         // is not ported).
+        r.missedImage = true
         return
     }
 

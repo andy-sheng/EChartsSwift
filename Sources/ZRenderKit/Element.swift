@@ -167,8 +167,8 @@ fileprivate let DEFAULT_ANIMATABLE_MAP: [String: Bool] = {
 //   be lost. `ElementState` is therefore a `class`.
 public final class ElementState {
     public var props: [String: Any] = [:]
-    public var textConfig: ElementTextConfig?
-    public var hoverLayer: Any?   // upstream: boolean | number
+    @RarelySet public var textConfig: ElementTextConfig?
+    @RarelySet public var hoverLayer: Any?   // upstream: boolean | number
     public init() {}
 
     // Convenience accessors so a state reads like upstream (`state.x = 200`, `state.shape = {...}`).
@@ -196,13 +196,13 @@ public final class ElementState {
     // `setLabelStyle`/`setLabelText` (`stateObj.style = createTextStyle(...)` upstream). This mirrors
     // the existing `textConfig: ElementTextConfig?` precedent just above (also a typed field bolted
     // onto the generic bag for the same reason). See `ZRText._mergeStateStyle`.
-    public var textStyle: TextStyleProps?
+    @RarelySet public var textStyle: TextStyleProps?
 
     // upstream: `normalState.style` and `normalState.shape`, the whole style and the whole shape that an
     //   element had before it entered a state. A style and a shape are typed values here, so they are kept
     //   as such and not in `props`.
-    var normalStyle: CommonStylePropsLike?
-    var normalShape: PathShape?
+    @RarelySet var normalStyle: CommonStylePropsLike?
+    @RarelySet var normalShape: PathShape?
 
     // upstream: `extend({}, state)`
     public func clone() -> ElementState {
@@ -398,10 +398,10 @@ open class Element: Transformable, AnimationTarget {
     private var _textGuide: Polyline?   // upstream: private
 
     /// Config of textContent. Including layout, color, ...etc.
-    public var textConfig: ElementTextConfig?
+    @RarelySet public var textConfig: ElementTextConfig?
 
     /// Config for guide line calculating.
-    public var textGuideLineConfig: ElementTextGuideLineConfig?
+    @RarelySet public var textGuideLineConfig: ElementTextGuideLineConfig?
 
     // FOR ECHARTS
     /// Id for mapping animation
@@ -416,7 +416,7 @@ open class Element: Transformable, AnimationTarget {
     public var states: Dictionary<ElementState> = [:]
 
     /// Animation config applied on state switching.
-    public var stateTransition: ElementAnimateConfig?
+    @RarelySet public var stateTransition: ElementAnimateConfig?
 
     /// Proxy function for getting state with given stateName.
     public var stateProxy: ((_ stateName: String, _ targetStates: [String]?) -> ElementState?)?
@@ -424,7 +424,7 @@ open class Element: Transformable, AnimationTarget {
     internal var _normalState: ElementState?    // upstream: protected
 
     // Temporary storage for inside text color configuration.
-    private var _innerTextDefaultStyle: DefaultTextStyle?
+    @RarelySet private var _innerTextDefaultStyle: DefaultTextStyle?
 
     /// See upstream — customizable text-position hook (set externally for custom shapes).
     public var calculateTextPosition: ElementCalculateTextPosition?
@@ -438,11 +438,23 @@ open class Element: Transformable, AnimationTarget {
     //   The handler's default `this` (the Element) is held weakly through `Eventful._owner`, so binding
     //   a listener does not make the Element retain itself. Listener closures should still capture
     //   `[weak self]` where they refer back to the Element (CONVENTIONS §8).
-    private let _eventful = Eventful()
+    //   It is created for the first listener. Few elements have one, and the weak reference makes every retain
+    //   and release of the Element slower.
+    private var _eventful: Eventful?
+
+    private func _ensureEventful() -> Eventful {
+        if let eventful = self._eventful { return eventful }
+        let eventful = Eventful()
+        eventful._owner = self
+        self._eventful = eventful
+        return eventful
+    }
+
+    /// The bags of ECharts' `makeInner` for this element (upstream: its hidden properties `__ec_inner_N`).
+    public final var __ecInner: ContiguousArray<AnyObject?> = []
 
     public init(_ props: ElementProps? = nil) {
         super.init()
-        self._eventful._owner = self
         self._init(props)
     }
 
@@ -858,10 +870,8 @@ open class Element: Transformable, AnimationTarget {
     // upstream overloads: attr(keyOrObj) / attr(key, value). Expressed as two Swift methods.
     @discardableResult
     public func attr(_ keyOrObj: ElementProps) -> Self {
-        let keysArr = util.keys(keyOrObj)
-        for i in 0..<keysArr.count {
-            let key = keysArr[i]
-            self.attrKV(key, keyOrObj[key])
+        for (key, value) in keyOrObj {
+            self.attrKV(key, value)
         }
         self.markRedraw()
         return self
@@ -1704,7 +1714,8 @@ open class Element: Transformable, AnimationTarget {
 
     // ---- Eventful mixin forwarding (upstream `mixin(Element, Eventful)`; see `_eventful` above) ----
     //
-    // Forwards Eventful's public event surface to the composed `_eventful`. The handler `ctx`
+    // Forwards Eventful's public event surface to the composed `_eventful`. Without a listener there is none
+    // and nothing to do. The handler `ctx`
     // defaults to the Element (`Eventful._owner`), matching upstream where the mixed-in Eventful's
     // `this` IS the Element (`ctx: context || this`) — NOT the inner object. This is what makes the
     // Handler dispatch path (`el.trigger(eventName, eventPacket)`) reach bound listeners.
@@ -1716,7 +1727,7 @@ open class Element: Transformable, AnimationTarget {
 
     @discardableResult
     public func on(_ event: String, _ handler: @escaping EventCallback, _ context: AnyObject? = nil) -> Self {
-        self._eventful.on(event, handler, context)
+        self._ensureEventful().on(event, handler, context)
         return self
     }
 
@@ -1728,13 +1739,13 @@ open class Element: Transformable, AnimationTarget {
         _ handler: @escaping EventCallback,
         _ context: AnyObject? = nil
     ) -> Self {
-        self._eventful.on(event, query, handler, context)
+        self._ensureEventful().on(event, query, handler, context)
         return self
     }
 
     @discardableResult
     public func off(_ eventType: String? = nil, _ handler: EventCallback? = nil) -> Self {
-        self._eventful.off(eventType, handler)
+        self._eventful?.off(eventType, handler)
         return self
     }
 
@@ -1745,17 +1756,17 @@ open class Element: Transformable, AnimationTarget {
         // arg count (mirroring Eventful's own backbone-style 0/1/2 switch).
         switch args.count {
         case 0:
-            self._eventful.trigger(eventType)
+            self._eventful?.trigger(eventType)
         case 1:
-            self._eventful.trigger(eventType, args[0])
+            self._eventful?.trigger(eventType, args[0])
         case 2:
-            self._eventful.trigger(eventType, args[0], args[1])
+            self._eventful?.trigger(eventType, args[0], args[1])
         default:
             // >2 trigger args can't be splatted into the inner variadic. zrender's
             //   element events only ever carry a single eventPacket (Handler.dispatchToElement),
             //   so this branch is not reached; if a >2-arg element trigger is ever needed, add an
             //   array entry point on Eventful. Forwarding the first three for safety.
-            self._eventful.trigger(eventType, args[0], args[1], args[2])
+            self._eventful?.trigger(eventType, args[0], args[1], args[2])
         }
         return self
     }
@@ -1767,15 +1778,15 @@ open class Element: Transformable, AnimationTarget {
         // triggerWithContext preserves the "last arg is ctx" semantics for the counts forwarded.
         switch args.count {
         case 0:
-            self._eventful.triggerWithContext(type)
+            self._eventful?.triggerWithContext(type)
         case 1:
-            self._eventful.triggerWithContext(type, args[0])
+            self._eventful?.triggerWithContext(type, args[0])
         case 2:
-            self._eventful.triggerWithContext(type, args[0], args[1])
+            self._eventful?.triggerWithContext(type, args[0], args[1])
         default:
             // see `trigger` — variadic splat limitation. Not exercised by zrender's
             //   element dispatch path. Forwarding the first three for safety.
-            self._eventful.triggerWithContext(type, args[0], args[1], args[2])
+            self._eventful?.triggerWithContext(type, args[0], args[1], args[2])
         }
         return self
     }

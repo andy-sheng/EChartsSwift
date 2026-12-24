@@ -222,6 +222,23 @@ open class Cartesian2D: Cartesian<Axis2D>, CoordinateSystem {
         )
     }
 
+    /// `dataToPoint(data)` for a loop over many numbers, see `Axis.makeNumericDataToCoord`.
+    func makeNumericDataToPoint() -> (_ data: VectorArray) -> VectorArray {
+        let transform = self._transform
+        let xAxis = self.getAxis("x")!
+        let yAxis = self.getAxis("y")!
+        let xDataToCoord = xAxis.makeNumericDataToCoord()
+        let yDataToCoord = yAxis.makeNumericDataToCoord()
+        let xToGlobalCoord = xAxis.toGlobalCoord!
+        let yToGlobalCoord = yAxis.toGlobalCoord!
+        return { data in
+            if let transform = transform, data[0].isFinite, data[1].isFinite {
+                return vector.applyTransform(data, transform)
+            }
+            return VectorArray(xToGlobalCoord(xDataToCoord(data[0])), yToGlobalCoord(yDataToCoord(data[1])))
+        }
+    }
+
     // upstream: clampData(data: ScaleDataValue[], out?: number[]): number[]
     public func clampData(_ data: [ScaleDataValue]) -> [Double]? {
         let xScale = self.getAxis("x")!.scale

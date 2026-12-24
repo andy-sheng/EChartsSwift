@@ -297,10 +297,12 @@ open class BarView: ChartView {
             return bgEl
         }
 
+        let getItemScope = BarItemScope.getter(data)
+
         data.diff(oldData)
             .add({ dataIndex in
-                let itemModel = data.getItemModel(dataIndex)
-                guard var layout = getLayoutCartesian2D(data, dataIndex, itemModel) else {
+                let itemScope = getItemScope(dataIndex)
+                guard var layout = getLayoutCartesian2D(data, dataIndex, itemScope) else {
                     return
                 }
 
@@ -330,7 +332,7 @@ open class BarView: ChartView {
                 }
 
                 updateStyle(
-                    el, data, dataIndex, itemModel, layout,
+                    el, data, dataIndex, itemScope, layout,
                     seriesModel, isHorizontalOrRadial, false /* coord.type === 'polar' */
                 )
                 if isInitSort {
@@ -353,8 +355,8 @@ open class BarView: ChartView {
                 el.ignore = isClipped
             })
             .update({ newIndex, oldIndex in
-                let itemModel = data.getItemModel(newIndex)
-                guard var layout = getLayoutCartesian2D(data, newIndex, itemModel) else {
+                let itemScope = getItemScope(newIndex)
+                guard var layout = getLayoutCartesian2D(data, newIndex, itemScope) else {
                     return
                 }
 
@@ -436,7 +438,7 @@ open class BarView: ChartView {
                 // Especially not change label.
                 else {
                     updateStyle(
-                        el!, data, newIndex, itemModel, layout,
+                        el!, data, newIndex, itemScope, layout,
                         seriesModel, isHorizontalOrRadial, false /* coord.type === 'polar' */
                     )
                 }
@@ -929,18 +931,21 @@ func isValidLayoutCartesian2D(_ layout: RectLayout) -> Bool {
 // ================================================================================================
 // itemModel is only used to get borderWidth, which is not needed
 // when calculating bar background layout.
-func getLayoutCartesian2D(_ data: SeriesData, _ dataIndex: Int, _ itemModel: Model?) -> RectLayout? {
-    guard let raw = data.getItemLayout(dataIndex) as? [String: Any] else {
+func getLayoutCartesian2D(_ data: SeriesData, _ dataIndex: Int, _ itemScope: BarItemScope?) -> RectLayout? {
+    let itemLayout = data.getItemLayout(dataIndex)
+    // `barGrid` stores numbers. They are not to be converted to `Any` for every bar.
+    guard let raw = itemLayout as? [String: Double]
+        ?? (itemLayout as? [String: Any])?.compactMapValues({ $0 as? Double }) else {
         return nil
     }
     // upstream reads `layout.x` / `.y` / `.width` / `.height` off the stored bag.
     var layout = RectShape()
-    layout.x = (raw["x"] as? Double) ?? Double.nan
-    layout.y = (raw["y"] as? Double) ?? Double.nan
-    layout.width = (raw["width"] as? Double) ?? Double.nan
-    layout.height = (raw["height"] as? Double) ?? Double.nan
+    layout.x = raw["x"] ?? Double.nan
+    layout.y = raw["y"] ?? Double.nan
+    layout.width = raw["width"] ?? Double.nan
+    layout.height = raw["height"] ?? Double.nan
 
-    let fixedLineWidth = itemModel != nil ? getLineWidth(itemModel!, layout) : 0
+    let fixedLineWidth = itemScope != nil ? getLineWidth(itemScope!, layout) : 0
 
     // fix layout with lineWidth
     let signX: Double = layout.width > 0 ? 1 : -1
@@ -1018,17 +1023,74 @@ private func setPolarBarLabelRotation(
     el.setTextConfig(config)
 }
 
+/// What `getLayout` and `updateStyle` read from the model of an item.
+///
+/// Swift-only. Upstream reads it for every item. If no item has an option of its own, all of them read the same from
+/// the series, and one scope serves all (compare `SymbolDrawSeriesScope`).
+final class BarItemScope {
+    let itemModel: Model
+    let borderColor: String?
+    let borderWidth: Double
+    let borderRadius: RectRadius
+    let cursor: String?
+    let labelStatesModels: LabelStatesModels
+    let focus: InnerFocus?
+    let blurScope: BlurScope?
+    let emphasisDisabled: Bool
+    let stateStyles: [(name: String, style: [String: Any])]
+
+    init(_ itemModel: Model) {
+        self.itemModel = itemModel
+        self.borderColor = itemModel.get(["itemStyle", "borderColor"]) as? String
+        self.borderWidth = (itemModel.get(["itemStyle", "borderWidth"]) as? Double) ?? 0
+        self.borderRadius = barRectRadiusFromOption(itemModel.get(["itemStyle", "borderRadius"]))
+        self.cursor = itemModel.getShallow("cursor") as? String
+        self.labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
+
+        let emphasisModel = itemModel.getModel(["emphasis"])
+        self.focus = emphasisModel.get("focus")
+        self.blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
+        self.emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
+
+        // What `setStatesStylesFromModel` sets.
+        self.stateStyles = states.SPECIAL_STATES.map { stateName in
+            var stateStyle = itemModel.getModel([stateName, "itemStyle"]).getItemStyle()
+            // `getItemStyle()` leaves option paint values in EChartsKit's dynamic representation. Normal bar
+            // style already crosses the `barStyleFromDict` bridge, but emphasis/blur/select flow later
+            // through ZRenderKit's state animator and therefore need ZRenderKit paint values in their raw
+            // state bags. Without this conversion a gradient emphasis fill is silently ignored on hover.
+            for paintKey in ["fill", "stroke"] {
+                if let paint = zrPaintFromStyleValue(stateStyle[paintKey]) {
+                    stateStyle[paintKey] = paint
+                }
+            }
+            return (stateName, stateStyle)
+        }
+    }
+
+    /// The scope of each item, by its index.
+    static func getter(_ data: SeriesData) -> (_ dataIndex: Int) -> BarItemScope {
+        // A row of a dataset can be an object too, which is then the option of the item model.
+        if data.hasItemOption || data.count() == 0 || data.getRawDataItem(0) is [String: Any] {
+            return { BarItemScope(data.getItemModel($0)) }
+        }
+        let scope = BarItemScope(data.getItemModel(0))
+        return { _ in scope }
+    }
+}
+
 func updateStyle(
     _ el: BarPossiblePath,
     _ data: SeriesData,
     _ dataIndex: Int,
-    _ itemModel: Model,
+    _ itemScope: BarItemScope,
     _ layout: RectLayout,
     _ seriesModel: BarSeriesModel,
     _ isHorizontalOrRadial: Bool,
     _ isPolar: Bool,
     _ polarLayout: SectorShape? = nil
 ) {
+    let itemModel = itemScope.itemModel
     let style = data.getItemVisual(dataIndex, "style")
 
     if !isPolar {
@@ -1036,9 +1098,8 @@ func updateStyle(
         //   (el as Rect).setShape('r', borderRadius);
         // the corner radius SURVIVES the subsequent shape animation: initProps/updateProps pass
         //   only the partial `{x,y,width,height}` dict of `rectShapeAnimShape`.
-        let borderRadius = itemModel.get(["itemStyle", "borderRadius"])
         if let rect = el as? Rect, var rectShape = rect.shape as? RectShape {
-            rectShape.r = barRectRadiusFromOption(borderRadius)
+            rectShape.r = itemScope.borderRadius
             _ = rect.setShape(rectShape)
         }
     }
@@ -1067,8 +1128,7 @@ func updateStyle(
     //   (this is what colors the bar), gradients/patterns, lineDash and decal.
     el.useStyle(barStyleFromDict(style))
 
-    let cursorStyle = itemModel.getShallow("cursor") as? String
-    if let cursorStyle = cursorStyle {
+    if let cursorStyle = itemScope.cursor {
         _ = el.attr("cursor", cursorStyle)
     }
 
@@ -1102,11 +1162,16 @@ func updateStyle(
         labelPositionOutside = "top"
     }
 
-    let labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
+    let labelStatesModels = itemScope.labelStatesModels
     var labelOpt = SetLabelStyleOpt()
     labelOpt.labelFetcher = seriesModel
     labelOpt.labelDataIndex = Double(dataIndex)
-    labelOpt.defaultText = labelHelper.getDefaultLabel(data, Double(dataIndex))
+    // Swift-only: a function, so that the text is not made when no state shows the label.
+    // Weak for the same reason as below.
+    let getLabelDefaultText: OptionalDefaultTextFn = { [weak data] _, _, _ in
+        data.flatMap { labelHelper.getDefaultLabel($0, Double(dataIndex)) }
+    }
+    labelOpt.defaultText = getLabelDefaultText
     labelOpt.inheritColor = styleDict?["fill"]
     labelOpt.defaultOpacity = styleDict?["opacity"] as? Double
     labelOpt.defaultOutsidePosition = labelPositionOutside
@@ -1130,16 +1195,18 @@ func updateStyle(
     //   the label number ROLLS UP from its previous value to the new one (gated on `label.valueAnimation`,
     //   default false; the actual per-frame roll is driven by the label animation stage). `setLabelStyle`
     //   attached the label as `el`'s textContent above, so `getTextContent()` returns it here.
-    labelStyle.setLabelValueAnimation(
-        label,
-        labelStatesModels,
-        seriesModel.getRawValue(Double(dataIndex)),
-        // note (ownership, PORTING §17): weak. `data` owns the bar (as the item's graphic element) and so this label.
-        //   The next update may replace it while the label still counts.
-        { [weak data] value in
-            data.map { labelHelper.getDefaultInterpolatedLabel($0, value) } ?? number.jsString(value)
-        }
-    )
+    if label != nil {   // It returns at once without a label.
+        labelStyle.setLabelValueAnimation(
+            label,
+            labelStatesModels,
+            seriesModel.getRawValue(Double(dataIndex)),
+            // note (ownership, PORTING §17): weak. `data` owns the bar (as the item's graphic element) and so this label.
+            //   The next update may replace it while the label still counts.
+            { [weak data] value in
+                data.map { labelHelper.getDefaultInterpolatedLabel($0, value) } ?? number.jsString(value)
+            }
+        )
+    }
 
     // upstream (BarView.ts:1062-1064):
     //   const emphasisModel = itemModel.getModel(['emphasis']);
@@ -1147,24 +1214,9 @@ func updateStyle(
     //   setStatesStylesFromModel(el, itemModel);
     // Marks each bar `Rect` a highDown dispatcher carrying its emphasis-state itemStyle, so a hover
     // (enterEmphasisWhenMouseOver) restyles it end-to-end.
-    let emphasisModel = itemModel.getModel(["emphasis"])
-    let focus: InnerFocus? = emphasisModel.get("focus")
-    let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
-    states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
-    states.setStatesStylesFromModel(el, itemModel)
-    // `getItemStyle()` leaves option paint values in EChartsKit's dynamic representation. Normal bar
-    // style already crosses the `barStyleFromDict` bridge above, but emphasis/blur/select flow later
-    // through ZRenderKit's state animator and therefore need ZRenderKit paint values in their raw
-    // state bags. Without this conversion a gradient emphasis fill is silently ignored on hover.
-    for stateName in states.SPECIAL_STATES {
-        guard let state = el.states[stateName], var stateStyle = state.style else { continue }
-        for paintKey in ["fill", "stroke"] {
-            if let paint = zrPaintFromStyleValue(stateStyle[paintKey]) {
-                stateStyle[paintKey] = paint
-            }
-        }
-        state.style = stateStyle
+    states.toggleHoverEmphasis(el, itemScope.focus, itemScope.blurScope, itemScope.emphasisDisabled)
+    for (stateName, stateStyle) in itemScope.stateStyles {
+        el.ensureState(stateName).style = stateStyle
     }
     // upstream (BarView.ts:1066-1074):
     //   if (isZeroOnPolar(layout as SectorLayout)) {
@@ -1190,16 +1242,16 @@ func updateStyle(
 
 // In case width or height are too small.
 func getLineWidth(
-    _ itemModel: Model,
+    _ itemScope: BarItemScope,
     _ rawLayout: RectLayout
 ) -> Double {
     // Has no border.
-    let borderColor = itemModel.get(["itemStyle", "borderColor"]) as? String
+    let borderColor = itemScope.borderColor
     // upstream: if (!borderColor || borderColor === 'none') return 0;
     if borderColor == nil || borderColor!.isEmpty || borderColor == "none" {
         return 0
     }
-    let lineWidth = (itemModel.get(["itemStyle", "borderWidth"]) as? Double) ?? 0
+    let lineWidth = itemScope.borderWidth
     // width or height may be NaN for empty data
     let width = rawLayout.width.isNaN ? Double.greatestFiniteMagnitude : Swift.abs(rawLayout.width)
     let height = rawLayout.height.isNaN ? Double.greatestFiniteMagnitude : Swift.abs(rawLayout.height)
@@ -1712,9 +1764,11 @@ extension BarView {
             return bgEl
         }
 
+        let getItemScope = BarItemScope.getter(data)
+
         data.diff(oldData)
             .add({ dataIndex in
-                let itemModel = data.getItemModel(dataIndex)
+                let itemScope = getItemScope(dataIndex)
                 guard var layout = getLayoutPolar(data, dataIndex) else { return }
 
                 if drawBackground {
@@ -1731,7 +1785,7 @@ extension BarView {
                 )
                 // Shared styling: item color + label + emphasis (isPolar = true).
                 updateStyle(
-                    el, data, dataIndex, itemModel, RectShape(),
+                    el, data, dataIndex, itemScope, RectShape(),
                     seriesModel, isHorizontalOrRadial, true, layout
                 )
                 setPolarClockwise(el, layout)
@@ -1742,7 +1796,7 @@ extension BarView {
                 el.ignore = isClipped
             })
             .update({ newIndex, oldIndex in
-                let itemModel = data.getItemModel(newIndex)
+                let itemScope = getItemScope(newIndex)
                 var el = oldData?.getItemGraphicEl(oldIndex) as? BarPossiblePath
                 // upstream: `const layout = getLayout[coord.type](data, newIndex, itemModel);
                 //   if (!layout) { return; }` — NO element removal (mirrors `_renderNormal`).
@@ -1799,7 +1853,7 @@ extension BarView {
                 }
 
                 updateStyle(
-                    el!, data, newIndex, itemModel, RectShape(),
+                    el!, data, newIndex, itemScope, RectShape(),
                     seriesModel, isHorizontalOrRadial, true, layout
                 )
                 setPolarClockwise(el!, layout)

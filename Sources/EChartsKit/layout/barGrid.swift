@@ -537,6 +537,7 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
             let bgSize = isValueAxisH ? coordLayout.width : coordLayout.height
 
             let store = data.getStore()
+            let dataToPoint = cartesian.makeNumericDataToPoint()
 
             var idxOffset = 0
 
@@ -560,9 +561,9 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
                 var height: Double
 
                 if isValueAxisH {
-                    let coord = cartesian.dataToPoint(VectorArray(value, baseValue))
+                    let coord = dataToPoint(VectorArray(value, baseValue))
                     if stacked {
-                        baseCoord = cartesian.dataToPoint(VectorArray(stackStartValue, baseValue))[0]
+                        baseCoord = dataToPoint(VectorArray(stackStartValue, baseValue))[0]
                     }
                     x = baseCoord
                     y = coord[1] + columnOffset
@@ -574,9 +575,9 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
                     }
                 }
                 else {
-                    let coord = cartesian.dataToPoint(VectorArray(baseValue, value))
+                    let coord = dataToPoint(VectorArray(baseValue, value))
                     if stacked {
-                        baseCoord = cartesian.dataToPoint(VectorArray(baseValue, stackStartValue))[1]
+                        baseCoord = dataToPoint(VectorArray(baseValue, stackStartValue))[1]
                     }
                     x = coord[0] + columnOffset
                     y = baseCoord

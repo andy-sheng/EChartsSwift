@@ -82,6 +82,49 @@ public final class DefaultDataProvider: DataProvider {
 
     fileprivate var _data: OptionSourceData?
 
+    /// Series data in the "original" format that consists of numbers only, in the type that a Swift caller
+    /// gives it: `[a, b]` or `[[a, b], [c, d]]`. It is kept as it is, `_data` is nil then.
+    /// Such data has no item options and no names, and `DataStore` can fill its columns without looking at
+    /// each value through `Any`.
+    enum NumericRawData {
+        case items([Double])
+        case rows([[Double]])
+
+        var count: Int {
+            switch self {
+            case .items(let items): return items.count
+            case .rows(let rows): return rows.count
+            }
+        }
+
+        subscript(_ idx: Int) -> Any {
+            switch self {
+            case .items(let items): return items[idx]
+            case .rows(let rows): return rows[idx]
+            }
+        }
+
+        /// - Returns: false when `newData` is not of the same kind.
+        mutating func append(_ newData: NumericRawData) -> Bool {
+            switch (self, newData) {
+            case (.items(var items), .items(let newItems)):
+                self = .items([])   // or `items` would be copied
+                items.append(contentsOf: newItems)
+                self = .items(items)
+                return true
+            case (.rows(var rows), .rows(let newRows)):
+                self = .rows([])
+                rows.append(contentsOf: newRows)
+                self = .rows(rows)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    fileprivate(set) var numericRawData: NumericRawData?
+
     fileprivate var _offset: Double = 0
 
     fileprivate var _dimSize: Double = 0
@@ -230,6 +273,24 @@ private func mountMethods(_ provider: DefaultDataProvider, _ data: OptionSourceD
             fillStorageForTypedArray(provider, start, end, &storage, &extent)
         }
     }
+    else if sourceFormat == SOURCE_FORMAT_ORIGINAL, let numericRawData = getNumericRawData(data) {
+        provider.numericRawData = numericRawData
+        provider._data = nil
+        // No item is an object with a name, an id or options.
+        provider.pure = true
+        provider._getItem = { [unowned provider] idx, _ in
+            let i = Int(idx)
+            guard let rawData = provider.numericRawData else {
+                // After an `appendData` with something else.
+                return getItemSimply(provider._data ?? [], startIndex, dimsDef, idx, nil)
+            }
+            return i >= 0 && i < rawData.count ? rawData[i] : NSNull()
+        }
+        provider._count = { [unowned provider] in
+            provider.numericRawData.map { Double($0.count) }
+                ?? countSimply(provider._data ?? [], startIndex, dimsDef)
+        }
+    }
     else {
         let rawItemGetter = getRawSourceItemGetter(sourceFormat, seriesLayoutBy)
         provider._data = bridgeRawData(data, sourceFormat)
@@ -243,6 +304,22 @@ private func mountMethods(_ provider: DefaultDataProvider, _ data: OptionSourceD
             rawCounter(provider._data ?? [], startIndex, dimsDef)
         }
     }
+}
+
+/// See `DefaultDataProvider.NumericRawData`. Asks for the exact type of the array, or of each item when it is an
+/// `[Any]`: a cast would also accept (and convert) boxed booleans and integers.
+private func getNumericRawData(_ data: OptionSourceData) -> DefaultDataProvider.NumericRawData? {
+    let type = Swift.type(of: data)
+    if type == [Double].self, let items = data as? [Double] { return .items(items) }
+    if type == [[Double]].self, let rows = data as? [[Double]] { return .rows(rows) }
+    if type == [Any].self, let arr = data as? [Any], let first = arr.first {
+        let itemType = Swift.type(of: first)
+        guard itemType == Double.self || itemType == [Double].self,
+              arr.allSatisfy({ Swift.type(of: $0) == itemType }) else { return nil }
+        if itemType == Double.self { return (data as? [Double]).map { .items($0) } }
+        return (data as? [[Double]]).map { .rows($0) }
+    }
+    return nil
 }
 
 // PORT PERF (no upstream analogue — JS is untyped): the getters and counters below cast the whole
@@ -424,6 +501,14 @@ private let providerMethods: [String: ProviderMethods] = [
 ]
 
 private func appendDataSimply(_ provider: DefaultDataProvider, _ newDataAny: OptionSourceData) {
+    if provider.numericRawData != nil {
+        if let newData = getNumericRawData(newDataAny), provider.numericRawData!.append(newData) { return }
+        // From now on it is data like any other: the new items can have a name or options.
+        let rawData = provider.numericRawData!
+        provider._data = (0..<rawData.count).map { rawData[$0] as Any? }
+        provider.numericRawData = nil
+        provider.pure = false
+    }
     var data = (provider._data as? [Any?]) ?? []
     let newData = (newDataAny as? [Any?]) ?? []
     for i in 0..<newData.count {
@@ -486,7 +571,9 @@ private let getItemSimply: RawSourceItemGetter = { rawData, _, _, idx, _ in
     //   flows into `Model(nil-ish)` harmlessly — the faithful analogue of JS `undefined`.
     guard let arr = rawData as? [Any?] else { return NSNull() }
     let i = Int(idx)
-    return (i >= 0 && i < arr.count) ? (arr[i] as Any) : NSNull()
+    guard i >= 0 && i < arr.count else { return NSNull() }
+    // Give the item itself, not an Optional that holds it, so that the readers can test its type.
+    return arr[i] ?? (arr[i] as Any)
 }
 
 private let rawSourceItemGetterMap: [String: RawSourceItemGetter] = [

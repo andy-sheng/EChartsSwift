@@ -185,7 +185,9 @@ private final class ObjectCollector {
         if object is Animator<Any> { return }
         var current: Mirror? = mirror
         while let m = current {
-            for child in m.children { collect(child.value) }
+            // The hidden bags (`makeInner`) of other objects are associated objects and are not reached either. An
+            // element has a stored property for them.
+            for child in m.children where child.label != "__ecInner" { collect(child.value) }
             current = m.superclassMirror
         }
     }

@@ -127,7 +127,11 @@ extension WhiskerBoxCommonMixin {
         if let data = data, addOrdinal {
             var newSourceData: [Any] = []
             util.each(data) { item, index in
-                if util.isArray(item) {
+                if let row = item as? [Double] {
+                    // Keep the type of the row, see `DefaultDataProvider.NumericRawData`.
+                    newSourceData.append([Double(index)] + row)
+                }
+                else if util.isArray(item) {
                     // item.unshift(index);
                     var arr = (item as? [Any]) ?? []
                     arr.insert(Double(index), at: 0)

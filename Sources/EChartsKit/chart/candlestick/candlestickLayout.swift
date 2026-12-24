@@ -205,11 +205,11 @@ public let candlestickLayout: StageHandler = {
             while let dataIndexD = params.next?() {
                 let dataIndex = Int(dataIndexD)
 
-                let axisDimVal = number.numberOrNaN(store.get(cDimI, dataIndex))
-                let openVal = number.numberOrNaN(store.get(openDimI, dataIndex))
-                let closeVal = number.numberOrNaN(store.get(closeDimI, dataIndex))
-                let lowestVal = number.numberOrNaN(store.get(lowestDimI, dataIndex))
-                let highestVal = number.numberOrNaN(store.get(highestDimI, dataIndex))
+                let axisDimVal = store.getNumeric(cDimI, dataIndex)
+                let openVal = store.getNumeric(openDimI, dataIndex)
+                let closeVal = store.getNumeric(closeDimI, dataIndex)
+                let lowestVal = store.getNumeric(lowestDimI, dataIndex)
+                let highestVal = store.getNumeric(highestDimI, dataIndex)
 
                 let ocLow = number.mathMin(openVal, closeVal)
                 let ocHigh = number.mathMax(openVal, closeVal)
@@ -246,21 +246,21 @@ public let candlestickLayout: StageHandler = {
             // Structure: [sign, x, yhigh, ylow, sign, x, yhigh, ylow, ...]
             var points = vendor.createFloat32Array(params.count * 4)
             var offset = 0
-            var point: [Double]?
+            var point: VectorArray
             // upstream reuses scratch `tmpIn`/`tmpOut` arrays with `dataToPoint(tmpIn, null, tmpOut)`
-            //   (out-param). The ported `dataToPoint` is value-returning (CONVENTIONS §3), so a fresh 2-vec
-            //   is built per call instead.
-            var tmpIn: [Double] = [0, 0]
+            //   (out-param). The ported `dataToPoint` is value-returning (CONVENTIONS §3).
+            var tmpIn = VectorArray(0, 0)
+            let dataToPoint = coordSys.makeNumericDataToPoint()
             let store = data.getStore()
             let hasDojiColor = number.jsTruthy(seriesModel.get(["itemStyle", "borderColorDoji"]))
 
             while let dataIndexD = params.next?() {
                 let dataIndex = Int(dataIndexD)
-                let axisDimVal = number.numberOrNaN(store.get(cDimI, dataIndex))
-                let openVal = number.numberOrNaN(store.get(openDimI, dataIndex))
-                let closeVal = number.numberOrNaN(store.get(closeDimI, dataIndex))
-                let lowestVal = number.numberOrNaN(store.get(lowestDimI, dataIndex))
-                let highestVal = number.numberOrNaN(store.get(highestDimI, dataIndex))
+                let axisDimVal = store.getNumeric(cDimI, dataIndex)
+                let openVal = store.getNumeric(openDimI, dataIndex)
+                let closeVal = store.getNumeric(closeDimI, dataIndex)
+                let lowestVal = store.getNumeric(lowestDimI, dataIndex)
+                let highestVal = store.getNumeric(highestDimI, dataIndex)
 
                 if axisDimVal.isNaN || lowestVal.isNaN || highestVal.isNaN {
                     points[offset] = Double.nan; offset += 1
@@ -273,12 +273,12 @@ public let candlestickLayout: StageHandler = {
                 tmpIn[cDimIdx] = axisDimVal
 
                 tmpIn[vDimIdx] = lowestVal
-                point = coordSys.dataToPoint(tmpIn)
-                points[offset] = point != nil ? point![0] : Double.nan; offset += 1
-                points[offset] = point != nil ? point![1] : Double.nan; offset += 1
+                point = dataToPoint(tmpIn)
+                points[offset] = point[0]; offset += 1
+                points[offset] = point[1]; offset += 1
                 tmpIn[vDimIdx] = highestVal
-                point = coordSys.dataToPoint(tmpIn)
-                points[offset] = point != nil ? point![1] : Double.nan; offset += 1
+                point = dataToPoint(tmpIn)
+                points[offset] = point[1]; offset += 1
             }
 
             data.setLayout("largePoints", points)
@@ -318,7 +318,7 @@ private func getSign(
             ? 0
             : (dataIndex > 0
                 // If close === open, compare with close of last record
-                ? (number.numberOrNaN(store.get(closeDimI, dataIndex - 1)) <= closeVal ? 1 : -1)
+                ? (store.getNumeric(closeDimI, dataIndex - 1) <= closeVal ? 1 : -1)
                 // No record of previous, set to be positive
                 : 1
             )

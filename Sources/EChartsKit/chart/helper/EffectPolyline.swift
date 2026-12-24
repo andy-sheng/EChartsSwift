@@ -40,8 +40,8 @@ public final class EffectPolyline: EffectLine {
         return PolylineGroup(lineData, idx, seriesScope)
     }
 
-    override func _linePoints(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) -> [[Double]] {
-        return polylineGroupPoints(lineData, idx, toPixel)
+    override func _linePoints(_ lineData: SeriesData, _ idx: Int) -> [[Double]] {
+        return polylineGroupPoints(lineData, idx)
     }
 
     // Override

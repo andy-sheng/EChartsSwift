@@ -47,6 +47,25 @@ private let DEFAULT_SMOOTH: Double = 0.3
 // upstream: interface ParallelDrawSeriesScope { smooth: number }
 private struct ParallelDrawSeriesScope {
     var smooth: Double
+    /// The options that every line has. nil: a line can have its own.
+    var itemScope: ParallelItemScope?
+}
+
+/// What `updateElCommon` reads from the model of an item.
+private struct ParallelItemScope {
+    let focus: InnerFocus?
+    let blurScope: BlurScope?
+    let emphasisDisabled: Bool
+    let stateStyles: [(name: String, style: [String: Any])]
+
+    init(_ itemModel: Model) {
+        let emphasisModel = itemModel.getModel(["emphasis"])
+        self.focus = emphasisModel.get("focus")
+        self.blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
+        self.emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
+        // What `setStatesStylesFromModel` sets.
+        self.stateStyles = states.SPECIAL_STATES.map { ($0, itemModel.getModel([$0, "lineStyle"]).getLineStyle()) }
+    }
 }
 
 // upstream: class ParallelView extends ChartView { static type = 'parallel'; type = ParallelView.type; ... }
@@ -317,7 +336,14 @@ private func makeSeriesScope(_ seriesModel: ParallelSeriesModel) -> ParallelDraw
         smooth = 0
     }
 
-    return ParallelDrawSeriesScope(smooth: smooth)
+    let data = seriesModel.getData()
+    // A row of a dataset can be an object too, which is then the option of the item model.
+    let mayHaveItemOption = data.hasItemOption || data.count() == 0 || data.getRawDataItem(0) is [String: Any]
+
+    return ParallelDrawSeriesScope(
+        smooth: smooth,
+        itemScope: mayHaveItemOption ? nil : ParallelItemScope(data.getItemModel(0))
+    )
 }
 
 // upstream: function updateElCommon(el: graphic.Polyline, data, dataIndex, seriesScope)
@@ -350,13 +376,11 @@ private func updateElCommon(
     //   Populate the line's emphasis/blur/select state styles from the item's lineStyle model, then mark
     //   the polyline a highDown dispatcher (so a hover over it drives it into emphasis, and blurs the rest
     //   when focus is set). Same idiom as GraphView edges / RadarView polygons.
-    let itemModel = data.getItemModel(dataIndex)
-    let emphasisModel = itemModel.getModel(["emphasis"])
-    states.setStatesStylesFromModel(el, itemModel, "lineStyle")
-    let focus: InnerFocus? = emphasisModel.get("focus")
-    let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
-    states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
+    let itemScope = seriesScope.itemScope ?? ParallelItemScope(data.getItemModel(dataIndex))
+    for (stateName, stateStyle) in itemScope.stateStyles {
+        el.ensureState(stateName).style = stateStyle
+    }
+    states.toggleHoverEmphasis(el, itemScope.focus, itemScope.blurScope, itemScope.emphasisDisabled)
 }
 
 // upstream: function isEmptyValue(val: ParsedValue, axisType: OptionAxisType)

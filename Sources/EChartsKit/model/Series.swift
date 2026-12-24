@@ -373,7 +373,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         // Default data label emphasis `show`
         // FIXME Tree structure data ?
         // FIXME Performance ?
-        if let arr = data as? [Any], !util.isTypedArray(data) {
+        if !util.isArrayWithoutObject(data), let arr = data as? [Any], !util.isTypedArray(data) {
             // const props = ['show'];
             let props = ["show"]
             // upstream mutates each `data[i]` in place (reference semantics). Swift value
@@ -671,12 +671,13 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         if dimIdx < 0 { return [] }   // dimension not found (getDimensionIndex returns -1)
         // const store = data.getStore();
         let store = data.getStore()
+        let numericDataToCoord = store.isNumericDimension(dimIdx) ? axis.makeNumericDataToCoord() : nil
         let len = store.count()
         for idx in 0..<len {
             // const dimValue = store.get(dimIdx, idx);
-            let dimValue = store.get(dimIdx, idx)
             // const dataCoord = axis.dataToCoord(dimValue);
-            let dataCoord = axis.dataToCoord(dimValue)
+            let dataCoord = numericDataToCoord?(store.getNumeric(dimIdx, idx))
+                ?? axis.dataToCoord(store.get(dimIdx, idx))
             let diff = targetCoord - dataCoord
             let dist = abs(diff)
             if dist <= maxDist {

@@ -164,6 +164,15 @@ open class SliderZoomView: ComponentView {
     }
     private var _dataShadowInfo: DataShadowInfo?
 
+    // Cached raw data. Avoid rendering data shadow multiple times.
+    // note (ownership, PORTING §17): weak, the cache does not keep the data of a removed series.
+    private weak var _shadowData: SeriesData?
+    private var _shadowDataCount: Int = 0   // Swift-only: `appendData` extends the same data object.
+    private var _shadowDim: String?
+    private var _shadowSize: [Double]?
+    private var _shadowPolygonPts: [VectorArray] = []
+    private var _shadowPolylinePts: [VectorArray] = []
+
     // upstream init(ecModel, api) only caches `api` + binds `_onBrush`/`_onBrushEnd`, see `_brushListeners`.
 
     // render(dataZoomModel, ecModel, api, payload)
@@ -626,6 +635,7 @@ open class SliderZoomView: ComponentView {
         guard let info = info else { return }
 
         let size = self._size
+        let oldSize = self._shadowSize
         let seriesModel = info.series
         let data = seriesModel.getRawData()
         // candlestick previews its 'open' dimension via getShadowDim() when that dim exists.
@@ -637,70 +647,95 @@ open class SliderZoomView: ComponentView {
             }
         }
 
-        let thisDataExtent = data.getDataExtent(info.thisDim)
-        var otherDataExtent = data.getDataExtent(otherDim)
-        // Nice extent: pad the value extent by 30% so the preview never touches the track edges.
-        let otherOffset = (otherDataExtent[1] - otherDataExtent[0]) * 0.3
-        otherDataExtent = [otherDataExtent[0] - otherOffset, otherDataExtent[1] + otherOffset]
-        let otherShadowExtent = [0.0, size[1]]
-        let thisShadowExtent = [0.0, size[0]]
+        // Not re-render if data doesn't change.
+        if data !== self._shadowData || data.count() != self._shadowDataCount || otherDim != self._shadowDim
+            || size[0] != oldSize?[0] || size[1] != oldSize?[1]
+        {
+            let thisDataExtent = data.getDataExtent(info.thisDim)
+            var otherDataExtent = data.getDataExtent(otherDim)
+            // Nice extent: pad the value extent by 30% so the preview never touches the track edges.
+            let otherOffset = (otherDataExtent[1] - otherDataExtent[0]) * 0.3
+            otherDataExtent = [otherDataExtent[0] - otherOffset, otherDataExtent[1] + otherOffset]
+            let otherShadowExtent = [0.0, size[1]]
+            let thisShadowExtent = [0.0, size[0]]
 
-        var areaPoints: [VectorArray] = [VectorArray(size[0], 0), VectorArray(0, 0)]
-        var linePoints: [VectorArray] = []
-        let count = data.count()
-        let step = thisShadowExtent[1] / Double(Swift.max(1, count - 1))
-        let thisSpan = thisDataExtent[1] - thisDataExtent[0]
-        let normalizationConstant = thisSpan != 0 ? size[0] / thisSpan : 0
-        let isTimeAxis = info.thisAxis.type == "time"
-        var thisCoord = -step
+            var areaPoints: [VectorArray] = [VectorArray(size[0], 0), VectorArray(0, 0)]
+            var linePoints: [VectorArray] = []
+            let count = data.count()
+            let step = thisShadowExtent[1] / Double(Swift.max(1, count - 1))
+            let thisSpan = thisDataExtent[1] - thisDataExtent[0]
+            let normalizationConstant = thisSpan != 0 ? size[0] / thisSpan : 0
+            let isTimeAxis = info.thisAxis.type == "time"
+            var thisCoord = -step
 
-        // Optimize for large data shadow: subsample so the emitted vertex count stays ~size[0].
-        // Infinity for a host without a width: then only the first item is left.
-        let stride = (Double(count) / size[0]).rounded()
-        var lastIsEmpty = false
-        var hasLast = false
+            // Optimize for large data shadow: subsample so the emitted vertex count stays ~size[0].
+            // Infinity for a host without a width: then only the first item is left.
+            let stride = (Double(count) / size[0]).rounded()
+            var lastIsEmpty = false
+            var hasLast = false
 
-        data.each([info.thisDim, otherDim]) { args in
-            let index = Int((args.last as? Double) ?? 0)
-            if stride > 0 && Double(index).truncatingRemainder(dividingBy: stride) != 0 {
-                if !isTimeAxis {
-                    thisCoord += step
+            func addItem(_ thisValue: Double, _ otherNum: Double, _ isEmpty: Bool, _ index: Int) {
+                thisCoord = isTimeAxis
+                    ? (thisValue - thisDataExtent[0]) * normalizationConstant
+                    : thisCoord + step
+
+                // See #4235.
+                let otherCoord = isEmpty
+                    ? 0
+                    : number.linearMap(otherNum, otherDataExtent, otherShadowExtent, true)
+
+                // Attempt to draw data shadow precisely when there are empty value.
+                if isEmpty && !lastIsEmpty && index != 0 {
+                    if let lastArea = areaPoints.last { areaPoints.append(VectorArray(lastArea[0], 0)) }
+                    if let lastLine = linePoints.last { linePoints.append(VectorArray(lastLine[0], 0)) }
                 }
-                return
+                else if !isEmpty && lastIsEmpty && hasLast {
+                    areaPoints.append(VectorArray(thisCoord, 0))
+                    linePoints.append(VectorArray(thisCoord, 0))
+                }
+
+                if !isEmpty {
+                    areaPoints.append(VectorArray(thisCoord, otherCoord))
+                    linePoints.append(VectorArray(thisCoord, otherCoord))
+                }
+
+                lastIsEmpty = isEmpty
+                hasLast = true
             }
 
-            let thisValue = number.numberCoerce(args.count > 0 ? args[0] : nil)
-            thisCoord = isTimeAxis
-                ? (thisValue - thisDataExtent[0]) * normalizationConstant
-                : thisCoord + step
-
-            let rawOther = args.count > 1 ? args[1] : nil
-            let otherNum = number.numberCoerce(rawOther)
-            let isEmpty = rawOther == nil || (rawOther is NSNull)
-                || otherNum.isNaN || (rawOther as? String) == ""
-            // See #4235.
-            let otherCoord = isEmpty
-                ? 0
-                : number.linearMap(otherNum, otherDataExtent, otherShadowExtent, true)
-
-            // Attempt to draw data shadow precisely when there are empty value.
-            if isEmpty && !lastIsEmpty && index != 0 {
-                if let lastArea = areaPoints.last { areaPoints.append(VectorArray(lastArea[0], 0)) }
-                if let lastLine = linePoints.last { linePoints.append(VectorArray(lastLine[0], 0)) }
-            }
-            else if !isEmpty && lastIsEmpty && hasLast {
-                areaPoints.append(VectorArray(thisCoord, 0))
-                linePoints.append(VectorArray(thisCoord, 0))
-            }
-
-            if !isEmpty {
-                areaPoints.append(VectorArray(thisCoord, otherCoord))
-                linePoints.append(VectorArray(thisCoord, otherCoord))
+            let store = data.getStore()
+            let thisDimIdx = data.getDimensionIndex(info.thisDim)
+            let otherDimIdx = data.getDimensionIndex(otherDim)
+            // Swift-only: columns of numbers are read as such, `data.each` makes an array of boxed values per item.
+            let isNumeric = store.isNumericDimension(thisDimIdx) && store.isNumericDimension(otherDimIdx)
+            for index in 0..<(thisDimIdx >= 0 && otherDimIdx >= 0 ? count : 0) {
+                if stride > 0 && Double(index).truncatingRemainder(dividingBy: stride) != 0 {
+                    if !isTimeAxis {
+                        thisCoord += step
+                    }
+                    continue
+                }
+                if isNumeric {
+                    let otherNum = store.getNumeric(otherDimIdx, index)
+                    addItem(store.getNumeric(thisDimIdx, index), otherNum, otherNum.isNaN, index)
+                }
+                else {
+                    let rawOther = store.get(otherDimIdx, index)
+                    let otherNum = number.numberCoerce(rawOther)
+                    addItem(number.numberCoerce(store.get(thisDimIdx, index)), otherNum,
+                            rawOther is NSNull || otherNum.isNaN || (rawOther as? String) == "", index)
+                }
             }
 
-            lastIsEmpty = isEmpty
-            hasLast = true
+            self._shadowPolygonPts = areaPoints
+            self._shadowPolylinePts = linePoints
         }
+        self._shadowData = data
+        self._shadowDataCount = data.count()
+        self._shadowDim = otherDim
+        self._shadowSize = [size[0], size[1]]
+        let polygonPts = self._shadowPolygonPts
+        let polylinePts = self._shadowPolylinePts
 
         let dataZoomModel = self.dataZoomModel!
         let sliderGroup = self._displayables.sliderGroup!
@@ -710,7 +745,7 @@ open class SliderZoomView: ComponentView {
             let model = dataZoomModel.getModel(isSelectedArea ? "selectedDataBackground" : "dataBackground")
             let group = Group()
             var areaShape = PolygonShape()
-            areaShape.points = areaPoints
+            areaShape.points = polygonPts
             let polygon = Polygon([
                 "shape": areaShape as PathShape,
                 "style": barStyleFromDict(model.getModel("areaStyle").getAreaStyle()),
@@ -719,7 +754,7 @@ open class SliderZoomView: ComponentView {
             ])
             polygon.segmentIgnoreThreshold = 1
             var lineShape = PolylineShape()
-            lineShape.points = linePoints
+            lineShape.points = polylinePts
             let polyline = Polyline([
                 "shape": lineShape as PathShape,
                 "style": barStyleFromDict(model.getModel("lineStyle").getLineStyle()),

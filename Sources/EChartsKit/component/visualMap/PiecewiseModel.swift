@@ -98,7 +98,11 @@ open class PiecewiseModel: VisualMapModel {
      * [{text: string, interval: Array.<number>}, ...]
      */
     // private _pieceList: InnerVisualPiece[] = [];
-    private var _pieceList: [[String: Any]] = []
+    private var _pieceList: [[String: Any]] = [] {
+        didSet { self._mappingPieceList = self.toMappingPieces(self._pieceList) }
+    }
+    // `_pieceList` in the type that `VisualMapping.findPieceIndex` takes. It is read for every data item.
+    private var _mappingPieceList: [VisualMappingPiece] = []
 
     // private _mode: 'pieces' | 'categories' | 'splitNumber';
     private var _mode: String = ""
@@ -371,8 +375,7 @@ open class PiecewiseModel: VisualMapModel {
         //  passed through to findPieceIndex, whose category branch does the string equality. Coercing to
         //  Double here would turn string categories into NaN → always 'outOfRange'.)
         // const index = VisualMapping.findPieceIndex(value, this._pieceList);
-        // (findPieceIndex takes `[VisualMappingPiece]`; the model holds the dict form — convert.)
-        let index = VisualMapping.findPieceIndex(valueAny, self.toMappingPieces(self._pieceList))
+        let index = VisualMapping.findPieceIndex(valueAny, self._mappingPieceList)
 
         // return index != null
         //     ? (this.option.selected[this.getSelectedMapKey(this._pieceList[index])] ? 'inRange' : 'outOfRange')
@@ -396,8 +399,7 @@ open class PiecewiseModel: VisualMapModel {
         // const result: DataIndices[] = [];
         var result: [[String: Any]] = []
         // const pieceList = this._pieceList;
-        // (findPieceIndex takes `[VisualMappingPiece]`; convert once — the model holds the dict form.)
-        let pieceList = self.toMappingPieces(self._pieceList)
+        let pieceList = self._mappingPieceList
 
         // this.eachTargetSeries(function (seriesModel) {
         self.eachTargetSeries { seriesModel in

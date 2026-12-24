@@ -1018,18 +1018,11 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
     // upstream: function visual(visualType, dataIndexInside?)
     func visual(_ visualType: String, _ dataIndexInside: Double?) -> Any? {
         let idx = resolveIdx(dataIndexInside)
-        // upstream STYLE_VISUAL_TYPE = { color: 'fill', borderColor: 'stroke' }.
-        let styleVisualType: [String: String] = ["color": "fill", "borderColor": "stroke"]
-        if let styleKey = styleVisualType[visualType] {
+        if let styleKey = STYLE_VISUAL_TYPE[visualType] {
             let style = data.getItemVisual(idx, "style") as? [String: Any]
             return plainPaint(style?[styleKey])
         }
-        // upstream NON_STYLE_VISUAL_PROPS = { symbol, symbolSize, symbolKeepAspect, legendIcon, visualMeta,
-        //   liftZ, decal }.
-        let nonStyleVisualProps: Set<String> = [
-            "symbol", "symbolSize", "symbolKeepAspect", "legendIcon", "visualMeta", "liftZ", "decal"
-        ]
-        if nonStyleVisualProps.contains(visualType) {
+        if NON_STYLE_VISUAL_PROPS[visualType] != nil {
             return data.getItemVisual(idx, visualType)
         }
         return nil

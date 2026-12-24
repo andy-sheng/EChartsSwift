@@ -275,7 +275,12 @@ public func detectSourceFormat(_ data: Any?) -> SourceFormat {
     }
     else if util.isArray(data) {
         // FIXME Whether tolerate null in top level array?
-        let dataArr = (data as? [Any?]) ?? []
+        // The first item that is not null decides, nearly always it is the first one: do not convert the whole
+        // array to look at it.
+        var dataArr: [Any?] = util.arrayPrefix(data, 1)
+        if dataArr.isEmpty || dataArr[0] is NSNull {
+            dataArr = (data as? [Any?]) ?? []
+        }
         if dataArr.count == 0 {
             sourceFormat = SOURCE_FORMAT_ARRAY_ROWS
         }
@@ -433,7 +438,7 @@ private func determineSourceDimensions(
         }
     }
     else if sourceFormat == SOURCE_FORMAT_ORIGINAL {
-        let dataOriginal = (data as? OptionSourceDataOriginal) ?? []
+        let dataOriginal: OptionSourceDataOriginal = util.arrayPrefix(data, 1)
         let value0: Any? = dataOriginal.count > 0 ? model.getDataItemValue(dataOriginal[0]) : nil
         // dimensionsDetectedCount = isArray(value0) && value0.length || 1;
         if util.isArray(value0), let arr = value0 as? [Any], arr.count > 0 {

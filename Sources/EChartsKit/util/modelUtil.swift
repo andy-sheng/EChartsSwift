@@ -1112,12 +1112,32 @@ public enum model {
     // upstream stores a hidden key (`'__ec_inner_' + innerUniqueIndex++`) directly on the
     //   host object and lazily creates an empty `{}` bag. Swift cannot add a dynamic property to an
     //   arbitrary object, and cannot construct `T` without a factory, so:
-    //     - storage uses a per-`makeInner` `WeakMap<Host, T>` (object-identity keyed),
+    //     - storage uses a per-`makeInner` `WeakMap<Host, T>` (object-identity keyed), and for an element, of
+    //       which a chart can have many, a slot of its own (`Element.__ecInner`), which is several times faster,
     //     - the empty `{}` default becomes a caller-supplied `create` factory (matches innerStore.swift).
     //   `innerUniqueIndex` is still incremented for fidelity but no longer namespaces a hidden key.
     public static func makeInner<T: AnyObject, Host: AnyObject>(_ create: @escaping () -> T) -> (Host) -> T {
         // const key = '__ec_inner_' + innerUniqueIndex++;
         innerUniqueIndex += 1
+        if Host.self is Element.Type {
+            let slot = elementInnerCount
+            elementInnerCount += 1
+            return { hostObj in
+                // `Host` is a subclass of `Element`, and only this function writes to the slot.
+                let el = unsafeDowncast(hostObj, to: Element.self)
+                if slot < el.__ecInner.count {
+                    if let existing = el.__ecInner[slot] {
+                        return unsafeDowncast(existing, to: T.self)
+                    }
+                }
+                else {
+                    el.__ecInner.append(contentsOf: repeatElement(nil, count: slot + 1 - el.__ecInner.count))
+                }
+                let created = create()
+                el.__ecInner[slot] = created
+                return created
+            }
+        }
         let store = WeakMap<Host, T>()
         return { hostObj in
             // return (hostObj as any)[key] || ((hostObj as any)[key] = {});
@@ -1130,6 +1150,7 @@ public enum model {
         }
     }
     static var innerUniqueIndex: Double = number.getRandomIdBase()
+    private static var elementInnerCount = 0
 
     /**
      * The same behavior as `component.getReferringComponents`.

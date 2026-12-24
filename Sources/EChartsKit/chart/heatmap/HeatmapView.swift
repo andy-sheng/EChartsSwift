@@ -267,9 +267,12 @@ open class HeatmapView: ChartView {
             self._cellRects = [:]
         }
 
-        // upstream reads the emphasis/blur/select item styles here; they are applied by
-        //   `setStatesStylesFromModel(rect, stateModel)` below.
-        var stateModel: Model = seriesModel
+        // The kept rects are animated only if the series is.
+        let animatesKeptCells = canMorph && seriesModel.isAnimationEnabled() == true
+
+        var emphasisStyle = seriesModel.getModel(["emphasis", "itemStyle"]).getItemStyle()
+        var blurStyle = seriesModel.getModel(["blur", "itemStyle"]).getItemStyle()
+        var selectStyle = seriesModel.getModel(["select", "itemStyle"]).getItemStyle()
         // let borderRadius = seriesModel.get(['itemStyle', 'borderRadius']);
         var borderRadius = seriesModel.get(["itemStyle", "borderRadius"])
         // let labelStatesModels = getLabelStatesModels(seriesModel);
@@ -297,6 +300,10 @@ open class HeatmapView: ChartView {
         func getValue(_ dimIdx: Int, _ idx: Int) -> Any? {
             return dataDims[dimIdx].flatMap { data.get($0, idx) }
         }
+        // The three values of a cell on a cartesian are read as numbers.
+        let store = data.getStore()
+        let dimIndices = cartesian != nil ? dataDims.map { $0.map { data.getDimensionIndex($0) } ?? -1 } : []
+        let numericDataToPoint = cartesian?.makeNumericDataToPoint()
 
         // A reused group has other cells than before.
         var cellsChanged = false
@@ -309,12 +316,12 @@ open class HeatmapView: ChartView {
             let shape: RectLike
             let z2: Double
 
-            if let cartesian = cartesian {
-                let dataDimX = number.numberOrNaN(getValue(0, idx))
-                let dataDimY = number.numberOrNaN(getValue(1, idx))
+            if let numericDataToPoint = numericDataToPoint {
+                let dataDimX = store.getNumeric(dimIndices[0], idx)
+                let dataDimY = store.getNumeric(dimIndices[1], idx)
 
                 // Ignore empty data and out of extent data
-                if number.numberOrNaN(getValue(2, idx)).isNaN
+                if store.getNumeric(dimIndices[2], idx).isNaN
                     || dataDimX.isNaN
                     || dataDimY.isNaN
                     || dataDimX < xAxisExtent[0]
@@ -327,7 +334,7 @@ open class HeatmapView: ChartView {
                 }
 
                 // const point = coordSys.dataToPoint([dataDimX, dataDimY]);
-                let point = cartesian.dataToPoint([dataDimX, dataDimY] as [ScaleDataValue])
+                let point = numericDataToPoint(VectorArray(dataDimX, dataDimY))
                 shape = BoundingRect(point[0] - width / 2, point[1] - height / 2, width, height)
                 z2 = 0
             }
@@ -366,7 +373,9 @@ open class HeatmapView: ChartView {
             if data.hasItemOption {
                 let itemModel = data.getItemModel(idx)
                 let emphasisModel = itemModel.getModel("emphasis")
-                stateModel = itemModel
+                emphasisStyle = emphasisModel.getModel("itemStyle").getItemStyle()
+                blurStyle = itemModel.getModel(["blur", "itemStyle"]).getItemStyle()
+                selectStyle = itemModel.getModel(["select", "itemStyle"]).getItemStyle()
 
                 // Each item value struct in the data would be firstly
                 // {
@@ -385,8 +394,23 @@ open class HeatmapView: ChartView {
             // rect.shape.r = borderRadius;
             let r = borderRadius == nil ? nil : barRectRadiusFromOption(borderRadius)
 
+            var rectShape = RectShape()
+            rectShape.x = shape.x
+            rectShape.y = shape.y
+            rectShape.width = shape.width
+            rectShape.height = shape.height
+            rectShape.r = r
+
             let rect: Rect
-            if canMorph, let old = self._cellRects[idx] {
+            if canMorph, !animatesKeptCells, let old = self._cellRects[idx] {
+                // What `updateProps` below does without an animation.
+                rect = old
+                states.resetKeptElement(rect)
+                rect.stopAnimation()
+                rect.useStyle(style)
+                rect.setShape(rectShape)
+            }
+            else if canMorph, let old = self._cellRects[idx] {
                 rect = old
                 states.resetKeptElement(rect)
                 // Everything that is not animated takes its new value now; a colour, opacity and geometry
@@ -418,12 +442,6 @@ open class HeatmapView: ChartView {
             }
             else {
                 // rect = new graphic.Rect({ z2, shape, style });
-                var rectShape = RectShape()
-                rectShape.x = shape.x
-                rectShape.y = shape.y
-                rectShape.width = shape.width
-                rectShape.height = shape.height
-                rectShape.r = r
                 rect = Rect(["shape": rectShape as PathShape])
                 rect.z2 = z2
                 rect.useStyle(style)
@@ -431,13 +449,16 @@ open class HeatmapView: ChartView {
                 rect.name = "item"
             }
 
-            // const rawValue = seriesModel.getRawValue(idx) as OptionDataValue[];
-            var defaultText = "-"
-            // if (rawValue && rawValue[2] != null) { defaultText = rawValue[2] + ''; }
-            if let rawValue = seriesModel.getRawValue(Double(idx)) as? [Any],
-               rawValue.count > 2,
-               let text = format._strOrNil(rawValue[2]) {
-                defaultText = text
+            // Swift-only: a function, so that the text is not made when no state shows the label.
+            let defaultText: DefaultTextFn = { _, _, _ in
+                // const rawValue = seriesModel.getRawValue(idx) as OptionDataValue[];
+                // if (rawValue && rawValue[2] != null) { defaultText = rawValue[2] + ''; }
+                if let rawValue = seriesModel.getRawValue(Double(idx)) as? [Any],
+                   rawValue.count > 2,
+                   let text = format._strOrNil(rawValue[2]) {
+                    return text
+                }
+                return "-"
             }
 
             var labelOpt = SetLabelStyleOpt()
@@ -447,8 +468,9 @@ open class HeatmapView: ChartView {
             labelOpt.defaultText = defaultText
             labelStyle.setLabelStyle(rect, labelStatesModels, labelOpt)
 
-            // rect.ensureState('emphasis').style = emphasisStyle; (blur/select likewise)
-            states.setStatesStylesFromModel(rect, stateModel)
+            rect.ensureState("emphasis").style = emphasisStyle
+            rect.ensureState("blur").style = blurStyle
+            rect.ensureState("select").style = selectStyle
 
             states.toggleHoverEmphasis(rect, focus, blurScope, emphasisDisabled)
 

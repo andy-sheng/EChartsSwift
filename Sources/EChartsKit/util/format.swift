@@ -498,6 +498,9 @@ public enum format {
     // Coercion that preserves null (so `encodeHTML(nil)` can mirror `source == null ? '' : ...`).
     static func _strOrNil(_ v: Any?) -> String? {
         guard var value: Any = v else { return nil }
+        // Neither an Optional nor an array. This runs for the text of every item.
+        if type(of: value) == Double.self { return number.jsString(value) }
+        if type(of: value) == String.self { return value as? String }
         // An `Any` option bag can retain one or more Optional wrappers (notably a dictionary subscript
         // around SeriesData.getRawValue()). JavaScript has no Optional container: unwrap it before
         // coercion so formatter templates never expose Swift's `Optional(...)` debug description.

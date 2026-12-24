@@ -62,48 +62,63 @@ struct DataValueChunk {
     private var floats: ContiguousArray<Double> = []
     private var ints: ContiguousArray<Int32> = []
     private var values: [ParsedValue] = []
+    // An `.ordinal` / `.number` column can hold any value (upstream: `Array`), but nearly always every
+    // value is a number: a category column holds ordinal numbers once it is collected. Such a column keeps
+    // its values in `floats` until the first value that is not exactly a `Double` is written; then all of
+    // them move to `values`. What a read returns does not depend on that.
+    private var isBoxed = false
 
     init(_ type: DataStoreDimensionType = .number, count: Int = 0) {
         self.type = type
         switch type {
         case .float, .time: floats = ContiguousArray(repeating: 0, count: count)
         case .int: ints = ContiguousArray(repeating: 0, count: count)
-        case .ordinal, .number: values = Array(repeating: Double.nan, count: count)
+        case .ordinal, .number: floats = ContiguousArray(repeating: Double.nan, count: count)
         }
     }
 
-    var count: Int {
-        switch type {
-        case .float, .time: return floats.count
-        case .int: return ints.count
-        case .ordinal, .number: return values.count
-        }
-    }
+    var count: Int { type == .int ? ints.count : isBoxed ? values.count : floats.count }
 
-    var isNumeric: Bool { type == .float || type == .time || type == .int }
+    /// Whether `numericValue(at:)` gives every value as it is.
+    var isNumeric: Bool { !isBoxed }
 
     subscript(_ index: Int) -> ParsedValue {
         get {
-            switch type {
-            case .float, .time: return floats[index]
-            case .int: return Double(ints[index])
-            case .ordinal, .number: return values[index]
-            }
+            if isBoxed { return values[index] }
+            return type == .int ? Double(ints[index]) : floats[index]
         }
         set {
             switch type {
             case .float, .time: floats[index] = DataStore.numericValue(newValue)
             case .int: ints[index] = Int32(DataStore.toInt32(newValue))
-            case .ordinal, .number: values[index] = newValue
+            case .ordinal, .number:
+                if !isBoxed {
+                    if Swift.type(of: newValue) == Double.self, let value = newValue as? Double {
+                        floats[index] = value
+                        return
+                    }
+                    box()
+                }
+                values[index] = newValue
             }
         }
     }
 
     func numericValue(at index: Int) -> Double {
-        switch type {
-        case .float, .time: return floats[index]
-        case .int: return Double(ints[index])
-        case .ordinal, .number: return DataStore.numericValue(values[index])
+        if isBoxed { return DataStore.numericValue(values[index]) }
+        return type == .int ? Double(ints[index]) : floats[index]
+    }
+
+    /// The same as assigning the number through the subscript.
+    mutating func setNumeric(_ index: Int, _ value: Double) {
+        if isBoxed {
+            values[index] = value
+        }
+        else if type == .int {
+            ints[index] = Int32(DataStore.toInt32(value))
+        }
+        else {
+            floats[index] = value
         }
     }
 
@@ -111,8 +126,78 @@ struct DataValueChunk {
         switch type {
         case .float, .time: floats.append(DataStore.numericValue(value))
         case .int: ints.append(Int32(DataStore.toInt32(value)))
-        case .ordinal, .number: values.append(value)
+        case .ordinal, .number:
+            if !isBoxed {
+                if Swift.type(of: value) == Double.self, let value = value as? Double {
+                    floats.append(value)
+                    return
+                }
+                box()
+            }
+            values.append(value)
         }
+    }
+
+    /// The Float64 buffer of a column that has one, for a loop over all values.
+    var float64Values: ContiguousArray<Double>? { isBoxed || type == .int ? nil : floats }
+
+    /// Writes `value(i)` for each index of the range and extends `extent` with the values before the
+    /// truncation of an `.int` column, as `_initDataFromProvider` does.
+    @inline(__always)
+    mutating func fillNumeric(_ range: Range<Int>, _ extent: inout [Double], _ value: (Int) -> Double) {
+        var min = extent[0]
+        var max = extent[1]
+        if isBoxed || type == .int {
+            for i in range {
+                let val = value(i)
+                setNumeric(i, val)
+                if val < min { min = val }
+                if val > max { max = val }
+            }
+        }
+        else {
+            floats.withUnsafeMutableBufferPointer { floats in
+                for i in range {
+                    let val = value(i)
+                    floats[i] = val
+                    if val < min { min = val }
+                    if val > max { max = val }
+                }
+            }
+        }
+        extent[0] = min
+        extent[1] = max
+    }
+
+    /// Assigns the values of `other` to the first `other.count` indices.
+    mutating func assignPrefix(_ other: DataValueChunk) {
+        if type != .int && other.type != .int && !isBoxed && !other.isBoxed {
+            floats.replaceSubrange(0..<other.floats.count, with: other.floats)
+            return
+        }
+        for j in 0..<other.count {
+            self[j] = other[j]
+        }
+    }
+
+    private mutating func box() {
+        values = floats.map { $0 as ParsedValue }
+        floats = []
+        isBoxed = true
+    }
+
+    /// Goes back to numbers when every value of a boxed column is exactly a `Double`.
+    mutating func unboxIfNumeric() {
+        guard isBoxed else { return }
+        var numbers = ContiguousArray<Double>()
+        numbers.reserveCapacity(values.count)
+        for value in values {
+            guard Swift.type(of: value) == Double.self, let number = value as? Double else { return }
+            numbers.append(number)
+        }
+        floats = numbers
+        values = []
+        isBoxed = false
     }
 }
 
@@ -219,9 +304,7 @@ fileprivate func prepareStore(
             var newStore = makeChunk(dataCtorType, end)
             // The cost of the copy is probably inconsiderable
             // within the initial chunkSize.
-            for j in 0..<oldLen {
-                newStore[j] = oldStore[j]
-            }
+            newStore.assignPrefix(oldStore)
             store[dimIdx] = newStore
         }
     }
@@ -256,6 +339,9 @@ public final class DataStore {
 
     private var _dimensions: [DataStoreDimensionDefine] = []
     private var _dimValueGetter: DimValueGetter!
+    // Swift-only, see `initData`.
+    private var _hasDefaultDimValueGetter = false
+    private var _dataIndexDim: DimensionIndex?
 
     private var _calcDimNameToIdx: HashMap<DimensionIndex> = createHashMap()
 
@@ -270,6 +356,17 @@ public final class DataStore {
         _ provider: DataProvider,
         _ inputDimensions: [DataStoreDimensionDefine],
         _ dimValueGetter: DimValueGetter? = nil
+    ) {
+        self.initData(provider, inputDimensions, dimValueGetter, nil)
+    }
+
+    /// - Parameter dataIndexDim: Says what `dimValueGetter` does, when it only gives the data index for this
+    ///   dimension and calls the default getter for the others. A column of numbers can be filled at once then.
+    func initData(
+        _ provider: DataProvider,
+        _ inputDimensions: [DataStoreDimensionDefine],
+        _ dimValueGetter: DimValueGetter?,
+        _ dataIndexDim: DimensionIndex?
     ) {
         if __DEV__ {
             util.assert(
@@ -290,6 +387,8 @@ public final class DataStore {
         self.defaultDimValueGetter = defaultGetter
         // Default dim value getter
         self._dimValueGetter = dimValueGetter ?? defaultGetter
+        self._hasDefaultDimValueGetter = dimValueGetter == nil || dataIndexDim != nil
+        self._dataIndexDim = dataIndexDim
 
         // Reset raw extent.
         self._rawExtent = []
@@ -370,14 +469,29 @@ public final class DataStore {
         // const dimRawExtent = rawExtents[dimIdx]; (value-type; mutate stored directly, §3)
 
         // Parse from previous data offset. len may be changed after appendData
-        for i in offset..<len {
-            // See also CATEGORY_AXIS_MODEL_DATA_IS_EMPTY_ARRAY.
-            let val = ordinalMeta.parseAndCollect(self._chunks[dimIdx][i])
-            self._chunks[dimIdx][i] = val
-            if !val.isNaN {
-                self._rawExtent[dimIdx][0] = Swift.min(val, self._rawExtent[dimIdx][0])
-                self._rawExtent[dimIdx][1] = Swift.max(val, self._rawExtent[dimIdx][1])
+        if !ordinalMeta.needCollect, let ordinals = self._chunks[dimIdx].float64Values {
+            // Swift-only: `parseAndCollect` returns a number as it is when the categories are given.
+            var min = self._rawExtent[dimIdx][0]
+            var max = self._rawExtent[dimIdx][1]
+            for i in offset..<len {
+                let val = ordinals[i]
+                if val <= min { min = val }   // `Swift.min` below also takes the new one of 0 and -0.
+                if val > max { max = val }
             }
+            self._rawExtent[dimIdx] = [min, max]
+        }
+        else {
+            for i in offset..<len {
+                // See also CATEGORY_AXIS_MODEL_DATA_IS_EMPTY_ARRAY.
+                let val = ordinalMeta.parseAndCollect(self._chunks[dimIdx][i])
+                self._chunks[dimIdx][i] = val
+                if !val.isNaN {
+                    self._rawExtent[dimIdx][0] = Swift.min(val, self._rawExtent[dimIdx][0])
+                    self._rawExtent[dimIdx][1] = Swift.max(val, self._rawExtent[dimIdx][1])
+                }
+            }
+            // All values are ordinal numbers now.
+            self._chunks[dimIdx].unboxIfNumeric()
         }
 
         dim.ordinalMeta = ordinalMeta
@@ -498,11 +612,15 @@ public final class DataStore {
                 }
             }
         }
+        else if self._fillFromNumericRawData(start, end) {
+            // Swift-only: the counterpart of `provider.fillStorage` for `[[Double]]` and `[Double]`.
+        }
         else {
-            var dataItem: OptionDataItem = [OptionDataValue]()
             for idx in start..<end {
                 // NOTICE: Try not to write things into dataItem
-                dataItem = provider.getItem(Double(idx), dataItem as? [OptionDataValue])
+                // Upstream passes the previous `dataItem` to be reused. A Swift array is a value, so the
+                // getters can not write into it, and it would be converted for nothing.
+                let dataItem = provider.getItem(Double(idx), nil)
                 // Each data item is value
                 // [1, 2]
                 // 2
@@ -516,11 +634,16 @@ public final class DataStore {
                     let val = self._dimValueGetter(
                         self, dataItem, dimNames[dimIdx], idx, DimensionIndex(dimIdx)
                     )
-                    self._chunks[dimIdx][idx] = val
+                    let numVal = DataStore.numericValue(val)
+                    if dimensions[dimIdx].type == .ordinal || dimensions[dimIdx].type == .number {
+                        self._chunks[dimIdx][idx] = val
+                    }
+                    else {
+                        self._chunks[dimIdx].setNumeric(idx, numVal)
+                    }
 
                     // const dimRawExtent = rawExtent[dimIdx]; (value-type; mutate stored, §3)
                     // Extent uses the original (untruncated) value, mirroring upstream.
-                    let numVal = DataStore.numericValue(val)
                     if numVal < self._rawExtent[dimIdx][0] { self._rawExtent[dimIdx][0] = numVal }
                     if numVal > self._rawExtent[dimIdx][1] { self._rawExtent[dimIdx][1] = numVal }
                 }
@@ -536,6 +659,42 @@ public final class DataStore {
         self._count = end
         // Reset data extent
         self._extent = []
+    }
+
+    /// Fills the columns from series data that is a `[[Double]]` or a `[Double]`: the same values as the loop
+    /// over the items gives, without a conversion of each row to `[Any?]`.
+    /// - Returns: false when the data is something else or `dimValueGetter` has to be asked.
+    private func _fillFromNumericRawData(_ start: Int, _ end: Int) -> Bool {
+        guard self._hasDefaultDimValueGetter,
+              let rawData = (self._provider as? DefaultDataProvider)?.numericRawData else {
+            return false
+        }
+        let dimensions = self._dimensions
+        let range = start..<end
+        if case .rows(let rows) = rawData {
+            // The value that a short row does not have is `undefined`: NaN for a number, but not for a category.
+            let ordinalDimLen = (dimensions.lastIndex { $0.type == .ordinal } ?? -1) + 1
+            if ordinalDimLen > 0, !range.allSatisfy({ rows[$0].count >= ordinalDimLen }) { return false }
+        }
+        for dimIdx in 0..<dimensions.count {
+            if let dataIndexDim = self._dataIndexDim, Int(dataIndexDim) == dimIdx {
+                self._chunks[dimIdx].fillNumeric(range, &self._rawExtent[dimIdx]) { Double($0) }
+                continue
+            }
+            switch rawData {
+            case .items(let items):
+                items.withUnsafeBufferPointer { items in
+                    self._chunks[dimIdx].fillNumeric(range, &self._rawExtent[dimIdx]) { items[$0] }
+                }
+            case .rows(let rows):
+                rows.withUnsafeBufferPointer { rows in
+                    self._chunks[dimIdx].fillNumeric(range, &self._rawExtent[dimIdx]) { idx in
+                        dimIdx < rows[idx].count ? rows[idx][dimIdx] : Double.nan
+                    }
+                }
+            }
+        }
+        return true
     }
 
     public func count() -> Int {
@@ -558,6 +717,23 @@ public final class DataStore {
     public func getNumeric(_ dim: DimensionIndex, _ idx: Int) -> Double {
         guard idx >= 0, idx < self._count, dim >= 0, Int(dim) < self._chunks.count else { return .nan }
         return self._chunks[Int(dim)].numericValue(at: self.getRawIndex(idx))
+    }
+
+    /// The values of a dimension in raw order (index them with `getRawIndex`), for a loop over a large data.
+    /// nil when the column is not a Float64 one.
+    func getFloat64Column(_ dim: DimensionIndex) -> ContiguousArray<Double>? {
+        return dim >= 0 && Int(dim) < self._chunks.count ? self._chunks[Int(dim)].float64Values : nil
+    }
+
+    /// Whether the items are in the order of the raw data, which every filter and sampling keeps.
+    func isRawIndexAscending() -> Bool {
+        guard let indices = self._indices else { return true }
+        var i = 1
+        while i < self._count {
+            if indices[i] <= indices[i - 1] { return false }
+            i += 1
+        }
+        return true
     }
 
     func isNumericDimension(_ dim: DimensionIndex) -> Bool {
@@ -1486,13 +1662,18 @@ public final class DataStore {
             // in the `convertValue`.
             // const value = dataItem && (dataItem.value == null ? dataItem : dataItem.value);
             var value: Any? = nil
-            if dataItem != nil {
-                let v = propertyOf(dataItem, "value")
+            var isArray = false
+            if let item = dataItem {
+                // A number and an array have no `value` property. They are the usual items, and to ask for the
+                // exact type is much cheaper than a cast that fails or that converts the array.
+                let type = Swift.type(of: item)
+                isArray = isPlainArrayType(type)
+                let v = isArray || type == Double.self ? nil : propertyOf(dataItem, "value")
                 value = (v == nil) ? dataItem : v
             }
 
             return dataValueHelper.parseDataValue(
-                (value is [Any?])
+                (isArray || isArrayValue(value))
                     ? itemAt(value, Int(dimIndex))
                     // If value is a single number or something else not array.
                     : value,
@@ -1537,10 +1718,32 @@ public final class DataStore {
 
 // upstream: `dataItem[dimIndex]` — index `Any` (an array-like data item) by position.
 fileprivate func itemAt(_ dataItem: Any?, _ i: Int) -> Any? {
+    guard let dataItem = dataItem else { return nil }
+    // This runs for each value of each item. A cast to `[Any?]` converts all values of an array of another
+    // type, so read the usual types as what they are.
+    let type = Swift.type(of: dataItem)
+    if type == [Any].self, let arr = dataItem as? [Any] {
+        return i >= 0 && i < arr.count ? arr[i] : nil
+    }
+    if type == [Double].self, let arr = dataItem as? [Double] {
+        return i >= 0 && i < arr.count ? arr[i] : nil
+    }
     if let arr = dataItem as? [Any?] {
         return i >= 0 && i < arr.count ? arr[i] : nil
     }
     return nil
+}
+
+fileprivate func isPlainArrayType(_ type: Any.Type) -> Bool {
+    return type == [Any].self || type == [Double].self || type == [Any?].self
+}
+
+// upstream: `value instanceof Array`
+fileprivate func isArrayValue(_ value: Any?) -> Bool {
+    guard let value = value else { return false }
+    let type = Swift.type(of: value)
+    if isPlainArrayType(type) { return true }
+    return type != Double.self && value is [Any?]
 }
 
 // upstream: `dataItem[property]` / `dataItem.value` — index `Any` (a plain object) by key.

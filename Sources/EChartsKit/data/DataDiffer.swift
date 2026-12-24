@@ -42,21 +42,37 @@ public typealias DiffCallbackUpdateManyToMany = (_ newIndex: [Int], _ oldIndex: 
  * + a number[] that length >= 2.
  * + null/undefined
  */
-// upstream `{[key: string]: number | number[]}`. Modeled as `[String: Any]`
-//   whose values are `Int` or `[Int]`; `null` is represented by absence of the key
+// upstream `{[key: string]: number | number[]}`. `null` is represented by absence of the key
 //   (`dict[key] = nil`), which yields the same length-0 behavior as upstream `null`.
-public typealias DataIndexMap = [String: Any]
+public typealias DataIndexMap = [String: DataIndexMapValue]
+
+public enum DataIndexMapValue {
+    case number(Int)
+    case array(ArraySlice<Int>)   // A slice: `shift()` does not move the other items.
+
+    fileprivate var asNumber: Int {
+        switch self {
+        case .number(let idx): return idx
+        case .array(let arr): return arr.first!
+        }
+    }
+
+    fileprivate var asArray: ArraySlice<Int> {
+        switch self {
+        case .number(let idx): return [idx]
+        case .array(let arr): return arr
+        }
+    }
+}
 
 private func dataIndexMapValueLength(
-    _ valNumOrArrLengthMoreThan2: Any?
+    _ valNumOrArrLengthMoreThan2: DataIndexMapValue?
 ) -> Int {
-    if valNumOrArrLengthMoreThan2 == nil {
-        return 0
+    switch valNumOrArrLengthMoreThan2 {
+    case nil: return 0
+    case .array(let arr)?: return arr.count != 0 ? arr.count : 1
+    case .number?: return 1
     }
-    if let arr = valNumOrArrLengthMoreThan2 as? [Int] {
-        return arr.count != 0 ? arr.count : 1
-    }
-    return 1
 }
 
 private func defaultKeyGetter(_ item: Any) -> String {
@@ -70,10 +86,12 @@ public enum DataDiffMode: String {
 
 public final class DataDiffer<CTX> {
 
-    private var _old: [Any]
-    private var _new: [Any]
-    private var _oldKeyGetter: DiffKeyGetter
-    private var _newKeyGetter: DiffKeyGetter
+    // upstream `_old` and `_new` are only used for their length and as the first argument of the key getters.
+    //   So keep these, and the key getters bound to their array.
+    private var _oldLen: Int
+    private var _newLen: Int
+    private var _oldKeyGetter: (_ index: Int) -> String
+    private var _newKeyGetter: (_ index: Int) -> String
     private var _add: DiffCallbackAdd?
     private var _update: DiffCallbackUpdate?
     private var _updateManyToOne: DiffCallbackUpdateManyToOne?
@@ -96,16 +114,31 @@ public final class DataDiffer<CTX> {
         // By default: 'oneToOne'.
         _ diffMode: DataDiffMode? = nil
     ) {
-        self._old = oldArr
-        self._new = newArr
+        self._oldLen = oldArr.count
+        self._newLen = newArr.count
 
-        self._oldKeyGetter = oldKeyGetter ?? { value, _ in defaultKeyGetter(value) }
-        self._newKeyGetter = newKeyGetter ?? { value, _ in defaultKeyGetter(value) }
+        self._oldKeyGetter = { oldKeyGetter?(oldArr[$0], $0) ?? defaultKeyGetter(oldArr[$0]) }
+        self._newKeyGetter = { newKeyGetter?(newArr[$0], $0) ?? defaultKeyGetter(newArr[$0]) }
 
         // Visible in callback via `this.context`;
         self.context = context
 
         self._diffModeMultiple = diffMode == .multiple
+    }
+
+    /// Swift-only: for arrays of indices, which need not be put into an `[Any]` (`SeriesData.diff`).
+    init(
+        _ oldArr: ContiguousArray<Int>,
+        _ newArr: ContiguousArray<Int>,
+        _ oldKeyGetter: @escaping (_ value: Int) -> String,
+        _ newKeyGetter: @escaping (_ value: Int) -> String
+    ) {
+        self._oldLen = oldArr.count
+        self._newLen = newArr.count
+        self._oldKeyGetter = { oldKeyGetter(oldArr[$0]) }
+        self._newKeyGetter = { newKeyGetter(newArr[$0]) }
+        self.context = nil
+        self._diffModeMultiple = false
     }
 
     /**
@@ -172,17 +205,17 @@ public final class DataDiffer<CTX> {
     }
 
     private func _executeOneToOne() {
-        let oldArr = self._old
-        let newArr = self._new
-        var newDataIndexMap: DataIndexMap? = [:]
-        var oldDataKeyArr: [String] = [String](repeating: "", count: oldArr.count)
-        var newDataKeyArr: [String] = [String](repeating: "", count: newArr.count)
+        let oldArr = self._oldLen
+        let newArr = self._newLen
+        var newDataIndexMap: DataIndexMap? = DataIndexMap(minimumCapacity: newArr)
+        var oldDataKeyArr: [String] = [String](repeating: "", count: oldArr)
+        var newDataKeyArr: [String] = [String](repeating: "", count: newArr)
         var nullMap: DataIndexMap? = nil
 
         self._initIndexMap(oldArr, &nullMap, &oldDataKeyArr, self._oldKeyGetter)
         self._initIndexMap(newArr, &newDataIndexMap, &newDataKeyArr, self._newKeyGetter)
 
-        for i in 0..<oldArr.count {
+        for i in 0..<oldArr {
             let oldKey = oldDataKeyArr[i]
             let newIdxMapVal = newDataIndexMap![oldKey]
             let newIdxMapValLen = dataIndexMapValueLength(newIdxMapVal)
@@ -194,19 +227,19 @@ public final class DataDiffer<CTX> {
                 // upstream `shift()` mutates the array stored in the map in place
                 //   (reference). Swift arrays are value types, so we explicitly write the
                 //   shifted array back to the map to keep the same semantics.
-                var newIdxArr = newIdxMapVal as! [Int]
+                var newIdxArr = newIdxMapVal!.asArray
                 let newIdx = newIdxArr.removeFirst()
                 if newIdxArr.count == 1 {
-                    newDataIndexMap![oldKey] = newIdxArr[0]
+                    newDataIndexMap![oldKey] = .number(newIdxArr.first!)
                 }
                 else {
-                    newDataIndexMap![oldKey] = newIdxArr
+                    newDataIndexMap![oldKey] = .array(newIdxArr)
                 }
                 self._update?(newIdx, i)
             }
             else if newIdxMapValLen == 1 {
                 newDataIndexMap![oldKey] = nil
-                self._update?(newIdxMapVal as! Int, i)
+                self._update?(newIdxMapVal!.asNumber, i)
             }
             else {
                 self._remove?(i)
@@ -242,8 +275,8 @@ public final class DataDiffer<CTX> {
      *     this._add(n8);
      */
     private func _executeMultiple() {
-        let oldArr = self._old
-        let newArr = self._new
+        let oldArr = self._oldLen
+        let newArr = self._newLen
         var oldDataIndexMap: DataIndexMap? = [:]
         var newDataIndexMap: DataIndexMap? = [:]
         var oldDataKeyArr: [String] = []
@@ -260,28 +293,28 @@ public final class DataDiffer<CTX> {
             let newIdxMapValLen = dataIndexMapValueLength(newIdxMapVal)
 
             if oldIdxMapValLen > 1 && newIdxMapValLen == 1 {
-                self._updateManyToOne?(newIdxMapVal as! Int, oldIdxMapVal as! [Int])
+                self._updateManyToOne?(newIdxMapVal!.asNumber, Array(oldIdxMapVal!.asArray))
                 newDataIndexMap![oldKey] = nil
             }
             else if oldIdxMapValLen == 1 && newIdxMapValLen > 1 {
-                self._updateOneToMany?(newIdxMapVal as! [Int], oldIdxMapVal as! Int)
+                self._updateOneToMany?(Array(newIdxMapVal!.asArray), oldIdxMapVal!.asNumber)
                 newDataIndexMap![oldKey] = nil
             }
             else if oldIdxMapValLen == 1 && newIdxMapValLen == 1 {
-                self._update?(newIdxMapVal as! Int, oldIdxMapVal as! Int)
+                self._update?(newIdxMapVal!.asNumber, oldIdxMapVal!.asNumber)
                 newDataIndexMap![oldKey] = nil
             }
             else if oldIdxMapValLen > 1 && newIdxMapValLen > 1 {
-                self._updateManyToMany?(newIdxMapVal as! [Int], oldIdxMapVal as! [Int])
+                self._updateManyToMany?(Array(newIdxMapVal!.asArray), Array(oldIdxMapVal!.asArray))
                 newDataIndexMap![oldKey] = nil
             }
             else if oldIdxMapValLen > 1 {
-                for i in 0..<oldIdxMapValLen {
-                    self._remove?((oldIdxMapVal as! [Int])[i])
+                for idx in oldIdxMapVal!.asArray {
+                    self._remove?(idx)
                 }
             }
             else {
-                self._remove?(oldIdxMapVal as! Int)
+                self._remove?(oldIdxMapVal!.asNumber)
             }
         }
 
@@ -294,12 +327,12 @@ public final class DataDiffer<CTX> {
             let newIdxMapVal = newDataIndexMap![newKey]
             let idxMapValLen = dataIndexMapValueLength(newIdxMapVal)
             if idxMapValLen > 1 {
-                for j in 0..<idxMapValLen {
-                    self._add?((newIdxMapVal as! [Int])[j])
+                for idx in newIdxMapVal!.asArray {
+                    self._add?(idx)
                 }
             }
             else if idxMapValLen == 1 {
-                self._add?(newIdxMapVal as! Int)
+                self._add?(newIdxMapVal!.asNumber)
             }
             // Support both `newDataKeyArr` are duplication removed or not removed.
             newDataIndexMap![newKey] = nil
@@ -307,7 +340,7 @@ public final class DataDiffer<CTX> {
     }
 
     private func _initIndexMap(
-        _ arr: [Any],
+        _ arr: Int,   // Its length.
         // Can be null.
         _ map: inout DataIndexMap?,
         // In 'byKey', the output `keyArr` is duplication removed.
@@ -317,13 +350,13 @@ public final class DataDiffer<CTX> {
         // upstream passes the key-getter property name ('_oldKeyGetter' |
         //   '_newKeyGetter') and dynamically dispatches via `this[keyGetterName]`. Swift has
         //   no string-keyed member access, so we pass the resolved getter closure directly.
-        _ keyGetter: DiffKeyGetter
+        _ keyGetter: (_ index: Int) -> String
     ) {
         let cbModeMultiple = self._diffModeMultiple
 
-        for i in 0..<arr.count {
-            // Add prefix to avoid conflict with Object.prototype.
-            let key = "_ec_" + keyGetter(arr[i], i)
+        for i in 0..<arr {
+            // upstream adds a prefix to avoid conflict with Object.prototype. A Dictionary has no such keys.
+            let key = keyGetter(i)
             if !cbModeMultiple {
                 keyArr[i] = key
             }
@@ -331,26 +364,28 @@ public final class DataDiffer<CTX> {
                 continue
             }
 
-            let idxMapVal = map![key]
+            var idxMapVal = map![key]
             let idxMapValLen = dataIndexMapValueLength(idxMapVal)
 
             if idxMapValLen == 0 {
                 // Simple optimize: in most cases, one index has one key,
                 // do not need array.
-                map![key] = i
+                map![key] = .number(i)
                 if cbModeMultiple {
                     keyArr.append(key)
                 }
             }
             else if idxMapValLen == 1 {
-                map![key] = [idxMapVal as! Int, i]
+                map![key] = .array([idxMapVal!.asNumber, i])
             }
             else {
                 // upstream `push` mutates the array stored in the map in place
                 //   (reference). Swift arrays are value types, so we write back explicitly.
-                var arrVal = idxMapVal as! [Int]
+                var arrVal = idxMapVal!.asArray
+                idxMapVal = nil   // Two more references, or `append` would copy the array.
+                map![key] = nil
                 arrVal.append(i)
-                map![key] = arrVal
+                map![key] = .array(arrVal)
             }
         }
     }

@@ -30,7 +30,7 @@
 // TODO: not ported from the `ECharts` class: `setOption`'s `lazyUpdate` / `replaceMerge` / `transition`
 //   (and the PENDING_UPDATE state behind `lazyUpdate`), `getId`, `isSSR`,
 //   `convertToLayout`, `getDataURL` / `getConnectedDataURL` / `renderToCanvas` / `renderToSVGString` /
-//   `getSvgDataURL`, `showLoading` / `hideLoading`, `makeActionFromEvent`, `updateLabelLayout`, the hover
+//   `getSvgDataURL`, `showLoading` / `hideLoading`, `makeActionFromEvent`, the hover
 //   layer (`updateHoverLayerStatus`, `usingTHL`), `allocateZlevels` and `setDarkMode`.
 // TODO: not ported from the module: `connect` / `disconnect` and `group`, `getInstanceById`, and the public
 //   registrars `registerProcessor` / `registerLayout` / `registerVisual` / `registerPostInit` (with the
@@ -192,10 +192,25 @@ private func mergeAxisDefaults(_ model: CartesianAxisModel) {
     model.option = opt
 }
 
+/// `getCategories` of coord/axisModelCreator.swift. The axis `data` can be an array of any type, e.g. `[String]`;
+/// it is converted once (`rawCategories`, cleared when the option is updated) and not on each call.
+private func axisCategories(
+    _ model: CartesianAxisModel, _ rawData: Bool?, _ ordinalMeta: OrdinalMeta?,
+    _ rawCategories: inout [OrdinalRawValue]??
+) -> [OrdinalRawValue]? {
+    guard let option = model.option as? [String: Any], (option["type"] as? String) == "category" else { return nil }
+    if rawData != true { return ordinalMeta?.categories }
+    if let rawCategories = rawCategories { return rawCategories }
+    let data = option["data"] as? [OrdinalRawValue]
+    rawCategories = .some(data)
+    return data
+}
+
 /// `xAxis` model. `static type = 'xAxis'` so `ComponentModel.registerClass` keys it correctly.
 final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override class var type: ComponentFullType { return "xAxis" }
     private var __ordinalMeta: OrdinalMeta?
+    private var __rawCategories: [OrdinalRawValue]??   // Swift-only, see `axisCategories`
     override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
         mergeAxisTheme(option, ecModel)
         super.mergeDefaultAndTheme(option, ecModel)
@@ -203,12 +218,13 @@ final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override func optionUpdated(_ n: ModelOption?, _ isInit: Bool) {
         super.optionUpdated(n, isInit)
         mergeAxisDefaults(self)
+        __rawCategories = nil
         if (self.option as? [String: Any])?["type"] as? String == "category" {
             __ordinalMeta = OrdinalMeta.createByAxisModel(self)
         }
     }
     override func getCategories(_ rawData: Bool?) -> [OrdinalRawValue]? {
-        return (self.option as? [String: Any])?["data"] as? [OrdinalRawValue]
+        return axisCategories(self, rawData, __ordinalMeta, &__rawCategories)
     }
     // AxisModelExtendedInCreator: category axes always have their meta built in optionUpdated;
     //   value/time/log axes never call getOrdinalMeta (createScaleByModel only reads it for 'category').
@@ -222,6 +238,7 @@ final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
 final class EChartsYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override class var type: ComponentFullType { return "yAxis" }
     private var __ordinalMeta: OrdinalMeta?
+    private var __rawCategories: [OrdinalRawValue]??   // Swift-only, see `axisCategories`
     override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
         mergeAxisTheme(option, ecModel)
         super.mergeDefaultAndTheme(option, ecModel)
@@ -229,12 +246,13 @@ final class EChartsYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override func optionUpdated(_ n: ModelOption?, _ isInit: Bool) {
         super.optionUpdated(n, isInit)
         mergeAxisDefaults(self)
+        __rawCategories = nil
         if (self.option as? [String: Any])?["type"] as? String == "category" {
             __ordinalMeta = OrdinalMeta.createByAxisModel(self)
         }
     }
     override func getCategories(_ rawData: Bool?) -> [OrdinalRawValue]? {
-        return (self.option as? [String: Any])?["data"] as? [OrdinalRawValue]
+        return axisCategories(self, rawData, __ordinalMeta, &__rawCategories)
     }
     func getOrdinalMeta() -> OrdinalMeta { return __ordinalMeta ?? OrdinalMeta.createByAxisModel(self) }
     func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult {
@@ -394,6 +412,9 @@ public final class ECharts: EChartsType {
     // The groups of the chart views that this update has removed. `Element.parent` is weak, so without them the
     // old elements would have lost the transform of their containers when 'series:transition' reads it.
     private var _removedChartGroups: [Group] = []
+
+    // upstream: getLabelManager(api).labelManager (label/installLabelLayout.ts)
+    private let _labelManager = LabelManager()
     // viewId → view (upstream keyed by `'_ec_' + model.id + '_' + model.type`).
     private var _componentsMap: [String: ComponentView] = [:]
     private var _chartsMap: [String: ChartView] = [:]
@@ -1283,9 +1304,7 @@ public final class ECharts: EChartsType {
         // -- chart/graph/install.ts `registerRoamActionSimply(registers, 'series', 'graph')` -- the
         //   `graphRoam` action (pan/zoom → the graph view coord sys).
         //   Idempotent: `registerAction` early-returns on a duplicate type.
-        // a full update instead of 'none'. GraphView writes the transform of its coordinate system into
-        //   the points of the nodes and edges, it has no group that could take the transform alone.
-        registerRoamActionSimply(ECharts._registers, COMPONENT_MAIN_TYPE_SERIES, SERIES_TYPE_GRAPH, "update")
+        registerRoamActionSimply(ECharts._registers, COMPONENT_MAIN_TYPE_SERIES, SERIES_TYPE_GRAPH)
 
         // -- component/geo/install.ts -- the select actions of the regions and `geoRoam`, which serves the geo
         //   component and the map series. See component/geo/geoInstall.swift.
@@ -1840,7 +1859,8 @@ public final class ECharts: EChartsType {
         else {
             // The 'series:layoutlabels' part of upstream's `renderSeries`. It is for all series, also for
             // those that moved their labels in place.
-            LabelManager.runLabelLayoutStage(_chartsViews, api)
+            _labelManager.clearLabels()
+            _labelManager.runLabelLayoutStage(_chartsViews, api)
         }
         // Upstream ALWAYS continues past the loop into `performVisualTasks` + `renderSeries`, so the
         //   in-place `markRedraw()` work a hook did (e.g. `SymbolDraw.updateLayout()`) always reaches the
@@ -2751,6 +2771,7 @@ public final class ECharts: EChartsType {
         }
 
         // TODO progressive?
+        _labelManager.clearLabels()
         lifecycle.trigger("series:beforeupdate", ecModel, api, updateParams)
 
         ecModel.eachSeries { seriesModel, _ in
@@ -2778,7 +2799,7 @@ public final class ECharts: EChartsType {
         //   view has attached its label textContents. It applies each series' user `labelLayout` option
         //   (x / y / rotate / align / moveOverlap / hideOverlap) and resolves cross-label overlap globally
         //   (rotated-rect OBB `hideOverlap`). A chart without such an option only gets its label animation.
-        LabelManager.runLabelLayoutStage(_chartsViews.filter { $0.__alive }, api)
+        _labelManager.runLabelLayoutStage(_chartsViews.filter { $0.__alive }, api)
         lifecycle.trigger("series:layoutlabels", ecModel, api, updateParams)
 
         // transition after label is layouted.
@@ -3743,6 +3764,7 @@ public final class ECharts: EChartsType {
         _bgRect = nil
         _scheduler = nil
         _coordSysMgr = CoordinateSystemManager()
+        _labelManager.clearLabels()
         _pendingActions = []
         // The app usually keeps the chart in the object its handlers capture.
         _eventful.off()
@@ -3809,6 +3831,14 @@ public final class ECharts: EChartsType {
         applyChangedStatesWithoutFrames()
 
         triggerUpdatedEvent(silent)
+    }
+
+    public func updateLabelLayout() {
+        guard let ecModel = _model, let api = _api else { return }
+        // Not adding series labels.
+        // TODO
+        _labelManager.runLabelLayoutStage([], api)
+        lifecycle.trigger("series:layoutlabels", ecModel, api, UpdateLifecycleParams())
     }
 
     // ------------------------------------------------------------------------
@@ -3983,6 +4013,7 @@ final class EChartsExtensionAPI: ExtensionAPI {
     override func dispatchAction(_ payload: Payload, _ opt: DispatchActionOpt? = nil) {
         ec?.dispatchAction(payload, opt)
     }
+    override func updateLabelLayout() { ec?.updateLabelLayout() }
 
     // upstream: the api's emphasis seam (`availableMethods`) binds `enterEmphasis`/`leaveEmphasis`/
     //   `enterBlur`/`leaveBlur`/`enterSelect`/`leaveSelect` to the module-level `util/states` functions.

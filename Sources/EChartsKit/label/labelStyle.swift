@@ -217,6 +217,8 @@ public struct SetLabelStyleOpt {
 
 /// upstream inline callback type of `SetLabelStyleOpt.defaultText`'s function arm.
 public typealias DefaultTextFn = (Double?, SetLabelStyleOpt, InterpolatableValue?) -> String
+/// The same for a text that can be absent (`getDefaultLabel`), as the JS function can return null.
+typealias OptionalDefaultTextFn = (Double?, SetLabelStyleOpt, InterpolatableValue?) -> String?
 
 /// upstream: `type LabelStatesModels<LabelModel> = Partial<Record<DisplayStateNonNormal, LabelModel>>
 ///   & { normal: LabelModel }`. Modeled as a plain dictionary — `Model` is untyped `ModelOption`
@@ -301,6 +303,9 @@ public enum labelStyle {
         }
         if baseText == nil {
             if let fn = opt.defaultText as? DefaultTextFn {
+                baseText = fn(labelDataIndex, opt, interpolatedValue)
+            }
+            else if let fn = opt.defaultText as? OptionalDefaultTextFn {
                 baseText = fn(labelDataIndex, opt, interpolatedValue)
             }
             else {

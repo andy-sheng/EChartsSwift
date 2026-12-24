@@ -78,7 +78,7 @@ public final class ECData {
             self.option = option
         }
     }
-    public var tooltipConfig: TooltipConfig?
+    @RarelySet public var tooltipConfig: TooltipConfig?
 
     public init() {}
 }

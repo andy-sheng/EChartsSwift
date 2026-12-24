@@ -82,6 +82,12 @@ public let linesLayout: StageHandler = {
         executor.progress = { (params: StageHandlerProgressParams, lineData: SeriesData) in
             // const lineCoords: number[][] = [];
             var lineCoords: [[ScaleDataValue]] = []
+            // Lines whose coords are numbers take a shorter way to the same points.
+            var numericLineCoords: [VectorArray] = []
+            let numericDataToPoint = coordSys.makeNumericDataToPoint()
+            let getNumericLineCoords = { (i: Int) -> Int? in
+                numericDataToPoint == nil ? nil : seriesModel.getLineCoordsNumeric(i, &numericLineCoords)
+            }
             // if (isLarge) {
             if isLarge {
                 // This branch is the SOLE PRODUCER of the flat `linesPoints` buffer, and it IS consumed:
@@ -126,7 +132,8 @@ public let linesLayout: StageHandler = {
                 // for (let i = params.start; i < params.end; i++) {
                 for i in Int(params.start)..<Int(params.end) {
                     // const len = seriesModel.getLineCoords(i, lineCoords);
-                    let len = seriesModel.getLineCoords(i, &lineCoords)
+                    let numericLen = getNumericLineCoords(i)
+                    let len = numericLen ?? seriesModel.getLineCoords(i, &lineCoords)
                     // if (isPolyline) { points[offset++] = len; }
                     if isPolyline {
                         // upstream writes into a `Float32Array`, where an out-of-range store is
@@ -139,6 +146,15 @@ public let linesLayout: StageHandler = {
                     }
                     // for (let k = 0; k < len; k++) {
                     for k in 0..<len {
+                        if numericLen != nil {
+                            let point = numericDataToPoint!(numericLineCoords[k])
+                            if offset + 1 < points.count {
+                                points[offset] = point[0]
+                                points[offset + 1] = point[1]
+                            }
+                            offset += 2
+                            continue
+                        }
                         // pt = coordSys.dataToPoint(lineCoords[k], false, pt);
                         pt = coordSys.dataToPoint(lineCoords[k], false)
                         // points[offset++] = pt[0];  points[offset++] = pt[1];
@@ -161,7 +177,13 @@ public let linesLayout: StageHandler = {
                     // const itemModel = lineData.getItemModel<LinesDataItemOption>(i);
                     let itemModel = lineData.getItemModel(i)
                     // const len = seriesModel.getLineCoords(i, lineCoords);
-                    let len = seriesModel.getLineCoords(i, &lineCoords)
+                    let numericLen = getNumericLineCoords(i)
+                    let len = numericLen ?? seriesModel.getLineCoords(i, &lineCoords)
+                    let dataToPoint = { (j: Int) -> [Double] in
+                        guard numericLen != nil else { return coordSys.dataToPoint(lineCoords[j], nil) }
+                        let point = numericDataToPoint!(numericLineCoords[j])
+                        return [point[0], point[1]]
+                    }
 
                     // const pts = [];
                     var pts: [[Double]] = []
@@ -169,7 +191,7 @@ public let linesLayout: StageHandler = {
                     if isPolyline {
                         // for (let j = 0; j < len; j++) { pts.push(coordSys.dataToPoint(lineCoords[j])); }
                         for j in 0..<len {
-                            pts.append(coordSys.dataToPoint(lineCoords[j], nil))
+                            pts.append(dataToPoint(j))
                         }
                     }
                     // else {
@@ -178,14 +200,14 @@ public let linesLayout: StageHandler = {
                         //   a malformed 1-coord datum JS yields `undefined` -> NaN points, while Swift would
                         //   trap (the scratch is only grown to `len` entries by `getLineCoords`, and starts
                         //   empty on the first datum). Bail out to the (possibly empty) layout instead.
-                        guard len >= 2 && lineCoords.count >= 2 else {
+                        guard len >= 2 else {
                             lineData.setItemLayout(i, pts)
                             continue
                         }
                         // pts[0] = coordSys.dataToPoint(lineCoords[0]);
-                        pts.append(coordSys.dataToPoint(lineCoords[0], nil))
+                        pts.append(dataToPoint(0))
                         // pts[1] = coordSys.dataToPoint(lineCoords[1]);
-                        pts.append(coordSys.dataToPoint(lineCoords[1], nil))
+                        pts.append(dataToPoint(1))
 
                         // const curveness = itemModel.get(['lineStyle', 'curveness']);
                         let curveness = number.numberCoerce(itemModel.get(["lineStyle", "curveness"]))

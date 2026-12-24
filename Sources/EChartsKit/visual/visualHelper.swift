@@ -78,19 +78,13 @@ func setItemVisualFromData(_ data: SeriesData, _ dataIndex: Int, _ key: String, 
     switch key {
     case "color":
         // Make sure not sharing style object.
-        _ = data.ensureUniqueItemVisual(dataIndex, "style")
-        var style = (data.getItemVisual(dataIndex, "style") as? [String: Any]) ?? [:]
         let drawType = (data.getVisual("drawType") as? String) ?? "fill"
         // A value without a colour must not get the default colour of a path. NSNull says so to `barStyleFromDict`.
-        style[drawType] = value ?? NSNull()
-        data.setItemVisual(dataIndex, "style", style)
+        data.setUniqueItemVisualStyle(dataIndex, drawType, value ?? NSNull())
         // Mark the color has been changed, not from palette anymore
         data.setItemVisual(dataIndex, "colorFromPalette", false)
     case "opacity":
-        _ = data.ensureUniqueItemVisual(dataIndex, "style")
-        var style = (data.getItemVisual(dataIndex, "style") as? [String: Any]) ?? [:]
-        style["opacity"] = value
-        data.setItemVisual(dataIndex, "style", style)
+        data.setUniqueItemVisualStyle(dataIndex, "opacity", value)
     case "symbol", "symbolSize", "liftZ":
         data.setItemVisual(dataIndex, key, value)
     default:

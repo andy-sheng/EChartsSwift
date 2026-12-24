@@ -105,35 +105,45 @@ public enum labelLayoutHelper {
         var list = list
         list.sort { rectXY($0.rect, xyDimIdx) < rectXY($1.rect, xyDimIdx) }
 
+        // The passes below move every label many times. They work on these numbers instead of on the
+        //   objects, which get the result at the end.
+        let rectSize = list.map { rectWH($0.rect, xyDimIdx) }
+        var rectPos = list.map { rectXY($0.rect, xyDimIdx) }
+        var labelPos = list.map { labelXY($0.label, xyDimIdx) }
+
         var lastPos = 0.0
         var adjusted = false
+        defer {
+            if adjusted {
+                for i in 0..<len {
+                    setRectXY(list[i].rect, xyDimIdx, rectPos[i])
+                    setLabelXY(list[i].label, xyDimIdx, labelPos[i])
+                }
+            }
+        }
 
         var totalShifts = 0.0
         for i in 0..<len {
-            let item = list[i]
-            let rect = item.rect
-            let delta = rectXY(rect, xyDimIdx) - lastPos
+            let delta = rectPos[i] - lastPos
             if delta < 0 {
-                setRectXY(rect, xyDimIdx, rectXY(rect, xyDimIdx) - delta)
-                setLabelXY(item.label, xyDimIdx, labelXY(item.label, xyDimIdx) - delta)
+                rectPos[i] -= delta
+                labelPos[i] -= delta
                 adjusted = true
             }
             let shift = Swift.max(-delta, 0)
             totalShifts += shift
 
-            lastPos = rectXY(rect, xyDimIdx) + rectWH(rect, xyDimIdx)
+            lastPos = rectPos[i] + rectSize[i]
         }
 
-        // shiftList mutates list[start..<end] along the axis (both rect and label).
+        // shiftList moves list[start..<end] along the axis (both rect and label).
         func shiftList(_ delta: Double, _ start: Int, _ end: Int) {
             if delta != 0 {
                 adjusted = true
             }
             for i in start..<end {
-                let item = list[i]
-                let rect = item.rect
-                setRectXY(rect, xyDimIdx, rectXY(rect, xyDimIdx) + delta)
-                setLabelXY(item.label, xyDimIdx, labelXY(item.label, xyDimIdx) + delta)
+                rectPos[i] += delta
+                labelPos[i] += delta
             }
         }
 
@@ -142,13 +152,13 @@ public enum labelLayoutHelper {
             shiftList(-totalShifts / Double(len), 0, len)
         }
 
-        let first = list[0]
-        let last = list[len - 1]
+        let first = 0
+        let last = len - 1
         var minGap = 0.0
         var maxGap = 0.0
         func updateMinMaxGap() {
-            minGap = rectXY(first.rect, xyDimIdx) - minBound
-            maxGap = maxBound - rectXY(last.rect, xyDimIdx) - rectWH(last.rect, xyDimIdx)
+            minGap = rectPos[first] - minBound
+            maxGap = maxBound - rectPos[last] - rectSize[last]
         }
 
         // Squeeze gaps if the labels exceed margin.
@@ -156,11 +166,7 @@ public enum labelLayoutHelper {
             var gaps: [Double] = []
             var totalGaps = 0.0
             for i in 1..<len {
-                let prevItemRect = list[i - 1].rect
-                let gap = Swift.max(
-                    rectXY(list[i].rect, xyDimIdx) - rectXY(prevItemRect, xyDimIdx) - rectWH(prevItemRect, xyDimIdx),
-                    0
-                )
+                let gap = Swift.max(rectPos[i] - rectPos[i - 1] - rectSize[i - 1], 0)
                 gaps.append(gap)
                 totalGaps += gap
             }

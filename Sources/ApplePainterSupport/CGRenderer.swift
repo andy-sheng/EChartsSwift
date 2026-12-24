@@ -38,8 +38,12 @@ public final class CGRenderer: Renderer {
 
     private let _pathRebuilder = CGPathRebuilder()
     private var _preparedPath: CGPath?
+    private var _preparedCurve: CGGeometry?   // Of `_preparedPath`, if it is a dense curve.
     private var currentPath: CGPath { _preparedPath ?? _pathRebuilder.path }
     public let geometryCache: CGGeometryCache
+
+    /// Something was drawn without its image, because there is none (yet).
+    package internal(set) var missedImage = false
 
     public var pathRebuilder: PathRebuilder { _pathRebuilder }
 
@@ -78,13 +82,16 @@ public final class CGRenderer: Renderer {
     /// Reset the accumulated path before replaying a shape's commands.
     public func beginPath() {
         _preparedPath = nil
+        _preparedCurve = nil
         _pathRebuilder.beginPath()
     }
 
     /// Use the compiled geometry of `proxy` as the path of the next fills and strokes, instead of
     /// replaying it into `pathRebuilder`.
     public func preparePath(_ proxy: PathProxy, percent: Double) {
-        _preparedPath = geometryCache.path(for: proxy, percent: percent)
+        let geometry = geometryCache.geometry(for: proxy, percent: percent)
+        _preparedPath = geometry.path
+        _preparedCurve = geometry.isDenseCurve ? geometry : nil
     }
 
     // MARK: - 1 / 2. Fill & stroke
@@ -97,7 +104,7 @@ public final class CGRenderer: Renderer {
             return
         }
         // Pattern fill: tiled image clipped to the path (best-effort).
-        if let pat = style.fillPattern, let img = Self.resolvePatternImage(pat) {
+        if let pat = style.fillPattern, let img = resolvePatternImage(pat) {
             fillPatternClipped(img, pattern: pat, rule: style.fillRule, alpha: style.fillAlpha)
             return
         }
@@ -162,7 +169,7 @@ public final class CGRenderer: Renderer {
         if let g = style.fillGradient, let grad = makeCGGradient(g, alpha: style.fillAlpha) {
             drawGradient(g, grad, rect: style.boundingRect)
         }
-        else if let pat = style.fillPattern, let img = Self.resolvePatternImage(pat) {
+        else if let pat = style.fillPattern, let img = resolvePatternImage(pat) {
             // The tiles leave no gap, but a pattern that does not repeat covers only a part of the rects.
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             ctx.setAlpha(CGFloat(style.fillAlpha))
@@ -204,6 +211,7 @@ public final class CGRenderer: Renderer {
     /// `composited` = the gstate holds element alpha, a shadow or a blend mode.
     public func paintChunks(_ chunks: [PathProxy], _ style: PaintStyle, composited: Bool) {
         let paths = geometryCache.paths(forChunks: chunks)
+        _preparedCurve = nil
         for stroking in style.strokeFirst ? [true, false] : [false, true] {
             guard let color = stroking ? style.stroke : style.fill else { continue }
             let layered = composited || color.alpha < 1
@@ -236,11 +244,35 @@ public final class CGRenderer: Renderer {
             return
         }
         guard let stroke = style.stroke, style.lineWidth > 0 else { return }
+        if strokeDenseCurve(style, stroke) { return }
         ctx.addPath(currentPath)
         ctx.setStrokeColor(stroke)
         applyStrokeGeometry(style)
         // strokePath() consumes the current path.
         ctx.strokePath()
+    }
+
+    /// Stroke the current path in strips, if it is a dense curve. A dash pattern would start again in each strip,
+    /// and a miter join is not round.
+    private func strokeDenseCurve(_ style: PaintStyle, _ stroke: CGColor) -> Bool {
+        guard let curve = _preparedCurve, style.lineDash?.isEmpty ?? true, style.lineJoin != .miter,
+              let strips = curve.strokeStrips(ctx.ctm, style.lineWidth) else { return false }
+        // The clips would cut off the shadow. The layer has it as a whole.
+        if _state.hasShadow { ctx.beginTransparencyLayer(auxiliaryInfo: nil) }
+        ctx.setFillColor(stroke)
+        applyStrokeGeometry(style)
+        ctx.setLineJoin(.round)
+        for strip in strips {
+            ctx.saveGState()
+            ctx.clip(to: strip.clip)
+            ctx.addPath(strip.line)
+            // Not `strokePath()`: it paints a long line in parts, and a translucent color adds up between them.
+            ctx.replacePathWithStrokedPath()
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+        if _state.hasShadow { ctx.endTransparencyLayer() }
+        return true
     }
 
     // MARK: - Gradient & pattern paint (resolution mirrors zrender/src/canvas/helper.ts)
@@ -294,7 +326,7 @@ public final class CGRenderer: Renderer {
         if let g = style.strokeGradient, let grad = makeCGGradient(g, alpha: style.strokeAlpha) {
             paintThroughClip(outline) { drawGradient(g, grad, rect: style.boundingRect) }
         }
-        else if let pat = style.strokePattern, let img = Self.resolvePatternImage(pat) {
+        else if let pat = style.strokePattern, let img = resolvePatternImage(pat) {
             paintThroughClip(outline, alpha: style.strokeAlpha) { Self.tilePattern(img, pattern: pat, into: ctx) }
         }
     }
@@ -466,15 +498,18 @@ public final class CGRenderer: Renderer {
     /// Resolve a `Pattern`'s image (`ImageSource`: a URL / file path / data-URI string, or an
     /// already-decoded native image) to a `CGImage`.
     /// An SVG pattern (`svgElement`) is not drawn, upstream's canvas painter does not either.
-    private static func resolvePatternImage(_ pattern: Pattern) -> CGImage? {
+    private func resolvePatternImage(_ pattern: Pattern) -> CGImage? {
+        let image: CGImage?
         switch pattern.image {
         case .url(let s):
             // Fall back to `loadCGImage` for a platform API that has no `loadImage`, so pattern fills do not
             // depend on `installNativePlatformAPI`.
-            return asCGImage(platformApi.loadImage(s, {}, {})) ?? loadCGImage(s)
+            image = asCGImage(platformApi.loadImage(s, {}, {})) ?? loadCGImage(s)
         case .image(let like):
-            return asCGImage(like)
+            image = asCGImage(like)
         }
+        if image == nil { missedImage = true }
+        return image
     }
 
     // MARK: - 3. Image
@@ -830,6 +865,14 @@ public extension PaintStyle {
     }
 }
 
+/// The elements of a series share a few colors, and each one is resolved again on every frame. Like the cache of
+/// `color.parse`, it belongs to the thread that draws.
+private struct ResolvedColorKey: Hashable {
+    let string: String
+    let alpha: Double
+}
+private var resolvedColors: [ResolvedColorKey: CGColor] = [:]
+
 /// Resolve a `ZRColor` to a `CGColor`. Solid string colors only; gradients & patterns return `nil`
 /// (see `resolvePaintObject`). The string `'none'` (no paint) also returns `nil`.
 func resolveColor(_ c: ZRColor?, multiplyAlpha: Double) -> CGColor? {
@@ -837,14 +880,19 @@ func resolveColor(_ c: ZRColor?, multiplyAlpha: Double) -> CGColor? {
     switch c {
     case .string(let s):
         if s == "none" { return nil }
+        let key = ResolvedColorKey(string: s, alpha: multiplyAlpha)
+        if let resolved = resolvedColors[key] { return resolved }
         guard let arr = color.parse(s) else { return nil }
         // color.parse → [r, g, b, a] with r/g/b in 0..255 and a in 0..1.
-        return CGColor(
+        let resolved = CGColor(
             srgbRed: CGFloat(arr[0] / 255),
             green: CGFloat(arr[1] / 255),
             blue: CGFloat(arr[2] / 255),
             alpha: CGFloat(arr[3] * multiplyAlpha)
         )
+        if resolvedColors.count >= 512 { resolvedColors.removeAll(keepingCapacity: true) }
+        resolvedColors[key] = resolved
+        return resolved
     case .linearGradient, .radialGradient, .pattern:
         // Gradient / pattern paint is carried as an object (see `resolvePaintObject`) and drawn
         // clipped to the path; it produces no solid CGColor.

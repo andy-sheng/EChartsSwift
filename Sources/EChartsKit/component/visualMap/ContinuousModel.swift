@@ -400,7 +400,7 @@ open class ContinuousModel: VisualMapModel {
     private func _optRange() -> [Double]? {
         // upstream goes on with `undefined` for a missing end, which becomes NaN.
         return asDoubleArrayOpt((self.option as? [String: Any])?["range"]).map {
-            $0 + [Double](repeating: .nan, count: Swift.max(0, 2 - $0.count))
+            $0.count >= 2 ? $0 : $0 + [Double](repeating: .nan, count: Swift.max(0, 2 - $0.count))
         }
     }
 
