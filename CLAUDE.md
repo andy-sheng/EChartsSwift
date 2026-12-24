@@ -22,7 +22,7 @@ rules for this repository and takes precedence over this summary.
 - `Examples/PainterGallery/Sources/DemoGallery`: macOS ZRender demo gallery.
 - `Examples/PainterGallery/Sources/EChartsDemoGallery`: macOS ECharts comparison gallery.
 - `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery.
-- `Tests/ZRenderKitTests` and `Tests/EChartsKitTests`: unit, parity, and rendering tests.
+- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests` and `Tests/NativePainterTests`: unit, parity, and rendering tests.
 - `Oracle`: ECharts/ZRender golden-fixture generator and committed fixtures.
 - `upstream`: pinned, read-only ECharts and ZRender reference checkouts.
 - `scripts`: synchronization, build, and parity-check helpers.

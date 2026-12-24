@@ -252,7 +252,7 @@ Swift 仍使用官方的 `title`、`legend`、`tooltip`、`xAxis`、`series`、`
 | 空对象 `{}` | `[:] as [String: Any]` |
 | 数组 `[]` | 有明确元素类型的 `[]`，如 `[Any]()` 或 `[[String: Any]]()` |
 | 对象数组 `[{…}, {…}]` | `[[String: Any]]`；多个 series / axis / dataZoom 保留数组结构 |
-| `number` | 数据、坐标、尺寸优先使用 `Double`，如 `18.0`；不要依赖所有内部路径都能把 `Int` 自动转换 |
+| `number` | `Int`、`Double`、`CGFloat` 和 `NSNumber`（如 `JSONSerialization` 的结果）都可以，`setOption` 会统一转换；`data`、`source` 中的原始数据保留传入时的类型，formatter 和事件回调拿到的也是原类型 |
 | `true / false` | `Bool` |
 | `"60%"`、`"center"`、`"category"` | 原样保留为 `String`；含义仍由对应 option 字段决定 |
 | 对象中省略的属性 / `undefined` | 不放入字典；`option["key"] = nil` 是删除键 |
@@ -305,8 +305,12 @@ let datasetOption: [String: Any] = [
 字符串模板仍可使用，如 `label.formatter: "{b}: {c}"`。函数形式需要使用实现所接受的 Swift 参数和返回类型，不能把 JavaScript 函数字符串作为 formatter。
 
 ```swift
+// value 的类型是 Any：保留传入时的类型，缺失数据为 nil。NSNumber 接受任意数值类型，并把 32.0 输出为 32。
+func valueText(_ value: Any) -> String {
+    (value as? NSNumber)?.stringValue ?? "-"
+}
 let labelFormatter: (CallbackDataParams) -> String = { params in
-    "\(params.name): \(params.value)"
+    "\(params.name): \(valueText(params.value))"
 }
 let formattedPieOption: [String: Any] = [
     "series": [[
@@ -324,7 +328,7 @@ let formattedPieOption: [String: Any] = [
 
 ```swift
 let axisTooltipFormatter: TooltipFormatterCallback<[TooltipCallbackDataParams]> = { items, _, _ in
-    items.map { "\($0.seriesName ?? ""): \($0.value)" }.joined(separator: "\n")
+    items.map { "\($0.name): \(valueText($0.value))" }.joined(separator: "\n")
 }
 let axisTooltip: [String: Any] = [
     "trigger": "axis",
@@ -607,6 +611,8 @@ func resizeChart(_ chart: EChartsView, width: Double, height: Double) {
     chart.resize(size)
 }
 ```
+
+与 Web 版相同，指定过的宽高会被保留：之后不带参数的 `chart.resize()` 继续使用它，不再跟随 host.bounds。尺寸没有变化，或者新的宽高不是正数时，`resize` 不做任何事。
 
 宽高采用 UIKit / AppKit 的逻辑坐标单位；devicePixelRatio 用于后端位图分辨率，不需要应用自行把所有坐标乘以屏幕 scale。Auto Layout / SwiftUI 改变容器尺寸后，仍需通过生命周期回调通知 chart。
 

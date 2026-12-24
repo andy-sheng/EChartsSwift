@@ -14,6 +14,10 @@ as â€œclick F, click F again without moving the pointer, then leave the legend.â
 `capture-demo-screenshots.sh --action` also accepts one independent action. Its contact sheets remain
 the right tool for entrance and single-action animation phases.
 
+`gallery-regression.py` compares the port with itself instead of with echarts.js: it renders all demos
+of both galleries and dumps their scene graphs on two commits, then lists every demo that changed. Use it
+for changes that should not be visible at all; its header explains the steps.
+
 The interaction-visual workflow keeps one chart instance alive for the entire scenario. A
 `clickLegend` step resolves the *current* rebuilt LegendItem and sends `mousemove` (when requested),
 `mousedown`, `mouseup`, and `click` through ZRender's real Handler. It does not replace the click with
@@ -42,36 +46,27 @@ Native captures are painted from the live `view.zr.storage` display list. Do not
 `ec.getRoot()`: tooltip content, axisPointer lines/labels/handles and other host-owned overlays are
 direct zrender roots and would disappear from the evidence.
 
-## Run every official line case
+## Run every case of an official category
 
 ```sh
-DEMO_CAPTURE_BINARY=.build/debug/EChartsDemoGallery \
-  scripts/capture-line-interaction-visuals.sh \
-  build/line-interaction-scenarios \
-  build/line-interaction-visuals-livezr
-```
-
-The gallery binary enumerates the official UI's `line` section, including cross-listed cases, and
-generates one scenario per Native-supported demo. The batch continues after a single capture failure
-and prints a final passed/failed summary. It covers representative line-series hovers and cleanup,
-every backed visible legend item off/on, slider dataZoom drags, restore, the draggable-points graphic
-target, and the tooltip-touch axisPointer handle.
-
-## Run every official bar case
-
-```sh
-DEMO_CAPTURE_BINARY=.build/debug/EChartsDemoGallery \
-  scripts/capture-bar-interaction-visuals.sh \
+scripts/capture-category-interaction-visuals.sh line
+scripts/capture-category-interaction-visuals.sh bar \
   build/bar-interaction-scenarios \
   build/bar-interaction-visuals
 ```
 
-This uses the same same-instance runner and enumerates the official UI's complete `bar` section,
-including dataset and matrix examples cross-listed by the gallery. Generated scenarios cover real
-bar-element hover and cleanup, every backed visible legend item off/on, slider dataZoom drags,
-toolbox restore, and click-driven drilldown targets. Keep intended interactions that were removed
-from a static gallery option (for example upstream callbacks) separate from live-target discovery;
-otherwise a missing handler can be mistaken for a passing non-interactive chart.
+The first argument is a section of the official gallery (`line`, `bar`, `pie`, `scatter`, `map`,
+`tree`, `treemap`, ...). The gallery binary enumerates the section, including cross-listed cases, and
+generates one scenario per Native-supported demo. The batch continues after a single capture failure
+and prints a final passed/failed summary. `DEMO_CAPTURE_BINARY` skips the build.
+
+Generated scenarios cover hover and cleanup on real series elements, every backed visible legend item
+off/on, slider dataZoom drags, toolbox restore, and click-driven drilldown targets. `line` adds the
+draggable-points graphic target and the tooltip-touch axisPointer handle. In `line`, `bar`, `pie` and
+`scatter` only the series of the section itself are exercised, in every other section all non-silent
+series. Keep intended interactions that were removed from a static gallery option (for example upstream
+callbacks) separate from live-target discovery; otherwise a missing handler can be mistaken for a
+passing non-interactive chart.
 
 The generated manifest records `legendInteractionCount` and `coverageNotes`. A visible control whose
 hit region is obscured by another interactive component is reported as a coverage gap instead of
