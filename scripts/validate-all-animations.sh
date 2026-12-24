@@ -1,15 +1,22 @@
 #!/bin/zsh
+# Compare the animations of all gallery demos with echarts.js: which demos animate at all, and frames plus
+# invariants of the timer-driven ones.
+#
+# Usage: scripts/validate-all-animations.sh [output-dir]     (default: build/animation-validation)
+# Environment: DEMO_CAPTURE_BINARY (skip the release build), ANIMATION_CAPTURE_FRAMES=0 (no frames)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 output_root="${1:-$repo_root/build/animation-validation}"
-binary="$repo_root/Examples/PainterGallery/.build/release/EChartsDemoGallery"
+binary="${DEMO_CAPTURE_BINARY:-}"
 capture_frames="${ANIMATION_CAPTURE_FRAMES:-1}"
 
 mkdir -p "$output_root"
-cd "$repo_root"
 
-swift build --package-path "$repo_root/Examples/PainterGallery" -c release
+if [[ -z "$binary" ]]; then
+  swift build --package-path "$repo_root/Examples/PainterGallery" -c release --product EChartsDemoGallery
+  binary="$(swift build --package-path "$repo_root/Examples/PainterGallery" -c release --show-bin-path | tail -1)/EChartsDemoGallery"
+fi
 "$binary" --scene-manifest "$output_root/manifest.json" 2
 "$binary" --list-driven > "$output_root/driven-demos.txt"
 

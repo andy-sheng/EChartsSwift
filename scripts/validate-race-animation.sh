@@ -1,10 +1,19 @@
 #!/bin/zsh
+# Capture frames of the race demos, native and echarts.js, and check their animation invariants.
+# See "Race animation validation" in VISUAL_INTERACTION_TESTING.md.
+#
+# Usage: scripts/validate-race-animation.sh [output-dir]     (default: build/race-animation-validation)
+# Environment: DEMO_CAPTURE_BINARY (skip the build)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 output_root="${1:-$repo_root/build/race-animation-validation}"
+binary="${DEMO_CAPTURE_BINARY:-}"
 
-cd "$repo_root"
+if [[ -z "$binary" ]]; then
+  swift build --package-path "$repo_root/Examples/PainterGallery" --product EChartsDemoGallery
+  binary="$(swift build --package-path "$repo_root/Examples/PainterGallery" --show-bin-path | tail -1)/EChartsDemoGallery"
+fi
 
 validate_case() {
   local demo="$1"
@@ -12,9 +21,9 @@ validate_case() {
   local output_dir="$output_root/$demo"
 
   mkdir -p "$output_dir"
-  swift run --package-path Examples/PainterGallery EChartsDemoGallery --anim-native "$demo" "$output_dir" "$offsets"
-  swift run --package-path Examples/PainterGallery EChartsDemoGallery --anim-web "$demo" "$output_dir" "$offsets"
-  swift run --package-path Examples/PainterGallery EChartsDemoGallery --anim-invariant "$demo" "$offsets" \
+  "$binary" --anim-native "$demo" "$output_dir" "$offsets"
+  "$binary" --anim-web "$demo" "$output_dir" "$offsets"
+  "$binary" --anim-invariant "$demo" "$offsets" \
     > "$output_dir/invariants.txt"
 }
 

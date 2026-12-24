@@ -59,18 +59,23 @@ if [ "$CONFIG" = "release" ]; then
     BUILD_MODE="release, WMO"
   else
     BUILD_MODE="release, incremental -O"
-    SWIFT_ARGS=(--scratch-path "$ROOT/build/swiftpm-release-optimized"
+    # The default build system of Swift 6.4 always asks for whole-module output in release and fails
+    # with "unable to open dependencies file", so this mode keeps the native one.
+    SWIFT_ARGS=(--scratch-path "$ROOT/build/swiftpm-release-optimized" --build-system native
                 -Xswiftc -no-whole-module-optimization -Xswiftc -incremental)
   fi
 fi
 
 say() { printf '\n\033[1;36m==>\033[0m %s\n' "$*"; }
 
+source "$ROOT/scripts/build-prerequisites.sh"
+
 # ---------------------------------------------------------------------------
 # 1. Sync upstream (clone/fetch each repo to the locked SHA + echarts dist).
 # ---------------------------------------------------------------------------
 say "1/3  Syncing pinned upstream checkouts"
-"$ROOT/scripts/sync-upstream.sh"
+prepare_upstream
+require_rasterizer_painter
 
 # ---------------------------------------------------------------------------
 # 2. Ensure upstream echarts's dist (the web-pane dependency) is present.
@@ -125,13 +130,7 @@ codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 # ---------------------------------------------------------------------------
 # Make sure the staging dir is gitignored (it's a local artifact).
 # ---------------------------------------------------------------------------
-REL_OUT="${OUT#$ROOT/}"
-GI="$ROOT/.gitignore"
-PATTERN="/$REL_OUT/"
-if [ -f "$GI" ] && ! grep -qxF "$PATTERN" "$GI"; then
-  printf '\n# EChartsDemoGallery staged .app (local dev/test artifact, built by scripts/build-echarts-gallery.sh)\n%s\n' "$PATTERN" >> "$GI"
-  echo "added '$PATTERN' to .gitignore"
-fi
+ignore_staging_dir
 
 say "Done — $APP"
 echo "Launch:  open \"$APP\""

@@ -38,7 +38,8 @@ done
 fail=0
 echarts_version=""
 
-while read -r name url sha version _rest; do
+# `|| [ -n "$name" ]`: do not lose the last line if the file does not end with a newline.
+while read -r name url sha version _rest || [ -n "${name:-}" ]; do
   [ -z "${name:-}" ] && continue
   case "$name" in \#*) continue ;; esac
   dir="$ROOT/upstream/$name"
@@ -74,13 +75,30 @@ done < "$LOCK"
 
 # echarts prebuilt dist — pinned by version, pulled from the npm CDN (no local build needed)
 dist="$ROOT/upstream/echarts/dist/echarts.js"
-if [ "$CHECK_ONLY" = 1 ]; then
-  if [ -f "$dist" ]; then echo "ok      echarts dist present"; else echo "MISSING echarts dist ($dist) — run without --check" >&2; fail=1; fi
-elif [ -n "$echarts_version" ]; then
-  if [ "$FORCE_DIST" = 1 ] || [ ! -f "$dist" ]; then
+# The dist is not part of the git checkout, so it has to be compared with the lock separately. Otherwise
+# it stays at the old version when the lock is bumped, and new fixtures are generated from it.
+dist_matches() {
+  local variable
+  [ -f "$dist" ] || return 1
+  # The bundle also contains the version of zrender: look up which variable is exported.
+  variable="$(sed -n 's/^ *exports\.version = \(.*\);$/\1/p' "$dist")"
+  grep -qF "var $variable = '$echarts_version';" "$dist"
+}
+if [ -z "$echarts_version" ]; then
+  echo "no echarts entry in $LOCK" >&2; fail=1
+elif [ "$CHECK_ONLY" = 1 ]; then
+  if dist_matches; then
+    echo "ok      echarts dist (v$echarts_version)"
+  else
+    echo "DRIFT   echarts dist is missing or not v$echarts_version ($dist)" >&2; fail=1
+  fi
+else
+  if [ "$FORCE_DIST" = 1 ] || ! dist_matches; then
     echo ">> downloading echarts@$echarts_version prebuilt dist ..."
     mkdir -p "$(dirname "$dist")"
-    curl -fsSL "$CDN/echarts@$echarts_version/dist/echarts.js" -o "$dist"
+    trap 'rm -f "$dist.part"' EXIT
+    curl -fsSL "$CDN/echarts@$echarts_version/dist/echarts.js" -o "$dist.part"
+    mv "$dist.part" "$dist"
   fi
   echo "ok      echarts dist (v$echarts_version)"
 fi

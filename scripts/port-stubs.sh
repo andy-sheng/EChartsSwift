@@ -17,44 +17,56 @@
 # is itself a finding, so it is reported too.
 #
 # Usage:
-#   scripts/port-stubs.sh            report against the debug build (builds it if needed)
-#   scripts/port-stubs.sh --check    non-zero if any NEW stub id appears that is not in the baseline
-#                                    below — so a new silent stub cannot be added unnoticed
+#   scripts/port-stubs.sh            report against the debug build (builds it first)
+#   scripts/port-stubs.sh --check    non-zero if a demo hits a stub that is not in the baseline below, if
+#                                    a demo crashes, or if the baseline lists a stub that no demo hits any
+#                                    more — so neither a new silent stub nor a stale baseline goes unnoticed
+#
+# Environment: JOBS (default 4), BIN (use this gallery executable instead of building one).
 #
 # To close a gap: implement it, delete its `PortStub.hit(...)` call, and drop its id from BASELINE.
 
-set -uo pipefail
+set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
 
-# Stub ids known to be hit today. This is the inventory — it may only ever SHRINK.
-BASELINE=(
-  "axisModelCreator.registerComponentModel"
-  "axisModelCreator.registerSubTypeDefaulter"
-  "SliderZoomView._showDataInfo"
-  "toolboxFeatures.SaveAsImage"
-  "axisStatistics.EChartsExtensionInstallRegisters.registerProcessor"
-)
+# Stub ids known to be hit by a demo today, separated by spaces. This may only ever SHRINK.
+BASELINE=""
 
 CHECK=0
-[ "${1:-}" = "--check" ] && CHECK=1
+case "${1:-}" in
+  "")        ;;
+  --check)   CHECK=1 ;;
+  -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+  *)         echo "unknown arg: $1" >&2; exit 2 ;;
+esac
 
-BIN="Examples/PainterGallery/.build/debug/EChartsDemoGallery"
-[ -x "$BIN" ] || swift build --package-path Examples/PainterGallery --product EChartsDemoGallery >/dev/null || exit 1
+if [ -z "${BIN:-}" ]; then
+  # Always build: a report about an old executable is worse than none.
+  swift build --package-path "$ROOT/Examples/PainterGallery" --product EChartsDemoGallery >&2
+  BIN="$(swift build --package-path "$ROOT/Examples/PainterGallery" --show-bin-path)/EChartsDemoGallery"
+fi
+export BIN
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+export TMP
+mkdir "$TMP/out"
 
-"$BIN" --list 2>/dev/null | awk -F'\t' '$3 == "native:yes" { print $1 }' > "$TMP/demos.txt"
+"$BIN" --list | awk -F'\t' '$3 == "native:yes" { print $1 }' > "$TMP/demos.txt"
 total=$(wc -l < "$TMP/demos.txt" | tr -d ' ')
+[ "$total" -gt 0 ] || { echo "$BIN lists no native demos" >&2; exit 1; }
 
-crashed=0
+# The gallery prints: STUB \t id \t count \t consequence
+tr '\n' '\0' < "$TMP/demos.txt" | xargs -0 -P "${JOBS:-4}" -I{} sh -c '
+  exec 2>/dev/null
+  "$BIN" --port-stubs "$1" > "$TMP/out/$1" || touch "$TMP/out/$1.crashed"
+' sh {}
+
+: > "$TMP/hits.tsv"; : > "$TMP/crashed.txt"
 while read -r name; do
-  if ! "$BIN" --port-stubs "$name" > "$TMP/out" 2>/dev/null; then
-    echo "$name" >> "$TMP/crashed.txt"; crashed=$((crashed + 1)); continue
-  fi
-  # STUB \t id \t count \t consequence
-  awk -F'\t' -v d="$name" '$1 == "STUB" { print $2 "\t" $4 "\t" d }' "$TMP/out" >> "$TMP/hits.tsv"
+  if [ -e "$TMP/out/$name.crashed" ]; then echo "$name" >> "$TMP/crashed.txt"; continue; fi
+  awk -F'\t' -v d="$name" '$1 == "STUB" { print $2 "\t" $4 "\t" d }' "$TMP/out/$name" >> "$TMP/hits.tsv"
 done < "$TMP/demos.txt"
+cut -f1 "$TMP/hits.tsv" | sort -u > "$TMP/ids.txt"
 
 echo "swept $total native demos"
 echo
@@ -62,11 +74,11 @@ echo
 if [ -s "$TMP/hits.tsv" ]; then
   echo "UNIMPLEMENTED BEHAVIOUR THAT DEMOS ACTUALLY DEPEND ON"
   echo
-  cut -f1 "$TMP/hits.tsv" | sort -u | while read -r id; do
-    n=$(awk -F'\t' -v i="$id" '$1 == i' "$TMP/hits.tsv" | cut -f3 | sort -u | wc -l | tr -d ' ')
+  while read -r id; do
+    n=$(awk -F'\t' -v i="$id" '$1 == i { print $3 }' "$TMP/hits.tsv" | sort -u | wc -l | tr -d ' ')
     why=$(awk -F'\t' -v i="$id" '$1 == i { print $2; exit }' "$TMP/hits.tsv")
     printf '  %-58s %s demo(s)\n      %s\n' "$id" "$n" "$why"
-  done
+  done < "$TMP/ids.txt"
   echo
 else
   echo "no PORT-STUB hit by any demo"
@@ -81,13 +93,15 @@ fi
 
 if [ "$CHECK" = 1 ]; then
   status=0
+  tr ' ' '\n' <<< "$BASELINE" | sed '/^$/d' | sort -u > "$TMP/baseline.txt"
   while read -r id; do
-    known=0
-    for b in "${BASELINE[@]}"; do [ "$b" = "$id" ] && known=1; done
-    if [ "$known" = 0 ]; then
-      echo "NEW SILENT STUB (not in scripts/port-stubs.sh BASELINE): $id" >&2
-      status=1
-    fi
-  done < <(cut -f1 "$TMP/hits.tsv" 2>/dev/null | sort -u)
+    echo "NEW SILENT STUB (not in scripts/port-stubs.sh BASELINE): $id" >&2; status=1
+  done < <(comm -23 "$TMP/ids.txt" "$TMP/baseline.txt")
+  while read -r id; do
+    echo "STALE BASELINE (no demo hits it any more, remove it from scripts/port-stubs.sh): $id" >&2; status=1
+  done < <(comm -13 "$TMP/ids.txt" "$TMP/baseline.txt")
+  if [ -s "$TMP/crashed.txt" ]; then
+    echo "$(wc -l < "$TMP/crashed.txt" | tr -d ' ') demo(s) crashed" >&2; status=1
+  fi
   exit $status
 fi

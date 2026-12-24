@@ -61,17 +61,21 @@ if [ "$CONFIG" = "release" ]; then
     SWIFT_ARGS=(--scratch-path "$ROOT/build/swiftpm-ios-wmo")
   else
     BUILD_MODE="release, incremental -O"
-    SWIFT_ARGS+=( -Xswiftc -no-whole-module-optimization -Xswiftc -incremental )
+    # The default build system of Swift 6.4 always asks for whole-module output in release and fails
+    # with "unable to open dependencies file", so this mode keeps the native one.
+    SWIFT_ARGS+=( --build-system native -Xswiftc -no-whole-module-optimization -Xswiftc -incremental )
   fi
 fi
 
 say() { printf '\n\033[1;36m==>\033[0m %s\n' "$*"; }
 
+source "$ROOT/scripts/build-prerequisites.sh"
+
 # ---------------------------------------------------------------------------
 # 1. Sync upstream (clone/fetch each repo to the locked SHA + echarts dist).
 # ---------------------------------------------------------------------------
 say "1/3  Syncing pinned upstream checkouts"
-"$ROOT/scripts/sync-upstream.sh"
+prepare_upstream
 
 # ---------------------------------------------------------------------------
 # 2. Ensure upstream echarts's dist (the web-pane dependency) is present.
@@ -124,6 +128,7 @@ cat > "$APP/Info.plist" <<'PLIST'
         <key>UIApplicationSupportsMultipleScenes</key><false/>
         <key>UISceneConfigurations</key><dict/>
     </dict>
+    <key>UIApplicationSupportsIndirectInputEvents</key> <true/>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>
