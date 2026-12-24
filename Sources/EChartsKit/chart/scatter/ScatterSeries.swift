@@ -29,12 +29,10 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                 -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';               -> SeriesData (data/SeriesData.swift).
 //   import { BrushCommonSelectorsForSeries } from '../../component/brush/selector';
-//       -> BrushCommonSelectorsForSeries (component/brush/brushVisual.swift). The scatter `brushSelector`
-//          override is still deferred (see below).
+//       -> BrushCommonSelectorsForSeries (component/brush/brushVisual.swift).
 //   import tokens from '../../visual/tokens';
-//       -> note: tokens (visual/tokens.swift) is ported. `tokens.color.primary` is inlined verbatim as its
-//          resolved constant in `defaultOption` (same convention as BarSeries.swift);
-//          a live `tokens` read could replace the inlined constant.
+//       -> visual/tokens.swift. `tokens.color.primary` is inlined verbatim as its resolved constant in
+//          `defaultOption` (same convention as BarSeries.swift):
 //            tokens.color.primary = color.neutral80 = '#3c3c41'
 
 // ============================================================================
@@ -77,9 +75,7 @@ open class ScatterSeriesModel: SeriesModel {
     public override class var type: ComponentFullType { return "series.scatter" }
 
     // upstream: static readonly dependencies = ['grid', 'polar', 'geo', 'singleAxis', 'calendar', 'matrix'];
-    //   cartesian2d / polar / geo scatter are renderable now (see ScatterView); singleAxis /
-    //   calendar / matrix scatter are still deferred though their coord systems are ported. The dependency
-    //   list is kept verbatim so registration/topo order matches.
+    //   The dependency list is kept verbatim so registration/topo order matches.
     public override class var dependencies: [String] {
         return ["grid", "polar", "geo", "singleAxis", "calendar", "matrix"]
     }
@@ -94,51 +90,10 @@ open class ScatterSeriesModel: SeriesModel {
         self.hasSymbolVisual = true
     }
 
-    // Scatter's legend swatch is its data symbol (a circle by default), not the default filled rect.
-    //   Build a single symbol tinted with the series color; hollow variants ('emptyCircle') stroke +
-    //   white-fill like the chart symbols.
-    open override func getLegendIcon(_ opt: LegendIconParams) -> Element? {
-        // Prefer the legend-computed `opt.itemStyle.fill` (upstream getLegendIcon uses it): the resolved
-        //   series color when the item is SELECTED, and the grey `inactiveColor` when UNSELECTED. This is
-        //   stable even for a legend-filtered (toggled-off) series, whose data visual is gone — reading
-        //   getData().getVisual there returned nil, so the icon lost its fill and VANISHED instead of
-        //   greying out. Fall back to the series data visual only when itemStyle has no usable fill.
-        let colorZR: ZRenderKit.ZRColor? = {
-            if let f = opt.itemStyle["fill"] {
-                if let paint = zrPaintFromStyleValue(f) { return paint }
-            }
-            guard let s = self.getData().getVisual("style") as? [String: Any] else { return nil }
-            for key in ["fill", "stroke"] {
-                if let paint = zrPaintFromStyleValue(s[key]) { return paint }
-            }
-            return nil
-        }()
-
-        let visualType = (self.getData().getVisual("symbol") as? String) ?? (self.get("symbol", false) as? String)
-        let symbolType = (visualType == nil || visualType == "none") ? "circle" : visualType!
-        let size = opt.itemHeight
-        guard let sym = symbol.createSymbol(
-            symbolType, (opt.itemWidth - size) / 2, 0, size, size, colorZR
-        ) as? Path else { return nil }
-        // Preserve the full legend-resolved series style, not just its colour. In particular,
-        // scatter-large uses itemStyle.opacity and the Web legend inherits that opacity.
-        _ = sym.setStyle(barStyleFromDict(opt.itemStyle))
-        if symbolType.contains("empty") {
-            sym.pathStyle.stroke = colorZR
-            sym.pathStyle.fill = .string("#fff")
-            sym.pathStyle.lineWidth = 2
-        } else {
-            sym.pathStyle.fill = colorZR
-        }
-        let group = Group()
-        _ = group.add(sym)
-        return group
-    }
-
     // upstream: getInitialData(option, ecModel): SeriesData {
     //     return createSeriesData(null, this, { useEncodeDefaulter: true });
     // }
-    //   Identical to LineSeries — reuses the ported createSeriesData + real SourceManager (Phase 6c).
+    //   Identical to LineSeries.
     open override func getInitialData(_ option: ModelOption?, _ ecModel: GlobalModel?) -> SeriesData? {
         return createSeriesData(nil, self, CreateSeriesDataOpt(useEncodeDefaulter: true))
     }
@@ -163,7 +118,7 @@ open class ScatterSeriesModel: SeriesModel {
         let progressive = (self.option as? [String: Any])?["progressive"]
         // if (progressive == null) { return this.option.large ? 5e3 : this.get('progressive'); }
         if progressive == nil || progressive is NSNull {
-            return scatterTruthy((self.option as? [String: Any])?["large"]) ? (5e3 as Any) : self.get("progressive")
+            return number.jsTruthy((self.option as? [String: Any])?["large"]) ? (5e3 as Any) : self.get("progressive")
         }
         // return progressive;
         return progressive
@@ -175,11 +130,11 @@ open class ScatterSeriesModel: SeriesModel {
         let progressiveThreshold = (self.option as? [String: Any])?["progressiveThreshold"]
         // if (progressiveThreshold == null) { return this.option.large ? 1e4 : this.get('progressiveThreshold'); }
         if progressiveThreshold == nil || progressiveThreshold is NSNull {
-            return scatterTruthy((self.option as? [String: Any])?["large"])
-                ? 1e4 : scatterNum(self.get("progressiveThreshold"))
+            return number.jsTruthy((self.option as? [String: Any])?["large"])
+                ? 1e4 : number.numberCoerce(self.get("progressiveThreshold"))
         }
         // return progressiveThreshold;
-        return scatterNum(progressiveThreshold)
+        return number.numberCoerce(progressiveThreshold)
     }
 
     // getZLevelKey()
@@ -229,7 +184,6 @@ open class ScatterSeriesModel: SeriesModel {
             "select": [
                 "itemStyle": [
                     // tokens.color.primary inlined as its resolved constant (color.neutral80);
-                    //   visual/tokens.swift is ported (Tokens.color.primary) if a live read is wanted.
                     "borderColor": "#3c3c41"   // tokens.color.primary
                 ] as [String: Any]
             ] as [String: Any],
@@ -245,28 +199,3 @@ open class ScatterSeriesModel: SeriesModel {
 // export default ScatterSeriesModel;  -> `open class ScatterSeriesModel` above.
 
 // MARK: - Port helpers (not upstream symbols)
-
-// Coerce a dynamic option value to Double (NaN when non-numeric), mirroring `as number`.
-private func scatterNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
-}
-
-// JS truthiness of `this.option.large` (nil/false/0/"" -> false).
-private func scatterTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let i as Int: return i != 0
-    case let d as Double: return d != 0
-    case let n as NSNumber: return n.doubleValue != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}

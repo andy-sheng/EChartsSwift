@@ -43,69 +43,9 @@ import ZRenderKit
 //   import { ImageStyleProps } from 'zrender/src/graphic/Image';                → ZRenderKit.ImageStyleProps
 //   import ZRText, { TextStyleProps } from 'zrender/src/graphic/Text';          → ZRenderKit.ZRText / TextStyleProps
 
-// ============================================================================
-// FORWARD-REFERENCE PLACEHOLDERS
-// Upstream `types.ts` `import type`s these from sibling echarts files that are
-// NOT yet ported in this phase (handled by other agents). They are declared
-// here as minimal placeholders so this spine file compiles. The agent that
-// ports the corresponding source file MUST remove the placeholder here and
-// replace it with the real, fully-ported type.
-// ============================================================================
-
-// '../model/mixin/dataFormat' — DataFormatMixin
-//   Now ported: see `DataFormatMixin` (protocol + extension) in model/mixin/dataFormat.swift.
-// '../model/Global' — GlobalModel
-//   The real `GlobalModel` (`open class GlobalModel: Model, PaletteMixin`) is now ported in
-//   model/Global.swift (this phase); the forward-reference placeholder protocol was removed to avoid
-//   a redeclaration. Generics are dropped per CONVENTIONS (`Opt` -> the dynamic `ECUnitOption` bag).
-//   Existing uses (`GlobalModel` as a param/return type, closure types) resolve against the class,
-//   which is a subclass of `Model` and conforms to `AnyObject`.
-// '../core/ExtensionAPI' — ExtensionAPI
-//   Now the real `open class ExtensionAPI` (core/ExtensionAPI.swift); the placeholder protocol is
-//   removed to avoid a redeclaration. Existing uses (param/return/closure types) resolve against the
-//   class, which conforms to `AnyObject`.
-// '../model/Series' — SeriesModel (upstream is generic SeriesModel<Opt>)
-//   The real `SeriesModel` (`open class SeriesModel: ComponentModel, PaletteMixin, DataHost`) is now
-//   ported in model/Series.swift (this phase); the forward-reference placeholder protocol was removed
-//   to avoid a redeclaration. Generics are dropped per CONVENTIONS (`Opt` -> the dynamic `ModelOption`
-//   = `Any` option bag). Existing uses (`[SeriesModel]`, params, closure types) continue to resolve
-//   against the class.
-//   the placeholder protocol exposed a *non-optional* `ecModel: GlobalModel`; the real
-//   class inherits `Model.ecModel: GlobalModel?` (optional). Consumers that read `seriesModel.ecModel`
-//   as non-optional (e.g. data/helper/sourceHelper) must unwrap once Model.ecModel optionality is
-//   reconciled with Global.
-// '../data/SeriesData' — SeriesData
-//   The real `SeriesData` (`final class`) is now ported in data/SeriesData.swift; the
-//   forward-reference placeholder protocol was removed to avoid a redeclaration (the class
-//   provides `dimensions`/`getDimensionInfo`/`getDimensionIndex` consumed by dimensionHelper).
-// '../data/Source' — Source
-//   The real `Source` (typealias to `SourceImpl`) is now ported in data/Source.swift;
-//   the forward-reference placeholder protocol was removed to avoid a redeclaration.
-// '../model/Model' — Model (upstream is generic Model<Opt>)
-//   The real `Model` (`open class`) is now ported in model/Model.swift (Phase 5c); the
-//   forward-reference placeholder protocol was removed to avoid a redeclaration. Generics are
-//   dropped per CONVENTIONS (`Opt` -> the dynamic `ModelOption` = `Any` option bag).
-// '../model/Component' — ComponentModel (upstream is generic ComponentModel<Opt>)
-//   The real `ComponentModel` (`open class ComponentModel: Model, ClassManageable`) is now ported in
-//   model/Component.swift (this phase); the forward-reference placeholder protocol was removed to
-//   avoid a redeclaration. Generics are dropped per CONVENTIONS (`Opt` -> the dynamic `ModelOption`
-//   = `Any` option bag). Existing uses (`[ComponentModel]`, `ComponentModel & RoamHostModel`, params)
-//   continue to resolve against the class.
-// '../coord/View' — View
-//   The real `View` (`open class View: Transformable`) is now ported in coord/View.swift (Phase 23);
-//   the forward-reference placeholder protocol was removed to avoid a redeclaration (same pattern as
-//   `ComponentModel`/`ChartView` above). Existing opaque uses continue to resolve against the class.
-// '../view/Chart' — ChartView
-//   The real `ChartView` (`open class ChartView`) is now ported in view/Chart.swift (this phase);
-//   the forward-reference placeholder protocol was removed to avoid a redeclaration (same pattern
-//   as `ComponentModel` above). Existing opaque uses (`ChartView?`, `-> ChartView`, params in
-//   Scheduler/ExtensionAPI/modelUtil) continue to resolve against the class.
-// '../view/Component' — ComponentView
-//   Now ported: the real `open class ComponentView` lives in view/ComponentView.swift (this phase);
-//   the forward-reference placeholder protocol was removed to avoid a redeclaration. Existing uses
-//   (ExtensionAPI.getViewOfComponentModel return type, etc.) continue to resolve against the class.
+// The types that upstream imports from sibling files live in the files of the same name. Generics are
+//   dropped per CONVENTIONS (`Model<Opt>` -> `Model` with the dynamic `ModelOption` = `Any` option bag).
 // './format' — TooltipMarker = string | RichTextTooltipMarker.
-//   Now ported: see `format.TooltipMarker` (enum) in util/format.swift.
 public typealias TooltipMarker = format.TooltipMarker
 // '../data/DataStore' — DataStoreDimensionType = keyof typeof dataCtors
 public enum DataStoreDimensionType: String {                               // belongs to data/DataStore
@@ -117,11 +57,7 @@ public enum DataStoreDimensionType: String {                               // be
     case time
 }
 // '../data/helper/dimensionHelper' — DimensionUserOuputEncode
-public typealias DimensionUserOuputEncode = Dictionary<[Double]>           // note
-// './time' — PrimaryTimeUnit = (typeof primaryTimeUnits)[number]
-//   Now fully ported in util/time.swift (same module); the placeholder was removed.
-// '../core/task' — TaskPlanCallbackReturn, TaskProgressParams
-//   Now fully ported in core/task.swift (same module); the placeholders were removed.
+public typealias DimensionUserOuputEncode = Dictionary<[Double]>
 
 // DOM lib types referenced by upstream (browser only / backend seam, CONVENTIONS §9):
 public typealias HTMLElement = Any                                         // DOM type
@@ -254,19 +190,15 @@ public let COMPONENT_MAIN_TYPE_SERIES = "series"
 //   optional echarts-internal props. Modeled as a protocol (Swift cannot add stored props to the
 //   `Element` class via an interface).
 //
-// note (AUGMENTATION STRATEGY — SETTLED; this protocol is DECLARATION-ONLY, nothing conforms to
-//   it and nothing should read it). Because no concrete scene-graph type can host these props, every
-//   LIVE `ECElement` prop lives in a per-element side store keyed on `Element`, and there are exactly
-//   TWO of them, split by owner — do not invent a third:
-//     • the HIGH-DOWN half → `states.HighDownInner` / `states.getHighDownInner` (util/states.swift).
-//       Owns `hoverState`, `selected`, `onHoverStateChange`, `z2EmphasisLift`, `z2SelectLift`
-//       (+ upstream's `ExtendedProps` `__highByOuter`/`__highDownSilentOnTouch`/`__highDownDispatcher`,
-//       which is why the store is named for them). `highDownSilentOnTouch` belongs here when it lands.
-//     • EVERYTHING ELSE → `innerStore.ECElementProps` / `innerStore.getECElementProps`
-//       (util/innerStore.swift). Owns `tooltipDisabled` today; `disableLabelAnimation`,
-//       `forceLabelAnimation`, `disableLabelLayout` and `disableMorphing` go THERE when they land.
-//   A prop still listed below with no store entry is simply not consumed yet — add it to the store on
-//   the correct side of that line together with its first reader, never to a new bag.
+// note (this protocol is DECLARATION-ONLY, nothing conforms to it and nothing should read it). Because
+//   no concrete scene-graph type can host these props, they live in per-element side stores keyed on
+//   `Element`, split by owner:
+//     • the HIGH-DOWN half → `states.HighDownInner` / `states.getHighDownInner` (util/states.swift):
+//       `highDownSilentOnTouch`, `hoverState`, `selected`, `onHoverStateChange`, `z2EmphasisLift`, `z2SelectLift`
+//       (+ upstream's `ExtendedProps` `__highByOuter`/`__highDownSilentOnTouch`/`__highDownDispatcher`).
+//     • `tooltipDisabled`, `forceLabelAnimation`, `disableLabelAnimation`, `disableLabelLayout` →
+//       `innerStore.ECElementProps` / `innerStore.getECElementProps` (util/innerStore.swift).
+//     • `disableMorphing` → `getMorphInner` (animation/morphTransitionHelper.swift).
 public protocol ECElement: AnyObject {
     var highDownSilentOnTouch: Bool? { get set }
     var onHoverStateChange: ((DisplayState) -> Void)? { get set }
@@ -311,10 +243,7 @@ public protocol DataHost {
 }
 
 // upstream: interface DataModel extends Model<unknown>, DataHost, DataFormatMixin { ... }
-// `Model` is now a concrete `open class` (model/Model.swift); a Swift protocol cannot
-//   refine a class, so the `extends Model<unknown>` arm is dropped here. A `DataModel` is, in
-//   upstream, also a `Model` — conforming types are `ComponentModel`/`SeriesModel` subclasses of
-//   `Model` — but that IS-A relationship is no longer expressible through this protocol.
+//   A Swift protocol cannot refine a class, so the `extends Model<unknown>` arm is dropped here.
 public protocol DataModel: DataHost, DataFormatMixin {
     func getDataParams(_ dataIndex: Double, _ dataType: SeriesDataType?, _ el: Element?) -> CallbackDataParams
 }
@@ -401,7 +330,7 @@ public struct SelectChangedPayload {
 }
 
 // upstream: interface ViewRootGroup extends Group { __ecComponentInfo?: {...} } — augments
-//   the `Group` instance. Modeled as a protocol (note: confirm augmentation strategy).
+//   the `Group` instance. Modeled as a protocol that `ComponentView` conforms to.
 public struct ViewRootGroupComponentInfo {
     public var mainType: String
     public var index: Double
@@ -444,14 +373,6 @@ public protocol ECEventParams {
     /// Everything else the flat upstream object carries (payload fields on an action event, a
     /// component's custom `eventData` keys on an element event).
     subscript(key: String) -> Any? { get }
-}
-
-/// JS-number coercion for the dynamic event bags (a small integer boxes as `Int`, not `Double`).
-func ecEventNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? Float { return Double(f) }
-    return nil
 }
 
 // upstream: interface ECElementEvent extends ECEventData, CallbackDataParams { type, event? }
@@ -518,15 +439,15 @@ public struct ECElementEvent: ECEventParams {
         self.eventData = d
         self.componentType = d["componentType"] as? String
         self.componentSubType = d["componentSubType"] as? String
-        self.componentIndex = ecEventNumber(d["componentIndex"])
+        self.componentIndex = number.optionNumber(d["componentIndex"])
         self.seriesType = d["seriesType"] as? String
-        self.seriesIndex = ecEventNumber(d["seriesIndex"])
+        self.seriesIndex = number.optionNumber(d["seriesIndex"])
         self.seriesId = d["seriesId"] as? String
         self.seriesName = d["seriesName"] as? String
         self.name = d["name"] as? String
-        self.dataIndex = ecEventNumber(d["dataIndex"])
+        self.dataIndex = number.optionNumber(d["dataIndex"])
         self.data = d["data"]
-        self.dataType = d["dataType"] as? SeriesDataType
+        self.dataType = SeriesDataType(value: d["dataType"])
         self.value = d["value"]
         self.color = d["color"] as? ZRColor
     }
@@ -555,9 +476,9 @@ public struct ECActionEvent: ECEventParams {
     public var seriesId: String? { return eventData["seriesId"] as? String }
     public var seriesName: String? { return eventData["seriesName"] as? String }
     public var name: String? { return eventData["name"] as? String }
-    public var dataIndex: Double? { return ecEventNumber(eventData["dataIndex"]) }
+    public var dataIndex: Double? { return number.optionNumber(eventData["dataIndex"]) }
     public var data: Any? { return eventData["data"] }
-    public var dataType: SeriesDataType? { return eventData["dataType"] as? SeriesDataType }
+    public var dataType: SeriesDataType? { return SeriesDataType(value: eventData["dataType"]) }
     public var value: Any? { return eventData["value"] }
     public var color: ZRColor? { return eventData["color"] as? ZRColor }
     public subscript(key: String) -> Any? {
@@ -650,7 +571,8 @@ public struct ActionUpdateComponentQueryItem {
 public typealias ActionUpdateComponentQuery = [ActionUpdateComponentQueryItem]
 
 // upstream: (option: ECUnitOption, isTheme: boolean): void
-public typealias OptionPreprocessor = (ECUnitOption, Bool) -> Void
+//   upstream preprocessors mutate the option object they are given, hence `inout`.
+public typealias OptionPreprocessor = (inout ECUnitOption, Bool) -> Void
 
 // upstream: (ecModel: GlobalModel, api: ExtensionAPI): void
 public typealias PostUpdater = (GlobalModel, ExtensionAPI) -> Void
@@ -931,9 +853,7 @@ public typealias DimensionName = String
 public typealias DimensionLoose = Any                                     // string | number
 public typealias DimensionType = DataStoreDimensionType
 
-// createHashMap/HashMap are ported (util/modelUtil.swift shim); here the visual dimensions
-//   are still modeled simply as the key list.
-//   upstream: createHashMap<number, keyof DataVisualDimensions>([...]).
+// upstream: createHashMap<number, keyof DataVisualDimensions>([...]); modeled as the key list.
 public let VISUAL_DIMENSIONS: [String] = [
     "tooltip", "label", "itemName", "itemId", "itemGroupId", "itemChildGroupId", "seriesName"
 ]
@@ -985,6 +905,14 @@ public enum SeriesDataType: String {
     case main
     case node
     case edge
+
+    /// The type in a payload or event: the engine puts the case there, the caller of `dispatchAction` its name.
+    public init?(value: Any?) {
+        guard let type = (value as? SeriesDataType) ?? (value as? String).flatMap(SeriesDataType.init(rawValue:)) else {
+            return nil
+        }
+        self = type
+    }
 }
 
 
@@ -2399,18 +2327,33 @@ public struct AriaOptionMixin {
 public struct RoamPayload {
     // ---- inherited from Payload ----
     public var type: String // `${string}${typeof ROAM_ACTION_TYPE_SUFFIX}`
-    public var dx: Double
-    public var dy: Double
+    // optional, a pan has no `zoom` and a zoom no `dx` and `dy`.
+    public var dx: Double?
+    public var dy: Double?
     // This is a delta zoom, not an absolute zoom.
-    public var zoom: Double
-    public var originX: Double
-    public var originY: Double
+    public var zoom: Double?
+    public var originX: Double?
+    public var originY: Double?
     // ---- remaining Payload fields ----
     public var escapeConnect: Bool?
     public var batch: [PayloadItem]?
     public var excludeSeriesId: Any?
     public var animation: PayloadAnimationPart?
     public var other: Dictionary<Any> = [:]
+    // upstream casts the payload of the action.
+    public init(_ payload: Payload) {
+        self.type = payload.type
+        self.dx = number.optionNumber(payload.other["dx"])
+        self.dy = number.optionNumber(payload.other["dy"])
+        self.zoom = number.optionNumber(payload.other["zoom"])
+        self.originX = number.optionNumber(payload.other["originX"])
+        self.originY = number.optionNumber(payload.other["originY"])
+        self.escapeConnect = payload.escapeConnect
+        self.batch = payload.batch
+        self.excludeSeriesId = payload.excludeSeriesId
+        self.animation = payload.animation
+        self.other = payload.other
+    }
 }
 
 public let ROAM_ACTION_TYPE_SUFFIX = "Roam"
@@ -2421,7 +2364,7 @@ public let ROAM_ACTION_TYPE_SUFFIX = "Roam"
 public protocol RoamHostModel {
     // Can return a VIEW_COORD_SYS only if the it is owned by this series or component.
     // (See upstream comment.)
-    var __ownRoamView: () -> View? { get }
+    func __ownRoamView() -> View?
 }
 // upstream: ComponentModel<ComponentOption & RoamOptionMixin> & RoamHostModel
 public typealias RoamHostComponentOrSeries = ComponentModel & RoamHostModel  // generic option arg dropped

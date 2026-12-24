@@ -1,4 +1,4 @@
-// NativePainter — fresh native renderer (Core Graphics / Core Animation).
+// ApplePainterSupport — fresh native renderer (Core Graphics / Core Animation).
 // This is NOT a translation of zrender's CanvasPainter. It is a hand-written backend
 // that satisfies the renderer seam exported by ZRenderKit (see PathRebuilder).
 //
@@ -102,6 +102,11 @@ public struct TextStyle {
     /// Resolved canvas text-stroke dash pattern. `nil` means a solid outline.
     public var lineDash: [Double]?
     public var lineDashOffset: Double = 0
+    public var lineCap: CGLineCap = .butt
+    public var lineJoin: CGLineJoin = .miter
+    /// zrender uses 2 for text (`DEFAULT_TSPAN_STYLE`): glyph corners are so sharp that the canvas
+    /// default of 10 draws long spikes on letters like M, W and A.
+    public var miterLimit: Double = 10
 
     /// Canvas `textAlign` ('left'|'right'|'center'|'start'|'end') / `textBaseline`
     /// ('top'|'hanging'|'middle'|'alphabetic'|'ideographic'|'bottom').

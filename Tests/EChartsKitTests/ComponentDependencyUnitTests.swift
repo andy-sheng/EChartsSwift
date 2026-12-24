@@ -8,12 +8,8 @@
 //     `ComponentModel` subclass whose `type` / `dependencies` are compile-time class-var overrides.
 //     The upstream sequential type-name strings are irrelevant (only uniqueness matters); we use
 //     stable descriptive names and compare against those same constants.
-//   * The callback ORDER produced by `topologicalTravel` depends on `getAllClassMainTypes()`,
-//     which returns Swift `Dictionary` keys in UNSPECIFIED order (documented note in
-//     clazz.swift). Upstream relies on JS insertion-order iteration. We therefore assert the
-//     (componentType -> dependencies) MAPPING rather than the emission order. The dependency
-//     list per type is still asserted exactly (for single-class main types it is deterministic:
-//     ['dataset', ...declaredDeps]); the multi-subType case (a1) is order-normalized.
+//   * The registry keeps the registration order, like the JS object upstream iterates, so the callback
+//     order is asserted exactly as upstream does.
 //   * The global ComponentModel registry is process-wide static state. Each test uses uniquely
 //     named types so accumulation across tests forms disconnected graph components that never
 //     enter the traversed target set (verified against the algorithm).
@@ -27,6 +23,21 @@ private final class CDB_M1: ComponentModel { override class var type: ComponentF
     override class var dependencies: [String] { [B_a1, B_a2] } }
 private final class CDB_A1: ComponentModel { override class var type: ComponentFullType { B_a1 } }
 private final class CDB_A2: ComponentModel { override class var type: ComponentFullType { B_a2 } }
+
+// MARK: - topologicalTravel_a1IsAbsent
+private let A_m1 = "cdA_m1", A_a1 = "cdA_a1", A_a2 = "cdA_a2"
+private final class CDA_M1: ComponentModel { override class var type: ComponentFullType { A_m1 }
+    override class var dependencies: [String] { [A_a1, A_a2] } }
+private final class CDA_A2: ComponentModel { override class var type: ComponentFullType { A_a2 } }
+
+// MARK: - topologicalTravel_multipleEchartsInstance
+private let X_m1 = "cdX_m1", X_m2 = "cdX_m2", X_a1 = "cdX_a1", X_a2 = "cdX_a2"
+private final class CDX_M1: ComponentModel { override class var type: ComponentFullType { X_m1 }
+    override class var dependencies: [String] { [X_a1, X_a2] } }
+private final class CDX_M2: ComponentModel { override class var type: ComponentFullType { X_m2 }
+    override class var dependencies: [String] { [X_a1, X_m1] } }
+private final class CDX_A1: ComponentModel { override class var type: ComponentFullType { X_a1 } }
+private final class CDX_A2: ComponentModel { override class var type: ComponentFullType { X_a2 } }
 
 // MARK: - topologicalTravel_diamond
 private let D_m1 = "cdD_m1", D_a1 = "cdD_a1", D_a2 = "cdD_a2", D_a3 = "cdD_a3"
@@ -80,25 +91,24 @@ private final class CDS_A4: ComponentModel { override class var type: ComponentF
 
 final class ComponentDependencyUnitTests: XCTestCase {
 
+    private typealias TopoResultItem = (type: String, deps: [String])
+
     /// Run topologicalTravel over `targets` (fullNameList = all registered main types), returning
-    /// the emitted (componentType -> dependencies) mapping. Emission order is intentionally NOT
-    /// captured (see file header).
-    private func travel(_ targets: [String]) throws -> [String: [String]] {
-        var result: [String: [String]] = [:]
+    /// the emitted [componentType, dependencies] pairs in emission order.
+    private func travel(_ targets: [String]) throws -> [TopoResultItem] {
+        var result: [TopoResultItem] = []
         try ComponentModel.topologicalTravel(
             targets,
             ComponentModel.getAllClassMainTypes(),
-            { type, deps in result[type] = deps }
+            { type, deps in result.append((type, deps)) }
         )
         return result
     }
 
-    private func assertMapping(_ actual: [String: [String]], _ expected: [String: [String]],
-                               file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(Set(actual.keys), Set(expected.keys), "traversed types", file: file, line: line)
-        for (k, v) in expected {
-            XCTAssertEqual(actual[k], v, "deps of \(k)", file: file, line: line)
-        }
+    private func assertResult(_ actual: [TopoResultItem], _ expected: [TopoResultItem],
+                              file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(actual.map { $0.type }, expected.map { $0.type }, "traversed types", file: file, line: line)
+        XCTAssertEqual(actual.map { $0.deps }, expected.map { $0.deps }, "dependencies", file: file, line: line)
     }
 
     func test_topologicalTravel_base() throws {
@@ -106,10 +116,20 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDB_A1.self)
         ComponentModel.registerClass(CDB_A2.self)
         let result = try travel([B_m1, B_a1, B_a2])
-        assertMapping(result, [
-            B_a2: ["dataset"],
-            B_a1: ["dataset"],
-            B_m1: ["dataset", B_a1, B_a2],
+        assertResult(result, [
+            (B_a2, ["dataset"]),
+            (B_a1, ["dataset"]),
+            (B_m1, ["dataset", B_a1, B_a2]),
+        ])
+    }
+
+    func test_topologicalTravel_a1IsAbsent() throws {
+        ComponentModel.registerClass(CDA_M1.self)
+        ComponentModel.registerClass(CDA_A2.self)
+        let result = try travel([A_m1, A_a2])
+        assertResult(result, [
+            (A_a2, ["dataset"]),
+            (A_m1, ["dataset", A_a1, A_a2]),
         ])
     }
 
@@ -124,10 +144,10 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDI_A1.self)
         ComponentModel.registerClass(CDI_M1.self)
         let result = try travel([I_a1, I_a2, I_m1])
-        assertMapping(result, [
-            I_a1: ["dataset"],
-            I_a2: ["dataset"],
-            I_m1: ["dataset", I_a2],
+        assertResult(result, [
+            (I_a1, ["dataset"]),
+            (I_a2, ["dataset"]),
+            (I_m1, ["dataset", I_a2]),
         ])
     }
 
@@ -137,11 +157,11 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDD_A3.self)
         ComponentModel.registerClass(CDD_M1.self)
         let result = try travel([D_m1, D_a1, D_a2, D_a3])
-        assertMapping(result, [
-            D_a1: ["dataset"],
-            D_a3: ["dataset", D_a1],
-            D_a2: ["dataset", D_a1],
-            D_m1: ["dataset", D_a2, D_a3],
+        assertResult(result, [
+            (D_a1, ["dataset"]),
+            (D_a3, ["dataset", D_a1]),
+            (D_a2, ["dataset", D_a1]),
+            (D_m1, ["dataset", D_a2, D_a3]),
         ])
     }
 
@@ -152,9 +172,33 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDL_A2.self)
         ComponentModel.registerClass(CDL_A3.self)
         XCTAssertThrowsError(try travel([L_m1, L_m2, L_a1])) { error in
-            let msg = (error as? EChartsError)?.message ?? ""
-            XCTAssertTrue(msg.contains("Circular"), "expected /Circular/, got: \(msg)")
+            let msg = (error as? EChartsError)?.message
+            // As in the production bundle of upstream, a release build throws without the text.
+            if __DEV__ {
+                XCTAssertTrue(msg?.contains("Circular") == true, "expected /Circular/, got: \(msg ?? "nil")")
+            } else {
+                XCTAssertEqual(msg, "")
+            }
         }
+    }
+
+    func test_topologicalTravel_multipleEchartsInstance() throws {
+        ComponentModel.registerClass(CDX_M1.self)
+        ComponentModel.registerClass(CDX_A1.self)
+        ComponentModel.registerClass(CDX_A2.self)
+        assertResult(try travel([X_m1, X_a1, X_a2]), [
+            (X_a2, ["dataset"]),
+            (X_a1, ["dataset"]),
+            (X_m1, ["dataset", X_a1, X_a2]),
+        ])
+
+        ComponentModel.registerClass(CDX_M2.self)
+        assertResult(try travel([X_m2, X_m1, X_a1, X_a2]), [
+            (X_a2, ["dataset"]),
+            (X_a1, ["dataset"]),
+            (X_m1, ["dataset", X_a1, X_a2]),
+            (X_m2, ["dataset", X_a1, X_m1]),
+        ])
     }
 
     func test_topologicalTravel_missingSomeNodeButHasDependencies() throws {
@@ -162,13 +206,13 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDN_A2.self)
         ComponentModel.registerClass(CDN_A3.self)
         ComponentModel.registerClass(CDN_A4.self)
-        let expected: [String: [String]] = [
-            N_a3: ["dataset"],
-            N_a2: ["dataset", N_a3],
-            N_m1: ["dataset", N_a1, N_a2],
+        let expected: [TopoResultItem] = [
+            (N_a3, ["dataset"]),
+            (N_a2, ["dataset", N_a3]),
+            (N_m1, ["dataset", N_a1, N_a2]),
         ]
-        assertMapping(try travel([N_a3, N_m1]), expected)
-        assertMapping(try travel([N_m1, N_a3]), expected)
+        assertResult(try travel([N_a3, N_m1]), expected)
+        assertResult(try travel([N_m1, N_a3]), expected)
     }
 
     func test_topologicalTravel_subType() throws {
@@ -179,12 +223,11 @@ final class ComponentDependencyUnitTests: XCTestCase {
         ComponentModel.registerClass(CDS_A3.self)
         ComponentModel.registerClass(CDS_A4.self)
         let result = try travel([S_m1, S_a1, S_a2, S_a4])
-        // a4 / a2 / m1 deps are deterministic; a1 aggregates its two subTypes' deps whose ORDER is
-        // dictionary-dependent (container iteration) -> compared as a set.
-        XCTAssertEqual(result[S_a4], ["dataset"])
-        XCTAssertEqual(result[S_a2], ["dataset"])
-        XCTAssertEqual(result[S_m1], ["dataset", S_a1, S_a2])
-        XCTAssertEqual(Set(result[S_a1] ?? []), Set(["dataset", S_a2, S_a3, S_a4]))
-        XCTAssertEqual(Set(result.keys), Set([S_a4, S_a2, S_a1, S_m1]))
+        assertResult(result, [
+            (S_a4, ["dataset"]),
+            (S_a2, ["dataset"]),
+            (S_a1, ["dataset", S_a2, S_a3, S_a4]),
+            (S_m1, ["dataset", S_a1, S_a2]),
+        ])
     }
 }

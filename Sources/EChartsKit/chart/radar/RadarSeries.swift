@@ -106,8 +106,8 @@ open class RadarSeriesModel: SeriesModel {
 
         // Enable legend selection for each data item (each radar polygon is a legend entry).
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getData() },
-            { [unowned self] in self.getRawData() }
+            { [weak self] in self?.getData() },
+            { [weak self] in self?.getRawData() }
         )
     }
 
@@ -189,7 +189,7 @@ open class RadarSeriesModel: SeriesModel {
             // }
             let len = values.count
             for i in 0..<len {
-                if !radarSeriesNum(values[i]).isNaN {
+                if !number.numberOrNaN(values[i]).isNaN {
                     let indicatorAxes = coordSys.getIndicatorAxes()
                     return coordSys.coordToPoint(indicatorAxes[i].dataToCoord(values[i]), Double(i))
                 }
@@ -225,12 +225,3 @@ open class RadarSeriesModel: SeriesModel {
 }
 
 // export default RadarSeriesModel;  -> `open class RadarSeriesModel` above.
-
-// `data.getValues(...)` returns `[ParsedValue]` (Any); numeric radar values are stored as `Double`.
-//   Mirrors the upstream `values[i] as number` coercion for the `isNaN` check.
-private func radarSeriesNum(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}

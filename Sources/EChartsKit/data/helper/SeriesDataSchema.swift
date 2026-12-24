@@ -20,7 +20,7 @@
 
 // import { createHashMap, HashMap, isObject, retrieve2 } from 'zrender/src/core/util';
 //   -> `isObject`/`retrieve2` are ZRenderKit.util.* ; `createHashMap`/`HashMap` are the
-//      EChartsKit local shim (util/model.swift) until ZRenderKit ports them.
+//      EChartsKit local shim (util/modelUtil.swift) until ZRenderKit ports them.
 // import { makeInner } from '../../util/model';                  -> `model.makeInner`
 // import { DimensionDefinition, DimensionDefinitionLoose, DimensionIndex, DimensionName,
 //          DimensionType } from '../../util/types';              -> same module (util/types.swift)
@@ -213,7 +213,7 @@ public final class SeriesDataSchema {
             dimHash += (type.flatMap { dimTypeShort[$0] }) ?? "f"
 
             if let ordinalMeta = ordinalMeta {
-                dimHash += jsNumberToString(ordinalMeta.uid)
+                dimHash += number.jsNumberString(ordinalMeta.uid)
             }
 
             dimHash += "$"
@@ -227,7 +227,7 @@ public final class SeriesDataSchema {
         let source = self.source
         let hash = [
             source.seriesLayoutBy,
-            jsNumberToString(source.startIndex),
+            number.jsNumberString(source.startIndex),
             dimHash
         ].joined(separator: "$$")
 
@@ -328,14 +328,4 @@ public func ensureSourceDimNameMap(_ source: Source) -> HashMap<DimensionIndex> 
 
 public func shouldOmitUnusedDimensions(_ dimCount: Double) -> Bool {
     return dimCount > 30
-}
-
-// JS Number-to-string coercion used by `+=`/`join` on numbers (e.g. `ordinalMeta.uid`,
-// `source.startIndex`). Not a standalone upstream symbol; integer-valued numbers print
-// without a fractional part, matching JS.
-private func jsNumberToString(_ n: Double) -> String {
-    if n.isFinite && n == n.rounded() && Swift.abs(n) < 1e21 {
-        return String(Int64(n))
-    }
-    return String(n)
 }

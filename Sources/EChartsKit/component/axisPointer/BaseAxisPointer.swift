@@ -27,20 +27,16 @@ import ZRenderKit
 // import * as axisPointerModelHelper from './modelHelper';         -> modelHelper.swift (getAxisInfo)
 // import * as eventTool from 'zrender/src/core/event';             -> ZRenderKit `eventTool.stop` (handle onmousemove)
 // import * as throttleUtil from '../../util/throttle';             -> util/throttle.swift (createOrUpdate / clear)
-// import {makeInner} from '../../util/model';                      -> see note (inner store) below
+// import {makeInner} from '../../util/model';                      -> plain members, see below
 // import { AxisPointer } from './AxisPointer';                     -> AxisPointer.swift (same module)
 // import { AxisBaseModel } from '../../coord/AxisBaseModel';       -> coord/AxisBaseModel.swift
 // import ExtensionAPI from '../../core/ExtensionAPI';              -> core/ExtensionAPI.swift
 // import Displayable, Element, Model, ...                          -> ZRenderKit / model/Model.swift
 // import { calcBandWidth } from '../../coord/axisBand';            -> coord/axisBand.swift
 
-// note (makeInner): upstream stashes the built `pointerEl` / `labelEl` on the GROUP instance via
-//   `makeInner<{ lastProp, labelEl, pointerEl }, Element>()`. Each `BaseAxisPointer` owns EXACTLY ONE
-//   group, so those slots are held as plain instance members (`_pointerEl` / `_labelEl`) here — the
-//   group identity is 1:1 with `self`, so this is behaviourally identical and avoids porting the
-//   weak-map `makeInner` machinery. The per-element `lastProp` animation-optimize slot IS ported: the
-//   weak-map keyed by `Element` is modeled as `_lastProps` keyed by `ObjectIdentifier(el)` (see
-//   `updateProps` / `propsEqual`).
+// note (makeInner): upstream keeps `pointerEl` / `labelEl` in the inner store of the group. Each
+//   `BaseAxisPointer` owns exactly one group, so they are plain members (`_pointerEl` / `_labelEl`).
+//   The per-element `lastProp` slot is `_lastProps`, keyed by `ObjectIdentifier(el)`.
 
 // upstream:
 //   type AxisValue = CommonAxisPointerOption['value'];        -> `Any?` (ScaleDataValue = number|string|Date)
@@ -48,7 +44,7 @@ import ZRenderKit
 
 /// upstream: `export interface AxisPointerElementOptions { graphicKey; pointer; label }`.
 ///
-/// The `{pointer, label, graphicKey}` bag the concrete `makeElOption` (TASK 1 — `CartesianAxisPointer`)
+/// The `{pointer, label, graphicKey}` bag the concrete `makeElOption` (e.g. `CartesianAxisPointer`)
 /// fills, and that `BaseAxisPointer._create*El` / `_update*El` consume. Upstream's `pointer` is
 /// `PathProps & { type }` and `label` is `TextProps`; modeled here as small typed structs so the
 /// build seam is explicit (the loose `[String: Any]` prop bag would lose the `type` discriminator).
@@ -70,8 +66,7 @@ public struct AxisPointerElementOptions {
 
 /// upstream: `pointer: PathProps & { type: 'Line' | 'Rect' | 'Circle' | 'Sector' }`.
 public struct PointerElementOption {
-    /// The ZRenderKit shape class name — 'Line' / 'Rect' (Circle / Sector are note, unused by
-    /// `CartesianAxisPointer`). Selects `graphic[type]` in `createPointerEl`.
+    /// The ZRenderKit shape class name — 'Line' / 'Rect' / 'Circle' / 'Sector'. Selects `graphic[type]` in `createPointerEl`.
     public var type: String
     /// The typed path shape (`LineShape` / `RectShape`) built by `viewHelper.makeLineShape` / `makeRectShape`.
     public var shape: PathShape?
@@ -107,19 +102,14 @@ public struct LabelElementOption {
 /// Base axis pointer class in 2D.
 ///
 /// upstream: `class BaseAxisPointer implements AxisPointer`. Subclassed by `CartesianAxisPointer`
-///   (TASK 1) which overrides `makeElOption` → `open class` (CONVENTIONS §2/§4).
+///   and others, which override `makeElOption` → `open class` (CONVENTIONS §2/§4).
 ///
-/// HOST SEAM (documented deviation): upstream `render` calls `api.getZr().add(group)` to host the
-///   crosshair on the LIVE zr, and `clear` calls `zr.remove(group)`. In THIS port the ported
-///   `ExtensionAPI` has no `getZr()` (there is no live axis view hosting pointers at render time), so
-///   the pointer manager does NOT reach the zr itself. Instead it EXPOSES its crosshair `group` and
-///   invokes the `hostAdd` / `hostRemove` seam closures at exactly the points upstream touches the zr,
-///   so `EChartsView` (the integrator) can add/remove the group on its live `zr`. See `group`,
-///   `hostAdd`, `hostRemove`, `hide()`.
+/// As upstream, `render` adds the crosshair group and the handle to `api.getZr()`. A caller that draws a chart
+///   without a live zr can take them over with the `hostAdd…` / `hostRemove…` closures instead.
 open class BaseAxisPointer: AxisPointer {
 
     // upstream: private _group: graphic.Group;
-    //   HOST SEAM: exposed read-only so the integrator (EChartsView) can add it to the live zr.
+    //   Readable from outside, so that a test can look at the crosshair.
     public private(set) var group: Group?
 
     // upstream: private _lastGraphicKey: string;
@@ -162,7 +152,8 @@ open class BaseAxisPointer: AxisPointer {
     private var _lastProps: [ObjectIdentifier: [String: Any]] = [:]
 
     // upstream: private _axisModel / _axisPointerModel / _api (bound in render).
-    private var _axisModel: AxisBaseModel?
+    // note (ownership, PORTING.md §17): weak, because the axis view keeps its pointer over all updates.
+    private(set) weak var _axisModel: AxisBaseModel?
     private var _axisPointerModel: Model?
     private var _api: ExtensionAPI?
 
@@ -175,20 +166,18 @@ open class BaseAxisPointer: AxisPointer {
     open var animationThreshold: Double = 15
 
     // -----------------------------------------------------------------------------------------------
-    // HOST SEAM closures (see the HOST SEAM note on the class). Set by the integrator (EChartsView).
+    // Optional replacements of `zr.add` / `zr.remove`, for a caller without a live zr.
     // -----------------------------------------------------------------------------------------------
-    /// Invoked when the crosshair `group` is first created — upstream analog `api.getZr().add(group)`.
+    /// Takes over the crosshair `group` when it is created.
     public var hostAdd: ((Group) -> Void)?
-    /// Invoked from `clear` before the group is dropped — upstream analog `zr.remove(group)`.
+    /// Called before the crosshair `group` is dropped.
     public var hostRemove: ((Group) -> Void)?
-    /// Invoked when the draggable `_handle` is first created — upstream analog `zr.add(handle)` (the
-    ///   handle is hosted DIRECTLY on the zr, NOT inside the crosshair group, so it needs its own seam).
+    /// Takes over the draggable handle when it is created. It is not a child of the crosshair group.
     public var hostAddHandle: ((Element) -> Void)?
-    /// Invoked before the `_handle` is dropped (`_renderHandle` hide-branch / `clear`) — `zr.remove(handle)`.
+    /// Called before the draggable handle is dropped.
     public var hostRemoveHandle: ((Element) -> Void)?
 
-    /// HOST-SEAM read accessor (deviation): the draggable handle element, exposed so the integrator /
-    ///   a headless test can hit-test or inspect it. `nil` until `_renderHandle` builds it.
+    /// The draggable handle, `nil` until `_renderHandle` builds it. Readable, so that a test can look at it.
     public var handleEl: Displayable? { self._handle }
 
     public init() {}
@@ -252,8 +241,9 @@ open class BaseAxisPointer: AxisPointer {
             self.group = group
             self.createPointerEl(group, elOption, axisModel, axisPointerModel)
             self.createLabelEl(group, elOption, axisModel, axisPointerModel)
-            // upstream: api.getZr().add(group). HOST SEAM — hand the group to the integrator's zr.
-            self.hostAdd?(group)
+            // upstream: api.getZr().add(group);
+            if let hostAdd = self.hostAdd { hostAdd(group) }
+            else { (api.getZr() as? ZRender)?.add(group) }
         }
         else {
             // upstream: `const doUpdateProps = zrUtil.curry(updateProps, axisPointerModel, moveAnimation)`.
@@ -280,14 +270,6 @@ open class BaseAxisPointer: AxisPointer {
     // upstream: dispose(api) { this.clear(api); }
     open func dispose(_ api: ExtensionAPI) {
         self.clear(api)
-    }
-
-    /// HOST-SEAM convenience (deviation): hide the crosshair without tearing it down. Mirrors upstream's
-    /// `render` "status hide" branch (`group.hide()`); the integrator calls this on pointer `leave` so
-    /// the crosshair vanishes but the built elements are kept for the next hover (matches upstream's
-    /// "Do not clear here, for animation better.").
-    open func hide() {
-        self.group?.hide()
     }
 
     /// @protected
@@ -331,13 +313,10 @@ open class BaseAxisPointer: AxisPointer {
     }
 
     /// add {pointer, label, graphicKey} to elOption
-    /// @protected — Should be implemented by sub-class (TASK 1 — `CartesianAxisPointer`).
+    /// @protected — Should be implemented by sub-class (e.g. `CartesianAxisPointer`).
     //
-    //   OVERRIDE-SIGNATURE NOTE (for the integrator / TASK 1): the concrete override narrows `axisModel`
-    //   to `CartesianAxisModel` and `value` to `ScaleDataValue`, but a Swift `override` must keep THIS
-    //   exact signature — narrow INSIDE the body via `axisModel as? CartesianAxisModel` (the same
-    //   protocol-witness/narrowing trap that bit Phase 35). `elOption` is `inout` because it is a value
-    //   struct the subclass fills (upstream mutates the passed object in place).
+    //   A Swift `override` must keep this exact signature: narrow `axisModel` and `value` inside the
+    //   body. `elOption` is `inout` because it is a value struct that the subclass fills.
     open func makeElOption(
         _ elOption: inout AxisPointerElementOptions,
         _ value: Any?,
@@ -387,12 +366,9 @@ open class BaseAxisPointer: AxisPointer {
     // upstream: updatePointerEl(group, elOption, updateProps)
     open func updatePointerEl(_ group: Group, _ elOption: AxisPointerElementOptions) {
         guard let pointerEl = self._pointerEl, let pointer = elOption.pointer else { return }
-        // upstream: `pointerEl.setStyle(elOption.pointer.style)` (MERGE). There is no
-        //   `Path.setStyle(PathStyleProps)` overload in the port; `elOption.pointer.style` is the FULL
-        //   style rebuilt every render by `viewHelper.buildElStyle`, so replacing == merging here.
-        //   replace == merge here because the style is fully rebuilt every render; a true
-        //   partial-merge would only matter if a caller ever supplied a partial style (none do).
-        if let style = pointer.style { pointerEl.useStyle(style) }
+        // upstream: `pointerEl.setStyle(elOption.pointer.style)` (MERGE). `viewHelper.buildElStyle`
+        //   rebuilds the full style for every render, so replacing is the same as merging here.
+        if let style = pointer.style { _ = pointerEl.attr("style", style) }
         // PORTING.md §12: no force-unwraps of render()-bound state — `updatePointerEl` is `open`, so a
         //   subclass/host may call it independently of `render`. Upstream curries the model in at render
         //   time; here we guard it — but ONLY around the shape branch: upstream applies the style
@@ -408,11 +384,8 @@ open class BaseAxisPointer: AxisPointer {
             //   unaffected: `Path.attrKV("shape", partialDict)` merges the keys into the existing shape.
             //   note (coverage): because this is a per-key MERGE, shape fields NOT exposed by the
             //   shape's `animationGet`/`animationSet` pair are never updated here — a stale value would
-            //   survive a re-render. Safe for the shipped pointers (LineShape x1/y1/x2/y2/percent and
-            //   RectShape x/y/width/height cover everything CartesianAxisPointer builds), but
-            //   `RectShape.animationGet` omits `r` and `SectorShape.animationGet` omits `clockwise` —
-            //   extend those accessors when the rounded-rect / polar ("Sector", see makePointerPath)
-            //   pointers land.
+            //   survive a re-render. The shapes that the pointers use (Line, Rect, Circle, Sector) expose all
+            //   fields that a pointer sets.
             self.updateProps(axisPointerModel, self._moveAnimation, pointerEl, ["shape": shape.animationProps()])
         }
     }
@@ -421,7 +394,7 @@ open class BaseAxisPointer: AxisPointer {
     // upstream: updateLabelEl(group, elOption, updateProps, axisPointerModel)
     open func updateLabelEl(_ group: Group, _ elOption: AxisPointerElementOptions, _ axisPointerModel: Model) {
         guard let labelEl = self._labelEl, let label = elOption.label else { return }
-        if let style = label.style { labelEl.useStyle(style) }
+        if let style = label.style { _ = labelEl.attr("style", style) }
         // upstream animates {x, y} (shape animation TODO'd out upstream too).
         self.updateProps(axisPointerModel, self._moveAnimation, labelEl, ["x": label.x, "y": label.y])
         updateLabelShowHide(labelEl, axisPointerModel)
@@ -468,7 +441,8 @@ open class BaseAxisPointer: AxisPointer {
 
         // PORTING.md §12: render()-bound state read as an optional with a guard, not `!`.
         guard let axisPointerModel = self._axisPointerModel else { return }
-        // upstream: const zr = this._api.getZr();  — HOST SEAM: reached via hostAddHandle/hostRemoveHandle.
+        // upstream: const zr = this._api.getZr();
+        let zr = self._api?.getZr() as? ZRender
         var handle = self._handle
         let handleModel = axisPointerModel.getModel("handle")
 
@@ -477,7 +451,8 @@ open class BaseAxisPointer: AxisPointer {
         if !_isTruthy(handleModel.get("show")) || _isFalsy(status) || (status as? String) == "hide" {
             // handle && zr.remove(handle); this._handle = null;
             if let h = handle {
-                self.hostRemoveHandle?(h)
+                if let hostRemoveHandle = self.hostRemoveHandle { hostRemoveHandle(h) }
+                else { zr?.remove(h) }
                 self._releaseHandle(h)
             }
             self._handle = nil
@@ -512,12 +487,12 @@ open class BaseAxisPointer: AxisPointer {
                     eventTool.stop(raw)
                 }
                 return nil
-            }, self)
+            })
             //     onmousedown: bind(this._onHandleDragMove, this, 0, 0)
             _ = h.on("mousedown", { [weak self] _, _ in
                 self?._onHandleDragMove(0, 0)
                 return nil
-            }, self)
+            })
             //     drift: bind(this._onHandleDragMove, this)  — the reassignable `drift` (driftHandler seam).
             h.driftHandler = { [weak self] dx, dy, _ in
                 self?._onHandleDragMove(dx, dy)
@@ -526,10 +501,11 @@ open class BaseAxisPointer: AxisPointer {
             _ = h.on("dragend", { [weak self] _, _ in
                 self?._onHandleDragEnd()
                 return nil
-            }, self)
+            })
 
-            // zr.add(handle);  — HOST SEAM.
-            self.hostAddHandle?(h)
+            // zr.add(handle);
+            if let hostAddHandle = self.hostAddHandle { hostAddHandle(h) }
+            else { zr?.add(h) }
         }
 
         guard let handle = handle else { return }
@@ -544,7 +520,10 @@ open class BaseAxisPointer: AxisPointer {
             "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"
         ])
         if let path = handle as? Path {
-            path.useStyle(handlePathStyleFromDict(itemStyle))
+            path.setStyle(barStyleFromDict(itemStyle))
+        }
+        else {
+            _ = handle.attr("style", itemStyle)
         }
 
         // update position
@@ -554,10 +533,10 @@ open class BaseAxisPointer: AxisPointer {
             handleSize = arr
         }
         else if let arr = handleModel.get("size") as? [Any] {
-            handleSize = arr.map { _optDouble($0) ?? 0 }
+            handleSize = arr.map { number.optionNumber($0) ?? 0 }
         }
         else {
-            let s = _optDouble(handleModel.get("size")) ?? 0
+            let s = number.optionNumber(handleModel.get("size")) ?? 0
             handleSize = [s, s]
         }
         // handle.scaleX = handleSize[0] / 2; handle.scaleY = handleSize[1] / 2;
@@ -568,7 +547,7 @@ open class BaseAxisPointer: AxisPointer {
         self._doDispatchThrottled = throttleUtil.createOrUpdate(
             existing: self._doDispatchThrottled,
             origin: { [weak self] in self?._doDispatchAxisPointer() },
-            rate: _optDouble(handleModel.get("throttle")) ?? 0,
+            rate: number.optionNumber(handleModel.get("throttle")) ?? 0,
             throttleType: .fixRate
         )
 
@@ -578,10 +557,8 @@ open class BaseAxisPointer: AxisPointer {
 
     /// Teardown for the draggable handle. Not a distinct upstream method — upstream simply drops the JS
     ///   reference and lets GC collect both the element and its listeners, and its `makeInner` WeakMap
-    ///   entry dies with the element. In Swift the listeners registered in `_renderHandle` store `self`
-    ///   as the (strongly held) Eventful context while `_handle` retains the element, so the pair must be
-    ///   unwired explicitly; the `_lastProps` memo entry must also go, or a later same-address element
-    ///   would inherit it.
+    ///   entry dies with the element. Here the `_lastProps` memo entry must go, or a later element at the
+    ///   same address would inherit it.
     private func _releaseHandle(_ handle: Displayable) {
         _ = handle.off()
         handle.driftHandler = nil
@@ -692,13 +669,15 @@ open class BaseAxisPointer: AxisPointer {
         self._lastValue = nil
         self._lastStatus = nil
 
-        // upstream removes the group (and handle) from the zr. HOST SEAM — hand the group / handle back
-        //   to the integrator's zr for removal, then drop our references.
+        // const zr = api.getZr();
+        let zr = api.getZr() as? ZRender
         if let group = self.group {
             self._lastGraphicKey = nil
-            self.hostRemove?(group)
+            if let hostRemove = self.hostRemove { hostRemove(group) }
+            else { zr?.remove(group) }
             if let handle = self._handle {
-                self.hostRemoveHandle?(handle)
+                if let hostRemoveHandle = self.hostRemoveHandle { hostRemoveHandle(handle) }
+                else { zr?.remove(handle) }
                 self._releaseHandle(handle)
             }
             self.group = nil
@@ -761,9 +740,9 @@ private func makePointerPath(_ pointer: PointerElementOption) -> Path {
 //           moveAnimation ? graphic.updateProps(el, props, animationModel)
 //                         : (el.stopAnimation(), el.attr(props)); } }
 //
-//   The `graphic.updateProps` (transition) branch resolves to the ported
-//   `animation/basicTransition.updateProps(el, props, model)`, which itself animates when the model's
-//   animation is enabled (and the element is on a live host) or snaps otherwise. `moveAnimation === false`
+//   The `graphic.updateProps` branch is `animation/basicTransition.updateProps(el, props, model)`,
+//   which animates when the model's animation is enabled (and the element is on a live host)
+//   or snaps otherwise. `moveAnimation === false`
 //   snaps directly (`stopAnimation(); attr(props)`) — upstream's no-animation branch. The per-element
 //   `inner(el).lastProp` memo is modeled by `_lastProps` keyed by `ObjectIdentifier(el)` (see `propsEqual`).
 //   For a `Path`, `attr('shape', PathShape)` routes to `setShape`; for `ZRText`, `attr('x'/'y', …)` sets
@@ -815,7 +794,7 @@ private func propValueEqual(_ last: Any?, _ new: Any?) -> Bool {
         }
         return true
     }
-    if let a = _optDouble(last), let b = _optDouble(new) { return a == b }
+    if let a = number.optionNumber(last), let b = number.optionNumber(new) { return a == b }
     if let a = last as? String, let b = new as? String { return a == b }
     if let a = last as? Bool, let b = new as? Bool { return a == b }
     return false
@@ -841,30 +820,6 @@ private func handleTransFromEl(_ el: Element) -> AxisPointerHandleTransform {
     return AxisPointerHandleTransform(x: el.x, y: el.y, rotation: el.rotation)
 }
 
-// Bridge the handle `getItemStyle(null, ['color', 'borderColor', ...])` dynamic bag ([String: Any],
-//   keyed by STYLE names via ITEM_STYLE_KEY_MAP) onto the typed `PathStyleProps` the handle Path
-//   consumes. Mirrors the sibling `pathStyleFrom*Dict` bridges (AxisBuilder / calendar).
-private func handlePathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    if let v = _handleColorString(dict["fill"]) { s.fill = .string(v) }
-    if let v = _handleColorString(dict["stroke"]) { s.stroke = .string(v) }
-    if let v = _optDouble(dict["lineWidth"]) { s.lineWidth = v }
-    if let v = _optDouble(dict["opacity"]) { s.opacity = v }
-    if let v = _optDouble(dict["shadowBlur"]) { s.shadowBlur = v }
-    if let v = dict["shadowColor"] as? String { s.shadowColor = v }
-    if let v = _optDouble(dict["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = _optDouble(dict["shadowOffsetY"]) { s.shadowOffsetY = v }
-    return s
-}
-
-// A style paint value from the itemStyle bag is a raw `String` (option `color: '#7581BD'`); accept the
-//   EChartsKit `ZRColor` solid form defensively (gradient/pattern objects are out of the handle scope).
-private func _handleColorString(_ v: Any?) -> String? {
-    if let str = v as? String { return str }
-    if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
-}
-
 // upstream: function updateLabelShowHide(labelEl, axisPointerModel) {
 //     labelEl[axisPointerModel.get(['label', 'show']) ? 'show' : 'hide']();
 // }
@@ -882,40 +837,24 @@ private func updateLabelShowHide(_ labelEl: Element, _ axisPointerModel: Model) 
 //     group && group.traverse(function (el) { if (el.type !== 'group') {
 //         z != null && (el.z = z); zlevel != null && (el.zlevel = zlevel); el.silent = silent; } });
 // }
-//   upstream types `group: Element` and relies on dynamic dispatch — `Group.traverse`
-//   visits children, while the base `Element.traverse` is EMPTY (a no-op). This is called with BOTH the
-//   crosshair `Group` AND the draggable `handle` (a non-group Displayable). Swift's `Element.traverse`
-//   and `Group.traverse` are not an override pair (different return types), so we branch explicitly:
-//   a Group traverses its children; any other Element is the empty-traverse no-op — EXACTLY upstream's
-//   behaviour (the handle therefore keeps its `createIcon` `silent:false`, staying draggable).
+//   This is called with both the crosshair `Group`, where `traverse` visits the children, and the
+//   draggable `handle`, where `Displayable.traverse` visits the element itself. `group` has to be an
+//   `Element` here: that `traverse` is overridden by both.
 private func updateMandatoryProps(_ group: Element?, _ axisPointerModel: Model, _ silent: Bool) {
     // Int-vs-Double option-read trap: `z` defaults to `50.0` but a user option may box it as Int.
-    let z = _optDouble(axisPointerModel.get("z"))
-    let zlevel = _optDouble(axisPointerModel.get("zlevel"))
+    let z = number.optionNumber(axisPointerModel.get("z"))
+    let zlevel = number.optionNumber(axisPointerModel.get("zlevel"))
 
-    guard let group = group as? Group else {
-        // Non-group Element → base `Element.traverse` is an empty no-op upstream.
-        return
-    }
-    _ = group.traverse({ el in
+    group?.traverse({ el in
         if el.type != "group", let disp = el as? Displayable {
             if let z = z { disp.z = z }
             if let zlevel = zlevel { disp.zlevel = zlevel }
             disp.silent = silent
         }
-        return false  // Group.traverse: `return true` stops descent; we always continue.
     })
 }
 
 // ---- small value helpers (JS truthiness / Int-vs-Double / loose `===` for AxisValue) ----
-
-// upstream `z != null` / `zlevel != null` guard + Int-vs-Double coercion (MEMORY: option numbers may
-//   box as Int). Returns nil for null/NSNull/non-number so the caller keeps the element's current z.
-private func _optDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
-}
 
 // JS truthiness for an option read (nil / NSNull / false / 0 / "" are falsy).
 private func _isTruthy(_ v: Any?) -> Bool {
@@ -940,7 +879,7 @@ private func _axisValueEqual(_ a: Any?, _ b: Any?) -> Bool {
     if aNull || bNull { return aNull && bNull }
     if let ad = a as? Double, let bd = b as? Double { return ad == bd }
     if let ai = a as? Int, let bi = b as? Int { return ai == bi }
-    if let ad = _optDouble(a), let bd = _optDouble(b) { return ad == bd }
+    if let ad = number.optionNumber(a), let bd = number.optionNumber(b) { return ad == bd }
     if let asx = a as? String, let bsx = b as? String { return asx == bsx }
     return false
 }

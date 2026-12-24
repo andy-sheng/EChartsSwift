@@ -21,11 +21,8 @@
 import Foundation
 import ZRenderKit
 
-// Near-complete port of util/layout.ts. positionElement / mergeLayoutParam / getCircleLayout /
-//   copyLayoutParams / getLayoutParams / sizeCalculable / fetchLayoutMode / applyPreserveAspect and both
-//   the rect + point branches of `createBoxLayoutReference` have landed below.
-//   `LayoutRect` is currently the `typealias LayoutRect = BoundingRect` declared in
-//   coord/cartesian/cartesianAxisHelper.swift (the `.margin` slot of upstream `LayoutRect` is not modeled).
+// `LayoutRect` is the `typealias LayoutRect = BoundingRect` of coord/cartesian/cartesianAxisHelper.swift
+//   (the `.margin` slot of upstream `LayoutRect` is not modeled).
 //
 // import * as formatUtil from './format';        -> `format.*` (util/format.swift)
 // import { parsePercent } from './number';       -> `number.parsePercent` (util/number.swift)
@@ -46,7 +43,7 @@ public struct BoxLayoutReferenceResult {
     // upstream: `refPoint: number[]`
     public var refPoint: [Double]
     // upstream: `boxCoordFrom: BoxCoordinateSystemCoordFrom | NullUndefined`
-    // `BoxCoordinateSystemCoordFrom` modeled as `Any?` until the box coord-sys layer lands.
+    // modeled as `Any?`.
     public var boxCoordFrom: Any?
 
     public init(type: Double, refContainer: LayoutRect, refPoint: [Double], boxCoordFrom: Any? = nil) {
@@ -208,7 +205,7 @@ public enum layout {
         _ opt: Any? = nil
     ) -> BoxLayoutReferenceResult {
         // upstream: opt?.enableLayoutOnlyByCenter
-        let enableLayoutOnlyByCenter = layoutJsTruthy((opt as? [String: Any])?["enableLayoutOnlyByCenter"])
+        let enableLayoutOnlyByCenter = number.jsTruthy((opt as? [String: Any])?["enableLayoutOnlyByCenter"])
         var refContainer: BoundingRect? = nil
         var refPointVar: [Double]? = nil
         var layoutRefType: Double? = nil
@@ -241,7 +238,7 @@ public enum layout {
                 boxCoordFrom = coordFrom.from
                 refPointVar = boxCS.dataToPoint(coordFrom.coord ?? NSNull(), nil)
             }
-            // else: upstream logs a `__DEV__` error (unsupported box coord sys) — inert (dev-only log).
+            // TODO: else: upstream logs a `__DEV__` error (unsupported box coord sys).
         }
 
         // upstream: if (layoutRefType == null) { layoutRefType = BoxLayoutReferenceType.rect; }
@@ -282,10 +279,6 @@ public enum layout {
         let viewRect: LayoutRect
         let center: [Double]
         if layoutRef.type == BOX_LAYOUT_REFERENCE_TYPE_POINT {
-            // the `point` reference kind is produced only when the box coord-sys branch of
-            //   `createBoxLayoutReference` (with `enableLayoutOnlyByCenter: true` + `boxCoordSys.dataToPoint`)
-            //   lands (Phase 6b). `createBoxLayoutReference` ignores `opt` today and always returns the
-            //   `rect` kind, so this branch is currently unreachable. Kept faithful for when it lands.
             center = layoutRef.refPoint
             // `viewRect` is required in `pie/labelLayout.ts`.
             // upstream container is `{ width: api.getWidth(), height: api.getHeight() }` (x/y default 0).
@@ -294,19 +287,12 @@ public enum layout {
             )
         }
         else { // layoutRef.type === layout.BoxLayoutReferenceType.rect
-            let centerOption = seriesModel.get("center")
-            let centerOptionArr: [Any?]
-            if util.isArray(centerOption) {
-                centerOptionArr = (centerOption as? [Any])?.map { $0 as Any? } ?? []
-            }
-            else {
-                centerOptionArr = [centerOption, centerOption]
-            }
+            let centerOptionArr = number.optionPair(seriesModel.get("center"))
             viewRect = getLayoutRect(
                 boxLayoutParams, layoutRef.refContainer
             )
             // upstream: `layoutRef.boxCoordFrom === BOX_COORD_SYS_COORD_FROM_PROP_COORD2`.
-            //   `boxCoordFrom` is `nil` on the current viewport-only reference, so the else branch is taken.
+            //   `boxCoordFrom` is `nil` without a box coordinate system.
             let usedAsCoord = (layoutRef.boxCoordFrom as? Double) == BOX_COORD_SYS_COORD_FROM_PROP_COORD2
             center = usedAsCoord
                 ? layoutRef.refPoint // option `series.center` has been used as coord.
@@ -332,13 +318,7 @@ public enum layout {
         let radius = seriesModel.get("radius")
 
         // if (!zrUtil.isArray(radius)) { radius = [0, radius]; }
-        let radiusArr: [Any?]
-        if !util.isArray(radius) {
-            radiusArr = [0.0, radius]
-        }
-        else {
-            radiusArr = (radius as? [Any])?.map { $0 as Any? } ?? []
-        }
+        let radiusArr = util.isArray(radius) ? number.optionPair(radius) : [0.0, radius]
 
         let width = number.parsePercent(viewRect.width, api.getWidth())
         let height = number.parsePercent(viewRect.height, api.getHeight())
@@ -455,7 +435,7 @@ public enum layout {
 
         // Align left and top
         // upstream: switch (positionInfo.left || positionInfo.right)
-        let leftOrRight = layoutJsTruthy(get("left")) ? get("left") : get("right")
+        let leftOrRight = number.jsTruthy(get("left")) ? get("left") : get("right")
         switch leftOrRight as? String {
         case "center":
             left = containerWidth / 2 - width / 2 - marginArr[3]
@@ -464,7 +444,7 @@ public enum layout {
         default: break
         }
         // upstream: switch (positionInfo.top || positionInfo.bottom)
-        let topOrBottom = layoutJsTruthy(get("top")) ? get("top") : get("bottom")
+        let topOrBottom = number.jsTruthy(get("top")) ? get("top") : get("bottom")
         switch topOrBottom as? String {
         case "middle", "center":
             top = containerHeight / 2 - height / 2 - marginArr[0]
@@ -485,9 +465,7 @@ public enum layout {
             height = containerHeight - verticalMargin - top - ((bottom.isNaN || bottom == 0) ? 0 : bottom)
         }
 
-        // upstream sets `rect.margin = margin` on the returned `LayoutRect`; `LayoutRect` is
-        //   currently `typealias BoundingRect`, which has no `margin` slot, so it is dropped until the
-        //   real `LayoutRect` (util/layout.ts) lands. No current consumer reads `.margin`.
+        // upstream sets `rect.margin = margin`; `LayoutRect` has no `margin` here.
         let rect = BoundingRect(
             ((containerRect.x.isNaN ? 0 : containerRect.x)) + left + marginArr[3],
             ((containerRect.y.isNaN ? 0 : containerRect.y)) + top + marginArr[0],
@@ -513,7 +491,7 @@ public enum layout {
         _ aspect: Double
     ) -> LayoutRect {
         let preserveAspect = component.getShallow("preserveAspect", true)
-        if !layoutJsTruthy(preserveAspect) {
+        if !number.jsTruthy(preserveAspect) {
             return layoutRect
         }
 
@@ -651,10 +629,7 @@ public enum layout {
             return mode
         }
         // Most component ports preserve the upstream object literal as `[String: Any]`, for example
-        // `{type:'box', ignoreSize:true}` on title/toolbox/visualMap. Treating only the typed struct as
-        // an object silently disabled the layout merge for all of those components. Consequently an
-        // explicit `right` could coexist with the default `left`, making right-aligned components stay
-        // on the left and constraining horizontal toolboxes to a negative width (one icon per row).
+        // `{type:'box', ignoreSize:true}` on title/toolbox/visualMap.
         if let dict = layoutMode as? [String: Any] {
             var mode = ComponentLayoutMode()
             mode.type = (dict["type"] as? String) ?? "box"
@@ -801,18 +776,4 @@ private final class NewlineFlag { var newline: Bool = false }
 private let _newlineInner: (Element) -> NewlineFlag = model.makeInner { NewlineFlag() }
 private func isNewlineElement(_ el: Element) -> Bool {
     return _newlineInner(el).newline
-}
-
-// JS truthiness shim (matches the per-file `jsTruthy` used across the port). Used only for
-//   the `left || right` / `top || bottom` alignment branches above.
-private func layoutJsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
 }

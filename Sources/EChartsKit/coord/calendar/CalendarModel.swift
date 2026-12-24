@@ -24,12 +24,8 @@ import ZRenderKit
 // import * as zrUtil from 'zrender/src/core/util';                    -> `util.*` (ZRenderKit) / inline (isArray checks below)
 // import ComponentModel from '../../model/Component';                 -> ComponentModel (model/Component.swift)
 // import { getLayoutParams, sizeCalculable, mergeLayoutParam }
-//     from '../../util/layout';                                       -> layout.mergeLayoutParam (util/layout.swift).
-//     TODO: requires util/layout `getLayoutParams` / `sizeCalculable` (confirmed absent
-//     from the partial util/layout.swift port, which covers only the cartesian surface). They are
-//     faithfully reproduced here as file-scope helpers (calendarGetLayoutParams / calendarSizeCalculable)
-//     and should be folded into the `layout` namespace once the full util/layout.ts port lands.
-// import Calendar from './Calendar';                                  -> Calendar (coord/calendar/Calendar.swift — coord-sys master; sibling in a later phase)
+//     from '../../util/layout';                                       -> layout.* (util/layout.swift).
+// import Calendar from './Calendar';                                  -> Calendar (coord/calendar/Calendar.swift)
 // import {
 //     ComponentOption, BoxLayoutOptionMixin, LayoutOrient, LineStyleOption,
 //     ItemStyleOption, LabelOption, OptionDataValueDate
@@ -37,7 +33,7 @@ import ZRenderKit
 // import GlobalModel from '../../model/Global';                       -> GlobalModel (model/Global.swift)
 // import Model from '../../model/Model';                              -> Model (model/Model.swift)
 // import { CoordinateSystemHostModel } from '../CoordinateSystem';    -> CoordinateSystemHostModel (coord/CoordinateSystem.swift)
-// import tokens from '../../visual/tokens';                           -> tokens.* (visual/tokens.ts not ported yet; values inlined below, see NOTE)
+// import tokens from '../../visual/tokens';                           -> tokens.* (visual/tokens.swift; values inlined below, see NOTE)
 
 // upstream:
 // export interface CalendarMonthLabelFormatterCallbackParams { nameMap; yyyy; yy; MM; M }
@@ -47,9 +43,8 @@ import ZRenderKit
 //   option shape; modeled as the dynamic option bag ([String: Any]) per CONVENTIONS §2 — no standalone
 //   Swift structs emitted. The `formatter` callbacks are stored as closures in the bag at use time.
 
-// NOTE: visual/tokens.ts is not ported yet (visual/ lands in a later phase). The individual `tokens.*`
-// values consumed by `defaultOption` are inlined verbatim as their resolved constants (mirrors
-// coord/axisDefault.swift). Re-wire to the real `tokens` namespace once visual/tokens.swift lands:
+// NOTE: the individual `tokens.*` values consumed by `defaultOption` are inlined verbatim as their
+// resolved constants (mirrors coord/axisDefault.swift). They have to follow visual/tokens.swift:
 //   tokens.color.axisLine  = color.neutral70 = '#54555a'
 //   tokens.color.neutral00 =                   '#fff'
 //   tokens.color.neutral10 =                   '#e8ebf0'
@@ -69,9 +64,8 @@ public final class CalendarModel: ComponentModel, CoordinateSystemHostModel {
 
     // coordinateSystem: Calendar;
     //   upstream types this the concrete `Calendar` (a `CoordinateSystemMaster`), injected once
-    //   the coordinate system is built. `Calendar` (coord/calendar/Calendar.swift) is a sibling in a later
-    //   phase; typed here as the `CoordinateSystemMaster?` required by `CoordinateSystemHostModel`
-    //   (narrow via `as? Calendar` at use), mirroring PolarModel.
+    //   the coordinate system is built; typed here as the `CoordinateSystemMaster?` required by
+    //   `CoordinateSystemHostModel` (narrow via `as? Calendar` at use), mirroring PolarModel.
     public var coordinateSystem: CoordinateSystemMaster?
 
     // static layoutMode = 'box' as const;
@@ -89,7 +83,7 @@ public final class CalendarModel: ComponentModel, CoordinateSystemHostModel {
     //   position params are captured from the `option` param up front. After `super.init` merges defaults,
     //   upstream's in-place mutation of `option` (=== self.option) is mirrored by reading/writing self.option.
     public override func `init`(_ option: ModelOption?, _ parentModel: Model? = nil, _ ecModel: GlobalModel? = nil, _ rest: Any...) {
-        let inputPositionParams = calendarGetLayoutParams((option as? [String: Any]) ?? [:])
+        let inputPositionParams = layout.getLayoutParams((option as? [String: Any]) ?? [:])
 
         super.`init`(option, parentModel, ecModel)
 
@@ -230,6 +224,10 @@ private func mergeAndNormalizeLayoutParams(_ target: inout [String: Any], _ raw:
     if cellSizeArr.count == 1 {
         cellSizeArr.append(cellSizeArr[0])
     }
+    // An entry past the end is `undefined` upstream (`cellSize: []`), which counts as not specified.
+    while cellSizeArr.count < 2 {
+        cellSizeArr.append(NSNull())
+    }
 
     // const ignoreSize = zrUtil.map([0, 1], function (hvIdx) {
     //     if (sizeCalculable(raw, hvIdx)) { cellSizeArr[hvIdx] = 'auto'; }
@@ -239,7 +237,7 @@ private func mergeAndNormalizeLayoutParams(_ target: inout [String: Any], _ raw:
     for hvIdx in [0, 1] {
         // If user has set `width` or both `left` and `right`, cellSizeArr will be automatically set to
         // 'auto', otherwise the default setting of cellSizeArr will make `width` setting not work.
-        if calendarSizeCalculable(raw, hvIdx) {
+        if layout.sizeCalculable(raw, hvIdx) {
             cellSizeArr[hvIdx] = "auto"
         }
         let v = cellSizeArr[hvIdx]
@@ -251,51 +249,6 @@ private func mergeAndNormalizeLayoutParams(_ target: inout [String: Any], _ raw:
 
     // mergeLayoutParam(target, raw, { type: 'box', ignoreSize: ignoreSize });
     layout.mergeLayoutParam(&target, raw, ["type": "box", "ignoreSize": ignoreSize] as [String: Any])
-}
-
-// faithful reproduction of util/layout.ts `getLayoutParams` + `copyLayoutParams({}, source)`
-// and `sizeCalculable` (+ their `LOCATION_PARAMS` / `HV_NAMES` tables), which are not yet in the partial
-// `layout` port. Fold these into the `layout` namespace when the full util/layout.ts port lands.
-
-// upstream: export const LOCATION_PARAMS = ['left','right','top','bottom','width','height'] as const;
-private let CALENDAR_LOCATION_PARAMS = ["left", "right", "top", "bottom", "width", "height"]
-
-// upstream: export const HV_NAMES = [['width','left','right'], ['height','top','bottom']] as const;
-private let CALENDAR_HV_NAMES = [
-    ["width", "left", "right"],
-    ["height", "top", "bottom"]
-]
-
-// upstream:
-// export function getLayoutParams(source) { return copyLayoutParams({}, source); }
-// export function copyLayoutParams(target, source) {
-//     source && target && each(LOCATION_PARAMS, name => { hasOwn(source, name) && (target[name] = source[name]); });
-//     return target;
-// }
-private func calendarGetLayoutParams(_ source: [String: Any]) -> [String: Any] {
-    var target: [String: Any] = [:]
-    for name in CALENDAR_LOCATION_PARAMS {
-        if let v = source[name] {
-            target[name] = v
-        }
-    }
-    return target
-}
-
-// upstream:
-// export function sizeCalculable(option, hvIdx) {
-//     return option[HV_NAMES[hvIdx][0]] != null
-//         || (option[HV_NAMES[hvIdx][1]] != null && option[HV_NAMES[hvIdx][2]] != null);
-// }
-//   JS `!= null` treats both `null` and `undefined` as absent → in the bag, a key that is missing OR
-//   holds NSNull is "absent".
-private func calendarSizeCalculable(_ option: [String: Any], _ hvIdx: Int) -> Bool {
-    func present(_ key: String) -> Bool {
-        guard let v = option[key] else { return false }
-        return !(v is NSNull)
-    }
-    return present(CALENDAR_HV_NAMES[hvIdx][0])
-        || (present(CALENDAR_HV_NAMES[hvIdx][1]) && present(CALENDAR_HV_NAMES[hvIdx][2]))
 }
 
 // export default CalendarModel;  -> `public final class CalendarModel` above.

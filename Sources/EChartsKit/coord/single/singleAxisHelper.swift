@@ -121,7 +121,7 @@ public enum singleAxisHelper {
         // if (axisModel.get(['axisTick', 'inside'])) {
         //     layout.tickDirection = -layout.tickDirection;
         // }
-        if truthy(axisModel.get(["axisTick", "inside"])) {
+        if number.jsTruthy(axisModel.get(["axisTick", "inside"])) {
             tickDirection = -tickDirection
         }
 
@@ -132,12 +132,12 @@ public enum singleAxisHelper {
         let labelInsideResolved: Any? = opt.labelInside != nil
             ? opt.labelInside
             : axisModel.get(["axisLabel", "inside"])
-        if truthy(labelInsideResolved) {
+        if number.jsTruthy(labelInsideResolved) {
             labelDirection = -labelDirection
         }
 
         // const labelRotate = axisModel.get(['axisLabel', 'rotate']);
-        let labelRotateOpt = numOpt(axisModel.get(["axisLabel", "rotate"]))
+        let labelRotateOpt = number.optionNumber(axisModel.get(["axisLabel", "rotate"]))
         // layout.labelRotate = axisPosition === 'top' ? -labelRotate : labelRotate;
         let labelRotate = axisPosition == "top" ? labelRotateOpt.map { -$0 } : labelRotateOpt
 
@@ -164,30 +164,4 @@ private func directionMap(_ position: SingleAxisPosition) -> Double {
     case "left": return -1
     default: return 1  // upstream `directionMap[axisPosition]` is undefined for other keys; unreachable for valid positions.
     }
-}
-
-// JS truthiness of a dynamic option value (for `if (axisModel.get([...]))`).
-private func truthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    switch v {
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let n as NSNumber:
-        if n === kCFBooleanTrue { return true }
-        if n === kCFBooleanFalse { return false }
-        return n.doubleValue != 0 && !n.doubleValue.isNaN
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}
-
-// Coerce a dynamic option value to Double, tolerating the Int / NSNumber boxing that `[String: Any]`
-// defaultOption literals use (e.g. `"rotate": 0`). A bare `as? Double` returns nil on an Int, silently
-// dropping it — the recurring Int-vs-Double option-read trap.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }

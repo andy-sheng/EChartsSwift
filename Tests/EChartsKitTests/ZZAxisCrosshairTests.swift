@@ -4,9 +4,9 @@
 //
 //     EChartsView._injectPointerForTest("mousemove", x, y)
 //       -> zr.handler.mousemove(ZRRawEvent)                 (ZRenderKit Handler)
-//       -> globalListener's mousemove listener (EChartsView._bindAxisPointerListeners)
+//       -> globalListener's mousemove listener (registered by AxisPointerView)
 //       -> axisTrigger(...)  -> updateModelActually writes axisPointerModel.status="show"/value
-//       -> EChartsView._updateAxisPointers(ecModel)
+//       -> updateAxisPointer of the axis view (`:updateAxisPointer`)
 //       -> CartesianAxisPointer.render(...) builds a Line crosshair Group on the LIVE zr
 //
 // It does NOT call render directly — the crosshair MUST be produced by the injected pointer travelling
@@ -17,14 +17,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZAxisCrosshairTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(ScatterSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
 
     private func makeAxisBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
@@ -200,7 +192,7 @@ final class ZZAxisCrosshairTests: XCTestCase {
 
         let displayList = view.zr.storage.getDisplayList(true)
         let axisStates: [String] = ((view.ec.getModel()!.getComponent("axisPointer") as? AxisPointerModel)?
-            .coordSysAxesInfo as? CollectionResult)?.axesInfo.values.map {
+            .coordSysAxesInfo as? CollectionResult)?.axesInfo.map(\.value).map {
                 "\($0.axis.dim):\(String(describing: $0.axisPointerModel.get("status"))):\(String(describing: $0.axisPointerModel.get("value"))):series=\($0.seriesModels.count):trigger=\($0.triggerTooltip)"
             } ?? []
         let pointerLines = displayList.compactMap { $0 as? Line }.filter { line in

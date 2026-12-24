@@ -3,31 +3,17 @@
 //
 // WHY THIS EXISTS
 //
-// This port's most expensive bugs were not missing files. They were empty function BODIES inside
-// files marked ported:
-//
-//   - `registerSubTypeDefaulter` was a no-op, so echarts' "an axis carrying `data` IS a category
-//     axis" rule never ran. Every type-less axis silently became a value axis: a plausible chart,
-//     not a broken one. Nothing crashed, no test went red, and it survived until an official example
-//     that omits `xAxis.type` was rendered next to real echarts.
-//   - `saveOldStyle` was a no-op, so cross-series transitions animated from the wrong style.
-//   - `lifecycle` was skipped because "nothing listens to it" — and nothing listened to it because
-//     `universalTransition`, the listener, was skipped too. Each gap justified the other.
-//
-// A stub that CRASHES is harmless: it announces itself on day one and gets fixed. A stub that
-// silently degrades can live for a year, because everything downstream looks fine. This file exists
-// to convert the second kind into the first — not by crashing (these stubs are on hot paths that run
-// on every chart), but by making every hit LOUD and, above all, ENUMERABLE:
-//
+// An empty function BODY inside a file marked ported is the gap that is hard to see. A stub that CRASHES
+// announces itself and gets fixed; one that silently degrades gives a plausible chart, nothing crashes and
+// no test goes red. This file makes every hit of such a stub LOUD and, above all, ENUMERABLE (not a crash,
+// some of these stubs are on paths that run on every chart):
 //   - DEBUG builds log each stub the first time it is hit.
 //   - `PortStub.hits` is the machine-readable answer to "which unimplemented behaviour did this chart
-//     actually depend on?" — `EChartsDemoGallery --port-stubs` renders every demo and reports exactly
-//     which demos are silently degraded, and by what.
+//     actually depend on?" — `scripts/port-stubs.sh` renders every demo and reports exactly which
+//     demos are silently degraded, and by what.
 //
-// The rule that follows: a knowingly-empty body MUST call `PortStub.hit`. A comment saying "no-op
-// stub" is not an inventory — three such comments were stale (the behaviour had since been
-// implemented) and one was simply wrong (`Element.traverse` is empty UPSTREAM TOO — faithful, not a
-// gap). `scripts/check-port-stubs.sh` enforces the rule so the inventory cannot rot again.
+// The rule that follows: a knowingly-empty body MUST call `PortStub.hit`, a comment saying "no-op stub" is
+// not an inventory. `scripts/port-stubs.sh --check` fails if a demo hits a stub that is not in its baseline.
 
 import Foundation
 

@@ -5,7 +5,7 @@
 // CRITICAL Int-vs-Double option-read fix: `startAngle` is stored as a bare Int literal in
 // defaultOption, and a `get(...) as? Double` returns nil on an Int, which would silently rotate the
 // entire radar 90°. axis[0] is chosen because idx==0 makes the clockwise `sign` irrelevant, so the
-// assertion isolates startAngle alone. See PORT_STATUS §43.
+// assertion isolates startAngle alone.
 
 import XCTest
 @testable import EChartsKit
@@ -24,13 +24,8 @@ private final class RadarTestExtensionAPI: ExtensionAPI {
 
 final class RadarCoordTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        // ComponentModel.registerClass is a GLOBAL registry — safe to re-register (idempotent).
-        ComponentModel.registerClass(RadarModel.self)
-    }
-
     private func buildRadarModel(width: Double = 460, height: Double = 360) -> (GlobalModel, ExtensionAPI) {
+        ECharts.installOnce()
         let api = RadarTestExtensionAPI(width: width, height: height)
         let ecModel = GlobalModel()
         let om = OptionManager(api)

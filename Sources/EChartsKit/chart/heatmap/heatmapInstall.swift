@@ -22,21 +22,16 @@ import Foundation
 import ZRenderKit
 
 // upstream imports:
-//   import { EChartsExtensionInstallRegisters } from '../../extension';       -> the registration surface is
-//       owned by the Orchestrate/Integrate driver (core/ECharts.swift), not this render-layer file.
-//   import HeatmapView from './HeatmapView';                                  -> sibling HeatmapView.swift (STATIC render; see Phase 21 heatmap view).
-//   import HeatmapSeriesModel from './HeatmapSeries';                         -> sibling HeatmapSeries.swift (ported).
+//   import { EChartsExtensionInstallRegisters } from '../../extension';       -> see below
+//   import HeatmapView from './HeatmapView';                                  -> sibling HeatmapView.swift
+//   import HeatmapSeriesModel from './HeatmapSeries';                         -> sibling HeatmapSeries.swift
 
 // export function install(registers: EChartsExtensionInstallRegisters) { ... }
-// registration boilerplate belongs to the Orchestrate/Integrate driver
-//   (core/ECharts.swift), not this render-layer file (same convention as chart/effectScatter/effectScatterInstall.swift).
-//   The integration points are:
+// core/ECharts.swift performs the registrations:
 //     - _chartViewFactories["heatmap"] = { HeatmapView() }              // registerChartView(HeatmapView)
 //     - ComponentModel.registerClass(HeatmapSeriesModel.self)           // registerSeriesModel(HeatmapSeriesModel)
-//   IMPORTANT: heatmap colors each cell from the per-datum color that the visualMap ENCODING wrote
-//   (visualEncoding.swift -> data.getItemVisual(idx, "color")); a `visualMap` component MUST be present in
-//   the option for the cells to receive a color. Register the visualMap component alongside heatmap.
-//   Preserved as commented source for the diffable surface:
+//   A heatmap takes the color of each cell from the visualMap encoding (visualEncoding.swift), so the
+//   option MUST have a `visualMap` component. Kept as commented source for diffs:
 //
 //     export function install(registers) {
 //         registers.registerChartView(HeatmapView);

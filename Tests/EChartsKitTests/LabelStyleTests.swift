@@ -70,7 +70,6 @@ final class LabelStyleTests: XCTestCase {
 
     // ---- (c) a "{b}" formatter resolves through a real SeriesModel's getFormattedLabel ----
     func testSetLabelStyleResolvesFormatterThroughLabelFetcher() {
-        ComponentModel.registerClass(PieSeriesModel.self)
         let ec = ECharts(width: 400, height: 320)
         ec.setOption([
             "series": [["type": "pie",
@@ -103,5 +102,11 @@ final class LabelStyleTests: XCTestCase {
             return XCTFail("setLabelStyle should attach a ZRText")
         }
         XCTAssertEqual(text.textStyle.text, "Alpha", "'{b}' should resolve to the row-0 series/data name via getFormattedLabel")
+    }
+
+    /// The size of a font may be a string of a number, as in the browser.
+    func testFontOfAStringSize() {
+        XCTAssertEqual(labelStyle.getFont(.init(fontSize: "14", fontFamily: "Arial"), nil), "14px Arial")
+        XCTAssertEqual(labelStyle.getFont(.init(fontWeight: 600, fontSize: 0), nil), "600 12px sans-serif")
     }
 }

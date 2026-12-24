@@ -133,7 +133,7 @@ public final class ThrottledFunction {
 public enum throttleUtil {
 
     // upstream: export function throttle(fn, delay?, debounce?)
-    //   Kept for API completeness / future consumers; `createOrUpdate` builds its own throttled fn.
+    //   Used by chart/bar/LargeBarPath.swift; `createOrUpdate` builds its own throttled fn.
     @discardableResult
     public static func throttle(
         _ fn: @escaping () -> Void,

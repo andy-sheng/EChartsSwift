@@ -316,9 +316,7 @@ private let errorScatterRenderItem: CustomSeriesRenderItem = { params, api in
     for baseDimIdx in 0..<2 {
         let otherDimIdx = 1 - baseDimIdx
         let encode = params.encode   // WrapEncodeDefRet == [String: [Double]]
-        // `api.value` takes a DimensionLoose (Any); a NUMERIC dim must be a Double — SeriesData
-        //   .getDimensionIndex force-casts it `as! Double`, so an Int would crash. `encode` already
-        //   holds Doubles. Guard the arity the official code assumes (base[0], other[1], other[2]).
+        // Guard the arity the official code assumes (base[0], other[1], other[2]).
         guard let baseEnc = encode[coordDims[baseDimIdx]], baseEnc.count >= 1,
               let otherEnc = encode[coordDims[otherDimIdx]], otherEnc.count >= 3 else { continue }
 

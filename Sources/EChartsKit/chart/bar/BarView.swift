@@ -19,29 +19,26 @@
 */
 
 import Foundation
+import CoreGraphics
 import ZRenderKit
 
 // upstream imports:
 //   import Path, {PathProps} from 'zrender/src/graphic/Path';        -> ZRenderKit `Path` / `PathProps`.
 //   import Group from 'zrender/src/graphic/Group';                   -> ZRenderKit `Group`.
 //   import {extend, each, map} from 'zrender/src/core/util';         -> `util.extend` / `util.each` / `util.map`.
-//   import {BuiltinTextPosition} from 'zrender/src/core/types';      -> type-only (label block deferred).
-//   import {SectorProps} from 'zrender/src/graphic/shape/Sector';    -> note: ZRenderKit `Sector` is ported; the polar Sector branch lives in the polar block at the bottom of this file.
+//   import {BuiltinTextPosition} from 'zrender/src/core/types';      -> type-only.
+//   import {SectorProps} from 'zrender/src/graphic/shape/Sector';    -> ZRenderKit `Sector`, used in the polar block at the bottom of this file.
 //   import {RectProps} from 'zrender/src/graphic/shape/Rect';        -> ZRenderKit `RectProps`.
 //   import { Rect, Sector, updateProps, initProps, removeElementWithFadeOut, traverseElements }
 //       from '../../util/graphic';
-//     -> `Rect` is the ZRenderKit shape (graphic re-exports it). `Sector` (polar) is used by
-//        `elementCreatorPolar` in the polar block at the bottom of this file.
-//        `updateProps` / `initProps` / `removeElementWithFadeOut` now resolve to the real ported
-//        `animation/basicTransition.swift` (module-level, animated). `traverseElements` == `Group.traverse`.
+//     -> `Rect` / `Sector` are the ZRenderKit shapes; `updateProps` / `initProps` /
+//        `removeElementWithFadeOut`: animation/basicTransition.swift; `traverseElements`: util/graphic.swift.
 //   import { getECData } from '../../util/innerStore';               -> `innerStore.getECData`.
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//     -> `states.setStatesStylesFromModel` / `states.toggleHoverEmphasis` (util/states.swift). APPLIED
-//        in `updateStyle` (Phase 33): each bar Rect becomes a highDown dispatcher with its emphasis
-//        itemStyle so hover highlights it end-to-end.
+//     -> `states.setStatesStylesFromModel` / `states.toggleHoverEmphasis` (util/states.swift).
 //   import { setLabelStyle, getLabelStatesModels, setLabelValueAnimation, labelInner }
 //       from '../../label/labelStyle';
-//     -> note: `label/labelStyle` is ported; the label block in `updateStyle` is still deferred in this view.
+//     -> label/labelStyle.swift.
 //   import {throttle} from '../../util/throttle';                    -> `throttleUtil.throttle` (util/throttle.swift),
 //     used by `largePathUpdateDataIndex` in LargeBarPath.swift (large mode only).
 //   import {createClipPath} from '../helper/createClipPathFromCoordSys';  -> sibling `createClipPath`.
@@ -55,24 +52,24 @@ import ZRenderKit
 //   import BarSeriesModel, {BarDataItemOption, PolarBarLabelPosition} from './BarSeries';  -> `BarSeriesModel`.
 //   import type Axis2D from '../../coord/cartesian/Axis2D';          -> `Axis2D`.
 //   import type Cartesian2D from '../../coord/cartesian/Cartesian2D'; -> `Cartesian2D`.
-//   import type Polar from '../../coord/polar/Polar';                -> note: coord/polar is ported; polar bars are rendered by `_renderPolarBars`.
+//   import type Polar from '../../coord/polar/Polar';                -> `Polar`, see `_renderPolarBars`.
 //   import type Model from '../../model/Model';                      -> `Model`.
 //   import { isCoordinateSystemType } from '../../coord/CoordinateSystem';  -> coord/CoordinateSystem.swift.
 //   import { getDefaultLabel, getDefaultInterpolatedLabel } from '../helper/labelHelper';
-//     -> note: `chart/helper/labelHelper` is ported (label block still deferred in this view).
+//     -> chart/helper/labelHelper.swift.
 //   import OrdinalScale from '../../scale/Ordinal';                  -> scale/Ordinal.swift (realtimeSort only).
 //   import SeriesModel from '../../model/Series';                    -> `SeriesModel`.
-//   import {AngleAxisModel, RadiusAxisModel} from '../../coord/polar/AxisModel';  -> note: ported (coord/polar/PolarAxisModel.swift); used via the polar coordinate system in `_renderPolarBars`.
+//   import {AngleAxisModel, RadiusAxisModel} from '../../coord/polar/AxisModel';  -> coord/polar/PolarAxisModel.swift.
 //   import CartesianAxisModel from '../../coord/cartesian/AxisModel'; -> coord/cartesian/AxisModel.swift.
 //   import {LayoutRect} from '../../util/layout';                    -> util/layout.swift.
 //   import {EventCallback} from 'zrender/src/core/Eventful';         -> `EventCallback` (ZRenderKit).
 //   import { warn } from '../../util/log';                           -> `log.warn`.
 //   import {createSectorCalculateTextPosition, SectorTextPosition, setSectorTextRotation}
-//       from '../../label/sectorLabel';                              -> TODO: requires label/sectorLabel (not ported; polar/label).
-//   import { saveOldStyle } from '../../animation/basicTransition';  -> animation/basicTransition.saveOldStyle (real since universalTransition landed).
+//       from '../../label/sectorLabel';                              -> `installPolarBarTextPosition` / `setPolarBarLabelRotation` below.
+//   import { saveOldStyle } from '../../animation/basicTransition';  -> animation/basicTransition.swift.
 //   import Element from 'zrender/src/Element';                       -> `Element` (ZRenderKit).
 //   import { getSectorCornerRadius } from '../helper/sectorHelper';  -> `getSectorCornerRadius`
-//     (chart/helper/sectorHelper.swift); wired in the `isPolar` branch of `updateStyle`.
+//     (chart/helper/sectorHelper.swift).
 //   import { getIncrementalId } from '../../util/model';             -> `model.getIncrementalId` (large mode only).
 //   import { SERIES_TYPE_BAR } from '../../layout/barCommon';        -> `SERIES_TYPE_BAR`.
 
@@ -95,8 +92,8 @@ private func rectShapeAnimShape(_ s: RectShape) -> [String: Any] {
 // upstream:
 //   type CoordSysOfBar = BarSeriesModel['coordinateSystem'];   // Cartesian2D | Polar
 //   type RectShape = Rect['shape'];                            // == ZRenderKit RectShape
-//   type SectorShape = Sector['shape'];                        // note: ported; see the polar block at the bottom of this file
-//   type SectorLayout = SectorShape;                           // note: ported; see the polar block at the bottom of this file
+//   type SectorShape = Sector['shape'];                        // == ZRenderKit SectorShape
+//   type SectorLayout = SectorShape;                           // == ZRenderKit SectorShape
 //   type RectLayout = RectShape;
 // the generic `CoordSysOfBar`/`RectLayout` aliases collapse to the cartesian pair; the polar
 //   path is typed concretely (`Polar` + `SectorShape`) in the polar block at the bottom of this file.
@@ -110,7 +107,7 @@ typealias BarPossiblePath = Path
 
 // upstream:
 //   type CartesianCoordArea = ReturnType<Cartesian2D['getArea']>;   // == Cartesian2DArea (BoundingRect)
-//   type PolarCoordArea = ReturnType<Polar['getArea']>;             // note: Polar ported; the polar bar path does not use getArea() (no polar clip — deferred)
+//   type PolarCoordArea = ReturnType<Polar['getArea']>;             // == PolarArea, see `clipPolar`
 typealias CartesianCoordArea = Cartesian2DArea
 
 // upstream:
@@ -140,17 +137,16 @@ open class BarView: ChartView {
 
     private var _isFirstFrame: Bool = true // First frame after series added
     // upstream: private _onRendered: EventCallback;
-    //   The realtimeSort "rendered" listener. `api.getZr()` is now wired (resolves through the root
-    //   group's `__zr` back-pointer; nil in pure headless), so this holds the stable registration token
-    //   returned by `_enableRealtimeSort` for later removal in `_removeOnRenderedListener`.
+    //   The realtimeSort "rendered" listener: the registration token that `_removeOnRenderedListener`
+    //   needs. `api.getZr()` is nil without a host.
     private var _onRenderedToken: EventHandlerToken?
 
     private var _backgroundGroup: Group?
 
     // upstream: private _backgroundEls: (Rect | Sector)[];
-    // upstream is a sparse array indexed by dataIndex; modeled as `[Int: Rect]` (cartesian,
-    //   `Rect` only). `.length === 0` → `.isEmpty`; `oldBgEls[oldIndex]` → dict lookup.
-    private var _backgroundEls: [Int: Rect] = [:]
+    // upstream is a sparse array indexed by dataIndex; modeled as `[Int: Path]` (`Rect` on a
+    //   cartesian, `Sector` on a polar system). `.length === 0` → `.isEmpty`; `oldBgEls[oldIndex]` → dict lookup.
+    private var _backgroundEls: [Int: Path] = [:]
 
     private var _model: BarSeriesModel!
 
@@ -217,21 +213,7 @@ open class BarView: ChartView {
     }
 
     open override func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // upstream: traverseElements(this._progressiveEls || this.group, cb);
-        // `util/graphic.traverseElements` is not ported, so the collected elements are visited
-        //   WITHOUT descending into their children — harmless today because `_progressiveEls` only ever
-        //   holds `LargeBarPath`s, which have no children. `_progressiveEls` is populated by the
-        //   progressive `barCreateLarge` overload via `_incrementalRenderLarge` (dormant until the
-        //   progressive render-task routing lands — see the note there); otherwise traverse the group via
-        //   `Group.traverse` (visits children only — see the same note in view/Chart.swift `eachRendered`).
-        if let progressiveEls = self._progressiveEls {
-            for el in progressiveEls {
-                _ = cb(el)
-            }
-        }
-        else {
-            self.group.traverse(cb)
-        }
+        traverseElements(self._progressiveEls ?? [self.group], cb)
     }
 
     private func _updateDrawMode(_ seriesModel: BarSeriesModel) {
@@ -256,7 +238,6 @@ open class BarView: ChartView {
         // Polar bar → `Sector` / `SausagePath` per datum, radial (angle base) and tangential (radius
         //   base) alike; the geometry (band width / bar offset / stacking) comes from the registered
         //   `layout/barPolar.swift` stage and is read back via `getLayoutPolar`.
-        // TODO: `showBackground` + sector label rotation/position.
         if let polar = seriesModel.coordinateSystem as? Polar {
             self._renderPolarBars(seriesModel, polar, group)
             self._data = data
@@ -277,7 +258,7 @@ open class BarView: ChartView {
             self._enableRealtimeSort(realtimeSortCfg!, data, api)
         }
 
-        let needsClip = ((seriesModel.get("clip", true) as? Bool) ?? false) || (realtimeSortCfg != nil)
+        let needsClip = number.jsTruthy(seriesModel.get("clip", true)) || (realtimeSortCfg != nil)
         // Both `cartesian2d` and `polar` has `getArea()`.
         let coordSysClipArea = coord.getArea()
         // If there is clipPath created in large mode. Remove it.
@@ -286,13 +267,13 @@ open class BarView: ChartView {
         // And don't want the label are clipped.
         // Instead, `Clipper` is used in normal mode.
 
-        let roundCap = (seriesModel.get("roundCap", true) as? Bool) ?? false
+        let roundCap = number.jsTruthy(seriesModel.get("roundCap", true))
 
-        let drawBackground = (seriesModel.get("showBackground", true) as? Bool) ?? false
+        let drawBackground = number.jsTruthy(seriesModel.get("showBackground", true))
         let backgroundModel = seriesModel.getModel("backgroundStyle")
-        let barBorderRadius = (backgroundModel.get("borderRadius") as? Double) ?? 0
+        let barBorderRadius = barRectRadiusFromOption(backgroundModel.get("borderRadius"))
 
-        var bgEls: [Int: Rect] = [:]
+        var bgEls: [Int: Path] = [:]
         let oldBgEls = self._backgroundEls
 
         let isInitSort = (payload.other["isInitSort"] as? Bool) ?? false
@@ -308,9 +289,8 @@ open class BarView: ChartView {
             bgEl.useStyle(barStyleFromDict(backgroundModel.getItemStyle()))
             // Only cartesian2d support borderRadius.
             // upstream: (bgEl as Rect).setShape('r', barBorderRadius);
-            // Whole-shape write (per-key `setShape('r', …)` is a no-op — see `updateStyle`).
             if var bgShape = bgEl.shape as? RectShape {
-                bgShape.r = .number(barBorderRadius)
+                bgShape.r = barBorderRadius
                 _ = bgEl.setShape(bgShape)
             }
             bgEls[dataIndex] = bgEl
@@ -379,7 +359,7 @@ open class BarView: ChartView {
                 }
 
                 if drawBackground {
-                    var bgEl: Rect?
+                    var bgEl: Path?
                     if oldBgEls.isEmpty {
                         bgEl = createBackground(oldIndex)
                     }
@@ -387,9 +367,8 @@ open class BarView: ChartView {
                         bgEl = oldBgEls[oldIndex]
                         bgEl?.useStyle(barStyleFromDict(backgroundModel.getItemStyle()))
                         // Only cartesian2d support borderRadius.
-                        // Whole-shape write (per-key `setShape('r', …)` is a no-op — see `updateStyle`).
                         if let bg = bgEl, var bgShape = bg.shape as? RectShape {
-                            bgShape.r = .number(barBorderRadius)
+                            bgShape.r = barBorderRadius
                             _ = bg.setShape(bgShape)
                         }
                         bgEls[newIndex] = bgEl
@@ -411,10 +390,7 @@ open class BarView: ChartView {
                 if needsClip {
                     // upstream (BarView.ts:352): "Clip will modify the layout params" — the clip MUST
                     // mutate the REAL layout, because updateStyle/setShape/updateRealtimeAnimation/
-                    // updateProps below all consume it. An earlier version clipped a discarded copy, so
-                    // after a dataZoom the surviving bars animated to their UNCLAMPED geometry (base
-                    // extrapolated to value 0, far below the grid) while upstream clamps them to the
-                    // axis window. The `.add` branch always clipped in place; only re-used bars drifted.
+                    // updateProps below all consume it.
                     isClipped = clipCartesian2D(coordSysClipArea, &layout)
                     if isClipped, let el = el {
                         _ = group.remove(el)
@@ -453,7 +429,8 @@ open class BarView: ChartView {
 
                 if isChangeOrder {
                     // upstream reuses the previous label's prevValue to skip a new label animation.
-                    // TODO: label subsystem (labelInner / getTextContent label store).
+                    // TODO: `labelInnerStore.prevValue = labelInnerStore.value` is missing, so an unfinished label
+                    //   animation starts again with the full `animationDurationUpdate` on a change of the order.
                 }
                 // Not change anything if only order changed.
                 // Especially not change label.
@@ -477,17 +454,6 @@ open class BarView: ChartView {
                     updateProps(el!, ["shape": rectShapeAnimShape(layout)], seriesModel, newIndex)
                 }
 
-                // LabelManager's overall animation pass is not part of the lightweight native render
-                // pipeline yet. Bar labels still need the upstream valueAnimation contract: after
-                // updateStyle snapshots prevValue/targetValue, drive the attached text with the SAME
-                // series update duration/easing as the bar's value-direction geometry. Without this,
-                // race bars tween while their numbers jump straight to the final value.
-                if !isChangeOrder, let label = el!.getTextContent() {
-                    labelStyle.animateLabelValue(
-                        label, Double(newIndex), data, animationModel, seriesModel
-                    )
-                }
-
                 data.setItemGraphicEl(newIndex, el!)
                 el!.ignore = isClipped
                 _ = group.add(el!)
@@ -498,6 +464,12 @@ open class BarView: ChartView {
             })
             .execute()
 
+        self._updateBackgroundGroup(bgEls)
+
+        self._data = data
+    }
+
+    private func _updateBackgroundGroup(_ bgEls: [Int: Path]) {
         let bgGroup: Group
         if let existing = self._backgroundGroup {
             bgGroup = existing
@@ -512,10 +484,8 @@ open class BarView: ChartView {
         for i in bgEls.keys.sorted() {
             _ = bgGroup.add(bgEls[i])
         }
-        _ = group.add(bgGroup)
+        _ = self.group.add(bgGroup)
         self._backgroundEls = bgEls
-
-        self._data = data
     }
 
     private func _renderLarge(_ seriesModel: BarSeriesModel, _ ecModel: GlobalModel, _ api: ExtensionAPI) {
@@ -528,18 +498,10 @@ open class BarView: ChartView {
         self._updateLargeClip(seriesModel)
     }
 
-    // TODO (DORMANT — not reachable in the current build, so UNVERIFIED): `incrementalRender` (and
-    //   therefore this method) is only ever invoked from `renderTaskReset`'s progressive branch
-    //   (view/Chart.swift `progressMethodMap("incrementalPrepareRender")`), which runs off the Scheduler's
-    //   piped render task. `ECharts.renderSeries` (core/ECharts.swift:2341) currently BYPASSES
-    //   `renderTask.perform` and calls `chartView.render(...)` directly, and `Scheduler.prepareView` is a
-    //   documented no-op pending sub-project C2 — so a large bar series always takes `_renderLarge`, never
-    //   this path, even though `updateStreamModes` does set `progressiveRender = true` for it. The
-    //   progressive `barCreateLarge` overload below is therefore ported-but-unexercised; verify it when
-    //   progressive stage routing lands. Watch in particular for upstream's chunk-local vs GLOBAL index
-    //   mismatch in `layout/barGrid` (`largeDataIndices[dataIndex]` written into a CHUNK-sized buffer,
-    //   barGrid.ts:490) — under chunking that write goes out of range and will trap loudly here, which is
-    //   the intended signal; `largePathFindDataIndex` reads the CHUNK-RELATIVE slot `idxOffset / 3`.
+    // TODO: nothing calls `incrementalRender`: `ECharts.renderSeries` calls `ChartView.render` directly, so a
+    //   large series is always drawn by `_renderLarge`. When progressive rendering is ported, mind that
+    //   `layout/barGrid` writes `largeDataIndices[dataIndex]` with the global index into a buffer of the
+    //   size of the chunk (barGrid.ts:490).
     private func _incrementalRenderLarge(_ params: StageHandlerProgressParams, _ seriesModel: BarSeriesModel) {
         self._removeBackground()
         // upstream: createLarge(seriesModel, this.group, this._progressiveEls, true);
@@ -549,7 +511,7 @@ open class BarView: ChartView {
     private func _updateLargeClip(_ seriesModel: BarSeriesModel) {
         // Use clipPath in large mode.
         // upstream: const clipPath = seriesModel.get('clip', true) && createClipPath(...)
-        let clip = (seriesModel.get("clip", true) as? Bool) ?? false
+        let clip = number.jsTruthy(seriesModel.get("clip", true))
         let clipPath: Path? = clip
             ? createClipPath(seriesModel.coordinateSystem, false, seriesModel)
             : nil
@@ -563,13 +525,8 @@ open class BarView: ChartView {
     }
 
     // ------------------------------------------------------------------------------------------
-    // realtimeSort — faithful port of the bar-racing sort/reorder pipeline. Uses `api.getZr()` (wired;
-    //   nil in pure headless → the "rendered" listener path is dormant there) and `api.dispatchAction`.
-    //   The reorder is realized cross-file by the `changeAxisOrder` action handler (registered in bar
-    //   install upstream); dispatching an unregistered action is a silent no-op here (see
-    //   ECharts.dispatchAction), so this pipeline is inert until that handler lands — but the BarView
-    //   side is now ported faithfully rather than stubbed. Gated behind `realtimeSort: true` on a
-    //   category baseAxis + cartesian2d (see `shouldRealtimeSort`), so default charts never reach it.
+    // realtimeSort — the bar-racing sort/reorder pipeline. The order is changed by the `changeAxisOrder`
+    //   action (barAction.swift).
     // ------------------------------------------------------------------------------------------
 
     private func _enableRealtimeSort(
@@ -729,7 +686,7 @@ open class BarView: ChartView {
         let baseAxis = realtimeSortCfg.baseAxis
         let otherDim = data.mapDimension(realtimeSortCfg.otherAxis.dim) ?? ""
         let sortResult = self._dataSort(data, baseAxis) { dataIdx in
-            barToNumber(data.get(otherDim, dataIdx))
+            number.numberCoerce(data.get(otherDim, dataIdx))
         }
         var payload = Payload(type: "changeAxisOrder")
         payload.other["isInitSort"] = true
@@ -761,18 +718,6 @@ open class BarView: ChartView {
         let group = self.group
         let data = self._data
 
-        // note (no upstream counterpart — ARC): `barCreateLarge` binds mousedown/mousemove on each
-        //   `LargeBarPath`, and ZRenderKit's `Eventful` holds the handler's `ctx` (here the element
-        //   itself, via `Element.on`'s `context ?? self`) STRONGLY — so a large path self-retains through
-        //   its own event table and `group.removeAll()` alone would leak it, together with its packed
-        //   `points`/`largeDataIndices` buffers (~12 MB per re-render at the 500k-bar scale this path
-        //   exists for). Unbind before dropping. JS needs none of this: its GC collects the cycle.
-        _ = group.traverse({ el in
-            if let largePath = el as? LargeBarPath {
-                _ = largePath.off()
-            }
-            return false
-        })
         if let model = model, (model.isAnimationEnabled() ?? false), data != nil, self._isLargeDraw != true {
             self._removeBackground()
             self._backgroundEls = [:]
@@ -802,7 +747,7 @@ open class BarView: ChartView {
 
 // ================================================================================================
 // upstream: `interface Clipper` + `const clip: { [key in 'cartesian2d' | 'polar']: Clipper }`.
-//   The keyed-dispatch object collapses to the cartesian2d entry (polar deferred). Because upstream
+//   The two entries are `clipCartesian2D` and `clipPolar`. Because upstream
 //   MUTATES `layout` in place (and Swift structs are value types), the port takes `inout RectShape`,
 //   which cannot be stored in a `[String: closure]` map — so this is a free function (documented
 //   deviation, same reasoning applies to `elementCreator`/`getLayout`/`isValidLayout` below).
@@ -851,7 +796,6 @@ func clipCartesian2D(_ coordSysClipArea: CartesianCoordArea, _ layout: inout Rec
 
     return xClipped || yClipped
 }
-// TODO: `clip.polar` (polar clip path).
 
 // ================================================================================================
 // upstream: `interface ElementCreator` + `const elementCreator: { [key in 'polar' | 'cartesian2d'] }`.
@@ -868,9 +812,7 @@ func elementCreatorCartesian2D(
 ) -> BarPossiblePath {
     // upstream: new Rect({ shape: extend({}, layout), z2: 1 })  (RectShape is a value type → copy is implicit)
     let rect = Rect(["shape": layout as PathShape, "z2": Double(1)])
-    // upstream: (rect as any).__dataIndex = newIndex;
-    // TODO: dynamic `__dataIndex` prop (used by large-mode hit-testing) has no Swift slot;
-    //   only needed by the deferred large-draw path.
+    // upstream: (rect as any).__dataIndex = newIndex;  (nothing reads it)
     _ = newIndex
 
     rect.name = "item"
@@ -888,13 +830,13 @@ func elementCreatorCartesian2D(
     }
     return rect
 }
-// `elementCreator.polar` (Sector / Sausage) is ported below as `elementCreatorPolar` (the polar block at the end of this file); only its sector text position (label/sectorLabel) is deferred.
+// `elementCreator.polar` (Sector / Sausage): see `elementCreatorPolar`.
 
 func shouldRealtimeSort(
     _ seriesModel: BarSeriesModel,
     _ coordSys: Cartesian2D
 ) -> RealtimeSortConfig? {
-    let realtimeSortOption = (seriesModel.get("realtimeSort", true) as? Bool) ?? false
+    let realtimeSortOption = number.jsTruthy(seriesModel.get("realtimeSort", true))
     let baseAxis = coordSys.getBaseAxis()
     if __DEV__ {
         if realtimeSortOption {
@@ -928,10 +870,7 @@ func updateRealtimeAnimation(
     // Upstream splits the layout into two targets driven by DIFFERENT animation models: the growth
     // along the value direction uses the series' model, while the movement along the base axis uses the
     // AXIS model — that is what makes a bar-race bar slide to its new rank at the axis' tempo while its
-    // length grows at the series' tempo. An earlier note here claimed the split was "equivalent to
-    // el.setShape(layout)"; that was true only while initProps/updateProps were no-op shims. They are
-    // real animations now, so collapsing the two targets meant a realtimeSort chart never animated at
-    // all (official-bar-race-country: 0 animators where upstream has 25).
+    // length grows at the series' tempo.
     let axisTarget: [String: Any]
     let seriesTarget: [String: Any]
     if isHorizontal {
@@ -963,7 +902,7 @@ func updateRealtimeAnimation(
 }
 
 // upstream: function checkPropertiesNotValid<T>(obj: T, props: readonly (keyof T)[]) { ... }
-//   Specialized to the cartesian rect layout (the only ported variant).
+//   Specialized to the cartesian rect layout; polar: `isValidLayoutPolar`.
 private func checkPropertiesNotValidCartesian2D(_ layout: RectLayout) -> Bool {
     // upstream: for each prop, if (!isFinite(obj[prop])) return true;
     let props = [layout.x, layout.y, layout.width, layout.height]  // rectPropties: ['x','y','width','height']
@@ -977,7 +916,7 @@ private func checkPropertiesNotValidCartesian2D(_ layout: RectLayout) -> Bool {
 
 // upstream:
 //   const rectPropties = ['x', 'y', 'width', 'height'] as const;
-//   const polarPropties = ['cx', 'cy', 'r', 'startAngle', 'endAngle'] as const;  // ported: see `isValidLayoutPolar` below.
+//   const polarPropties = ['cx', 'cy', 'r', 'startAngle', 'endAngle'] as const;
 //   const isValidLayout: Record<'cartesian2d' | 'polar', (layout) => boolean> = { ... }
 func isValidLayoutCartesian2D(_ layout: RectLayout) -> Bool {
     return !checkPropertiesNotValidCartesian2D(layout)
@@ -1044,8 +983,8 @@ private func setPolarBarLabelRotation(
     _ isRadial: Bool,
     _ explicitRotate: Any?
 ) {
-    var config = el.textConfig ?? ElementTextConfig()
-    config.inside = position == "middle" ? true : nil
+    el.textConfig?.inside = position == "middle" ? true : nil
+    var config = ElementTextConfig()
 
     if let degrees = styleNum(explicitRotate) {
         config.rotation = degrees * Double.pi / 180
@@ -1095,12 +1034,8 @@ func updateStyle(
     if !isPolar {
         // upstream: const borderRadius = itemModel.get(['itemStyle', 'borderRadius']) as number | number[] || 0;
         //   (el as Rect).setShape('r', borderRadius);
-        // the per-key `setShape('r', …)` is a no-op in ZRenderKit (RectShape.animationSet only
-        //   tweens x/y/width/height; `r` is a `RectRadius?` enum with no keyed setter — fixing that seam
-        //   belongs in ZRenderKit). Here we faithfully thread the corner radius by a whole-shape
-        //   read-modify-write, which SURVIVES the subsequent shape animation: initProps/updateProps pass
-        //   only the partial `{x,y,width,height}` dict via `rectShapeAnimShape`, whose per-key
-        //   `animationSet` leaves `r` untouched. Supports both the `number` and `number[]` option forms.
+        // the corner radius SURVIVES the subsequent shape animation: initProps/updateProps pass
+        //   only the partial `{x,y,width,height}` dict of `rectShapeAnimShape`.
         let borderRadius = itemModel.get(["itemStyle", "borderRadius"])
         if let rect = el as? Rect, var rectShape = rect.shape as? RectShape {
             rectShape.r = barRectRadiusFromOption(borderRadius)
@@ -1113,12 +1048,11 @@ func updateStyle(
     //     extend(sectorShape, cornerRadius);
     //     (el as Sector).setShape(sectorShape);
     //   }
-    // same whole-shape read-modify-write idiom as the cartesian `r` branch above —
-    //   `SectorShape.cornerRadius` has no keyed setter and is NOT part of `sectorShapeAnimShape`, so the
+    // `cornerRadius` is NOT part of `sectorShapeAnimShape`, so the
     //   value survives the subsequent init/updateProps shape animation. `extend(shape, cornerRadius)` is
     //   the `{cornerRadius, innerCornerRadius}` merge; the Swift helper returns the `cornerRadius`
     //   (`innerCornerRadius` has no SectorShape counterpart, same as PieView/ChordPiece).
-    else if !((seriesModel.get("roundCap", true) as? Bool) ?? false) {
+    else if !number.jsTruthy(seriesModel.get("roundCap", true)) {
         if let sector = el as? Sector, var sectorShape = sector.shape as? SectorShape {
             if let cornerRadius = getSectorCornerRadius(itemModel.getModel("itemStyle"), sectorShape, true) {
                 sectorShape.cornerRadius = cornerRadius
@@ -1140,18 +1074,8 @@ func updateStyle(
 
     // upstream: label position + setLabelStyle. The label is ATTACHED to the bar `el` as its
     //   `textContent` (setLabelStyle → el.setTextContent + el.textConfig.position); the painter then
-    //   renders it automatically. Cartesian-only here (isPolar is always false on this path); the
-    //   polar `labelPositionOutside` (endArc/startArc/endAngle/startAngle) and sector text rotation
-    //   are deferred with the rest of the polar block.
-    //   `setLabelValueAnimation` (number roll-up) IS now ported (label/labelStyle.swift) and wired below.
-    // `style.fill` is stored by the visual/style stage as EChartsKit `ZRColor` OR a raw `String`
-    //   (see `barStyleFromDict`'s `colorString`); bridge both to the `ColorString` inheritColor.
+    //   renders it automatically.
     let styleDict = style as? [String: Any]
-    func inheritColorString(_ v: Any?) -> ColorString? {
-        if let s = v as? String { return s }
-        if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-        return nil
-    }
     // upstream:
     //   const labelPositionOutside = isPolar
     //     ? (isHorizontalOrRadial
@@ -1183,7 +1107,7 @@ func updateStyle(
     labelOpt.labelFetcher = seriesModel
     labelOpt.labelDataIndex = Double(dataIndex)
     labelOpt.defaultText = labelHelper.getDefaultLabel(data, Double(dataIndex))
-    labelOpt.inheritColor = inheritColorString(styleDict?["fill"])
+    labelOpt.inheritColor = styleDict?["fill"]
     labelOpt.defaultOpacity = styleDict?["opacity"] as? Double
     labelOpt.defaultOutsidePosition = labelPositionOutside
     labelStyle.setLabelStyle(el, labelStatesModels, labelOpt)
@@ -1210,7 +1134,11 @@ func updateStyle(
         label,
         labelStatesModels,
         seriesModel.getRawValue(Double(dataIndex)),
-        { value in labelHelper.getDefaultInterpolatedLabel(data, value) }
+        // note (ownership, PORTING §17): weak. `data` owns the bar (as the item's graphic element) and so this label.
+        //   The next update may replace it while the label still counts.
+        { [weak data] value in
+            data.map { labelHelper.getDefaultInterpolatedLabel($0, value) } ?? number.jsString(value)
+        }
     )
 
     // upstream (BarView.ts:1062-1064):
@@ -1222,7 +1150,7 @@ func updateStyle(
     let emphasisModel = itemModel.getModel(["emphasis"])
     let focus: InnerFocus? = emphasisModel.get("focus")
     let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
     states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
     states.setStatesStylesFromModel(el, itemModel)
     // `getItemStyle()` leaves option paint values in EChartsKit's dynamic representation. Normal bar
@@ -1283,29 +1211,20 @@ func getLineWidth(
 //   `RectRadius` tagged enum; anything unparseable falls back to `.number(0)` (mirrors `|| 0`, i.e. no
 //   rounding).
 func barRectRadiusFromOption(_ v: Any?) -> RectRadius {
-    switch v {
-    case let d as Double: return .number(d)
-    case let i as Int: return .number(Double(i))
-    case let n as NSNumber: return .number(n.doubleValue)
-    case let arr as [Double]: return .array(arr)
-    case let arri as [Int]: return .array(arri.map(Double.init))
-    case let arrn as [NSNumber]: return .array(arrn.map { $0.doubleValue })
-    case let arrAny as [Any]: return .array(arrAny.map { barToNumber($0) })
-    default: return .number(0)
-    }
+    if let arr = v as? [Any] { return .array(arr.map { number.optionNumber($0) ?? 0 }) }
+    return .number(number.optionNumber(v) ?? 0)
 }
 
 // upstream: class LargePath / interface LargePathProps / function createLarge / largePathUpdateDataIndex /
-//   largePathFindDataIndex — the large/progressive draw path. Ported in LargeBarPath.swift
-//   (`LargeBarPath` / `LargeBarPathShape` / `barCreateLarge` / `largePathUpdateDataIndex` /
-//   `largePathFindDataIndex`), throttle via util/throttle.
+//   largePathFindDataIndex — see LargeBarPath.swift.
 
 func createBackgroundShape(
     _ isHorizontalOrRadial: Bool,
     _ layout: RectLayout,
     _ coord: CoordSysOfBar
 ) -> RectShape {
-    // upstream branches on isCoordinateSystemType<Cartesian2D>(coord, 'cartesian2d'); polar deferred.
+    // upstream branches on isCoordinateSystemType<Cartesian2D>(coord, 'cartesian2d'); for the other branch see
+    //   `createBackgroundShapePolar`.
     let rectShape = layout
     let coordLayout = coord.getArea()
     var out = RectShape()
@@ -1314,7 +1233,21 @@ func createBackgroundShape(
     out.width = isHorizontalOrRadial ? rectShape.width : coordLayout.width
     out.height = isHorizontalOrRadial ? coordLayout.height : rectShape.height
     return out
-    // TODO: the `else` (polar Sector) background branch.
+}
+
+func createBackgroundShapePolar(
+    _ isHorizontalOrRadial: Bool,
+    _ sectorShape: SectorShape,
+    _ coordLayout: PolarArea
+) -> SectorShape {
+    var out = SectorShape()
+    out.cx = coordLayout.cx
+    out.cy = coordLayout.cy
+    out.r0 = isHorizontalOrRadial ? coordLayout.r0 : sectorShape.r0
+    out.r = isHorizontalOrRadial ? coordLayout.r : sectorShape.r
+    out.startAngle = isHorizontalOrRadial ? sectorShape.startAngle : 0
+    out.endAngle = isHorizontalOrRadial ? sectorShape.endAngle : Double.pi * 2
+    return out
 }
 
 func createBackgroundEl(
@@ -1322,7 +1255,8 @@ func createBackgroundEl(
     _ isHorizontalOrRadial: Bool,
     _ layout: RectLayout
 ) -> Rect {
-    // upstream: const ElementClz = coord.type === 'polar' ? Sector : Rect;  (cartesian → Rect)
+    // upstream: const ElementClz = coord.type === 'polar' ? Sector : Rect;
+    //   The Sector is made in `BarView._renderPolarBars`.
     return Rect([
         "shape": createBackgroundShape(isHorizontalOrRadial, layout, coord) as PathShape,
         "silent": true,
@@ -1351,16 +1285,7 @@ func getLabelPositionForVertical(_ layout: RectLayout, _ coordSys: CoordSysOfBar
 // `util/graphic`-level `useStyle(dict)` bridge. The item visual 'style' and the background
 //   `getItemStyle()` are `[String: Any]` bags; ZRenderKit `Path.useStyle` takes a typed
 //   `PathStyleProps`. This maps the common paint keys (and decal) so bars/backgrounds are actually
-//   colored. Gradient/pattern fills and lineDash are not bridged yet.
-// Coerce a data-store cell to a Double (NaN for non-numeric / null), mirroring scatterToNumber.
-func barToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? Float { return Double(f) }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
+//   colored.
 func barStyleFromDict(_ style: Any?) -> PathStyleProps {
     var s = PathStyleProps()
     guard let d = style as? [String: Any] else { return s }
@@ -1369,38 +1294,39 @@ func barStyleFromDict(_ style: Any?) -> PathStyleProps {
     //   gradient fill — expressed either as an EChartsKit `ZRColor.linearGradient/.radialGradient` or
     //   as the plain option dict `{type:'linear'|'radial', ...}` (echarts accepts the object form of
     //   `new echarts.graphic.LinearGradient(...)`) — is bridged to a ZRenderKit `LinearGradient`/
-    //   `RadialGradient` (the painter renders both; see CGRenderer.drawGradient). Pattern/other values
-    //   still return nil, falling back to the series solid color.
+    //   `RadialGradient` (the painter renders both; see CGRenderer.drawGradient). Other values
+    //   return nil, falling back to the default color.
     if let v = zrPaintFromStyleValue(d["fill"]) { s.fill = v }
+    // A nil fill would leave the default fill of a path, which is black.
+    else if d["fill"] is NSNull { s.fill = .string("none") }
     if let v = zrPaintFromStyleValue(d["stroke"]) { s.stroke = v }
     // decal: the `visual/decalVisual` stage stores a generated `Pattern` (tiling texture) under the
     //   item/series 'style' visual's `decal` key. Bridge it to `pathStyle.decal` so `Path.update()`
     //   synthesizes the decal element (`_decalEl`) that the renderer paints over the fill.
     if let pat = d["decal"] as? ZRenderKit.Pattern { s.decal = pat }
-    if let v = d["opacity"] as? Double { s.opacity = v }
-    if let v = d["fillOpacity"] as? Double { s.fillOpacity = v }
-    if let v = d["strokeOpacity"] as? Double { s.strokeOpacity = v }
-    if let v = d["lineWidth"] as? Double { s.lineWidth = v }
+    if let v = number.optionNumber(d["opacity"]) { s.opacity = v }
+    if let v = number.optionNumber(d["fillOpacity"]) { s.fillOpacity = v }
+    if let v = number.optionNumber(d["strokeOpacity"]) { s.strokeOpacity = v }
+    if let v = number.optionNumber(d["lineWidth"]) { s.lineWidth = v }
     if let v = d["lineCap"] as? String { s.lineCap = v }
     if let v = d["lineJoin"] as? String { s.lineJoin = v }
     // lineDash: `getLineStyle` maps the option `type` (solid/dashed/dotted) → the style key `lineDash`
-    //   (a string preset OR a number[]); without this the dashed/dotted lineStyle was dropped and every
-    //   line/border drew solid (e.g. official-line-style's dashed 4px line rendered solid).
+    //   (a string preset OR a number[]).
     switch d["lineDash"] {
     case let str as String:
         if str == "dashed" { s.lineDash = .dashed }
         else if str == "dotted" { s.lineDash = .dotted }
         else if str == "solid" { s.lineDash = .solid }
-    case let arr as [Double]: s.lineDash = .values(arr)
-    case let arri as [Int]: s.lineDash = .values(arri.map(Double.init))
-    default: break
+    case let arr as [Any]: s.lineDash = .values(arr.map { number.numberOrNaN($0) })
+    default:
+        if let v = number.optionNumber(d["lineDash"]) { s.lineDash = .values([v]) }
     }
-    if let v = d["lineDashOffset"] as? Double { s.lineDashOffset = v }
-    if let v = d["miterLimit"] as? Double { s.miterLimit = v }
-    if let v = d["shadowBlur"] as? Double { s.shadowBlur = v }
+    if let v = number.optionNumber(d["lineDashOffset"]) { s.lineDashOffset = v }
+    if let v = number.optionNumber(d["miterLimit"]) { s.miterLimit = v }
+    if let v = number.optionNumber(d["shadowBlur"]) { s.shadowBlur = v }
     if let v = d["shadowColor"] as? String { s.shadowColor = v }
-    if let v = d["shadowOffsetX"] as? Double { s.shadowOffsetX = v }
-    if let v = d["shadowOffsetY"] as? Double { s.shadowOffsetY = v }
+    if let v = number.optionNumber(d["shadowOffsetX"]) { s.shadowOffsetX = v }
+    if let v = number.optionNumber(d["shadowOffsetY"]) { s.shadowOffsetY = v }
     return s
 }
 
@@ -1409,12 +1335,16 @@ func barStyleFromDict(_ style: Any?) -> PathStyleProps {
 //   - EChartsKit `ZRColor.linearGradient/.radialGradient` (payload is a `ZRenderKit` gradient object)
 //     or the plain option dict `{type:'linear'|'radial', x,y,x2,y2|r, colorStops, global}` -> a
 //     `ZRenderKit.LinearGradient`/`RadialGradient`.
-//   - pattern / unknown -> nil (caller keeps the fallback solid color).
-// Module-internal (not `private`): the shared gradient-aware paint bridge reused by every view whose
-//   fill/stroke resolution previously accepted solid colors only (line stroke, custom, large scatter,
-//   effectScatter, map, geo, candlestick, heatmap, graph edge, sankey node, matrix). See those sites.
+//   - unknown -> nil (caller keeps the fallback solid color).
+// Module-internal (not `private`): every view that paints an option color uses it.
 func zrPaintFromStyleValue(_ v: Any?) -> ZRenderKit.ZRColor? {
     if let str = v as? String { return .string(str) }
+
+    // A gradient or pattern object of zrender, which an option can hold instead of the plain object form.
+    if let paint = v as? ZRenderKit.ZRColor { return paint }
+    if let g = v as? ZRenderKit.LinearGradient { return .linearGradient(g) }
+    if let g = v as? ZRenderKit.RadialGradient { return .radialGradient(g) }
+    if let p = v as? ZRenderKit.Pattern { return .pattern(p) }
 
     if let zr = v as? EChartsKit.ZRColor {
         switch zr {
@@ -1429,6 +1359,7 @@ func zrPaintFromStyleValue(_ v: Any?) -> ZRenderKit.ZRColor? {
         case .pattern(let p):
             // Image pattern (`{image, repeat}`): the only ported PatternObject arm (SVG patterns are
             //   the deferred svg-backend seam). Bridge it to a ZRenderKit `Pattern` the painter tiles.
+            if let palettePattern = p as? PalettePattern { return .pattern(palettePattern.pattern) }
             if let ip = p as? ImagePatternObject {
                 return .pattern(zrPatternFromImagePattern(ip))
             }
@@ -1437,14 +1368,8 @@ func zrPaintFromStyleValue(_ v: Any?) -> ZRenderKit.ZRColor? {
     }
 
     if let dict = v as? [String: Any] {
-        // Image-pattern option object: `{image: <dataURI|url>, repeat, x, y, rotation, scaleX, scaleY}`
-        //   (zrender's ImagePatternObject, the object form of `color: {image, repeat}`). The painter
-        //   already tiles a `ZRColor.pattern` (CGRenderer.fillPatternClipped/tilePattern) and decodes a
-        //   `data:`/URL image string (loadCGImage); the only missing link was this option→ZRColor bridge.
-        if let pat = zrPatternFromDict(dict) {
-            return .pattern(pat)
-        }
-        if let type = dict["type"] as? String {
+        // After a merge an object may have the keys of both. zrender tests for a gradient first.
+        if let type = dict["type"] as? String, dict["colorStops"] is [Any] {
             let stops = gradientColorStopsFromAny(dict["colorStops"])
             let global = dict["global"] as? Bool
             if type == "linear" {
@@ -1457,24 +1382,38 @@ func zrPaintFromStyleValue(_ v: Any?) -> ZRenderKit.ZRColor? {
                     stops, global))
             }
         }
+        // Image-pattern option object: `{image: <dataURI|url>, repeat, x, y, rotation, scaleX, scaleY}`
+        //   (zrender's ImagePatternObject, the object form of `color: {image, repeat}`).
+        if let pat = zrPatternFromDict(dict) {
+            return .pattern(pat)
+        }
     }
 
     return nil
 }
 
 // Build a ZRenderKit `Pattern` from an image-pattern option dict `{image, repeat, x, y, rotation,
-//   scaleX, scaleY}`. Returns nil unless a usable image string is present (the `image` arm — a
-//   `data:` URI or URL/path; the DOM/`ImageLike` and SVG arms are the deferred backend seam).
+//   scaleX, scaleY}`. Returns nil unless `image` is usable.
 private func zrPatternFromDict(_ dict: [String: Any]) -> ZRenderKit.Pattern? {
-    guard let image = dict["image"] as? String, !image.isEmpty else { return nil }
+    guard let image = dict["image"], let source = patternImageSource(image) else { return nil }
     let repeatMode = (dict["repeat"] as? String).flatMap { ImagePatternRepeat(rawValue: $0) } ?? .repeat
-    let pat = ZRenderKit.Pattern(.url(image), repeatMode)
+    let pat = ZRenderKit.Pattern(source, repeatMode)
     if let x = styleNum(dict["x"]) { pat.x = x }
     if let y = styleNum(dict["y"]) { pat.y = y }
     if let r = styleNum(dict["rotation"]) { pat.rotation = r }
     if let sx = styleNum(dict["scaleX"]) { pat.scaleX = sx }
     if let sy = styleNum(dict["scaleY"]) { pat.scaleY = sy }
     return pat
+}
+
+/// Resolve the upstream `image: ImageLike | string` union of a pattern option into an `ImageSource`: a
+///   non-empty String (URL, path or `data:` URI), a `CGImage`, or an `ImageSource`. nil for anything else.
+private func patternImageSource(_ value: Any) -> ImageSource? {
+    if let src = value as? ImageSource { return src }
+    if let s = value as? String { return s.isEmpty ? nil : .url(s) }
+    if value is NSNull || value is NSNumber || value is [String: Any] || value is [Any] { return nil }
+    if CFGetTypeID(value as CFTypeRef) == CGImage.typeID { return .image(value) }
+    return nil
 }
 
 // Bridge an EChartsKit `ImagePatternObject` (the typed arm of `ZRColor.pattern`) to a ZRenderKit
@@ -1518,24 +1457,8 @@ private func styleNum(_ v: Any?) -> Double? {
 // export default BarView;  -> `open class BarView` above.
 
 // ================================================================================================
-// upstream: the `polar` entries of `elementCreator` / `isValidLayout` / `getLayout` + the polar
-//   `updateStyle` branch (BarView.ts). This is a faithful port of the polar bar path.
-//
-// PORTED:
-//   * the Sector layout (band width / bar offset / stacking) is produced by `layout/barPolar.swift`
-//     and read back here via `getLayoutPolar` (`data.getItemLayout`), mirroring the cartesian path.
-//   * BOTH radial (angle base — the canonical bar-on-polar / gallery `bar-polar-radial` demo) and
-//     tangential (radius base) bars are rendered (see `_renderPolarBars`).
-//   * roundCap → honoured: `SausagePath` (upstream util/shape/sausage) is ported and used for tangential
-//     bars exactly as upstream (`(!isRadial && roundCap) ? Sausage : Sector`).
-//   * `getSectorCornerRadius` (helper/sectorHelper) — wired in the `isPolar` branch of `updateStyle`,
-//     behind upstream's `!seriesModel.get('roundCap')` guard.
-//   * `isZeroOnPolar` — the zero-value no-paint fix-up, applied at the end of `updateStyle`.
-//
-// TODO:
-//   * sector text rotation / position: `createSectorCalculateTextPosition` +
-//     `createPolarPositionMapping` (label/sectorLabel) are not ported.
-//   * `showBackground` on the polar path.
+// upstream: the `polar` entries of `elementCreator` / `isValidLayout` / `getLayout` + the text position
+//   and rotation of label/sectorLabel (`installPolarBarTextPosition`, `setPolarBarLabelRotation`).
 // ================================================================================================
 
 // upstream (BarView.ts `polarPropties`): ['cx','cy','r','startAngle','endAngle'].
@@ -1555,10 +1478,9 @@ func sectorShapeAnimShape(_ s: SectorShape) -> [String: Any] {
 // local port helper (NOT in upstream). Upstream passes the WHOLE `layout` object to
 //   `initProps`/`updateProps` (`{shape: layout}`), and zrender's `animateTo` steps non-numeric props
 //   straight to their final value — so `clockwise` retargets along with the angles. `sectorShapeAnimShape`
-//   can only carry the tweenable `Double` fields (`animationSet` is keyed on numbers), so the Bool is
-//   written directly by a whole-shape read-modify-write BEFORE the animation is scheduled; the per-key
-//   `animationSet` used by the tween then leaves `clockwise` alone. Without this a reused element keeps a
-//   stale sweep direction when `angleAxis.clockwise`/`inverse` flips on a merge `setOption`.
+//   only carries the numbers, so the Bool is written BEFORE the animation is scheduled. Without this a
+//   reused element keeps a stale sweep direction when `angleAxis.clockwise`/`inverse` flips on a merge
+//   `setOption`.
 func setPolarClockwise(_ el: BarPossiblePath, _ layout: SectorShape) {
     if var s = el.shape as? SectorShape {
         s.clockwise = layout.clockwise
@@ -1605,9 +1527,7 @@ private func installPolarBarTextPosition(_ sector: Path, _ isRadial: Bool, _ isR
         guard let position = config.position as? String,
               let shape = currentPolarBarShape(sector) else {
             var opts = CalculateTextPositionOpts()
-            opts.position = (config.position as? String).flatMap(BuiltinTextPosition.init(rawValue:)).map {
-                .position($0)
-            }
+            opts.position = BuiltinTextPositionOrArray(config.position)
             opts.distance = config.distance
             return ZRenderKit.text.calculateTextPosition(out, opts, rect)
         }
@@ -1676,7 +1596,7 @@ private func installPolarBarTextPosition(_ sector: Path, _ isRadial: Bool, _ isR
             align = .right; verticalAlign = .middle
         default:
             var opts = CalculateTextPositionOpts()
-            opts.position = BuiltinTextPosition(rawValue: position).map { .position($0) }
+            opts.position = BuiltinTextPositionOrArray(position)
             opts.distance = config.distance
             return ZRenderKit.text.calculateTextPosition(out, opts, rect)
         }
@@ -1700,7 +1620,7 @@ func elementCreatorPolar(
     _ roundCap: Bool
 ) -> BarPossiblePath {
     // upstream: const ShapeClass = (!isRadial && roundCap) ? Sausage : Sector;
-    //   `Sausage` == the ported `SausagePath` (chart/gauge/Sausage.swift, upstream util/shape/sausage.ts).
+    //   `Sausage` == `SausagePath` (chart/gauge/Sausage.swift, upstream util/shape/sausage.ts).
     let isRoundCap = !isRadial && roundCap
     let sector: Path = isRoundCap
         ? SausagePath(["shape": sausageShapeFromSector(layout) as PathShape, "z2": Double(1)])
@@ -1713,12 +1633,6 @@ func elementCreatorPolar(
     //   are likewise unused by upstream's polar creator (only cartesian2d reads them); all four are kept
     //   so both halves of the shared `ElementCreator` interface have the same arity as the TS.
     _ = (data, newIndex, axisModel, isUpdate)
-
-    // upstream:
-    //   const positionMap = createPolarPositionMapping(isRadial);
-    //   sector.calculateTextPosition = createSectorCalculateTextPosition(positionMap, {isRoundCap: ShapeClass === Sausage});
-    // TODO: `label/sectorLabel` (createSectorCalculateTextPosition /
-    //   createPolarPositionMapping) is not ported — see the polar block header.
 
     // Animation: collapse the bar at its baseline so the entrance grows it open — radial bars grow
     //   `r` from `r0`, tangential bars sweep `endAngle` from `startAngle` (upstream elementCreator.polar).
@@ -1751,19 +1665,8 @@ func getLayoutPolar(_ data: SeriesData, _ dataIndex: Int) -> SectorShape? {
 }
 
 extension BarView {
-    // Faithful polar-bar render — mirrors the cartesian `_renderNormal` diff loop, but emits a
-    // `Sector` per datum. The per-item Sector geometry (r0/r/startAngle/endAngle/clockwise, including
-    // bar width/offset sharing across series + stacking) is computed by the `layout/barPolar.swift`
-    // stage handler and read back here via `getLayoutPolar` (exactly as the cartesian path reads
-    // `getLayoutCartesian2D`). Handles BOTH radial (angle base) and tangential (radius base) bars.
-    // Each Sector is named "item", styled via the shared `updateStyle` (item color + label + emphasis:
-    // toggleHoverEmphasis + setStatesStylesFromModel), grown open on entry, and registered with the
-    // data store so hover/highlight/remove animations reach it end-to-end.
-    //   `roundCap` is honoured for tangential bars via the ported `SausagePath` (upstream
-    //     `elementCreator.polar`'s `ShapeClass`), including the sector<->sausage recreate on change.
-    //   note (deferred, matching the rest of the polar block): showBackground (polar Sector
-    //     background) and the sector label rotation subsystem (setSectorTextRotation /
-    //     createSectorCalculateTextPosition) are deferred.
+    // The polar half of upstream's `_renderNormal`: the same diff loop as the cartesian one, with a `Sector`
+    // (or `SausagePath`) per datum. The layout is computed by `layout/barPolar.swift`.
     func _renderPolarBars(_ seriesModel: BarSeriesModel, _ polar: Polar, _ group: Group) {
         let data = seriesModel.getData()
         let oldData = self._data
@@ -1772,13 +1675,55 @@ extension BarView {
         let isHorizontalOrRadial = baseAxis.dim == "angle"
 
         let animationModel: BarSeriesModel? = (seriesModel.isAnimationEnabled() ?? false) ? seriesModel : nil
-        let roundCap = (seriesModel.get("roundCap", true) as? Bool) ?? false
+        let needsClip = number.jsTruthy(seriesModel.get("clip", true))
+        let coordSysClipArea = polar.getArea()
+        group.removeClipPath()
+
+        let roundCap = number.jsTruthy(seriesModel.get("roundCap", true))
+
+        let drawBackground = number.jsTruthy(seriesModel.get("showBackground", true))
+        let backgroundModel = seriesModel.getModel("backgroundStyle")
+        // The same number or list as for a rect, so the two unions have the same cases.
+        let barBorderRadius: CornerRadius
+        switch barRectRadiusFromOption(backgroundModel.get("borderRadius")) {
+        case .number(let r): barBorderRadius = .number(r)
+        case .array(let r): barBorderRadius = .array(r)
+        }
+
+        var bgEls: [Int: Path] = [:]
+        let oldBgEls = self._backgroundEls
+
+        func styleBackground(_ bgEl: Path) {
+            bgEl.useStyle(barStyleFromDict(backgroundModel.getItemStyle()))
+            if var bgShape = bgEl.shape as? SectorShape {
+                bgShape.cornerRadius = barBorderRadius
+                _ = bgEl.setShape(bgShape)
+            }
+        }
+        func createBackground(_ dataIndex: Int) -> Path? {
+            guard let bgLayout = getLayoutPolar(data, dataIndex) else { return nil }
+            let bgEl = Sector([
+                "shape": createBackgroundShapePolar(isHorizontalOrRadial, bgLayout, coordSysClipArea) as PathShape,
+                "silent": true,
+                "z2": Double(0)
+            ])
+            styleBackground(bgEl)
+            bgEls[dataIndex] = bgEl
+            return bgEl
+        }
 
         data.diff(oldData)
             .add({ dataIndex in
                 let itemModel = data.getItemModel(dataIndex)
-                guard let layout = getLayoutPolar(data, dataIndex) else { return }
+                guard var layout = getLayoutPolar(data, dataIndex) else { return }
+
+                if drawBackground {
+                    _ = createBackground(dataIndex)
+                }
+
                 if !data.hasValue(dataIndex) || !isValidLayoutPolar(layout) { return }
+
+                let isClipped = needsClip && clipPolar(coordSysClipArea, &layout)
 
                 let el = elementCreatorPolar(
                     seriesModel, data, dataIndex, layout, isHorizontalOrRadial,
@@ -1794,17 +1739,38 @@ extension BarView {
 
                 data.setItemGraphicEl(dataIndex, el)
                 _ = group.add(el)
+                el.ignore = isClipped
             })
             .update({ newIndex, oldIndex in
                 let itemModel = data.getItemModel(newIndex)
                 var el = oldData?.getItemGraphicEl(oldIndex) as? BarPossiblePath
                 // upstream: `const layout = getLayout[coord.type](data, newIndex, itemModel);
                 //   if (!layout) { return; }` — NO element removal (mirrors `_renderNormal`).
-                guard let layout = getLayoutPolar(data, newIndex) else { return }
+                guard var layout = getLayoutPolar(data, newIndex) else { return }
+
+                if drawBackground {
+                    var bgEl: Path?
+                    if oldBgEls.isEmpty {
+                        bgEl = createBackground(oldIndex)
+                    }
+                    else {
+                        bgEl = oldBgEls[oldIndex]
+                        if let bgEl = bgEl { styleBackground(bgEl) }
+                        bgEls[newIndex] = bgEl
+                    }
+                    if let bgEl = bgEl {
+                        let shape = createBackgroundShapePolar(isHorizontalOrRadial, layout, coordSysClipArea)
+                        updateProps(bgEl, ["shape": sectorShapeAnimShape(shape)], animationModel, newIndex)
+                    }
+                }
+
                 if !data.hasValue(newIndex) || !isValidLayoutPolar(layout) {
                     if let el = el { _ = group.remove(el) }
                     return
                 }
+
+                let isClipped = needsClip && clipPolar(coordSysClipArea, &layout)
+                if isClipped, let el = el { _ = group.remove(el) }
 
                 // upstream: const roundCapChanged = el && (el.type === 'sector' && roundCap
                 //   || el.type === 'sausage' && !roundCap);
@@ -1840,6 +1806,7 @@ extension BarView {
                 updateProps(el!, ["shape": sectorShapeAnimShape(layout)], seriesModel, newIndex)
 
                 data.setItemGraphicEl(newIndex, el!)
+                el!.ignore = isClipped
                 _ = group.add(el!)
             })
             .remove({ dataIndex in
@@ -1848,6 +1815,31 @@ extension BarView {
             })
             .execute()
 
+        self._updateBackgroundGroup(bgEls)
+
         self._data = data
     }
+}
+
+func clipPolar(_ coordSysClipArea: PolarArea, _ layout: inout SectorShape) -> Bool {
+    let signR = layout.r0 <= layout.r ? 1 : -1
+    // Make sure r is larger than r0
+    if signR < 0 {
+        swap(&layout.r, &layout.r0)
+    }
+
+    let r = mathMin(layout.r, coordSysClipArea.r)
+    let r0 = mathMax(layout.r0, coordSysClipArea.r0)
+
+    layout.r = r
+    layout.r0 = r0
+
+    let clipped = r - r0 < 0
+
+    // Reverse back
+    if signR < 0 {
+        swap(&layout.r, &layout.r0)
+    }
+
+    return clipped
 }

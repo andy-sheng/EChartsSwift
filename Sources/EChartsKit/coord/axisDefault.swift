@@ -7,8 +7,7 @@ import ZRenderKit
 // import tokens from '../visual/tokens';               → `tokens` (visual/tokens.swift, global `let tokens`)
 // import { AxisBaseOption } from './axisCommonTypes';  → dynamic option bag ([String: Any])
 //
-// visual/tokens.swift is ported; the `tokens.color.*` values consumed below are wired to the
-// real `tokens` namespace (resolved constants for reference):
+// The `tokens.color.*` values consumed below (resolved constants for reference):
 //   tokens.color.axisLine           = color.neutral70            = '#54555a'
 //   tokens.color.axisLabel          = color.neutral70            = '#54555a'
 //   tokens.color.axisSplitLine      = color.neutral15            = '#dbdee4'
@@ -256,10 +255,11 @@ public enum axisDefault {
     }()
 
     // upstream: export default { category, value, time, log };
-    public static let option: [String: Any] = [
+    // the literals above keep upstream's spelling (`"z": 0`), which Swift boxes as Int.
+    public static let option: [String: Any] = normalizeOption([
         "category": categoryAxis,
         "value": valueAxis,
         "time": timeAxis,
         "log": logAxis
-    ]
+    ])
 }

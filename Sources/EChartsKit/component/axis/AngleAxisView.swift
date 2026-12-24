@@ -24,36 +24,22 @@ import ZRenderKit
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import * as zrUtil from 'zrender/src/core/util';           → `util.*` (ZRenderKit; map/each/isArray/defaults).
 //   import * as graphic from '../../util/graphic';
-//     → `util/graphic` is NOT ported as a namespace. `graphic.Circle` / `graphic.Arc` / `graphic.Ring` /
-//       `graphic.Sector` / `graphic.Line` / `graphic.Text` are the ZRenderKit scene-graph shapes (used
-//       directly — the sanctioned DRAWING deviation; cf. CartesianAxisView / RadarComponentView).
-//       `graphic.mergePath` → ZRenderKit `mergePath` (Tool/ToolPath). `graphic.setTooltipConfig` →
-//       the file-scope `setTooltipConfig` (util/graphic.swift) — wired at the axisLabel builder.
+//     → `graphic.Circle` / `graphic.Arc` / `graphic.Ring` / `graphic.Sector` / `graphic.Line` /
+//       `graphic.Text` are the ZRenderKit shapes; `graphic.mergePath` → ZRenderKit `mergePath` (Tool/ToolPath);
+//       `graphic.setTooltipConfig` → `setTooltipConfig` (util/graphic.swift).
 //   import {createTextStyle} from '../../label/labelStyle';
-//     → note: `label/labelStyle` is ported (createTextStyle); this view uses the module-internal `createTextStyle(_ textStyleModel,
-//       text:, font:, overflow:, width:, ellipsis:, fill:, align:, verticalAlign:)` reproduction that lives
-//       in AxisBuilder.swift (same module) — enough for the axis label (text/font/fill/align). Its `<T>`
-//       nuance generic and the object-literal `x`/`y` fields are handled by assigning `style.x`/`style.y`
-//       after the call (TextStyleProps carries x/y in this port).
+//     → the `createTextStyle` variant of AxisBuilder.swift. Its `<T>` nuance generic and the object-literal
+//       `x`/`y` fields are handled by assigning `style.x`/`style.y` after the call.
 //   import Model from '../../model/Model';                     → `Model`.
 //   import AxisView from './AxisView';                         → `AxisView` (component/axis/AxisView.swift).
 //   import AxisBuilder from './AxisBuilder';                   → `AxisBuilder` (component/axis/AxisBuilder.swift).
 //   import { AngleAxisModel } from '../../coord/polar/AxisModel';
-//     → note: `AngleAxisModel` is ported (coord/polar/PolarAxisModel.swift; polar is a full coord system).
-//       API: `open class AngleAxisModel: AxisBaseModel` (so `.axis: Any`, `.get`, `.getModel`,
-//       `.getCategories`, `.getTextColor` Model surface). Registered component view `type` is 'angleAxis'.
+//     → `AngleAxisModel` (coord/polar/PolarAxisModel.swift).
 //   import GlobalModel from '../../model/Global';              → `GlobalModel`.
 //   import Polar from '../../coord/polar/Polar';
-//     → note: `Polar` (coord/polar/Polar.swift). API (mirrors upstream Polar):
-//         var cx: Double ; var cy: Double
-//         func getRadiusAxis() -> RadiusAxis      // (open class RadiusAxis: Axis)
-//         func getAngleAxis() -> AngleAxis
-//         func coordToPoint(_ coord: [Double]) -> [Double]   // upstream: coordToPoint([radius, angle]) -> number[]
+//     → `Polar` (coord/polar/Polar.swift).
 //   import AngleAxis from '../../coord/polar/AngleAxis';
-//     → note: `AngleAxis` (coord/polar/AngleAxis.swift). API (open class AngleAxis: Axis):
-//         var polar: Polar
-//         inherits `scale`/`inverse`/`getExtent()`/`dataToCoord()`/`getTicksCoords()`/
-//                  `getMinorTicksCoords()`/`getViewLabels()` from `Axis`.
+//     → `AngleAxis` (coord/polar/AngleAxis.swift).
 //   import { ZRTextAlign, ZRTextVerticalAlign, ColorString } from '../../util/types';
 //     → `TextAlign` / `TextVerticalAlign` (ZRenderKit enums) / `ColorString` (== String).
 //   import { getECData } from '../../util/innerStore';         → `innerStore.getECData` (util/innerStore.swift).
@@ -155,7 +141,7 @@ open class AngleAxisView: AxisView {
         let angleAxisModel = angleAxisModel as! AngleAxisModel
 
         self.group.removeAll()
-        if !jsTruthy(angleAxisModel.get("show")) {
+        if !number.jsTruthy(angleAxisModel.get("show")) {
             return
         }
 
@@ -183,7 +169,7 @@ open class AngleAxisView: AxisView {
 
         util.each(elementList, { name, _ in
             // upstream: if (angleAxisModel.get([name,'show']) && (!angleAxis.scale.isBlank() || name === 'axisLine'))
-            if jsTruthy(angleAxisModel.get([name, "show"]))
+            if number.jsTruthy(angleAxisModel.get([name, "show"]))
                 && (!angleAxis.scale.isBlank() || name == "axisLine") {
                 angelAxisElementsBuilders[name]!(
                     self.group, angleAxisModel, polar, ticksAngles, minorTickAngles, radiusExtent, labels
@@ -222,7 +208,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         let isCircle = Swift.abs(angleExtent[1] - angleExtent[0]) == 360
 
         // upstream: shape.style.fill = null; — override the '#000' Circle/Arc/Ring default fill.
-        var style = pathStyleFromDict(lineStyleModel.getLineStyle())
+        var style = barStyleFromDict(lineStyleModel.getLineStyle())
         style.fill = nil
 
         let shape: Path
@@ -268,10 +254,8 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
                 "silent": true
             ])
         }
-        // BUGFIX (visual-parity): upstream sets `shape.style.fill = null` to unset the '#000' Path default,
-        //   but `extendPathStyle` (applied when the shape's `style` prop merges) SKIPS a nil `fill`, so the
-        //   Circle/Arc/Ring kept the default BLACK fill → the whole polar disk rendered solid black. Assign
-        //   the fill directly on the built shape to actually clear it (bypassing the nil-skipping merge).
+        // note: upstream sets `shape.style.fill = null` to unset the '#000' Path default. `extendPathStyle`
+        //   (the `style` prop merge) SKIPS a nil `fill`, so assign it on the built shape.
         shape.pathStyle.fill = nil
         _ = group.add(shape)
     },
@@ -280,7 +264,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         let tickModel = angleAxisModel.getModel("axisTick")
 
         // upstream: (tickModel.get('inside') ? -1 : 1) * tickModel.get('length')
-        let tickLen = (jsTruthy(tickModel.get("inside")) ? -1.0 : 1.0) * (asNumberOpt(tickModel.get("length")) ?? 0)
+        let tickLen = (number.jsTruthy(tickModel.get("inside")) ? -1.0 : 1.0) * (number.optionNumber(tickModel.get("length")) ?? 0)
         let radius = radiusExtent[getRadiusIdx(polar)]
 
         let lines = util.map(ticksAngles, { tickAngleItem, _ -> Path in
@@ -293,7 +277,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         var styleDict = tickModel.getModel("lineStyle").getLineStyle()
         _ = util.defaults(&styleDict, ["stroke": angleAxisModel.get(["axisLine", "lineStyle", "color"]) as Any])
         _ = group.add(mergePath(lines, [
-            "style": pathStyleFromDict(styleDict)
+            "style": barStyleFromDict(styleDict)
         ]))
     },
 
@@ -305,7 +289,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         let tickModel = angleAxisModel.getModel("axisTick")
         let minorTickModel = angleAxisModel.getModel("minorTick")
 
-        let tickLen = (jsTruthy(tickModel.get("inside")) ? -1.0 : 1.0) * (asNumberOpt(minorTickModel.get("length")) ?? 0)
+        let tickLen = (number.jsTruthy(tickModel.get("inside")) ? -1.0 : 1.0) * (number.optionNumber(minorTickModel.get("length")) ?? 0)
         let radius = radiusExtent[getRadiusIdx(polar)]
 
         var lines: [Path] = []
@@ -325,7 +309,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         var styleDict = minorTickModel.getModel("lineStyle").getLineStyle()
         _ = util.defaults(&styleDict, innerDict)
         _ = group.add(mergePath(lines, [
-            "style": pathStyleFromDict(styleDict)
+            "style": barStyleFromDict(styleDict)
         ]))
     },
 
@@ -334,8 +318,8 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
 
         let commonLabelModel = angleAxisModel.getModel("axisLabel")
 
-        let labelMargin = asNumberOpt(commonLabelModel.get("margin")) ?? 0
-        let triggerEvent = jsTruthy(angleAxisModel.get("triggerEvent"))
+        let labelMargin = number.optionNumber(commonLabelModel.get("margin")) ?? 0
+        let triggerEvent = number.jsTruthy(angleAxisModel.get("triggerEvent"))
 
         // Use length of ticksAngles because it may remove the last tick to avoid overlapping
         util.each(labels, { labelItem, idx in
@@ -365,8 +349,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
             //   category-item OBJECT form `{ value, textStyle }` is preserved as a `[String: Any]` dict,
             //   so an item carrying `textStyle` yields a per-label `Model` override over commonLabelModel.
             if let rawCategoryData = rawCategoryData {
-                let tickIndex = Int(tickValue)
-                if tickIndex >= 0, tickIndex < rawCategoryData.count {
+                if let tickIndex = Int(exactly: tickValue), tickIndex >= 0, tickIndex < rawCategoryData.count {
                     let rawCategoryItem = rawCategoryData[tickIndex]
                     if util.isObject(rawCategoryItem),
                        let rawCategoryDict = rawCategoryItem as? [String: Any],
@@ -460,13 +443,13 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         }
 
         // Simple optimization: batch the lines if color are the same
-        let z = asNumberOpt(angleAxisModel.get("z"))
+        let z = number.optionNumber(angleAxisModel.get("z"))
         for i in 0..<splitLines.count {
             // upstream: style: zrUtil.defaults({ stroke: lineColors[i % lineColors.length] }, lineStyleModel.getLineStyle())
             var styleDict: [String: Any] = ["stroke": lineColors[i % lineColors.count] as Any]
             _ = util.defaults(&styleDict, lineStyleModel.getLineStyle())
             var opts: [String: Any] = [
-                "style": pathStyleFromDict(styleDict),
+                "style": barStyleFromDict(styleDict),
                 "silent": true
             ]
             if let z = z { opts["z"] = z }
@@ -493,10 +476,10 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         }
 
         var opts: [String: Any] = [
-            "style": pathStyleFromDict(lineStyleModel.getLineStyle()),
+            "style": barStyleFromDict(lineStyleModel.getLineStyle()),
             "silent": true
         ]
-        if let z = asNumberOpt(angleAxisModel.get("z")) { opts["z"] = z }
+        if let z = number.optionNumber(angleAxisModel.get("z")) { opts["z"] = z }
         _ = group.add(mergePath(lines, opts))
     },
 
@@ -526,7 +509,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
         let r0 = Swift.min(radiusExtent[0], radiusExtent[1])
         let r1 = Swift.max(radiusExtent[0], radiusExtent[1])
 
-        let clockwise = jsTruthy(angleAxisModel.get("clockwise"))
+        let clockwise = number.jsTruthy(angleAxisModel.get("clockwise"))
 
         // upstream: for (let i = 1, len = ticksAngles.length; i <= len; i++)
         let len = ticksAngles.count
@@ -559,7 +542,7 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
             var styleDict: [String: Any] = ["fill": areaColors[i % areaColors.count] as Any]
             _ = util.defaults(&styleDict, areaStyleModel.getAreaStyle())
             _ = group.add(mergePath(splitAreas[i], [
-                "style": pathStyleFromDict(styleDict),
+                "style": barStyleFromDict(styleDict),
                 "silent": true
             ]))
         }
@@ -567,91 +550,3 @@ private let angelAxisElementsBuilders: [String: AngleAxisElementBuilder] = [
 ]
 
 // export default AngleAxisView;  -> `open class AngleAxisView` above.
-
-
-// ============================================================================
-// note helpers — NOT part of AngleAxisView.ts upstream. These reproduce the
-// dynamic-option coercion + the `util/graphic` style-bag bridge referenced above.
-// Delete each when its real sibling lands and call the sibling directly.
-// ============================================================================
-
-/// Int|Double|NSNumber → Double coercion for the `[String: Any]` option bag. The default-option store
-/// keeps numbers as bare `Int` literals (e.g. `length: 5`, `margin: 8`, `z: 0`), so a bare `as? Double`
-/// SILENTLY DROPS them (CONVENTIONS: INT-vs-DOUBLE trap). Mirrors the `asNumberOpt` helpers used across
-/// the polar/graph layout ports.
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `angleAxisModel.get('show')`), replicating
-/// JS-falsy semantics for numbers/strings (CONVENTIONS §6 — do NOT use Swift `??`). Mirrors the same
-/// file-private helper in RadarComponentView/TitleView/AxisBuilder.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// `util/graphic` style-bag bridge. `Model.getLineStyle()` / `getAreaStyle()` return the
-///   dynamic `[String: Any]` paint bag (makeStyleMapper output, keyed by PathStyleProps field names);
-///   ZRenderKit `Path`'s `style` prop is a typed `PathStyleProps`. This maps the common line/area paint
-///   keys (stroke + fill) so the axis-line / ticks / split-lines / split-areas are actually drawn.
-///   Same deviation as CartesianAxisView.lineStylePropsFromDict / RadarComponentView.pathStyleFromDict.
-///   `fill`/`stroke` bridge the gradient/pattern object arms via `zrPaintFromStyleValue`; `lineDash`
-///   (false | number[] | 'solid'|'dashed'|'dotted') maps to the LineDash enum. Delete when the bridge lands.
-// Coerce a dynamic style-bag number tolerating Int boxing (e.g. lineWidth: 2 as an Int literal);
-// a bare `as? Double` drops the value (the recurring Int-vs-Double option-read trap).
-private func styleNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-private func pathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    // `fill`/`stroke` may be a String (incl. the sentinel 'none'), or a gradient/pattern object
-    //   (the ZRColor non-string arms) carried in the dynamic bag — bridged via the shared
-    //   `zrPaintFromStyleValue` (BarView) so split-area gradients / patterned fills render.
-    if let fill = zrPaintFromStyleValue(dict["fill"]) { s.fill = fill }
-    if let stroke = zrPaintFromStyleValue(dict["stroke"]) { s.stroke = stroke }
-    if let lineWidth = styleNum(dict["lineWidth"]) { s.lineWidth = lineWidth }
-    if let lineCap = dict["lineCap"] as? String { s.lineCap = lineCap }
-    if let lineJoin = dict["lineJoin"] as? String { s.lineJoin = lineJoin }
-    if let opacity = styleNum(dict["opacity"]) { s.opacity = opacity }
-    if let shadowBlur = styleNum(dict["shadowBlur"]) { s.shadowBlur = shadowBlur }
-    if let shadowOffsetX = styleNum(dict["shadowOffsetX"]) { s.shadowOffsetX = shadowOffsetX }
-    if let shadowOffsetY = styleNum(dict["shadowOffsetY"]) { s.shadowOffsetY = shadowOffsetY }
-    if let shadowColor = dict["shadowColor"] as? String { s.shadowColor = shadowColor }
-    if let lineDashOffset = styleNum(dict["lineDashOffset"]) { s.lineDashOffset = lineDashOffset }
-    if let miterLimit = styleNum(dict["miterLimit"]) { s.miterLimit = miterLimit }
-    // upstream `lineDash?: false | number[] | 'solid' | 'dashed' | 'dotted'` (getLineStyle maps the
-    //   `type` option to `lineDash`) → the `LineDash` enum, so dashed/dotted axis/split lines render as
-    //   dashes (mirrors CartesianAxisView.lineStylePropsFromDict).
-    if let dash = dict["lineDash"] {
-        if let arr = dash as? [Double] {
-            s.lineDash = .values(arr)
-        }
-        else if let arr = dash as? [Any] {
-            s.lineDash = .values(arr.compactMap { styleNum($0) })
-        }
-        else if let b = dash as? Bool, b == false {
-            s.lineDash = .`false`
-        }
-        else if let str = dash as? String {
-            switch str {
-            case "solid": s.lineDash = .solid
-            case "dashed": s.lineDash = .dashed
-            case "dotted": s.lineDash = .dotted
-            default: break
-            }
-        }
-    }
-    return s
-}

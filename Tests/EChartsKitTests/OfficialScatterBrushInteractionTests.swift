@@ -1,6 +1,7 @@
 import XCTest
 @testable import EChartsDemoCore
 @testable import EChartsKit
+import ZRenderKit
 
 final class OfficialScatterBrushInteractionTests: XCTestCase {
     private func visualFill(_ data: SeriesData, index: Int) -> String? {
@@ -12,7 +13,7 @@ final class OfficialScatterBrushInteractionTests: XCTestCase {
     }
 
     private func renderedFill(_ data: SeriesData, index: Int) -> String? {
-        guard let path = (data.getItemGraphicEl(index) as? Symbol)?.getSymbolPath(),
+        guard let path = (data.getItemGraphicEl(index) as? Symbol)?.getSymbolPath() as? ZRenderKit.Path,
               let fill = path.pathStyle.fill else { return nil }
         if case let .string(color) = fill { return color }
         return nil

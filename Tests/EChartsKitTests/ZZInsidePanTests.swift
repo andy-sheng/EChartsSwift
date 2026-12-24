@@ -6,9 +6,8 @@
 //     EChartsView._injectPointerForTest("mousedown"/"mousemove"/"mouseup", x, y)
 //       -> zr.handler.mousedown/mousemove/mouseup(ZRRawEvent{zrX,zrY})   (ZRenderKit Handler)
 //       -> zr-level "mousedown"/"mousemove"/"mouseup" triggers
-//       -> EChartsView._bindInsidePan's listeners
-//       -> _handleInsidePanDown starts the drag; _handleInsidePanMove:
-//            InsideZoomView.pan (makeMover) percentDelta + sliderMove('all') window shift
+//       -> the listeners of the RoamController of roams.swift
+//       -> InsideZoomView.pan (makeMover) percentDelta + sliderMove('all') window shift
 //       -> ec.dispatchAction({type:'dataZoom', batch:[{dataZoomId,start,end}]})
 //       -> setRawRange -> update() -> dataZoomProcessor re-filters the series data
 //
@@ -19,11 +18,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZInsidePanTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
 
     /// 10 categories c0..c9, series data [0..9], grid + category xAxis + value yAxis, and an INSIDE
     /// dataZoom over a SUB-window [20, 60] (span 40) so there is room to pan both left and right.

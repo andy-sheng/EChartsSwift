@@ -10,11 +10,6 @@ import ZRenderKit
 
 final class ZZSliderZoomTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     private func makeSliderChart() -> EChartsView {
         let view = EChartsView(width: 400, height: 320)
         view.setOption([

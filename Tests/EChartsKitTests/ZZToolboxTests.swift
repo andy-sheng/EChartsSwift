@@ -7,12 +7,6 @@ import ZRenderKit
 
 final class ZZToolboxTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-    }
-
     private func makeChart() -> EChartsView {
         let view = EChartsView(width: 460, height: 300)
         view.setOption([
@@ -47,7 +41,7 @@ final class ZZToolboxTests: XCTestCase {
         XCTAssertEqual(seriesType(view), "bar", "changeMagicType('bar') must merge the series to type:'bar'")
     }
 
-    // ---- (1b) magicType 'stack' sets each series' stack, 'tiled' clears it ----
+    // ---- (1b) magicType 'stack' sets each series' stack, and clears it the second time ----
     func testMagicTypeStackAndTiled() {
         let view = makeChart()
         func stackOf(_ v: EChartsView) -> String? {
@@ -63,9 +57,139 @@ final class ZZToolboxTests: XCTestCase {
         XCTAssertEqual(stackOf(view), TOOLBOX_MAGIC_STACK_KEYWORD, "magicType('stack') sets the shared stack key")
 
         var tiledP = Payload(type: "changeMagicType")
-        tiledP.other["newOption"] = computeMagicTypeOption(view.ec.getModel()!, "tiled")
+        tiledP.other["newOption"] = computeMagicTypeOption(view.ec.getModel()!, "stack")
         view.ec.dispatchAction(tiledP)
-        XCTAssertNil(stackOf(view), "magicType('tiled') clears the stack")
+        XCTAssertEqual(stackOf(view), "", "magicType('stack') of stacked series clears the stack")
+    }
+
+    private func toolboxView(_ view: EChartsView) throws -> ToolboxView {
+        try XCTUnwrap(view.ec._componentsViews.lazy.compactMap { $0 as? ToolboxView }.first)
+    }
+
+    private func icon(_ view: EChartsView, _ feature: String, _ name: String) throws -> Displayable {
+        let model = try XCTUnwrap(toolboxView(view)._features[feature]?.model)
+        return try XCTUnwrap(toolboxIconPathsInner(model).paths[name])
+    }
+
+    /// Moves the pointer onto an icon, clicks and moves it away. Returns the event of the click.
+    @discardableResult
+    private func click(_ view: EChartsView, _ feature: String, _ name: String) throws -> ElementEvent {
+        let event = ElementEvent()
+        _ = try icon(view, feature, name).trigger("mouseover", event)
+        _ = try icon(view, feature, name).trigger("click", event)
+        _ = try icon(view, feature, name).trigger("mouseout", event)
+        view.ec.applyChangedStates()
+        return event
+    }
+
+    // What echarts.js passes to `chart.on('magictypechanged')`.
+    func testMagicTypeChangedEvent() throws {
+        let view = EChartsView(width: 600, height: 400)
+        defer { view.dispose() }
+        let category: [String: Any] = ["type": "category", "data": ["a", "b"]]
+        view.setOption([
+            "toolbox": ["feature": ["magicType": [
+                "type": ["line", "bar", "stack"], "seriesIndex": ["line": 1],
+                "title": ["stack": "S", "tiled": "T"]
+            ] as [String: Any]]],
+            "xAxis": [category, category],
+            "yAxis": [String: Any](),
+            "series": [["type": "bar", "data": [1, 2]] as [String: Any],
+                       ["type": "bar", "data": [3, 4], "xAxisIndex": 1] as [String: Any]]
+        ])
+        var events: [[String: Any]] = []
+        view.ec.on("magictypechanged") { params in
+            events.append((params as? ECActionEvent)?.eventData ?? [:])
+        }
+
+        try click(view, "magicType", "line")
+        try click(view, "magicType", "bar")
+        try click(view, "magicType", "stack")
+        try click(view, "magicType", "stack")
+
+        XCTAssertEqual(events.map { $0["currentType"] as? String }, ["line", "bar", "stack", "tiled"])
+        XCTAssertEqual(events.map { $0["featureName"] as? String }, Array(repeating: "magicType", count: 4))
+        let titles = events.map { $0["newTitle"] as? [String: Any] }
+        XCTAssertEqual(titles.map { $0?["stack"] as? String }, [nil, nil, "T", "S"])
+        XCTAssertEqual(titles.map { $0?["tiled"] as? String }, [nil, nil, "S", "T"])
+
+        let options = events.map { $0["newOption"] as? [String: Any] ?? [:] }
+        let series = options.map { $0["series"] as? [[String: Any]] ?? [] }
+        // `seriesIndex` applies to "line" only, and "bar" finds one line.
+        XCTAssertEqual(series.map(\.count), [1, 1, 2, 2])
+        XCTAssertEqual(series[0].first?["type"] as? String, "line")
+        XCTAssertEqual(series[0].first?["xAxisIndex"] as? Double, 1)
+        XCTAssertEqual(series[2].map { $0["stack"] as? String },
+                       [TOOLBOX_MAGIC_STACK_KEYWORD, TOOLBOX_MAGIC_STACK_KEYWORD])
+        XCTAssertEqual(series[3].map { $0["stack"] as? String }, ["", ""])
+        // A hole for the axis in front.
+        let lineAxes = try XCTUnwrap(options[0]["xAxis"] as? [Any])
+        XCTAssertEqual(lineAxes.count, 2)
+        XCTAssertTrue(lineAxes[0] is NSNull)
+        XCTAssertEqual((lineAxes[1] as? [String: Any])?["boundaryGap"] as? Bool, false)
+        XCTAssertNil(options[2]["xAxis"])
+        XCTAssertNil(options[0]["yAxis"])
+    }
+
+    // ---- a feature of the app: its name starts with `my` ----
+    func testUserDefinedFeature() throws {
+        let view = EChartsView(width: 600, height: 400)
+        defer { view.dispose() }
+        var calls: [(feature: UserDefinedToolboxFeature, ecModel: GlobalModel, icon: String, event: ElementEvent)] = []
+        let onclick: UserDefinedToolboxFeatureOnclick = { feature, ecModel, api, icon, event in
+            XCTAssertEqual(api.getWidth(), 600)
+            calls.append((feature, ecModel, icon, event))
+            let isActive = (feature.model.get(["iconStatus", icon]) as? String) == "emphasis"
+            toolboxSetIconStatus(feature.model, icon, isActive ? "normal" : "emphasis")
+        }
+        var plainCalls = 0
+        view.setOption(["toolbox": ["feature": [
+            "myTool": ["icon": "path://M0 0L10 0L10 10Z", "title": "Tool", "onclick": onclick] as [String: Any],
+            "myTools": [
+                "icon": ["a": "path://M0 0L10 0L10 10Z", "b": "image://b.png"], "title": ["b": "B"],
+                "onclick": { plainCalls += 1 }
+            ] as [String: Any],
+            "myHidden": ["show": false, "icon": "path://M0 0L10 0L10 10Z", "onclick": onclick] as [String: Any],
+            "unknown": ["icon": "path://M0 0L10 0L10 10Z"]
+        ] as [String: Any]]])
+
+        XCTAssertEqual(Set(try toolboxView(view)._features.keys), ["myTool", "myTools"])
+        XCTAssertEqual(try icon(view, "myTool", "myTool").getTextContent()?.textStyle?.text, "Tool")
+        XCTAssertEqual(try icon(view, "myTools", "b").getTextContent()?.textStyle?.text, "B")
+        let image = try XCTUnwrap(icon(view, "myTools", "b") as? ZRImage)
+        XCTAssertEqual(image.imageStyle.animationGet("image") as? String, "b.png")
+        XCTAssertEqual([image.imageStyle.x, image.imageStyle.y, image.imageStyle.width, image.imageStyle.height],
+                       [-7.5, -7.5, 15, 15])
+
+        let event = try click(view, "myTool", "myTool")
+        XCTAssertEqual(calls.map(\.icon), ["myTool"])
+        XCTAssertTrue(calls.first?.event === event)
+        XCTAssertTrue(calls.first?.ecModel === view.ec.getModel())
+        XCTAssertEqual(calls.first?.feature.featureName, "myTool")
+        XCTAssertEqual(try icon(view, "myTool", "myTool").currentStates, ["emphasis"])
+        // The status outlives an update, and so does the first `onclick`, as in echarts.js.
+        view.setOption(["toolbox": ["feature": ["myTool": ["onclick": { plainCalls += 10 }]]]])
+        XCTAssertEqual(try icon(view, "myTool", "myTool").currentStates, ["emphasis"])
+        try click(view, "myTool", "myTool")
+        XCTAssertEqual(calls.map(\.icon), ["myTool", "myTool"])
+        XCTAssertEqual(try icon(view, "myTool", "myTool").currentStates, [])
+
+        try click(view, "myTools", "a")
+        try click(view, "myTools", "b")
+        XCTAssertEqual(plainCalls, 2)
+    }
+
+    // echarts.js throws an error here.
+    func testUserDefinedFeatureWithoutOnclick() throws {
+        for onclick in [nil, NSNull(), "f"] as [Any?] {
+            let view = EChartsView(width: 600, height: 400)
+            defer { view.dispose() }
+            var feature: [String: Any] = ["icon": "path://M0 0L10 0L10 10Z"]
+            feature["onclick"] = onclick
+            view.setOption(["toolbox": ["feature": ["myTool": feature]]])
+            try click(view, "myTool", "myTool")
+            XCTAssertEqual(try toolboxView(view).group.children().filter { $0 is SVGPath }.count, 1)
+        }
     }
 
     // ---- (1c) the toolbox VIEW renders one icon path per enabled feature icon ----

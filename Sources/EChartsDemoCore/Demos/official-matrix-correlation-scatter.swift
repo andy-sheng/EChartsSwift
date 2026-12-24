@@ -14,20 +14,13 @@
 //     x = x*1664525 + 1013904223 mod 2^32) in the same call order — i-major, one draw per cell.
 //     Everything else in the data loop (the `Math.random() * 2 - 1` mapping onto [-1, 1], the
 //     'X'+i / 'Y'+j locators) is verbatim. Same substitution official-matrix-covariance makes.
-//   - series.label.formatter is a JS closure: kept verbatim in the web pane, omitted in the native
-//     option (see note below).
 //   - The official source writes `series` as a bare object; the Swift option uses the one-element array
 //     echarts itself normalizes it to (webOptionJS keeps the object form verbatim). Not a semantic change.
-//   - NATIVE PANE IS PARTIAL — the same gap official-matrix-simple / official-matrix-covariance carry,
-//     and nothing about this option causes it. EChartsKit registers the matrix coord + MatrixView, so
-//     the native pane draws the table backdrop (the X1..X10 / Y1..Y6 headers, the dividers, the border)
-//     and the visualMap bar — but NOT the 60 bubbles: `ScatterView.render` builds its `pointAt`
-//     placement closure only for cartesian2d / polar / geo, and a matrix coordSys falls into the final
-//     `else` (an early `return` → nothing drawn). Kept `nativeSupported: true` on purpose: this diff IS
-//     the gap the gallery exists to surface. The web pane is fully correct. Lights up when ScatterView
-//     grows a matrix branch (`ScatterSeries.dependencies` already lists 'matrix').
 // No other option key is dropped: the visualMap (including inRange.symbolSize) and the matrix headers
 // are plain data and port across unchanged.
+import Foundation
+import EChartsKit
+
 extension EChartsDemoRegistry {
     static let official_matrix_correlation_scatter = EChartsDemo(
         name: "official-matrix-correlation-scatter", category: "matrix",
@@ -139,23 +132,24 @@ option = {
                 ] as [String: Any]
             ] as [String: Any],
             "series": [
-                // rendered as the matrix BACKDROP only today — ScatterView.render has no matrix
-                // branch (cartesian2d / polar / geo only), so these 60 bubbles draw nothing on the native
-                // pane. Option is complete and correct; it lights up when that branch lands. See header.
                 [
                     "type": "scatter",
                     "coordinateSystem": "matrix",
                     "data": matrixCorrelationScatterData,
                     "itemStyle": ["opacity": 1.0] as [String: Any],
                     "label": [
-                        "show": true
-                        // label.formatter omitted — `(params) => params.value[2].toFixed(2)`,
-                        // which prints each bubble's correlation on it, fixed to 2 decimals ("-0.42").
-                        // Without it the native label would fall back to the datum's name.
+                        "show": true,
+                        "formatter": matrixCorrelationScatterLabel
                     ] as [String: Any]
                 ] as [String: Any]
             ]
         ])
+}
+
+/// `params => params.value[2].toFixed(2)`
+private let matrixCorrelationScatterLabel: (CallbackDataParams) -> String = { params in
+    guard let row = params.value as? [Any], row.count > 2, let value = row[2] as? Double else { return "" }
+    return String(format: "%.2f", value)
 }
 
 // MARK: - generated data (mirrors the example's preamble; see DEVIATIONS above)

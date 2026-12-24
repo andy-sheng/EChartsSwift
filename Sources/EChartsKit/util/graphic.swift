@@ -1,9 +1,7 @@
 // Ported from echarts/src/util/graphic.ts — keep in sync with upstream
-// (Partial: `expandOrShrinkRect` / `expandRectOnOneDimension`, the transform helpers, the shape-class
-//  registry, and `createIcon` are landed here so far.
-//  Also landed: clipRectByRect, groupTransition, setTooltipConfig, calcZ2Range, extendPath.
-//  TODO: extendShape (needs a `Path.extend` runtime-subclass synthesizer in ZRenderKit)
-//  and a few driver-layer helpers (traverseElements/traverseUpdateZ/decomposeTransform/…) are not ported here yet.)
+// `makePath`/`makeImage`/`mergePath`/`resizePath`/`subPixelOptimize*` are used from ZRenderKit,
+//   `updateProps`/`initProps`/`removeElement` from animation/basicTransition.swift, `retrieveZInfo` is in
+//   component/helper/RoamController.swift, `decomposeTransform` in coord/View.swift.
 
 import Foundation
 import ZRenderKit
@@ -143,7 +141,7 @@ public func getTransform(_ target: Transformable?, _ ancestor: Transformable? = 
  */
 // upstream: export function applyTransform(target, transform: Transformable | matrix.MatrixArray, invert?)
 //   the `Transformable` arm of the union (`transform = Transformable.getLocalTransform(transform)`)
-//   is dropped — every call site in the ported code passes a MatrixArray. Pass
+//   is dropped — every call site passes a MatrixArray. Pass
 //   `Transformable.getLocalTransform(t)` explicitly if a Transformable is ever needed.
 public func applyTransform(
     _ target: VectorArray,
@@ -466,7 +464,7 @@ public func setTooltipConfig(
 //   Only the statically-declared `CommonTooltipOption` fields are carried; `valueFormatter` is a Swift
 //   closure and cannot be expressed in an option bag, so it is passed through only when the bag already
 //   stores a closure of that exact type.
-private func commonTooltipOptionFromOptionBag(_ bag: [String: Any]) -> CommonTooltipOption<Any> {
+func commonTooltipOptionFromOptionBag(_ bag: [String: Any]) -> CommonTooltipOption<Any> {
     var o = CommonTooltipOption<Any>()
     o.show = tooltipBagBool(bag["show"])
     o.triggerOn = bag["triggerOn"] as? String
@@ -477,32 +475,23 @@ private func commonTooltipOptionFromOptionBag(_ bag: [String: Any]) -> CommonToo
     o.confine = tooltipBagBool(bag["confine"])
     o.align = (bag["align"] as? String).flatMap { HorizontalAlign(rawValue: $0) }
     o.verticalAlign = (bag["verticalAlign"] as? String).flatMap { VerticalAlign(rawValue: $0) }
-    o.showDelay = tooltipBagNum(bag["showDelay"])
-    o.hideDelay = tooltipBagNum(bag["hideDelay"])
-    o.transitionDuration = tooltipBagNum(bag["transitionDuration"])
+    o.showDelay = number.optionNumber(bag["showDelay"])
+    o.hideDelay = number.optionNumber(bag["hideDelay"])
+    o.transitionDuration = number.optionNumber(bag["transitionDuration"])
     o.enterable = tooltipBagBool(bag["enterable"])
     o.displayTransition = tooltipBagBool(bag["displayTransition"])
     o.backgroundColor = bag["backgroundColor"] as? ColorString
     o.borderColor = bag["borderColor"] as? ColorString
-    o.borderRadius = tooltipBagNum(bag["borderRadius"])
-    o.borderWidth = tooltipBagNum(bag["borderWidth"])
-    o.shadowBlur = tooltipBagNum(bag["shadowBlur"])
+    o.borderRadius = number.optionNumber(bag["borderRadius"])
+    o.borderWidth = number.optionNumber(bag["borderWidth"])
+    o.shadowBlur = number.optionNumber(bag["shadowBlur"])
     o.shadowColor = bag["shadowColor"] as? String
-    o.shadowOffsetX = tooltipBagNum(bag["shadowOffsetX"])
-    o.shadowOffsetY = tooltipBagNum(bag["shadowOffsetY"])
+    o.shadowOffsetX = number.optionNumber(bag["shadowOffsetX"])
+    o.shadowOffsetY = number.optionNumber(bag["shadowOffsetY"])
     o.padding = bag["padding"]
     o.extraCssText = bag["extraCssText"] as? String
     o.textStyle = bag["textStyle"] as? [String: Any]
     return o
-}
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]` option
-// literals use (a bare `as? Double` returns nil on an Int — the Int-vs-Double option-read trap).
-private func tooltipBagNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }
 
 // Coerce a dynamic option value to Bool. Only an explicit boolean (or the `0`/`1` boxing of one) is
@@ -519,14 +508,19 @@ private func formatterParamsHasOwn(_ fp: ComponentItemTooltipLabelFormatterParam
 }
 
 // upstream: function traverseElement(el: Element, cb: (el: Element) => boolean | void)
-//   Polyfill for zrender group traverse not visiting its own root.
 private func traverseElement(_ el: Element, _ cb: (_ el: Element) -> Bool) {
-    var stopped = false
-    if el.isGroup {
-        stopped = cb(el)
+    // TODO
+    // Polyfill for fixing zrender group traverse don't visit it's root issue.
+    let stopped = cb(el)
+    if !stopped {
+        (el as? Group)?.traverse(cb)
     }
-    if !stopped, let g = el as? Group {
-        _ = g.traverse(cb)
+}
+
+// upstream: export function traverseElements(els: Element | Element[] | undefined | null, cb)
+func traverseElements(_ els: [Element], _ cb: (_ el: Element) -> Bool) {
+    for i in 0..<els.count {
+        traverseElement(els[i], cb)
     }
 }
 
@@ -582,15 +576,82 @@ public func calcZ2Range(_ el: Element) -> (min: Double, max: Double) {
     return (min: minV, max: maxV)
 }
 
+// upstream: export function traverseUpdateZ(el: Element, z: number, zlevel: number): void
+public func traverseUpdateZ(_ el: Element, _ z: Double, _ zlevel: Double) {
+    _ = doUpdateZ(el, z, zlevel, -Double.infinity)
+}
+
+// upstream: function doUpdateZ(el: Element, z: number, zlevel: number, maxZ2: number): number
+private func doUpdateZ(
+    _ el: Element,
+    _ z: Double,
+    _ zlevel: Double,
+    // FIXME: Ideally all the labels should be above all the glyphs by default,
+    //  e.g. in graph, edge labels should be above node elements.
+    //  Currently impl does not guarantee that.
+    _ maxZ2In: Double
+) -> Double {
+    var maxZ2 = maxZ2In
+    // `ignoreModelZ` is used to intentionally lift elements to cover other elements,
+    // where maxZ2 (for label.z2) should also not be counted for its parents.
+    if el.ignoreModelZ {
+        return maxZ2
+    }
+
+    // Group may also have textContent
+    let label = el.getTextContent()
+    let labelLine = el.getTextGuideLine()
+
+    if el.isGroup {
+        // set z & zlevel of children elements of Group
+        if let g = el as? Group {
+            for child in g.children() {
+                maxZ2 = Swift.max(doUpdateZ(child, z, zlevel, maxZ2), maxZ2)
+            }
+        }
+    }
+    // not Group
+    else if let el = el as? Displayable {
+        el.z = z
+        el.zlevel = zlevel
+
+        // (el as Displayable).z2 || 0
+        maxZ2 = Swift.max(el.z2.isNaN ? 0 : el.z2, maxZ2)
+    }
+
+    // NOTICE: Do not call any method that can set REDRAW_BIT,
+    // otherwise progressive rendering is broken.
+
+    // always set z and zlevel if label/labelLine exists
+    if let label = label {
+        label.z = z
+        label.zlevel = zlevel
+        // lift z2 of text content
+        // TODO if el.emphasis.z2 is spcefied, what about textContent.
+        if maxZ2.isFinite {
+            label.z2 = maxZ2 + 2
+        }
+    }
+    if let labelLine = labelLine {
+        let textGuideLineConfig = el.textGuideLineConfig
+        labelLine.z = z
+        labelLine.zlevel = zlevel
+        if maxZ2.isFinite {
+            labelLine.z2 = maxZ2 + ((textGuideLineConfig?.showAbove ?? false) ? 1 : -1)
+        }
+    }
+    return maxZ2
+}
+
 // ============================================================================
 // extendPath (upstream util/graphic.ts:118-127) — user-facing "extend a Path subclass from an SVG path
 //   string" API. Mirrors upstream `extendPath = pathTool.extendFromString`.
-//   `extendShape` (upstream :114-116, `Path.extend(opts)`) is NOT ported here — it needs a
-//     `Path.extend` runtime-subclass synthesizer in ZRenderKit's Path, which does not exist yet.
+//   TODO: `extendShape` (upstream :114-116, `Path.extend(opts)`) is not ported — it needs a
+//     `Path.extend` runtime-subclass synthesizer in ZRenderKit's Path. In Swift, subclass `Path`.
 // ============================================================================
 
 // upstream: export function extendPath(pathData: string, opts: SVGPathOption): SVGPathCtor
-//   Returns a factory closure (the ported stand-in for the synthesized `class Sub extends SVGPath`),
+//   Returns a factory closure (the stand-in for the synthesized `class Sub extends SVGPath`),
 //   matching `ZRenderKit.extendFromString`'s convention.
 @discardableResult
 public func extendPath(_ pathData: String, _ opts: SVGPathOption? = nil) -> (SVGPathOption?) -> SVGPath {
@@ -600,16 +661,14 @@ public func extendPath(_ pathData: String, _ opts: SVGPathOption? = nil) -> (SVG
 // ============================================================================
 // The name -> shape-class registry (upstream util/graphic.ts:95-175 + the registrations at :952-960).
 //
-// `graphic: [{ type: 'polygon', ... }]` names its element by STRING; upstream resolves it through
-// this map. It was never ported, so GraphicView could only build group/image/text and asserted on
-// everything else — `graphic type polygon can not be found`. 14 official examples use `graphic`.
+// `graphic: [{ type: 'polygon', ... }]` names its element by STRING, resolved through this map.
 // ============================================================================
 
 // const _customShapeMap: Dictionary<{ new(): Path }> = {};
 //   -> the value is a FACTORY, not a metatype: ZRenderKit's shapes take `init(_ opts: ElementProps?)`,
 //      and Swift cannot express "a Path subclass constructible from opts" as a single existential.
 private var _customShapeMap: [String: (ElementProps?) -> Path] = [
-    // registerShape('circle', Circle); … (upstream util/graphic.ts:952-960)
+    // registerShape('circle', Circle); … (at the end of upstream util/graphic.ts)
     "circle":      { Circle($0) },
     "ellipse":     { Ellipse($0) },
     "sector":      { Sector($0) },
@@ -618,7 +677,8 @@ private var _customShapeMap: [String: (ElementProps?) -> Path] = [
     "polyline":    { Polyline($0) },
     "rect":        { Rect($0) },
     "line":        { Line($0) },
-    "bezierCurve": { BezierCurve($0) }
+    "bezierCurve": { BezierCurve($0) },
+    "arc":         { Arc($0) }
 ]
 
 // export function registerShape(name: string, ShapeClass: {new(): Path})
@@ -702,4 +762,14 @@ public func createIcon(
         let pathData = iconStr.replacingOccurrences(of: "path://", with: "")
         return makePath(pathData, innerOpts, r, "center")
     }
+}
+
+// upstream: export function payloadDisableAnimation<TPayload extends Payload>(payload: TPayload): TPayload
+public func payloadDisableAnimation(_ payload: Payload) -> Payload {
+    var payload = payload
+    // Disable animation in `updateProps` of `graphic.ts`.
+    var animation = PayloadAnimationPart()
+    animation.duration = 0
+    payload.animation = animation
+    return payload
 }

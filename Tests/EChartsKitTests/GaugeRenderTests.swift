@@ -9,10 +9,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class GaugeRenderTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(GaugeSeriesModel.self)
-    }
 
     func testGaugeRendersSceneGraph() {
         let ec = ECharts(width: 460, height: 340)

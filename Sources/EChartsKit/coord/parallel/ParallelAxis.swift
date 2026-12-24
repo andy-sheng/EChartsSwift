@@ -47,7 +47,8 @@ public final class ParallelAxis: Axis {
     // upstream: coordinateSystem: Parallel;  (injected by Parallel's constructor).
     //   `Parallel` (coord/parallel/Parallel.swift) is ported; typed here to that master so
     //   `getModel()` resolves. Narrow the inherited `model` via `as? ParallelAxisModel` at use.
-    public var coordinateSystem: Parallel!
+    // note (ownership, PORTING §17): weak. The parallel owns its axes.
+    public weak var coordinateSystem: Parallel!
 
     // upstream: constructor(dim, scale, coordExtent, axisType, axisIndex) {
     //     super(dim, scale, coordExtent);

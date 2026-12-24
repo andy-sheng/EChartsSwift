@@ -7,14 +7,6 @@ import XCTest
 // enters emphasis and (with no explicit emphasis.itemStyle) LIFTS the fill via the default
 // state proxy, exactly like bar.
 final class HeatmapHoverTests: XCTestCase {
-    // Other suites register test doubles into the GLOBAL ComponentModel registry; re-register the real
-    // axis + heatmap models so this suite is order-independent (same pattern as HeatmapMorphTests).
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-    }
 
     private func fillString(_ el: Element?) -> String? {
         guard let p = el as? Path else { return nil }

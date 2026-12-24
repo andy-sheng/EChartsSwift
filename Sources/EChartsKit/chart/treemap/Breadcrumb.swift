@@ -26,21 +26,21 @@ import ZRenderKit
 //   import {getECData} from '../../util/innerStore';                -> `innerStore.getECData`.
 //   import * as layout from '../../util/layout';                    -> `layout.*` (util/layout.swift).
 //   import {wrapTreePathInfo} from '../helper/treeHelper';          -> treeHelper.wrapTreePathInfo
-//       (chart/helper/treeHelper.swift, fully ported); consumed by `packEventData` below.
+//       (chart/helper/treeHelper.swift).
 //   import TreemapSeriesModel, { TreemapSeriesNodeItemOption, TreemapSeriesOption } from './TreemapSeries';
-//       -> sibling TreemapSeries.swift.
+//       -> TreemapSeries.swift.
 //   import ExtensionAPI from '../../core/ExtensionAPI';             -> `ExtensionAPI`.
 //   import { TreeNode } from '../../data/Tree';                     -> `TreeNode` (data/Tree.swift).
-//   import { curry, defaults } from 'zrender/src/core/util';        -> `util.defaults` (curry: only for the deferred onclick).
+//   import { curry, defaults } from 'zrender/src/core/util';        -> `util.defaults` (curry: a closure).
 //   import { ZRElementEvent, ECElement } from '../../util/types';   -> type-only.
 //   import Element from 'zrender/src/Element';                      -> `Element`.
 //   import Model from '../../model/Model';                          -> `Model`.
 //   import { convertOptionIdName } from '../../util/model';         -> `model.convertOptionIdName`.
 //   import { toggleHoverEmphasis, Z2_EMPHASIS_LIFT } from '../../util/states';
-//       -> `states.toggleHoverEmphasis` / `states.Z2_EMPHASIS_LIFT` (util/states.swift). APPLIED below.
+//       -> `states.toggleHoverEmphasis` / `states.Z2_EMPHASIS_LIFT` (util/states.swift).
 //          A local `Z2_EMPHASIS_LIFT` (== 10) mirror is kept for the z2 computation.
 //   import { createTextStyle } from '../../label/labelStyle';
-//       -> `labelStyle.createTextStyle` (label/labelStyle.swift), wired directly at the draw site.
+//       -> `labelStyle.createTextStyle` (label/labelStyle.swift).
 
 // const TEXT_PADDING = 8;
 private let TEXT_PADDING: Double = 8
@@ -102,7 +102,7 @@ open class Breadcrumb {
         _ = thisGroup.removeAll()
 
         // if (!model.get('show') || !targetNode) { return; }
-        guard ((model.get("show") as? Bool) ?? false), let targetNode = targetNode else {
+        guard number.jsTruthy(model.get("show")), let targetNode = targetNode else {
             return
         }
 
@@ -246,8 +246,8 @@ open class Breadcrumb {
             // onclick: curry(onSelect, itemNode)
             //   The `e: ZRElementEvent` arg is dropped (OnSelectCallback is single-arg here); `itemNode`
             //   is bound as in `curry(onSelect, itemNode)`.
-            _ = el.on("click", { _, _ in
-                onSelect(itemNode)
+            _ = el.on("click", { [weak itemNode] _, _ in
+                if let itemNode = itemNode { onSelect(itemNode) }
                 return nil
             }, nil)
 
@@ -267,7 +267,7 @@ open class Breadcrumb {
             // toggleHoverEmphasis(el, emphasisModel.get('focus'), emphasisModel.get('blurScope'), emphasisModel.get('disabled'));
             let focus: InnerFocus? = emphasisModel.get("focus")
             let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-            let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+            let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
             states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
 
             // this.group.add(el);

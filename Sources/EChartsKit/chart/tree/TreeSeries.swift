@@ -23,25 +23,20 @@ import ZRenderKit
 
 // upstream imports:
 //   import SeriesModel from '../../model/Series';                    -> SeriesModel (model/Series.swift).
-//   import Tree from '../../data/Tree';                              -> Tree / TreeNode (data/Tree.swift — the
-//       sibling tree-data track). This file references `Tree.createTree`, `tree.data`,
-//       `tree.getNodeByDataIndex`, `tree.root`, `tree.eachNode`, `node.depth`, `node.isExpand`,
-//       `node.getValue`, `node.parentNode`.
+//   import Tree from '../../data/Tree';                              -> Tree / TreeNode (data/Tree.swift).
 //   import { ... } from '../../util/types';                         -> type-only; the dynamic option tree is
 //       the `[String: Any]` bag per CONVENTIONS §2.
 //   import SeriesData from '../../data/SeriesData';                 -> SeriesData (data/SeriesData.swift).
 //   import View from '../../coord/View';
-//       -> View (coord/View.swift, ported); the tree's box coordinate system is still not wired here, so
-//          the `coordinateSystem` slot is inherited from SeriesModel typed `Any?`.
+//       -> View (coord/View.swift); TreeView sets it as `coordinateSystem`, typed `Any?` in SeriesModel.
 //   import { LayoutRect } from '../../util/layout';                 -> `LayoutRect` (== BoundingRect).
 //   import Model from '../../model/Model';                          -> Model (model/Model.swift).
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
-//       -> createTooltipMarkup (component/tooltip/tooltipMarkup.swift, ported); consumed by `formatTooltip` below.
+//       -> createTooltipMarkup (component/tooltip/tooltipMarkup.swift); consumed by `formatTooltip` below.
 //   import { wrapTreePathInfo } from '../helper/treeHelper';
-//       -> treeHelper.wrapTreePathInfo (chart/helper/treeHelper.swift, fully ported); consumed by the
-//          `getDataParams` override below.
+//       -> treeHelper.wrapTreePathInfo (chart/helper/treeHelper.swift); consumed by `getDataParams` below.
 //   import tokens from '../../visual/tokens';
-//       -> visual/tokens.ts IS ported (visual/tokens.swift); the single consumed value `tokens.color.borderTint`
+//       -> visual/tokens.swift; the single consumed value `tokens.color.borderTint`
 //          (= color.neutral20 = '#cfd2d7') is inlined verbatim in `defaultOption` below.
 
 // ============================================================================
@@ -59,7 +54,7 @@ import ZRenderKit
 public let SERIES_TYPE_TREE = "tree"
 
 // upstream: class TreeSeriesModel extends SeriesModel<TreeSeriesOption> implements RoamHostModel
-open class TreeSeriesModel: SeriesModel {
+open class TreeSeriesModel: SeriesModel, RoamHostModel {
 
     // static readonly type = 'series.' + SERIES_TYPE_TREE;
     // readonly type = TreeSeriesModel.type;
@@ -113,7 +108,8 @@ open class TreeSeriesModel: SeriesModel {
         //   an empty bag is the fallback.
         let leaves = (opt?["leaves"] as? [String: Any]) ?? [:]
         // const leavesModel = new Model(leaves, this, this.ecModel);
-        let leavesModel = Model(leaves, self, ecModel)
+        // note (ownership, PORTING §17): the series data keeps it (`beforeLink`).
+        let leavesModel = Model(leaves, self, ecModel).holdParentWeakly()
 
         // const tree = Tree.createTree(root, this, beforeLink);
         var treeRef: Tree! = nil
@@ -168,9 +164,9 @@ open class TreeSeriesModel: SeriesModel {
         //   JS `option.initialTreeDepth >= 0` is false when it is undefined (`undefined >= 0` -> false).
         //   option dictionaries box integer literals as `Int`, so a bare `as? Double` read
         //   would silently drop a user option of `initialTreeDepth: 2`; coerce Int/Double/NSNumber alike.
-        let initialTreeDepth = asNumberOpt(opt?["initialTreeDepth"])
+        let initialTreeDepth = number.optionNumber(opt?["initialTreeDepth"])
         let expandTreeDepth: Double
-        if jsTruthy(expandAndCollapse), let itd = initialTreeDepth, itd >= 0 {
+        if number.jsTruthy(expandAndCollapse), let itd = initialTreeDepth, itd >= 0 {
             expandTreeDepth = itd
         }
         else {
@@ -184,7 +180,7 @@ open class TreeSeriesModel: SeriesModel {
             // Add item.collapsed != null, because users can collapse node original in the series.data.
             // node.isExpand = (item && item.collapsed != null) ? !item.collapsed : node.depth <= expandTreeDepth;
             if let itemDict = item as? [String: Any], let collapsed = itemDict["collapsed"], !(collapsed is NSNull) {
-                node.isExpand = !jsTruthy(collapsed)
+                node.isExpand = !number.jsTruthy(collapsed)
             }
             else {
                 node.isExpand = node.depth <= expandTreeDepth
@@ -192,7 +188,7 @@ open class TreeSeriesModel: SeriesModel {
             return nil
         })
 
-        return tree.data
+        return tree.takeData()
     }
 
     /**
@@ -213,8 +209,7 @@ open class TreeSeriesModel: SeriesModel {
 
     // formatTooltip(dataIndex, multipleSeries, dataType) { ... createTooltipMarkup('nameValue', {...}) }
     //   Faithful upstream body: walk the parent chain from the node up to the real root, joining
-    //   names with '.', then emit a 'nameValue' markup block. `createTooltipMarkup` is now ported
-    //   (component/tooltip/tooltipMarkup.swift).
+    //   names with '.', then emit a 'nameValue' markup block.
     open override func formatTooltip(
         _ dataIndex: Double,
         _ multipleSeries: Bool? = nil,
@@ -278,10 +273,8 @@ open class TreeSeriesModel: SeriesModel {
     }
 
     // __ownRoamView() { return this.coordinateSystem; }
-    //   Part of the `RoamHostModel` interface. TODO: requires the View coord-sys + roam
-    //   (RoamController) modules; the `coordinateSystem` slot is `Any?`.
-    open func __ownRoamView() -> Any? {
-        return self.coordinateSystem
+    open func __ownRoamView() -> View? {
+        return self.coordinateSystem as? View
     }
 
     // static defaultOption: TreeSeriesOption = { ... }
@@ -358,24 +351,3 @@ open class TreeSeriesModel: SeriesModel {
 }
 
 // export default TreeSeriesModel;  -> `open class TreeSeriesModel` above.
-
-// Int|Double coercion for dynamic option numerics (see the polar/geo creators' `asNumberOpt`).
-// Used for `initialTreeDepth`, which the option dict boxes as `Int` for an integer literal.
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-// Mirrors JavaScript `||`/`&&` truthiness for a dynamic `Any?` value (nil / NSNull / false / 0 / NaN /
-// "" are falsy). Used for `expandAndCollapse` and `!item.collapsed`. File-private per port convention.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}

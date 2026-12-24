@@ -16,13 +16,6 @@ import ZRenderKit
 
 final class ZZVisualMapPiecewiseSelectTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-    }
-
     /// The gallery `heatmap-piecewise` option — a heatmap coloured by a piecewise (splitNumber) visualMap.
     private func makeView() -> EChartsView {
         let view = EChartsView(width: 480, height: 320)

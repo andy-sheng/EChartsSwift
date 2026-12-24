@@ -31,8 +31,9 @@ func renderToBitmap(_ demo: Demo, size: CGSize) -> NSBitmapImageRep? {
                            backgroundColor: NSColor.white.cgColor)
     demo.build(view.zr)
     view.frame = CGRect(origin: .zero, size: size)
-    view.layoutSubtreeIfNeeded()      // -> ZRenderView.layout(): resize + refresh
-    view.zr.refreshImmediately()      // force a synchronous paint into the CAShapeLayers
+    // -> ZRenderView.layout(): resize + paint the first frame. A second one would advance the animations by
+    // the time since then and draw another picture on each run.
+    view.layoutSubtreeIfNeeded()
 
     guard let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
@@ -889,8 +890,7 @@ func runCLI() -> Bool {
         let painter = RasterizerPainter(size: size, dpr: 1, backgroundColor: NSColor.white.cgColor)
         let view = ZRenderView(frame: CGRect(origin: .zero, size: size), painter: painter)
         demo.build(view.zr)
-        view.layoutSubtreeIfNeeded()
-        view.zr.refreshImmediately()
+        view.layoutSubtreeIfNeeded()   // paints the first frame
         guard let img = painter.renderToImage() else {
             print("FAILED to render \(demo.name) via RasterizerCG"); exit(1)
         }

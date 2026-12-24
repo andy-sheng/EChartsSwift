@@ -268,7 +268,7 @@ func inLineRange(_ p: Double, _ range: BrushDimensionMinMax) -> Bool {
 /// `area.range as BrushDimensionMinMax` — the 1-D `[min, max]` band of a lineX/lineY area.
 func brushDimensionMinMax(_ range: BrushAreaRange?) -> BrushDimensionMinMax? {
     guard let arr = range as? [Any] else { return nil }
-    let d = arr.compactMap { brushCoerceDouble($0) }
+    let d = arr.compactMap { number.optionNumber($0) }
     return d.count >= 2 ? d : nil
 }
 
@@ -279,7 +279,7 @@ func brushDimensionMinMaxList(_ range: BrushAreaRange?) -> [BrushDimensionMinMax
     var out: [BrushDimensionMinMax] = []
     for row in arr {
         guard let r = row as? [Any] else { return nil }
-        let d = r.compactMap { brushCoerceDouble($0) }
+        let d = r.compactMap { number.optionNumber($0) }
         if d.count < 2 { return nil }
         out.append(d)
     }
@@ -291,29 +291,14 @@ func toVectorArrayList(_ points: [BrushDimensionMinMax]) -> [VectorArray] {
     return points.map { VectorArray($0[0], $0[1]) }
 }
 
-func brushCoerceDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? Float { return Double(f) }
-    if let c = v as? CGFloat { return Double(c) }
-    return nil
-}
-
-func brushCoerceInt(_ v: Any?) -> Int? {
-    if let i = v as? Int { return i }
-    if let d = v as? Double { return Int(d) }
-    if let c = v as? CGFloat { return Int(c) }
-    return nil
-}
-
 /// Coerce a `data.getItemLayout(dataIndex)` value to the `RectLike` the rect selectors expect. Bar's
 /// layout is stored as the `["x": .., "y": .., "width": .., "height": ..]` bag (layout/barGrid.swift),
 /// upstream stores a `RectLike` object — accept both.
 func brushItemLayoutAsRect(_ layout: Any?) -> RectLike? {
     if let r = layout as? RectLike { return r }
     if let d = layout as? [String: Any] {
-        guard let x = brushCoerceDouble(d["x"]), let y = brushCoerceDouble(d["y"]),
-              let w = brushCoerceDouble(d["width"]), let h = brushCoerceDouble(d["height"]) else { return nil }
+        guard let x = number.optionNumber(d["x"]), let y = number.optionNumber(d["y"]),
+              let w = number.optionNumber(d["width"]), let h = number.optionNumber(d["height"]) else { return nil }
         return BoundingRect(x, y, w, h)
     }
     return nil
@@ -323,7 +308,7 @@ func brushItemLayoutAsRect(_ layout: Any?) -> RectLike? {
 func brushItemLayoutAsPoint(_ layout: Any?) -> [Double]? {
     if let p = layout as? [Double] { return p }
     if let arr = layout as? [Any] {
-        let d = arr.compactMap { brushCoerceDouble($0) }
+        let d = arr.compactMap { number.optionNumber($0) }
         return d.count >= 2 ? d : nil
     }
     return nil

@@ -9,10 +9,6 @@ import ZRenderKit
 
 final class BarPolarRenderTests: XCTestCase {
 
-    // Other suites register empty-data `series.bar` doubles into the GLOBAL registry; re-register the
-    // real model so this test (real data pipeline) is order-independent (matches BarChartRenderTests).
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     private let values: [Double] = [4, 7, 5, 9, 6, 8]
 
     private func makePolarBarChart() -> ECharts {
@@ -179,6 +175,24 @@ final class BarPolarRenderTests: XCTestCase {
                        "the element is recreated, not reused")
         for el in after {
             XCTAssertTrue(el is Sector, "recreated element should be a Sector instance")
+        }
+    }
+
+    // The angles are those of echarts.js, which has the stacks as the keys of an object: 1, 5, x, 01.
+    func testOrderOfNumericStacks() {
+        let ec = ECharts(width: 400, height: 400)
+        ec.setOption([
+            "animation": false,
+            "polar": [String: Any](), "radiusAxis": [String: Any](),
+            "angleAxis": ["type": "category", "data": ["a", "b"]] as [String: Any],
+            "series": (["x", 5.0, "01", 1.0] as [Any]).map {
+                ["type": "bar", "coordinateSystem": "polar", "stack": $0, "data": [1.0, 2.0]] as [String: Any]
+            }
+        ])
+        let starts = collectSectors(ec.getRoot()).map { ($0.shape as! SectorShape).startAngle }
+        XCTAssertEqual(starts.count, 8)
+        for (start, expected) in zip(starts, [0.0769, 3.2185, -0.5899, 2.5517, 0.7437, 3.8853, -1.2566, 1.885]) {
+            XCTAssertEqual(start, expected, accuracy: 1e-4)
         }
     }
 

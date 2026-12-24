@@ -23,16 +23,13 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as graphic from '../../util/graphic';                 -> `Polyline` / `Group` / `Rect` (ZRenderKit).
-//       graphic.updateProps / graphic.initProps ARE ported (animation/basicTransition.swift).
+//       graphic.updateProps / graphic.initProps -> animation/basicTransition.swift.
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//       -> `states` (util/states.swift). Hover emphasis IS wired: each parallel line carries its
-//       emphasis/blur/select lineStyle state styles and is a highDown dispatcher (see updateElCommon).
-//       TODO: the parallelAxis brush-based highlight/fade interaction requires
-//       component/brush selector interaction (not ported).
+//       -> `states` (util/states.swift).
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
 //   import ParallelSeriesModel, { ParallelSeriesDataItemOption } from './ParallelSeries';
-//       -> sibling ParallelSeries.swift (assumed ported alongside coord/parallel).
+//       -> sibling ParallelSeries.swift.
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import { StageHandlerProgressParams, ParsedValue, Payload } from '../../util/types';  -> util/types.swift.
@@ -165,11 +162,11 @@ open class ParallelView: ChartView {
         if !self._initialized {
             self._initialized = true
             let clipPath = createGridClipShape(
-                coordSys, seriesModel, {
-                    // Callback invoked when the clip-reveal animation completes (or immediately when
-                    //   animation is off). Upstream defers via setTimeout(...) to the next tick; the
-                    //   port drops the line clip once the reveal finishes.
-                    dataGroup.removeClipPath()
+                coordSys, seriesModel, { [weak dataGroup] in
+                    // Invoked when the reveal is complete. Without animation that is before `setClipPath`
+                    //   below, hence the deferral.
+                    //   Weak: the group owns the clip path that stores this callback.
+                    DispatchQueue.main.async { dataGroup?.removeClipPath() }
                 }
             )
             dataGroup.setClipPath(clipPath)
@@ -244,8 +241,7 @@ private func createGridClipShape(
 
     // const dim = parallelModel.get('layout') === 'horizontal' ? 'width' : 'height';
     // rectEl.setShape(dim, 0);
-    //   The generic `Path.setShape(key, value)` is inert for typed shapes (see Path.swift), so
-    //   read-modify-write the value-typed RectShape wholesale (same idiom as createGridClipPath).
+    //   Read-modify-write the value-typed RectShape wholesale (same idiom as createGridClipPath).
     let isHorizontal = (parallelModel.get("layout") as? String) == "horizontal"
     var shape = rectEl.shape as! RectShape
     if isHorizontal {
@@ -337,13 +333,11 @@ private func updateElCommon(
     style.fill = nil
     el.useStyle(style)
     // `useStyle`→createStyle lays the style over DEFAULT_PATH_STYLE (fill '#000') and SKIPS the nil
-    // `fill`, so `el.style.fill = null` is dropped and each polyline fills as a solid black polygon
-    // (visual-parity trap class 1). Clear it directly so parallel lines render as thin strokes.
+    // `fill`, so `el.style.fill = null` is dropped and each polyline fills as a solid black polygon.
+    // Clear it directly so parallel lines render as thin strokes.
     el.pathStyle.fill = nil
 
     // el.setShape('smooth', seriesScope.smooth);
-    //   The generic `Path.setShape(key, value)` is inert for typed shapes (see Path.swift), so set the
-    //   `smooth` field on a fresh PolylineShape carrying the existing points and reassign via setShape.
     if var shape = el.shape as? PolylineShape {
         shape.smooth = seriesScope.smooth
         _ = el.setShape(shape as PathShape)
@@ -361,7 +355,7 @@ private func updateElCommon(
     states.setStatesStylesFromModel(el, itemModel, "lineStyle")
     let focus: InnerFocus? = emphasisModel.get("focus")
     let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
     states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
 }
 
@@ -375,18 +369,7 @@ private func isEmptyValue(_ val: ParsedValue?, _ axisType: OptionAxisType?) -> B
     if val == nil {
         return true
     }
-    return parallelToNumber(val).isNaN
+    return number.numberOrNaN(val).isNaN
 }
 
 // export default ParallelView;  -> `open class ParallelView` above.
-
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
-
-// `data.get(...)`-style numeric coercion for the `isNaN(val)` check in `isEmptyValue`. A non-numeric
-//   (e.g. category ordinal string) coerces to NaN, matching JS `isNaN(val as number)`.
-private func parallelToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}

@@ -220,7 +220,7 @@ public func createSeriesData(
     if let fn = useEncodeDefaulter as? EncodeDefaulter {
         encodeDefaulter = fn
     }
-    else if jsTruthy(useEncodeDefaulter) {
+    else if number.jsTruthy(useEncodeDefaulter) {
         // curry(makeSeriesEncodeForAxisCoordSys, coordSysDimDefs, seriesModel): the curried defaulter
         // is `(source, dimCount) -> OptionEncode`; the trailing `dimCount` arg is ignored by
         // `makeSeriesEncodeForAxisCoordSys`. `SeriesEncodeInternal` ([String:[DimensionIndex]]) is
@@ -325,15 +325,3 @@ private func firstDataNotNull(_ arr: [Any]) -> Any? {
 }
 
 // export default createSeriesData;  -> `public func createSeriesData(...)` above.
-
-// JS truthiness shim for the dynamic `useEncodeDefaulter` bag (nil/false/0/NaN/"" are falsy). Not an
-// upstream symbol — replaces the inline `useEncodeDefaulter ? ... : ...` truthiness on `Any?`.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}

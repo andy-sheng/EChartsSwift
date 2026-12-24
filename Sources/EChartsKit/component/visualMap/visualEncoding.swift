@@ -23,35 +23,25 @@ import ZRenderKit
 
 // import * as zrUtil from 'zrender/src/core/util';        -> `util.bind` (ZRenderKit).
 // import * as visualSolution from '../../visual/visualSolution';
-//   -> visualSolution IS ported (visual/visualSolution.swift). Its
+//   -> visual/visualSolution.swift. Its
 //      `incrementalApplyVisual(stateList, visualMappings, getValueState, dim)` builds the
 //      per-data-point `StageHandlerProgressExecutor` that actually walks the store and
 //      `setItemVisual`s the mapped visual.
 // import VisualMapping from '../../visual/VisualMapping';
-//   -> VisualMapping IS ported (visual/VisualMapping.swift). `prepareVisualTypes` and
-//      `mapping.applyVisual(value, getVisual, setVisual)` (the value->color/opacity/symbol/... encoder)
-//      are available — this is the color-math core (zrColor.parse / fastLerp / lift / stringify).
+//   -> visual/VisualMapping.swift.
 // import VisualMapModel, { VisualMeta } from './VisualMapModel';
-//   -> VisualMapModel IS ported (component/visualMap/VisualMapModel.swift). The
-//      component model that owns `stateList` / `targetVisuals` / `getValueState` / `isTargetSeries` /
-//      `getDataDimensionIndex` / `getVisualMeta`.
+//   -> component/visualMap/VisualMapModel.swift.
 // import { StageHandlerProgressExecutor, BuiltinVisualProperty, ParsedValue, StageHandler } from '../../util/types';
 //   -> `StageHandler` / `StageHandlerProgressExecutor` / `BuiltinVisualProperty` / `ParsedValue` (util/types.swift).
 // import SeriesModel from '../../model/Series';            -> `SeriesModel` (model/Series.swift).
 // import { getVisualFromData } from '../../visual/helper';
-//   -> visual/helper.ts not ported as a namespace; a minimal faithful `getVisualFromData` is inlined at
-//      the bottom of this file (same convention as component/marker/MarkPointView.swift).
+//   -> visual/visualHelper.swift
 
 // export const visualMapEncodingHandlers: StageHandler[] = [ ... ];
 //
 // These are the visualMap VISUAL-STAGE handlers. Registered (installCommon.ts) via
 //   `registers.registerVisual(registers.PRIORITY.VISUAL.COMPONENT, handler)` — i.e. AFTER each series'
 //   own visual stage, so they overwrite the palette color with the value->visual encoding.
-//
-// the reset bodies below run the real encoding, using the now-ported VisualMapModel +
-//   visualSolution + VisualMapping subsystems (see imports). The `StageHandler`
-//   objects are still produced so the Orchestrate driver can register them at
-//   PRIORITY.VISUAL.COMPONENT once those land.
 public let visualMapEncodingHandlers: [StageHandler] = [
     // Handler #1 — incremental value->visual encoding for every target series/data point.
     {
@@ -166,7 +156,8 @@ private func getColorVisual(
     }
 
     // return resultVisual.color;
-    return (resultVisual["color"] as? String) ?? ""
+    //   The default color of a series is a `ZRColor`.
+    return symbolColorString(resultVisual["color"]) ?? ""
 }
 
 // FIXME
@@ -209,23 +200,3 @@ private func getColorVisual(
 //           resultVisual[key] = value;
 //       }
 //   }
-
-// MARK: - Minimal faithful port of `visual/helper.ts#getVisualFromData` (the seed default color used by
-//   the deferred `getColorVisual`). Same convention as component/marker/MarkPointView.swift.
-private func getVisualFromData(_ data: SeriesData, _ key: String) -> Any? {
-    switch key {
-    case "color":
-        // const style = data.getVisual('style'); return style[data.getVisual('drawType')];
-        let style = data.getVisual("style") as? [String: Any]
-        let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-        return style?[drawType]
-    case "opacity":
-        // return data.getVisual('style').opacity;
-        return (data.getVisual("style") as? [String: Any])?["opacity"]
-    case "symbol", "symbolSize", "liftZ":
-        return data.getVisual(key)
-    default:
-        // if (__DEV__) { console.warn(`Unknown visual type ${key}`); }
-        return nil
-    }
-}

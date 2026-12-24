@@ -5,54 +5,38 @@ import ZRenderKit
 
 // import { assert, createHashMap, each, HashMap, retrieve2 } from 'zrender/src/core/util';
 //   -> `util.assert`/`util.each`/`util.retrieve2` (ZRenderKit); `createHashMap`/`HashMap`
-//      are the top-level shim in util/model.swift (ZRenderKit has not ported them yet).
+//      are the top-level shim in util/modelUtil.swift (ZRenderKit does not have them).
 // import type GlobalModel from '../model/Global';                 -> GlobalModel (model/Global.swift)
 // import type SeriesModel from '../model/Series';                 -> SeriesModel (model/Series.swift)
 // import { makeCallOnlyOnce, makeInner } from '../util/model';    -> model.makeCallOnlyOnce / model.makeInner
 // import { ComponentSubType, NullUndefined } from '../util/types';-> ComponentSubType (types.swift); NullUndefined -> nil (CONVENTIONS §6)
-// import type Axis from './Axis';                                 -> `Axis` (coord/Axis.swift, ported; see note below)
-// import type { AxisBaseModel } from './AxisBaseModel';           -> `AxisBaseModel` (coord/AxisBaseModel.swift, ported; see note below)
-// import { EChartsExtensionInstallRegisters } from '../extension';-> note stub below (extension registrar is Phase 6b)
+// import type Axis from './Axis';                                 -> `Axis` (coord/Axis.swift)
+// import type { AxisBaseModel } from './AxisBaseModel';           -> `AxisBaseModel` (coord/AxisBaseModel.swift)
+// import { EChartsExtensionInstallRegisters } from '../extension';-> declared below; its other methods are extensions of it
 // import type ComponentModel from '../model/Component';           -> ComponentModel (model/Component.swift); ComponentModel['uid'] = String
 // import { getCachePerECFullUpdate, getCachePerECPrepare, GlobalModelCachePerECFullUpdate,
 //          GlobalModelCachePerECPrepare } from '../util/cycleCache';
-//   -> TODO: requires util/cycleCache.ts — placeholders below (not yet ported)
-// import { CoordinateSystem } from './CoordinateSystem';          -> `CoordinateSystem['type']` modeled as String (coord/CoordinateSystem.ts not yet ported)
+//   -> ported below
+// import { CoordinateSystem } from './CoordinateSystem';          -> `CoordinateSystem['type']` modeled as String (coord/CoordinateSystem.swift)
 //
 // NOTE: upstream is a named-import free-function module, so it is ported as top-level free
 //   functions/types (call sites stay identical, e.g. `associateSeriesWithAxis(...)`), matching
 //   the consumer `axisStatisticsMetricsImpl.swift`.
 
 // ============================================================================
-// type-only / stub placeholders for the still-not-ported infra siblings (util/cycleCache.ts,
-//   extension.ts). `Axis`/`AxisBaseModel`/`CoordinateSystem` have since landed as real modules (see the
-//   per-symbol notes below); the remaining stubs mirror only the upstream surface used across this coord
-//   phase and MUST be removed when that infra lands. axisStatistics is the base coordinate-pipeline dependency
-//   (see `@see scaleRawExtentInfoCreate`), so it owns the shared `Axis` placeholder for this phase —
-//   sibling coord files (axisStatisticsMetricsImpl, scaleRawExtentInfo, axisBand, Grid) reference it
-//   rather than redefining it.
-// ----------------------------------------------------------------------------
-
-// '../coord/Axis' — the real `Axis` class (coord/Axis.swift) and `AxisBaseModel` (coord/AxisBaseModel.swift)
-//   now supply `model`/`scale`/`dim`/`onBand`/`getExtent` and `uid`/`ecModel`. The former note
-//   placeholder protocols (`Axis`, `AxisModelForAxisStat`) were removed when those real modules landed.
-
-// '../util/cycleCache' — nominal per-cycle cache hosts + accessors.
-//   The real impl is cleared at the beginning of each EC_FULL_UPDATE / EC_PREPARE by echarts.ts.
-//   This placeholder keeps one stable host per `ecModel` (no per-cycle reset) so `makeInner`
-//   caching stays coherent; replace with the real util/cycleCache.swift when it lands.
-public final class GlobalModelCachePerECFullUpdate { public init() {} }    // TODO: requires util/cycleCache
-public final class GlobalModelCachePerECPrepare { public init() {} }       // TODO: requires util/cycleCache
-private final class CycleCacheHolderStub {                                 // TODO: requires util/cycleCache
+// '../util/cycleCache' — ported here. ECharts.swift calls the reset functions.
+public final class GlobalModelCachePerECFullUpdate { public init() {} }
+public final class GlobalModelCachePerECPrepare { public init() {} }
+private final class CycleCacheHolderStub {
     var fullUpdate = GlobalModelCachePerECFullUpdate()
     var prepare = GlobalModelCachePerECPrepare()
 }
-private let _cycleCacheInnerStub: (GlobalModel) -> CycleCacheHolderStub    // TODO: requires util/cycleCache
+private let _cycleCacheInnerStub: (GlobalModel) -> CycleCacheHolderStub
     = model.makeInner { CycleCacheHolderStub() }
-public func getCachePerECFullUpdate(_ ecModel: GlobalModel) -> GlobalModelCachePerECFullUpdate { // TODO: requires util/cycleCache
+public func getCachePerECFullUpdate(_ ecModel: GlobalModel) -> GlobalModelCachePerECFullUpdate {
     return _cycleCacheInnerStub(ecModel).fullUpdate
 }
-public func getCachePerECPrepare(_ ecModel: GlobalModel) -> GlobalModelCachePerECPrepare {       // TODO: requires util/cycleCache
+public func getCachePerECPrepare(_ ecModel: GlobalModel) -> GlobalModelCachePerECPrepare {
     return _cycleCacheInnerStub(ecModel).prepare
 }
 // upstream: `resetCachePerECFullUpdate(ecModel)` is called at the START of every `updateMethods.update`
@@ -68,14 +52,14 @@ public func resetCachePerECPrepare(_ ecModel: GlobalModel) {
     _cycleCacheInnerStub(ecModel).prepare = GlobalModelCachePerECPrepare()
 }
 
-// '../extension' — EChartsExtensionInstallRegisters (processor registrar). Phase 6b.
+// '../extension' — the base class of the registrar, with the processors only.
 public struct AxisStatProcessorRegistration {                              // minimal processor-registration shape (upstream `StageHandler`)
     public var overallReset: (GlobalModel) -> Void
     public init(overallReset: @escaping (GlobalModel) -> Void) { self.overallReset = overallReset }
 }
-public struct ECPriorityProcessorStub { public let AXIS_STATISTICS: Double = 0 } // TODO: requires extension.ts registrar (Phase 6b)
-public struct ECPriorityStub { public let PROCESSOR = ECPriorityProcessorStub() } // TODO: requires extension.ts registrar (Phase 6b)
-open class EChartsExtensionInstallRegisters {                              // TODO: stub registrar, requires extension.ts (Phase 6b)
+public struct ECPriorityProcessorStub { public let AXIS_STATISTICS: Double = ECharts.PRIORITY_PROCESSOR_AXIS_STATISTICS }
+public struct ECPriorityStub { public let PROCESSOR = ECPriorityProcessorStub() }
+open class EChartsExtensionInstallRegisters {
     open var PRIORITY: ECPriorityStub { ECPriorityStub() }
     open func registerProcessor(_ priority: Double, _ processor: AxisStatProcessorRegistration) {
         // PORT-STUB: the base registrar drops processors on the floor. The real path uses the
@@ -252,7 +236,7 @@ public typealias AxisStatEachSeriesCb = (SeriesModel) -> Void
 // let validateInputAxis: ((axis: Axis) => void) | NullUndefined; (assigned only in __DEV__)
 private let validateInputAxis: ((Axis) -> Void)? = __DEV__ ? { axis in
     // assert(axis && axis.model && axis.model.uid && axis.model.ecModel);
-    util.assert(!axis.model.uid.isEmpty)   // ecModel is non-optional in the placeholder; uid truthiness -> non-empty
+    util.assert(!axis.model.uid.isEmpty)   // uid truthiness -> non-empty
 } : nil
 
 private func getAxisStatPerKeyPerAxis(

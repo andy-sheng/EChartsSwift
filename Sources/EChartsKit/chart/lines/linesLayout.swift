@@ -64,18 +64,13 @@ public let linesLayout: StageHandler = {
             return nil
         }
 
-        // upstream calls `coordSys.dataToPoint(...)` generically for whatever coordinate system the lines
-        //   series is bound to (defaults to 'geo'; also grid/cartesian2d + calendar). Guard against the
-        //   `CoordinateSystem` protocol and dispatch through its `dataToPoint(_:_:)` requirement: Cartesian2D,
-        //   Geo and Calendar all witness it, so geo/calendar lines now lay out (was cartesian-only).
-        //   `Polar` conforms only to `CoordinateSystemMaster` (its `dataToPoint(_:clamp:)` has a divergent
-        //   signature and does not witness the protocol), so it fails the cast and produces no layout.
-        guard let coordSys = coordSysAny as? CoordinateSystem else {
+        // upstream calls `coordSys.dataToPoint(...)` for whatever coordinate system the series is bound to.
+        guard let coordSys = pointsLayoutCoordSys(coordSysAny) else {
             return nil
         }
 
         // const isPolyline = seriesModel.get('polyline');
-        let isPolyline = jsTruthy(seriesModel.get("polyline"))
+        let isPolyline = number.jsTruthy(seriesModel.get("polyline"))
         // const isLarge = seriesModel.pipelineContext.large;
         //   `pipelineContext` is an IUO `PipelineContext!` here: optional-chained so this stage matches
         //   LinesView's equally defensive read (a driver path that skipped updateStreamModes takes the
@@ -86,7 +81,7 @@ public let linesLayout: StageHandler = {
         var executor = StageHandlerProgressExecutor()
         executor.progress = { (params: StageHandlerProgressParams, lineData: SeriesData) in
             // const lineCoords: number[][] = [];
-            var lineCoords: [[Double]] = []
+            var lineCoords: [[ScaleDataValue]] = []
             // if (isLarge) {
             if isLarge {
                 // This branch is the SOLE PRODUCER of the flat `linesPoints` buffer, and it IS consumed:
@@ -193,7 +188,7 @@ public let linesLayout: StageHandler = {
                         pts.append(coordSys.dataToPoint(lineCoords[1], nil))
 
                         // const curveness = itemModel.get(['lineStyle', 'curveness']);
-                        let curveness = linesNum(itemModel.get(["lineStyle", "curveness"]))
+                        let curveness = number.numberCoerce(itemModel.get(["lineStyle", "curveness"]))
                         // if (+curveness) {   (JS: truthy iff non-zero and not NaN)
                         if curveness != 0 && !curveness.isNaN {
                             // pts[2] = [
@@ -220,26 +215,3 @@ public let linesLayout: StageHandler = {
 // export default linesLayout;  -> `public let linesLayout` above.
 
 // ─── JS coercion shim (not an upstream symbol) ────────────────────────────────────────────────────
-
-// `itemModel.get(['lineStyle', 'curveness'])` -> Double. A bare `as? Double` drops an Int (INT-vs-DOUBLE
-//   trap); nil / non-numeric collapse to NaN (mirrors JS `+curveness`).
-private func linesNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
-}
-
-// Mirrors JavaScript truthiness for `seriesModel.get('polyline')` (nil / NSNull / false / 0 / NaN / "" falsy).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}

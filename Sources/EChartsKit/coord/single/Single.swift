@@ -54,13 +54,7 @@ public let singleDimensions: [DimensionName] = ["single"]
  * Create a single coordinates system.
  */
 // upstream: class Single implements CoordinateSystem, CoordinateSystemMaster { ... }
-//   Reference type → `public final class`. Conforms to `CoordinateSystemMaster` only (dropping the
-//   `CoordinateSystem` conformance) for the same reason as Polar/Radar: Single's `dataToPoint(val, ...)`
-//   / `pointToData(point, ...)` carry single-axis-specific signatures that do NOT match the
-//   `CoordinateSystem` protocol requirements (`dataToPoint(data, opt?)` / `pointToData(point, opt?)`),
-//   and every use site holds the concrete `Single` type (SingleAxisModel.coordinateSystem,
-//   series `coordinateSystem as? Single`). Those converters are therefore plain concrete methods.
-//   `CoordinateSystemMaster` is what the coord-sys registry / axisPointer / tooltip need.
+//   Reference type → `public final class`. The conformance to `CoordinateSystem` is at the end of the file.
 public final class Single: CoordinateSystemMaster {
 
     // upstream: readonly type = COORD_SYS_TYPE_SINGLE;
@@ -93,7 +87,8 @@ public final class Single: CoordinateSystemMaster {
     //   empty `coordSysAxesInfo` → NO axis tooltip for themeRiver). Store the concrete model privately and
     //   expose a settable `var model: ComponentModel?` that actually witnesses the requirement;
     //   `singleAxisModel` keeps the concrete-typed accessor for internal use.
-    private var _singleAxisModel: SingleAxisModel!
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _singleAxisModel: SingleAxisModel!
     public var singleAxisModel: SingleAxisModel! { _singleAxisModel }
     public var model: ComponentModel? {
         get { return _singleAxisModel }
@@ -143,7 +138,7 @@ public final class Single: CoordinateSystemMaster {
         // axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel);
         axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel)
         // axis.inverse = axisModel.get('inverse');
-        axis.inverse = (axisModel.get("inverse") as? Bool) ?? false
+        axis.inverse = number.jsTruthy(axisModel.get("inverse"))
         // axis.orient = axisModel.get('orient');
         //   `orient` is 'horizontal' | 'vertical' in the dynamic bag; parse into the LayoutOrient enum.
         axis.orient = LayoutOrient(rawValue: (axisModel.get("orient") as? String) ?? "horizontal") ?? .horizontal
@@ -197,6 +192,14 @@ public final class Single: CoordinateSystemMaster {
     //   held as the protocol (mirroring Grid.getRect). Concrete-typed holders get the real rect.
     public func getRect() -> LayoutRect {
         return self._rect
+    }
+
+    // `CoordinateSystemMaster.getRect` for a caller that does not know the class. Swift does not accept
+    //   the method above for it, because the type of its result is not optional.
+    @_disfavoredOverload
+    public func getRect() -> RectLike? {
+        let rect: LayoutRect = self.getRect()
+        return rect
     }
 
     // upstream: private _adjustAxis() { ... }
@@ -320,7 +323,7 @@ public final class Single: CoordinateSystemMaster {
 
         var out: [Double] = [0, 0]
         // out[idx] = axis.toGlobalCoord(axis.dataToCoord(+val));
-        out[idx] = axis.toGlobalCoord(axis.dataToCoord(singlePlus(value)))
+        out[idx] = axis.toGlobalCoord(axis.dataToCoord(number.numberCoerce(value)))
         // out[1 - idx] = idx === 0 ? (rect.y + rect.height / 2) : (rect.x + rect.width / 2);
         out[1 - idx] = idx == 0 ? (rect.y + rect.height / 2) : (rect.x + rect.width / 2)
         return out
@@ -375,15 +378,27 @@ private func getCoordSys(_ finder: ParsedModelFinderKnown) -> Single? {
     return seriesModel?.coordinateSystem as? Single
 }
 
-// JS unary `+val`: coerce a data value to a Double (number stays, numeric string parses, else NaN).
-// Kept explicit (rather than a bare `as? Double`) to tolerate the Int / NSNumber boxing used by dynamic
-// values — the recurring Int-vs-Double numeric-read trap.
-private func singlePlus(_ v: Any) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
-}
-
 // export default Single;  -> `public final class Single` above.
+
+// The witnesses of `CoordinateSystem`. They forward to the typed members above, whose signatures or result types
+//   do not match the protocol: without them a call through the protocol would reach its nil default.
+extension Single: CoordinateSystem {
+
+    public func dataToPoint(_ data: CoordinateSystemDataCoord, _ opt: Any?) -> [Double] {
+        return self.dataToPoint(data)
+    }
+    public func pointToData(_ point: [Double], _ opt: Any?) -> Any? {
+        let result: [Double] = self.pointToData(point)
+        return result
+    }
+    @_disfavoredOverload
+    public func getAxis(_ dim: DimensionName?) -> Axis? {
+        let axis: SingleAxis = self.getAxis()
+        return axis
+    }
+    @_disfavoredOverload
+    public func getBaseAxis() -> Axis? {
+        let axis: SingleAxis = self.getBaseAxis()
+        return axis
+    }
+}

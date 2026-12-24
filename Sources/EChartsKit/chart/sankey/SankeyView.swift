@@ -1,4 +1,4 @@
-// Ported (STATIC SUBSET) from echarts/src/chart/sankey/SankeyView.ts — keep in sync with upstream.
+// Ported from echarts/src/chart/sankey/SankeyView.ts — keep in sync with upstream
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -23,33 +23,29 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as graphic from '../../util/graphic';
-//       -> `Group` / `Rect` / `LinearGradient` (ZRenderKit) + the local no-animation shims. note:
-//          `util/graphic.initProps` is ported (animation/basicTransition.swift); the first-render grow-in clip animation (createGridClipShape) is wired (see render).
+//       -> `Group` / `Rect` / `LinearGradient` (ZRenderKit); `initProps` / `updateProps` (animation/basicTransition.swift).
 //   import { enterEmphasis, leaveEmphasis, toggleHoverEmphasis, setStatesStylesFromModel } from '../../util/states';
-//       -> util/states.swift (enterEmphasis/leaveEmphasis/toggleHoverEmphasis/setStatesStylesFromModel); node/edge
-//          emphasis is wired (see render). Only graph-topology focus-adjacency/blur remains deferred.
+//       -> util/states.swift
 //   import { LayoutOrient, ECElement, RoamHostView, RoamPayload } from '../../util/types';
 //       -> util/types.swift (type-only). `LayoutOrient` ('horizontal' | 'vertical') is a `String` here.
 //   import type { PathProps, PathStyleProps } from 'zrender/src/graphic/Path';  -> ZRenderKit `PathProps` / `PathStyleProps`.
 //   import SankeySeriesModel, { SankeyEdgeItemOption, SankeyNodeItemOption, SERIES_TYPE_SANKEY } from './SankeySeries';
-//       -> sibling SankeySeries.swift (assumed ported alongside — provides `SankeySeriesModel` /
-//          `SERIES_TYPE_SANKEY` / `layoutInfo` / `getGraph`).
+//       -> sibling SankeySeries.swift
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
-//   import { RectLike } from 'zrender/src/core/BoundingRect';      -> `RectLike` (used only by the deferred clip).
+//   import { RectLike } from 'zrender/src/core/BoundingRect';      -> `RectLike`
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//       -> label/labelStyle.swift (`labelStyle.setLabelStyle` / `labelStyle.getLabelStatesModels`). Both the
-//          node and edge labels are wired onto the shared label core (see render).
-//   import { getECData } from '../../util/innerStore';             -> getECData (util/innerStore.swift); ECData tagging still not applied here.
-//   import { isString, retrieve3 } from 'zrender/src/core/util';   -> `util.isString` (retrieve3 only used by the deferred label formatter).
+//       -> label/labelStyle.swift (`labelStyle.setLabelStyle` / `labelStyle.getLabelStatesModels`).
+//   import { getECData } from '../../util/innerStore';             -> `innerStore.getECData`
+//   import { isString, retrieve3 } from 'zrender/src/core/util';   -> `util.retrieve3`
 //   import type { GraphEdge } from '../../data/Graph';             -> data/Graph.swift `GraphEdge`.
-//   import RoamController from '../../component/helper/RoamController';   -> RoamController (component/helper/RoamController.swift); Sankey roam is wired via EChartsView._setupSankeyRoam (SankeyView holds no controller).
+//   import RoamController from '../../component/helper/RoamController';   -> component/helper/RoamController.swift
 //   import { applyViewCoordSysTransToElement, VIEW_COORD_SYS_TRANS_OVERALL } from '../../coord/View';
-//       -> coord/View.swift is ported; the view-coord-system placement is not used here (roam is applied as a group transform, see render).
+//       -> coord/View.swift.
 //   import { createIsInSelfByPointerCheckerEl, createViewCoordSysSimply, updateRoamControllerSimply }
-//       from '../../component/helper/roamHelper';   -> roamHelper (component/helper/roamHelper*.swift); Sankey roam uses roamHelperViewGroup.
+//       from '../../component/helper/roamHelper';   -> component/helper/roamHelper.swift.
 
 // ================================================================================================
 // upstream: class SankeyPathShape { x1..y2, cpx1..cpy2, extent, orient }
@@ -77,8 +73,6 @@ public struct SankeyPathShape: PathShape {
 
     // Keyed access for animateTo({shape: {...}}). Exposes the animatable numeric fields (the two cubic
     //   endpoints + control points + extent). `orient` is a mode flag, not tweened.
-    // upstream animates the ribbon via these fields; the animation infra is ported but the
-    //   enter/update transition is not wired here (static render). The keyed seam is provided for parity.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "x1": return x1
@@ -163,14 +157,13 @@ public final class SankeyPath: Path {
     }
 
     // upstream: highlight() { enterEmphasis(this); }  /  downplay() { leaveEmphasis(this); }
-    //   util/states.swift (enterEmphasis/leaveEmphasis) is ported; this SankeyPath highlight/downplay pair is not wired here.
+    // TODO: not ported; upstream does not call them for a SankeyPath either.
 }
 
 // ================================================================================================
 // upstream: class SankeyView extends ChartView implements RoamHostView
-//   RoamHostView (`__updateOnOwnRoam`) is not a protocol conformance here; the `sankeyRoam` action re-renders via update() (see roamHelperViewGroup.swift).
 // ================================================================================================
-open class SankeyView: ChartView {
+open class SankeyView: ChartView, RoamHostView {
 
     // upstream: static readonly type = SERIES_TYPE_SANKEY;  /  readonly type = SERIES_TYPE_SANKEY;
     public static let sankeyType = SERIES_TYPE_SANKEY
@@ -185,15 +178,17 @@ open class SankeyView: ChartView {
     // upstream: private _data: SeriesData;
     private var _data: SeriesData?
 
-    // private _controller: RoamController;  — SankeyView holds no controller; roam is wired externally (EChartsView._setupSankeyRoam).
+    // upstream: private _controller: RoamController;
+    // nil without a zr, that is, for a chart that is rendered without a view.
+    private var _controller: RoamController?
     // upstream: private _firstRender: boolean;
     private var _firstRender: Bool = true
 
-    // View REUSE (L5 fidelity): PERSIST the node rects (keyed by node dataIndex) and link ribbons (keyed
-    //   by edge dataIndex) across renders — the `_mainGroup` is no longer `removeAll()`-ed every pass —
-    //   so a merge-mode setOption value change (same node+edge count, same orient; the sankey layout only
-    //   re-placed the node boxes / re-sized the ribbon bands) MORPHS each shape in place instead of
-    //   rebuild-and-snap. `_prevNodeCount`/`_prevEdgeCount`/`_prevOrient` gate morph-vs-rebuild.
+    // View REUSE: PERSIST the node rects (keyed by node dataIndex) and link ribbons (keyed by edge
+    //   dataIndex) across renders, so a merge-mode setOption value change (same node+edge count, same
+    //   orient; the sankey layout only re-placed the node boxes / re-sized the ribbon bands) MORPHS each
+    //   shape in place instead of rebuild-and-snap. `_prevNodeCount`/`_prevEdgeCount`/`_prevOrient` gate
+    //   morph-vs-rebuild.
     private var _nodeEls: [Int: Rect] = [:]
     private var _linkEls: [Int: SankeyPath] = [:]
     private var _prevNodeCount: Int = -1
@@ -206,7 +201,7 @@ open class SankeyView: ChartView {
     //     this._firstRender = true;
     // }
     open override func init_(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // no RoamController held here; Sankey roam is wired by EChartsView._setupSankeyRoam.
+        self._controller = api.getZr().map { RoamController($0) }
         _ = self.group.add(self._mainGroup)
         self._firstRender = true
     }
@@ -222,9 +217,13 @@ open class SankeyView: ChartView {
         let graph = seriesModel.getGraph()
         let mainGroup = self._mainGroup
         // const layoutInfo = seriesModel.layoutInfo;
-        //   `layoutInfo` is `LayoutRect?` in the sibling port (upstream is non-null, set by
-        //   sankeyLayout); guard and bail if absent (no geometry to draw).
-        guard let layoutInfo = seriesModel.layoutInfo else { return }
+        //   there is none when the links form a cycle, see sankeyLayout.
+        guard let layoutInfo = seriesModel.layoutInfo else {
+            _ = mainGroup.removeAll()
+            _nodeEls.removeAll()
+            _linkEls.removeAll()
+            return
+        }
         // view width / height
         let width = layoutInfo.width
         let height = layoutInfo.height
@@ -249,62 +248,50 @@ open class SankeyView: ChartView {
             _linkEls.removeAll()
         }
 
-        // L3 Roam: capture the base (roam-free) placement; the roam transform is applied on top of it at
-        //   the END of render (viewGroupRoamApplyStateToGroup). Identity roam state → mainGroup.x = baseX.
-        let baseX = layoutInfo.x
-        let baseY = layoutInfo.y
-        mainGroup.x = baseX
-        mainGroup.y = baseY
+        mainGroup.x = layoutInfo.x
+        mainGroup.y = layoutInfo.y
 
-        // this._updateViewCoordSys(seriesModel, api);
-        //   the upstream `View` VIEW_COORD_SYS placement (createViewCoordSysSimply +
-        //   applyViewCoordSysTransToElement) is not used here. The node/edge layout
-        //   positions are already in the series' local pixel space (set by sankeyLayout), and `_mainGroup`
-        //   is placed at `layoutInfo.x/y` above; the roam pan/zoom is applied to the group as a TRANSFORM
-        //   at the end of render (see viewGroupRoamApplyStateToGroup / roamHelperViewGroup.swift).
-        //   TODO (blocked, not a stub gap): `applyViewCoordSysTransToElement` IS now ported
-        //   (coord/View.swift:551), but the upstream two-liner here cannot be called until its INPUT
-        //   exists — `seriesModel.coordinateSystem` must be a `View`, produced by
-        //   `roamHelper.createViewCoordSysSimply` (NOT ported; roamHelperViewGroup.swift ports only the
-        //   view-group roam slice) and `SankeySeries.coordinateSystem` is still the inherited `Any?`
-        //   (SankeySeries.swift:61-63 — that note is STALE: it still claims coord/View.ts is "not ported";
-        //   the real blocker is roamHelper.createViewCoordSysSimply). Switching to the coord-sys path also replaces the whole
-        //   view-group roam transform above, so it is an architecture change shared with tree/treemap,
-        //   not a per-call-site wiring fix.
+        self._updateViewCoordSys(seriesModel, api)
 
-        // updateRoamControllerSimply(seriesModel, api, this._controller, ...);  — the controller is wired
-        //   live by EChartsView._setupSankeyRoam (the SankeyView is zr-less); the roam STATE it
-        //   accumulates is re-applied to the group below.
+        if let controller = self._controller {
+            updateRoamControllerSimply(
+                seriesModel,
+                api,
+                controller,
+                createIsInSelfByPointerCheckerEl(mainGroup),
+                nil
+            )
+        }
 
         // generate a bezier curve (ribbon) for each edge
         graph.eachEdge({ edge, _ in
             // const ecData = getECData(curve); ecData.dataIndex/seriesIndex/dataType = ...
-            //   getECData (util/innerStore.swift) is ported; ECData tagging is not applied to the ribbon here.
+            //   set below, where the ribbon is added.
             guard let edgeModel = edge.getModel() else { return }
             let lineStyleModel = edgeModel.getModel("lineStyle")
             // const curvature = lineStyleModel.get('curveness');
-            let curvature = sankeyNum(lineStyleModel.get("curveness")) ?? 0
+            let curvature = number.optionNumber(lineStyleModel.get("curveness")) ?? 0
             let n1Layout = sankeyLayoutDict(edge.node1.getLayout())
             guard let node1Model = edge.node1.getModel() else { return }
             // const dragX1 = node1Model.get('localX'); const dragY1 = node1Model.get('localY');
-            let dragX1 = sankeyNum(node1Model.get("localX"))
-            let dragY1 = sankeyNum(node1Model.get("localY"))
+            let dragX1 = number.optionNumber(node1Model.get("localX"))
+            let dragY1 = number.optionNumber(node1Model.get("localY"))
             let n2Layout = sankeyLayoutDict(edge.node2.getLayout())
             guard let node2Model = edge.node2.getModel() else { return }
-            let dragX2 = sankeyNum(node2Model.get("localX"))
-            let dragY2 = sankeyNum(node2Model.get("localY"))
+            let dragX2 = number.optionNumber(node2Model.get("localX"))
+            let dragY2 = number.optionNumber(node2Model.get("localY"))
             let edgeLayout = sankeyLayoutDict(edge.getLayout())
 
             // node layout fields {x, y, dx, dy}; edge layout fields {sy, ty, dy}.
-            let n1x = sankeyNum(n1Layout["x"]) ?? 0
-            let n1y = sankeyNum(n1Layout["y"]) ?? 0
-            let n1dx = sankeyNum(n1Layout["dx"]) ?? 0
-            let n1dy = sankeyNum(n1Layout["dy"]) ?? 0
-            let n2x = sankeyNum(n2Layout["x"]) ?? 0
-            let n2y = sankeyNum(n2Layout["y"]) ?? 0
-            let edgeSy = sankeyNum(edgeLayout["sy"]) ?? 0
-            let edgeTy = sankeyNum(edgeLayout["ty"]) ?? 0
-            let edgeDy = sankeyNum(edgeLayout["dy"]) ?? 0
+            let n1x = number.optionNumber(n1Layout["x"]) ?? 0
+            let n1y = number.optionNumber(n1Layout["y"]) ?? 0
+            let n1dx = number.optionNumber(n1Layout["dx"]) ?? 0
+            let n1dy = number.optionNumber(n1Layout["dy"]) ?? 0
+            let n2x = number.optionNumber(n2Layout["x"]) ?? 0
+            let n2y = number.optionNumber(n2Layout["y"]) ?? 0
+            let edgeSy = number.optionNumber(edgeLayout["sy"]) ?? 0
+            let edgeTy = number.optionNumber(edgeLayout["ty"]) ?? 0
+            let edgeDy = number.optionNumber(edgeLayout["dy"]) ?? 0
 
             let x1: Double
             let y1: Double
@@ -357,6 +344,7 @@ open class SankeyView: ChartView {
             let curve: SankeyPath
             if let c = reuseCurve {
                 curve = c
+                states.resetKeptElement(curve)
                 // Animate the two cubic endpoints + control points + band `extent` to the new layout.
                 //   SankeyPathShape.animationGet/Set expose exactly these numeric keys; `orient` is a mode
                 //   flag (part of the morph gate, so unchanged) and need not be tweened. Targets are bare
@@ -375,12 +363,11 @@ open class SankeyView: ChartView {
             // curve.useStyle(lineStyleModel.getItemStyle());
             //   getItemStyle maps the lineStyle `color` option → `fill`; for sankey edges that option is a
             //   SENTINEL ('source' | 'target' | 'gradient'), resolved to a real paint by applyCurveStyle.
-            curve.useStyle(sankeyStyleFromDict(lineStyleModel.getItemStyle()))
+            curve.useStyle(barStyleFromDict(lineStyleModel.getItemStyle()))
             // Special color, use source node color or target node color
             applyCurveStyle(curve, orient, edge)
 
-            // Edge label — retrofitted onto the SHARED label core (label/labelStyle.swift), mirroring the
-            //   node label below. Upstream (SankeyView.ts:223-249):
+            // Edge label. Upstream (SankeyView.ts:223-249):
             //     const defaultEdgeLabelText = `${edgeModel.get('value')}`;
             //     setLabelStyle(curve, getLabelStatesModels(edgeModel, 'edgeLabel'),
             //       { labelFetcher: { getFormattedLabel(dataIndex, stateName, dataType, labelDimIndex,
@@ -399,10 +386,7 @@ open class SankeyView: ChartView {
             //   `dataType == nil` and format the NODE at this index). It is expressed here with the
             //   closure-backed `LabelFetcherFn` (label/labelStyle.swift) — captures the MODEL only, never
             //   the view (see the LabelFetcherFn lifetime warning).
-            //   The forced 'inside' position is field-merged onto the textConfig `setLabelStyle` created
-            //   (upstream's `setTextConfig` extends; this port's assigns wholesale, so mutate-in-place keeps
-            //   the other textConfig fields).
-            let defaultEdgeLabelText = sankeyStringify(edgeModel.get("value"))
+            let defaultEdgeLabelText = number.jsToString(edgeModel.get("value"))
             let edgeLabelModels = labelStyle.getLabelStatesModels(edgeModel, "edgeLabel")
             var edgeLabelOpt = SetLabelStyleOpt()
             // `Model.get` returns `ModelOption?` (= Any?), so the optional-chained read is flattened
@@ -420,11 +404,11 @@ open class SankeyView: ChartView {
             edgeLabelOpt.labelDataIndex = Double(edge.dataIndex)
             edgeLabelOpt.defaultText = defaultEdgeLabelText
             labelStyle.setLabelStyle(curve, edgeLabelModels, edgeLabelOpt)
-            var edgeTextConfig = curve.textConfig ?? ElementTextConfig()
+            var edgeTextConfig = ElementTextConfig()
             edgeTextConfig.position = "inside"
             curve.setTextConfig(edgeTextConfig)
 
-            // Phase 45: edge emphasis + topology focus (upstream SankeyView.ts:158-161 + 265-273). The curve
+            // Edge emphasis + topology focus (upstream SankeyView.ts:158-161 + 265-273). The curve
             //   is a highDown dispatcher carrying its emphasis-state lineStyle; `focus:'adjacency'`/
             //   `'trajectory'` resolve to the edge's index set (its own edge + the two endpoint nodes, or the
             //   whole up/downstream trajectory) so a hover keeps that subgraph bright and blurs the rest.
@@ -434,7 +418,7 @@ open class SankeyView: ChartView {
             let edgeFocusRaw: InnerFocus? = edgeEmphasis.get("focus")
             let edgeFocus: InnerFocus? = sankeyResolveEdgeFocus(edgeFocusRaw, edge)
             let edgeBlurScope = (edgeEmphasis.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-            let edgeDisabled = (edgeEmphasis.get("disabled") as? Bool) ?? false
+            let edgeDisabled = number.jsTruthy(edgeEmphasis.get("disabled"))
             states.toggleHoverEmphasis(curve, edgeFocus, edgeBlurScope, edgeDisabled)
             // upstream (SankeyView.ts:253-259):
             //   setStatesStylesFromModel(curve, edgeModel, 'lineStyle', (model) => {
@@ -466,16 +450,16 @@ open class SankeyView: ChartView {
             let layout = sankeyLayoutDict(node.getLayout())
             guard let itemModel = node.getModel() else { return }
             // const dragX = itemModel.get('localX'); const dragY = itemModel.get('localY');
-            let dragX = sankeyNum(itemModel.get("localX"))
-            let dragY = sankeyNum(itemModel.get("localY"))
-            // const emphasisModel = itemModel.getModel('emphasis');  — read below at the emphasis wiring (states ported).
+            let dragX = number.optionNumber(itemModel.get("localX"))
+            let dragY = number.optionNumber(itemModel.get("localY"))
+            // const emphasisModel = itemModel.getModel('emphasis');  — read below at the emphasis wiring.
             // const borderRadius = itemModel.get(['itemStyle', 'borderRadius']) as number | number[] || 0;
-            let borderRadius = sankeyBorderRadius(itemModel.get(["itemStyle", "borderRadius"]))
+            let borderRadius = barRectRadiusFromOption(itemModel.get(["itemStyle", "borderRadius"]))
 
-            let lx = sankeyNum(layout["x"]) ?? 0
-            let ly = sankeyNum(layout["y"]) ?? 0
-            let ldx = sankeyNum(layout["dx"]) ?? 0
-            let ldy = sankeyNum(layout["dy"]) ?? 0
+            let lx = number.optionNumber(layout["x"]) ?? 0
+            let ly = number.optionNumber(layout["y"]) ?? 0
+            let ldx = number.optionNumber(layout["dx"]) ?? 0
+            let ldy = number.optionNumber(layout["dy"]) ?? 0
 
             // const rect = new graphic.Rect({ shape: { x, y, width: dx, height: dy, r: borderRadius },
             //     style: itemModel.getModel('itemStyle').getItemStyle(), z2: 10 });
@@ -493,8 +477,16 @@ open class SankeyView: ChartView {
             let rect: Rect
             if let r = reuseRect {
                 rect = r
-                // Animate the rect box to its new layout. RectShape.animationGet/Set cover x/y/width/height;
-                //   the corner radius `r` is a mode value (left as-is on reuse — not tweened).
+                states.resetKeptElement(rect)
+                // Set again below if the node is `draggable`.
+                rect.draggable = .false
+                rect.driftHandler = nil
+                rect.cursor = "pointer"
+                // The corner radius takes its new value now, the box goes to its new layout.
+                if var currentShape = rect.shape as? RectShape {
+                    currentShape.r = borderRadius
+                    _ = rect.setShape(currentShape)
+                }
                 updateProps(rect, ["shape": [
                     "x": rx, "y": ry, "width": ldx, "height": ldy
                 ]], seriesModel, node.dataIndex)
@@ -504,22 +496,20 @@ open class SankeyView: ChartView {
                     "z2": Double(10)
                 ])
             }
-            rect.useStyle(sankeyStyleFromDict(itemModel.getModel("itemStyle").getItemStyle()))
+            rect.useStyle(barStyleFromDict(itemModel.getModel("itemStyle").getItemStyle()))
 
-            // Node label — retrofitted onto the SHARED label core (label/labelStyle.swift). Upstream:
+            // Node label. Upstream:
             //   setLabelStyle(rect, getLabelStatesModels(itemModel), {
             //     labelFetcher: { getFormattedLabel(dataIndex, stateName) {
             //       return seriesModel.getFormattedLabel(dataIndex, stateName, 'node'); } },
             //     labelDataIndex: node.dataIndex, defaultText: node.id });
             //   (rect as ECElement).disableLabelAnimation = true;
             // `setLabelStyle` ATTACHES the label as the rect's textContent (setTextContent + textConfig
-            //   position — sankey node default 'right') across normal/emphasis/blur/select states, so the
-            //   old inline `sankeySetLabel` node call is removed and the shared core owns the label.
+            //   position — sankey node default 'right') across normal/emphasis/blur/select states.
             // The upstream object-literal fetcher FORCES `dataType: 'node'` (a bare model fetcher passes
             //   `dataType == nil`, which resolves a `label.formatter` against the wrong data), expressed
             //   here with the closure-backed `LabelFetcherFn` (label/labelStyle.swift) — captures the MODEL
-            //   only, never the view (see the LabelFetcherFn lifetime warning). `inheritColor` is the node
-            //   fill so a color:'inherit' label tracks the node paint.
+            //   only, never the view (see the LabelFetcherFn lifetime warning).
             let nodeLabelModels = labelStyle.getLabelStatesModels(itemModel)
             var nodeLabelOpt = SetLabelStyleOpt()
             // Upstream's NODE literal takes only `(dataIndex, stateName)` and passes just three arguments —
@@ -531,7 +521,6 @@ open class SankeyView: ChartView {
             }
             nodeLabelOpt.labelDataIndex = Double(node.dataIndex)
             nodeLabelOpt.defaultText = node.id
-            nodeLabelOpt.inheritColor = sankeyColorString(node.getVisual("color"))
             labelStyle.setLabelStyle(rect, nodeLabelModels, nodeLabelOpt)
             innerStore.getECElementProps(rect).disableLabelAnimation = true
 
@@ -551,13 +540,13 @@ open class SankeyView: ChartView {
             //   toggleHoverEmphasis. The node rect is marked a highDown dispatcher carrying its
             //   emphasis-state itemStyle, so a hover restyles it. Mirror ScatterView.render's block.
             //   `focus === 'adjacency'|'trajectory'` (the graph-topology focus that also blurs unrelated
-            //   nodes/edges) IS wired: `sankeyResolveNodeFocus` maps it to the adjacent/trajectory data
+            //   nodes/edges): `sankeyResolveNodeFocus` maps it to the adjacent/trajectory data
             //   index set via GraphNode.getAdjacentDataIndices / getTrajectoryDataIndices (data/Graph.swift).
             let emphasisModel = itemModel.getModel(["emphasis"])
             let focusRaw: InnerFocus? = emphasisModel.get("focus")
-            let focus: InnerFocus? = sankeyResolveNodeFocus(focusRaw, node)   // Phase 45: adjacency/trajectory
+            let focus: InnerFocus? = sankeyResolveNodeFocus(focusRaw, node)
             let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-            let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+            let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
             states.toggleHoverEmphasis(rect, focus, blurScope, isDisabled)
             states.setStatesStylesFromModel(rect, itemModel)
 
@@ -568,7 +557,7 @@ open class SankeyView: ChartView {
             }
 
             nodeData.setItemGraphicEl(node.dataIndex, rect)
-            let ecNode = innerStore.getECData(rect)     // Phase 45: dataType tag → blurSeries getData(.node)
+            let ecNode = innerStore.getECData(rect)     // dataType tag → blurSeries getData(.node)
             ecNode.dataType = .node
             ecNode.dataIndex = Double(node.dataIndex)
         })
@@ -590,14 +579,16 @@ open class SankeyView: ChartView {
         //   `_drag` calls `draggingTarget.drift(dx,dy,e)`, which delegates to `driftHandler` when set —
         //   fully replacing the default translate). The closure mutates the node rect's shape, then
         //   dispatches `dragNode` (update:'update' → full update re-reads the persisted localX/localY and
-        //   re-routes the incident edge ribbons). `[weak el]` breaks the el → driftHandler → el cycle.
+        //   re-routes the incident edge ribbons). `[weak el]` breaks the el → driftHandler → el cycle,
+        //   `[weak seriesModel]` the cycle over the node data, which holds the node elements.
         nodeData.eachItemGraphicEl({ el, dataIndex in
             let itemModel = nodeData.getItemModel(dataIndex)
-            if (itemModel.get("draggable") as? Bool) == true {
+            if number.jsTruthy(itemModel.get("draggable")) {
                 guard el is Rect else { return }
                 let rawIndex = nodeData.getRawIndex(dataIndex)
-                el.driftHandler = { [weak el] dx, dy, _ in
-                    guard let rect = el as? Rect, var shape = rect.shape as? RectShape else { return }
+                el.driftHandler = { [weak el, weak seriesModel] dx, dy, _ in
+                    guard let seriesModel = seriesModel,
+                          let rect = el as? Rect, var shape = rect.shape as? RectShape else { return }
                     // this.shape.x += dx; this.shape.y += dy;
                     shape.x += dx
                     shape.y += dy
@@ -642,33 +633,52 @@ open class SankeyView: ChartView {
         _prevEdgeCount = edgeCount
         _prevOrient = orient
 
-        // L3 Roam: re-apply the accumulated roam transform to the main group (upstream applies center/zoom
-        //   through the View coord sys; the port transforms the group directly — see roamHelperViewGroup).
-        //   On first render / roam off, the state is identity → the placement above is left exactly as-is.
-        viewGroupRoamApplyStateToGroup(seriesModel, mainGroup, baseX, baseY)
-
         self._firstRender = false
     }
 
-    // L3 Roam: the pointer-check element (upstream `createIsInSelfByPointerCheckerEl(this.group)`).
-    func roamPointerCheckerGroup() -> Group { return self.group }
-
-    // L3 Roam (test hook): the main group carrying the roam transform (position + scale).
-    var _mainGroupForTest: Group { return self._mainGroup }
-
-    // upstream: __updateOnOwnRoam(payload, seriesModel, api)  — the port re-renders via the full update()
-    //   the `sankeyRoam` action triggers (see roamHelperViewGroup.swift DEVIATION note); no partial path.
+    // upstream: __updateOnOwnRoam(payload: RoamPayload, seriesModel: SankeySeriesModel, api: ExtensionAPI): void
+    public func __updateOnOwnRoam(
+        _ payload: RoamPayload, _ componentOrSeries: ComponentModel, _ api: ExtensionAPI
+    ) {
+        guard let ownCoordSys = (componentOrSeries as? SankeySeriesModel)?.__ownRoamView() else { return }
+        applyViewCoordSysTransToElement(
+            self.group,
+            VIEW_COORD_SYS_TRANS_OVERALL,
+            ownCoordSys,
+            nil
+        )
+    }
 
     // upstream: dispose() { this._controller && this._controller.dispose(); }
     open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // no RoamController held here to dispose; Sankey roam is wired by EChartsView._setupSankeyRoam.
+        self._controller?.dispose()
     }
 
-    // upstream: _updateViewCoordSys(seriesModel, api)  — not used here; coord/View.swift + roam are ported (roam applied as a group transform).
+    // upstream: private _updateViewCoordSys(seriesModel: SankeySeriesModel, api: ExtensionAPI)
+    private func _updateViewCoordSys(_ seriesModel: SankeySeriesModel, _ api: ExtensionAPI) {
+        guard let layoutInfo = seriesModel.layoutInfo else { return }
+
+        let ownCoordSys = createViewCoordSysSimply(
+            seriesModel,
+            api,
+            layoutInfo.x, layoutInfo.y, layoutInfo.width, layoutInfo.height
+            // 0, 0, layoutInfo.width, layoutInfo.height
+        )
+        seriesModel.coordinateSystem = ownCoordSys
+
+        applyViewCoordSysTransToElement(
+            self.group,
+            VIEW_COORD_SYS_TRANS_OVERALL,
+            ownCoordSys,
+            self._firstRender ? nil : seriesModel
+        )
+    }
 
     // The base `ChartView.remove(ecModel, api)` clears the group; sankey has no bespoke remove upstream,
     //   but the mainGroup is a child of `group`, so removeAll cascades. Kept for _data reset symmetry.
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        // not in upstream, where a series that the legend hides still takes the gestures.
+        self._controller?.disable()
         _ = self._mainGroup.removeAll()
         // The persisted node/link elements were just detached by removeAll — clear the bookkeeping so a
         //   subsequent render rebuilds fresh rather than reusing orphaned elements.
@@ -684,8 +694,8 @@ open class SankeyView: ChartView {
 // ================================================================================================
 // upstream: function applyCurveStyle(curveProps: PathStyleProps, orient, edge: GraphEdge)
 //   Special color, use source node color or target node color.
-//   PORT DEVIATION: upstream takes the `PathStyleProps` bag (so it can be reused by setStatesStylesFromModel);
-//   states are DEFERRED here, so the resolver operates directly on `curve.pathStyle` (a settable IUO var).
+//   upstream takes the `PathStyleProps` bag; this one works on `curve.pathStyle` (a settable IUO var) for
+//   the normal state, `applyCurveStyleToDict` below on the bag of the other states.
 //   The `fill` currently holds the lineStyle sentinel string ('source' | 'target' | 'gradient').
 // ================================================================================================
 private func applyCurveStyle(_ curve: SankeyPath, _ orient: String, _ edge: GraphEdge) {
@@ -741,11 +751,11 @@ private func createGridClipShape(_ rect: BoundingRect, _ seriesModel: SankeySeri
 
 // export default SankeyView;  -> `open class SankeyView` above.
 
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
+// ---- Helpers (not upstream functions) --------------------------------------------------------------
 
 // Node/edge layouts are stored by sankeyLayout as a `[String: Any]` dict ({x,y,dx,dy} / {sy,ty,dy}).
 //   `getLayout()` returns `Any?`; coerce to the dict (empty when absent, matching JS `undefined` reads → NaN-safe defaults).
-// Phase 45: resolve a sankey node/edge `emphasis.focus` string to the topology index set, bridged to the
+// Resolve a sankey node/edge `emphasis.focus` string to the topology index set, bridged to the
 //   `{node:[…], edge:[…]}` dict form `states.blurSeries`'s object branch consumes. Non-topology focus
 //   values ('self'/'series'/indices/nil) pass through unchanged.
 private func sankeyFocusDict(_ ix: GraphDataIndices) -> [String: Any] {
@@ -768,35 +778,6 @@ private func sankeyResolveEdgeFocus(_ focus: InnerFocus?, _ edge: GraphEdge) -> 
 
 private func sankeyLayoutDict(_ v: Any?) -> [String: Any] {
     return (v as? [String: Any]) ?? [:]
-}
-
-// TRAP #1 GUARD: `[String: Any]` layout/option values store numbers as bare `Int` OR `Double` OR
-//   `NSNumber`. `as? Double` alone SILENTLY DROPS an Int. Coerce all three (nil for genuinely absent /
-//   non-numeric so the `dragX != null` branch stays faithful to upstream's `!= null`).
-private func sankeyNum(_ v: Any?) -> Double? {
-    switch v {
-    case nil: return nil
-    case is NSNull: return nil
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
-}
-
-// `itemModel.get(['itemStyle','borderRadius']) as number | number[] || 0` → RectRadius. The JS `|| 0`
-//   makes a nil / 0 / falsy value fall to 0 (→ a plain, un-rounded rect via Rect's `!shape.r` check).
-private func sankeyBorderRadius(_ v: Any?) -> RectRadius {
-    if let n = sankeyNum(v) {
-        return .number(n)
-    }
-    if let arr = v as? [Any] {
-        return .array(arr.compactMap { sankeyNum($0) })
-    }
-    if let arr = v as? [Double] {
-        return .array(arr)
-    }
-    return .number(0)
 }
 
 // Bridge a node visual color (`getVisual('color')` — an EChartsKit `ZRColor` (solid OR gradient), a raw
@@ -827,8 +808,7 @@ private func sankeyDecal(_ node: GraphNode) -> ZRenderKit.Pattern? {
 //   applyCurveStyle(style, orient, edge); return style; })`). The state style is the dynamic `[String: Any]`
 //   bag `getItemStyle` produces (its `fill` is the lineStyle `color` sentinel 'source'/'target'/'gradient');
 //   resolve it in place to a real ZRColor so an emphasis-state ribbon keeps a valid paint instead of the
-//   literal sentinel string. `decal` is set to mirror upstream (the state-apply seam does not consume it,
-//   so it is inert for now, but kept for structural fidelity).
+//   literal sentinel string.
 private func applyCurveStyleToDict(_ style: inout [String: Any], _ orient: String, _ edge: GraphEdge) {
     switch sankeyColorString(style["fill"]) {
     case "source":
@@ -853,62 +833,4 @@ private func applyCurveStyleToDict(_ style: inout [String: Any], _ orient: Strin
         // Any other fill (a real color already, or absent) is left as-is.
         break
     }
-}
-
-// `useStyle(model.getItemStyle())` bridge. getItemStyle / getLineStyle return a dynamic `[String: Any]`
-//   bag; ZRenderKit `useStyle` takes a typed `PathStyleProps`. Reuses the shared visual-style →
-//   PathStyleProps bridge (barStyleFromDict) — solid colors only (gradient/pattern out of scope; the
-//   sankey 'gradient' edge fill is built directly by applyCurveStyle instead).
-private func sankeyStyleFromDict(_ style: Any?) -> PathStyleProps {
-    return barStyleFromDict(style)
-}
-
-// upstream `${edgeModel.get('value')}` template-string coercion → the plain edge-label default text.
-private func sankeyStringify(_ v: Any?) -> String {
-    switch v {
-    case nil: return "undefined"
-    case is NSNull: return "null"
-    case let s as String: return s
-    case let i as Int: return String(i)
-    case let d as Double:
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: v!)
-    }
-}
-
-// LEGACY plain-text reproduction of setLabelStyle for the sankey node/edge label. label/labelStyle.swift is
-//   now ported and BOTH the node and edge labels are wired onto the shared core in `render`, so this helper
-//   is unused and retained only as reference; it can be removed. It draws the normal-state label: text
-//   (formatter → defaultText), font, and fill from the label model, attached to the host via setTextContent +
-//   a textConfig position. `label.show === false` hides it.
-private func sankeySetLabel(_ host: Path, _ labelModel: Model, _ defaultText: String, _ forcedPosition: String?) {
-    var textStyle = TextStyleProps()
-    textStyle.text = defaultText
-    textStyle.font = labelModel.getFont()
-    if let c = labelModel.getTextColor() {
-        textStyle.fill = c
-    }
-
-    let labelText = ZRText()
-    labelText.useStyle(textStyle)
-
-    // `label.show === false` hides the label (upstream drives this through the label states model).
-    if let show = labelModel.get("show") as? Bool, !show {
-        labelText.ignore = true
-    }
-
-    host.setTextContent(labelText)
-
-    var textConfig = ElementTextConfig()
-    // Edge labels are forced 'inside' (upstream `curve.setTextConfig({ position: 'inside' })`); node
-    //   labels take the label model's `position` (sankey node default is 'right').
-    if let forcedPosition = forcedPosition {
-        textConfig.position = forcedPosition
-    }
-    else if let pos = labelModel.get("position") as? String {
-        textConfig.position = pos
-    }
-    host.setTextConfig(textConfig)
 }

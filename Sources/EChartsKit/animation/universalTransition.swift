@@ -68,7 +68,7 @@ private func getUniversalTransitionGlobalStore(_ api: ExtensionAPI) -> Universal
 }
 
 /// The store intentionally keeps the previous frame's data while a chart is alive. Remove it
-/// explicitly on dispose because Foundation's weak-key map releases values lazily.
+/// explicitly on dispose, so that it goes away even while something still holds the `api`.
 func clearUniversalTransitionStore(_ api: ExtensionAPI) {
     if let store = universalTransitionGlobalStore.get(api) {
         store.oldSeries = nil
@@ -92,39 +92,6 @@ struct TransitionSeries {
     var data: SeriesData
     var divide: String?       // upstream: UniversalTransitionOption['divideShape']
     var groupIdDim: DimensionLoose?
-}
-
-// JS `value + ''` string coercion, used by `getValueByDimension` / `getGroupId` where the
-//   raw value may be a number, a string, or an ordinal category. (File-local shim, as elsewhere in the
-//   port — Source.swift / sourceManager.swift each carry their own.)
-private func jsToString(_ value: Any?) -> String {
-    switch value {
-    case nil: return "undefined"
-    case let s as String: return s
-    case let b as Bool: return b ? "true" : "false"
-    case let d as Double: return jsNumberStr(d)
-    case let i as Int: return jsNumberStr(Double(i))
-    case let n as NSNumber: return jsNumberStr(n.doubleValue)
-    default: return String(describing: value!)
-    }
-}
-// JS `Number.prototype.toString` for a Double (integral values print without a fraction).
-private func jsNumberStr(_ x: Double) -> String {   // JS number-to-string shim
-    if x.isNaN { return "NaN" }
-    if x.isInfinite { return x > 0 ? "Infinity" : "-Infinity" }
-    if x == x.rounded() && Swift.abs(x) < 1e15 {
-        return String(Int(x))
-    }
-    return String(x)
-}
-// JS truthiness for an arbitrary value.
-private func jsTruthy(_ v: Any?) -> Bool {   // JS truthiness shim
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true // arrays / objects are truthy
 }
 
 // function getDimension(data: SeriesData, visualDimension: string) { ... }
@@ -157,14 +124,14 @@ private func getValueByDimension(_ data: SeriesData, _ dataIndex: Int, _ dimensi
         // upstream: (dimOrdinalMeta.categories[value as number] as string) || value + ''
         let idx = (value as? Double).map { Int($0) }
         if let idx = idx, idx >= 0, idx < dimOrdinalMeta.categories.count {
-            let category = jsToString(dimOrdinalMeta.categories[idx])
+            let category = number.jsToString(dimOrdinalMeta.categories[idx])
             if !category.isEmpty {
                 return category
             }
         }
-        return jsToString(value)
+        return number.jsToString(value)
     }
-    return jsToString(value)
+    return number.jsToString(value)
 }
 
 private func getGroupId(_ data: SeriesData, _ dataIndex: Int, _ dataGroupId: String?, _ isChild: Bool) -> String? {
@@ -178,8 +145,8 @@ private func getGroupId(_ data: SeriesData, _ dataIndex: Int, _ dataGroupId: Str
     // try to get groupId from raw data item
     let rawDataItem = data.getRawDataItem(dataIndex) as? [String: Any]
     let property = isChild ? "childGroupId" : "groupId"
-    if let rawDataItem = rawDataItem, let value = rawDataItem[property], jsTruthy(value) {
-        return jsToString(value)
+    if let rawDataItem = rawDataItem, let value = rawDataItem[property], number.jsTruthy(value) {
+        return number.jsToString(value)
     }
     // fallback
     if isChild {
@@ -266,12 +233,9 @@ private func animateElementStyles(_ el: Element, _ dataIndex: Int, _ seriesModel
     }
 }
 
-// `Element.traverse` (void cb) is a no-op on the base class; `Displayable` overrides it
-//   (visits self) and `Group` declares an OVERLOAD taking a Bool-returning cb (visits children only,
-//   like upstream `Group.traverse`). Static dispatch on an `Element`-typed value would silently skip a
-//   Group's subtree, so upstream's `el.traverse(cb)` is routed through these two helpers.
-//   `traverseElement` == upstream `el.traverse(cb)`; `traverseChildren` == the same call made on an
-//   element already known to be a Group (`el.isGroup && el.traverse(...)`).
+// Upstream's `el.traverse(cb)` visits the children only for a `Group`, and the element itself for a
+//   `Displayable`. `traverseChildren` is the call made on an element already known to be a Group
+//   (`el.isGroup && el.traverse(...)`).
 private func traverseElement(_ el: Element, _ cb: @escaping (Element) -> Void) {
     if let group = el as? Group {
         _ = group.traverse({ child in cb(child); return false })
@@ -417,10 +381,10 @@ func transitionBetween(
                 return data.getId(dataIndex)
             }
             if isOld {
-                return jsToString(direction == TRANSITION_P2C ? diffItem.childGroupId : diffItem.groupId)
+                return number.jsToString(direction == TRANSITION_P2C ? diffItem.childGroupId : diffItem.groupId)
             }
             else {
-                return jsToString(direction == TRANSITION_C2P ? diffItem.childGroupId : diffItem.groupId)
+                return number.jsToString(direction == TRANSITION_C2P ? diffItem.childGroupId : diffItem.groupId)
             }
         }
     }
@@ -640,7 +604,7 @@ private func getSeriesTransitionKey(_ series: SeriesModel) -> Any {
     // const seriesKey = (series.getModel('universalTransition') as Model<UniversalTransitionOption>)
     //     .get('seriesKey');
     let seriesKey = series.getModel("universalTransition").get("seriesKey")
-    if !jsTruthy(seriesKey) {
+    if !number.jsTruthy(seriesKey) {
         // Use series id by default.
         return series.id
     }
@@ -650,9 +614,9 @@ private func getSeriesTransitionKey(_ series: SeriesModel) -> Any {
 private func convertArraySeriesKeyToString(_ seriesKey: Any) -> String {
     if let arr = seriesKey as? [Any] {
         // Order independent.
-        return arr.map { jsToString($0) }.sorted().joined(separator: ",")
+        return arr.map { number.jsToString($0) }.sorted().joined(separator: ",")
     }
-    return jsToString(seriesKey)
+    return number.jsToString(seriesKey)
 }
 
 // interface SeriesTransitionBatch { oldSeries: TransitionSeries[]; newSeries: TransitionSeries[] }
@@ -709,7 +673,7 @@ private func findTransitionSeriesBatches(
         if let keyArr = transitionKey as? [Any] {
             // Same key can't in different array seriesKey.
             for key in keyArr {
-                oldDataMapForSplit.set(jsToString(key), OldDataForSplitEntry(
+                oldDataMapForSplit.set(number.jsToString(key), OldDataForSplitEntry(
                     key: transitionKeyStr,
                     dataGroupId: oldDataGroupId,
                     data: oldData
@@ -761,7 +725,7 @@ private func findTransitionSeriesBatches(
                     for key in keyArr {
                         // upstream: `const oldData = oldDataMap.get(key); if (oldData.data)` — a MISSING
                         //   key throws upstream (reading `.data` of undefined); guarded here.
-                        if let oldData = oldDataMap.get(jsToString(key)) {
+                        if let oldData = oldDataMap.get(number.jsToString(key)) {
                             oldSeries.append(TransitionSeries(
                                 dataGroupId: oldData.dataGroupId,
                                 data: oldData.data,

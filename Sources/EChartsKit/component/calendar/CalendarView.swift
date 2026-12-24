@@ -25,20 +25,15 @@ import ZRenderKit
 //   import { isString, extend, map, isFunction } from 'zrender/src/core/util';
 //     → ZRenderKit `util.isString` / `util.extend` / `util.map` / `util.isFunction`.
 //   import * as graphic from '../../util/graphic';
-//     → `util/graphic` is NOT ported as a namespace. `graphic.Group` / `graphic.Rect` / `graphic.Polyline`
-//       / `graphic.Text` are the ZRenderKit scene-graph types (`Group` / `Rect` / `Polyline` / `ZRText`),
-//       used directly — the sanctioned DRAWING deviation (cf. SingleAxisView / FunnelView).
+//     → `graphic.Group` / `graphic.Rect` / `graphic.Polyline` / `graphic.Text` are the ZRenderKit
+//       `Group` / `Rect` / `Polyline` / `ZRText`.
 //   import {createTextStyle} from '../../label/labelStyle';
-//     → `label/labelStyle.createTextStyle` IS ported (label/labelStyle.swift, `labelStyle.createTextStyle`).
-//       The file-private `calendarCreateTextStyle` below is a minimal local variant (text + font + fill only),
-//       retained pending a build-verified swap to `labelStyle.createTextStyle` (which populates more style
-//       fields, changing rendered output). Mirrors AxisBuilder/FunnelView/Breadcrumb.
+//     → `labelStyle.createTextStyle` (label/labelStyle.swift), through `calendarCreateTextStyle` below.
 //   import { formatTplSimple } from '../../util/format';           → `format.formatTplSimple`.
 //   import { parsePercent } from '../../util/number';              → `number.parsePercent`.
 //   import type CalendarModel from '../../coord/calendar/CalendarModel';  → `CalendarModel` (sibling).
 //   import {CalendarParsedDateRangeInfo, CalendarParsedDateInfo} from '../../coord/calendar/Calendar';
-//     → `CalendarParsedDateRangeInfo` / `CalendarParsedDateInfo` (assumed structs from the `Calendar`
-//       coord sibling — see below).
+//     → `CalendarParsedDateRangeInfo` / `CalendarParsedDateInfo` (coord/calendar/Calendar.swift).
 //   import type GlobalModel from '../../model/Global';            → `GlobalModel`.
 //   import type ExtensionAPI from '../../core/ExtensionAPI';      → `ExtensionAPI`.
 //   import { LayoutOrient, OptionDataValueDate, ZRTextAlign, ZRTextVerticalAlign } from '../../util/types';
@@ -49,31 +44,8 @@ import ZRenderKit
 //   import { TextStyleProps, TextProps } from 'zrender/src/graphic/Text';
 //     → ZRenderKit `TextStyleProps` / `TextProps` (`TextProps` = `DisplayableProps` = `ElementProps`).
 //   import { LocaleOption, getLocaleModel } from '../../core/locale';
-//     → note: `core/locale` is ported (core/locale.swift, `getLocaleModel(_:)`). `ecModel.getLocaleModel()`
-//       (→ `Model`) supplies the default locale; the by-name `getLocaleModel(nameMap)` reassignment at the
-//       call sites below is not wired (the default localeModel is kept).
+//     → `locale.getLocaleModel(_:)` (core/locale.swift); `ecModel.getLocaleModel()` gives the default one.
 //   import type Model from '../../model/Model';                   → `Model`.
-//
-//   The sibling `Calendar` (`CalendarModel.coordinateSystem`) is the calendar COORDINATE SYSTEM (the 6th),
-//   a grid of day cells keyed by DATE, forward-referenced by calendarPrepareCustom.swift and landing in a
-//   later phase (coord/calendar/Calendar.swift). Assumed API (mirrors upstream Calendar.ts):
-//     final class Calendar: CoordinateSystemMaster {
-//         func getRangeInfo() -> CalendarParsedDateRangeInfo
-//         func getOrient() -> LayoutOrient
-//         func getCellWidth() -> Double
-//         func getCellHeight() -> Double
-//         func getFirstDayOfWeek() -> Double
-//         func getDateInfo(_ date: OptionDataValueDate) -> CalendarParsedDateInfo
-//         func getNextNDay(_ date: OptionDataValueDate, _ n: Double) -> CalendarParsedDateInfo
-//         func dataToCalendarLayout(_ data: [OptionDataValueDate], _ clamp: Bool) -> CalendarCellRect
-//     }
-//   with `CalendarModel.coordinateSystem: CoordinateSystemMaster?` (already ported) downcast to `Calendar`,
-//   and the assumed value structs:
-//     struct CalendarParsedDateInfo { y: String; m: String; d: String; day: Double; time: Double;
-//                                     formatedDate: String; date: Foundation.Date }
-//     struct CalendarParsedDateRangeInfo { start: CalendarParsedDateInfo; end: CalendarParsedDateInfo;
-//                                          weeks: Double; fweek: Double; lweek: Double; ... }
-//     struct CalendarCellRect { center: [Double]; tl: [Double]; tr: [Double]; br: [Double]; bl: [Double] }
 
 // upstream: class CalendarView extends ComponentView { ... }
 // CONVENTIONS §2/§4: reference type extending the reference `ComponentView` → `final class`.
@@ -122,7 +94,8 @@ public final class CalendarView: ComponentView {
         _ = group.removeAll()
 
         // upstream: const coordSys = calendarModel.coordinateSystem;
-        let coordSys = calendarModel.coordinateSystem as! Calendar
+        //   A calendar without a valid range has none, see `Calendar.create`.
+        guard let coordSys = calendarModel.coordinateSystem as? Calendar else { return }
 
         // range info
         let rangeData = coordSys.getRangeInfo()
@@ -167,7 +140,7 @@ public final class CalendarView: ComponentView {
             shape.height = sh
             let rect = Rect(["shape": shape as PathShape])
             rect.cursor = "default"
-            rect.useStyle(calendarPathStyleFromDict(itemRectStyleModel))
+            rect.useStyle(barStyleFromDict(itemRectStyleModel))
 
             _ = group.add(rect)
 
@@ -191,13 +164,13 @@ public final class CalendarView: ComponentView {
         // upstream: const lineStyleModel = calendarModel.getModel(['splitLine', 'lineStyle']).getLineStyle();
         //   getLineStyle() returns the dynamic style bag ([String: Any]); bridged once to `PathStyleProps`.
         let lineStyleDict = calendarModel.getModel(["splitLine", "lineStyle"]).getLineStyle()
-        let lineStyleModel = calendarPathStyleFromDict(lineStyleDict)
-        let show = jsTruthy(calendarModel.get(["splitLine", "show"]))
+        let lineStyleModel = barStyleFromDict(lineStyleDict)
+        let show = number.jsTruthy(calendarModel.get(["splitLine", "show"]))
 
         // upstream: const lineWidth = lineStyleModel.lineWidth;
-        //   Read with `numOpt` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS
+        //   Read with `number.optionNumber` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS
         //   trap #1); default to 0 when absent (JS would carry `undefined` into `lineWidth / 2` → NaN).
-        let lineWidth = numOpt(lineStyleDict["lineWidth"]) ?? 0
+        let lineWidth = number.optionNumber(lineStyleDict["lineWidth"]) ?? 0
 
         self._tlpoints = []
         self._blpoints = []
@@ -278,9 +251,9 @@ public final class CalendarView: ComponentView {
         shape.points = pointsToVector(points)
         let poyline = Polyline(["shape": shape as PathShape, "z2": 20.0])
         poyline.useStyle(lineStyle)
-        // BUGFIX (visual-parity): the split-line Polyline is stroke-only, but a nil `fill` in `lineStyle`
+        // The split-line Polyline is stroke-only, but a nil `fill` in `lineStyle`
         //   can't clear the '#000' Path default via the merge (extendPathStyle skips nil) → the calendar
-        //   month-boundary edges rendered as solid BLACK wedges. Clear the fill directly.
+        //   month-boundary edges would render as solid BLACK wedges. Clear the fill directly.
         poyline.pathStyle.fill = nil
 
         _ = group.add(poyline)
@@ -307,13 +280,18 @@ public final class CalendarView: ComponentView {
             points[2 * day + 1] = orient == .horizontal ? point.bl : point.tr
         }
 
+        // A `firstDay` beyond 6 leaves the last weekdays out. The JS array ends at the last one set.
+        while let last = points.last, last.isEmpty {
+            points.removeLast()
+        }
+
         return points
 
     }
 
     // upstream: _formatterLabel<T extends { nameMap: string }>(formatter, params)
     //   `params` is the dynamic template bag ([String: Any]); `nameMap` is read back off it.
-    private func _formatterLabel(_ formatter: Any?, _ params: [String: Any]) -> String {
+    private func _formatterLabel(_ formatter: Any?, _ params: [String: Any]) -> String? {
 
         if util.isString(formatter), let tpl = formatter as? String, !tpl.isEmpty {
             return format.formatTplSimple(tpl, params)
@@ -327,10 +305,10 @@ public final class CalendarView: ComponentView {
             if let f = formatter as? ([String: Any]) -> String {
                 return f(params)
             }
-            return (params["nameMap"] as? String) ?? ""
         }
 
-        return (params["nameMap"] as? String) ?? ""
+        // A Text turns any value into a string, and draws nothing for undefined and null.
+        return format._strOrNil(params["nameMap"])
 
     }
 
@@ -390,14 +368,14 @@ public final class CalendarView: ComponentView {
     ) {
         let yearLabel = calendarModel.getModel("yearLabel")
 
-        if !jsTruthy(yearLabel.get("show")) {
+        if !number.jsTruthy(yearLabel.get("show")) {
             return
         }
 
-        let margin = numOpt(yearLabel.get("margin")) ?? 0
+        let margin = number.optionNumber(yearLabel.get("margin")) ?? 0
         var pos = yearLabel.get("position") as? String
 
-        if pos == nil {
+        if pos == nil || pos!.isEmpty {
             pos = orient != .horizontal ? "top" : "left"
         }
 
@@ -433,14 +411,20 @@ public final class CalendarView: ComponentView {
 
         let content = self._formatterLabel(formatter, params)
 
+        // Upstream reads `posPoints[pos][0]` and throws for an unknown position.
+        guard let posPoint = posPoints[pos!] else {
+            log.error("calendar.yearLabel.position '\(pos!)' is invalid.")
+            return
+        }
+
         // upstream: new graphic.Text({ z2: 30, style: createTextStyle(yearLabel, {text: content}), silent: yearLabel.get('silent') })
         let yearText = ZRText([
             "z2": 30.0,
             "style": calendarCreateTextStyle(yearLabel, content),
-            "silent": (yearLabel.get("silent") as? Bool) ?? false
+            "silent": number.jsTruthy(yearLabel.get("silent"))
         ])
         // upstream: yearText.attr(this._yearTextPositionControl(yearText, posPoints[pos], orient, pos, margin));
-        self._applyTextProps(yearText, self._yearTextPositionControl(yearText, posPoints[pos!]!, orient, pos!, margin))
+        self._applyTextProps(yearText, self._yearTextPositionControl(yearText, posPoint, orient, pos!, margin))
 
         _ = group.add(yearText)
     }
@@ -500,22 +484,22 @@ public final class CalendarView: ComponentView {
         var localeModel = localeModelIn
         let monthLabel = calendarModel.getModel("monthLabel")
 
-        if !jsTruthy(monthLabel.get("show")) {
+        if !number.jsTruthy(monthLabel.get("show")) {
             return
         }
 
         let nameMapRaw = monthLabel.get("nameMap")
-        var margin = numOpt(monthLabel.get("margin")) ?? 0
+        var margin = number.optionNumber(monthLabel.get("margin")) ?? 0
         let pos = (monthLabel.get("position") as? String) ?? "start"
         let align = monthLabel.get("align") as? String
 
         let termPoints = [self._tlpoints, self._blpoints]
 
-        var nameMap: [Any] = []
+        var nameMap: Any? = nameMapRaw
         // upstream: if (!nameMap || isString(nameMap)) { if (nameMap) { localeModel = getLocaleModel(nameMap) || localeModel; }
         //             nameMap = localeModel.get(['time', 'monthAbbr']) || []; }
-        if !jsTruthy(nameMapRaw) || util.isString(nameMapRaw) {
-            if jsTruthy(nameMapRaw) {
+        if !number.jsTruthy(nameMapRaw) || util.isString(nameMapRaw) {
+            if number.jsTruthy(nameMapRaw) {
                 // case-sensitive
                 // upstream: localeModel = getLocaleModel(nameMap) || localeModel;
                 if let langStr = nameMapRaw as? String {
@@ -524,23 +508,15 @@ public final class CalendarView: ComponentView {
             }
             // PENDING
             // for ZH locale, original form is `一月` but current form is `1月`
-            nameMap = (localeModel.get(["time", "monthAbbr"]) as? [Any]) ?? []
+            nameMap = localeModel.get(["time", "monthAbbr"])
         }
-        else {
-            nameMap = (nameMapRaw as? [Any]) ?? []
-        }
-        _ = nameMapRaw
-        // the default EN localeModel (core/locale.swift) provides `time.monthAbbr`; this EN
-        //   fallback is a defensive guard for a custom locale that omits it, keeping the `nameMap[m-1]`
-        //   index below in range so month labels render.
-        if nameMap.isEmpty { nameMap = calendarEnMonthAbbr }
 
         let idx = pos == "start" ? 0 : 1
         let axis = orient == .horizontal ? 0 : 1
         margin = pos == "start" ? -margin : margin
         let isCenter = (align == "center")
 
-        let labelSilent = (monthLabel.get("silent") as? Bool) ?? false
+        let labelSilent = number.jsTruthy(monthLabel.get("silent"))
 
         // upstream: for (let i = 0; i < termPoints[idx].length - 1; i++)
         var i = 0
@@ -557,14 +533,14 @@ public final class CalendarView: ComponentView {
 
             let formatter = monthLabel.get("formatter")
             // upstream: const name = nameMap[+firstDay.m - 1];
-            let name = nameMap[Int(Double(firstDay.m) ?? 1) - 1]
+            let name = calendarNameMapItem(nameMap, Int(Double(firstDay.m) ?? 1) - 1)
             let params: [String: Any] = [
                 "yyyy": firstDay.y,
                 // upstream: yy: (firstDay.y + '').slice(2)
                 "yy": String(firstDay.y.dropFirst(2)),
                 "MM": firstDay.m,
                 "M": Double(firstDay.m) ?? 0,
-                "nameMap": name
+                "nameMap": name as Any
             ]
 
             let content = self._formatterLabel(formatter, params)
@@ -634,19 +610,19 @@ public final class CalendarView: ComponentView {
         var localeModel = localeModelIn
         let dayLabel = calendarModel.getModel("dayLabel")
 
-        if !jsTruthy(dayLabel.get("show")) {
+        if !number.jsTruthy(dayLabel.get("show")) {
             return
         }
 
         let coordSys = calendarModel.coordinateSystem as! Calendar
         let pos = (dayLabel.get("position") as? String) ?? "start"
         let nameMapRaw = dayLabel.get("nameMap")
-        var margin = numOpt(dayLabel.get("margin")) ?? 0
+        var margin = number.optionNumber(dayLabel.get("margin")) ?? 0
         let firstDayOfWeek = coordSys.getFirstDayOfWeek()
 
-        var nameMap: [Any] = []
-        if !jsTruthy(nameMapRaw) || util.isString(nameMapRaw) {
-            if jsTruthy(nameMapRaw) {
+        var nameMap: Any? = nameMapRaw
+        if !number.jsTruthy(nameMapRaw) || util.isString(nameMapRaw) {
+            if number.jsTruthy(nameMapRaw) {
                 // case-sensitive
                 // upstream: localeModel = getLocaleModel(nameMap) || localeModel;
                 if let langStr = nameMapRaw as? String {
@@ -659,19 +635,13 @@ public final class CalendarView: ComponentView {
                 nameMap = dow
             }
             else {
-                var abbr = (localeModel.get(["time", "dayOfWeekAbbr"]) as? [Any]) ?? []
-                // the default EN localeModel (core/locale.swift) provides `time.dayOfWeekAbbr`;
-                //   this EN fallback is a defensive guard so the `nameMap[day]` index (day 0..6) stays in range.
-                if abbr.isEmpty { abbr = calendarEnDayOfWeekAbbr }
+                let abbr = (localeModel.get(["time", "dayOfWeekAbbr"]) as? [Any]) ?? []
                 nameMap = util.map(abbr) { val, _ -> Any in
                     // upstream: val => val[0]  (first character of the abbreviation string)
                     let s = (val as? String) ?? ""
                     return String(s.prefix(1))
                 }
             }
-        }
-        else {
-            nameMap = (nameMapRaw as? [Any]) ?? []
         }
 
         // upstream: let start = coordSys.getNextNDay(rangeData.end.time, (7 - rangeData.lweek)).time;
@@ -685,7 +655,7 @@ public final class CalendarView: ComponentView {
             margin = -margin
         }
 
-        let labelSilent = (dayLabel.get("silent") as? Bool) ?? false
+        let labelSilent = number.jsTruthy(dayLabel.get("silent"))
 
         for i in 0..<7 {
 
@@ -696,7 +666,7 @@ public final class CalendarView: ComponentView {
 
             // upstream: extend(createTextStyle(dayLabel, {text: nameMap[day]}),
             //             this._weekTextPositionControl(point, orient, pos, margin, cellSize))
-            var style = calendarCreateTextStyle(dayLabel, (nameMap[day] as? String) ?? "")
+            var style = calendarCreateTextStyle(dayLabel, format._strOrNil(calendarNameMapItem(nameMap, day)))
             let pc = self._weekTextPositionControl(point, orient, pos, margin, cellSize)
             style.x = pc.x
             style.y = pc.y
@@ -736,109 +706,26 @@ public final class CalendarView: ComponentView {
 
 
 // ============================================================================
-// note helpers — NOT part of CalendarView.ts upstream. They reproduce the
-// dynamic-option-read coercions, the minimal `createTextStyle`, the style-bag →
-// PathStyleProps bridge, the number[][] → [VectorArray] conversion, and the
-// JS `Date.setMonth` replacement referenced above. Local convenience bridges over
-// label/labelStyle and util/graphic (util/graphic.swift is ported).
-// (Mirrors the file-private helpers in SingleAxisView / FunnelView / TitleView.)
+// Helpers that are NOT part of CalendarView.ts upstream.
 // ============================================================================
 
-/// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]` defaultOption
-/// literals use (e.g. a bare `"margin": 30`). A bare `as? Double` returns nil on an Int, silently dropping
-/// the value — the recurring Int-vs-Double option-read trap (CONVENTIONS trap #1).
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` on `get(...)` results); mirrors the same file-private
-/// helper in SingleAxisView/TitleView (CONVENTIONS §6).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
-}
-
-/// upstream: `createTextStyle(textStyleModel, {text})`. Delegates to the ported
-///   `labelStyle.createTextStyle` (label/labelStyle.swift), which populates the full label style set
-///   (font/fill plus rich-text, textBorder and shadow fields) — matching upstream's rendered output —
-///   rather than the previous minimal text/font/fill-only local variant.
+/// upstream: `createTextStyle(textStyleModel, {text})`.
 private func calendarCreateTextStyle(_ textStyleModel: Model, _ text: String?) -> TextStyleProps {
     var specified = TextStyleProps()
     specified.text = text
     return labelStyle.createTextStyle(textStyleModel, specified)
 }
 
-/// a local `useStyle`-style bridge (upstream lives in `util/graphic`, which is ported as
-///   util/graphic.swift). Maps the dynamic style bag ([String: Any] — the `getItemStyle()` / `getLineStyle()`
-///   result) onto the typed `PathStyleProps`. Same deviation as SingleAxisView.pathStyleFromDict; numbers
-///   are read via `numOpt` (Int|Double|NSNumber) to avoid the Int-drop trap.
-private func calendarPathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    // `fill`/`stroke` may be a solid color (String / EChartsKit `ZRColor.color`) OR a gradient/pattern
-    //   object (`ZRColor.linearGradient/.radialGradient/.pattern`, or the plain option dict form). Bridge
-    //   all of them via the shared, module-internal `zrPaintFromStyleValue` (BarView.swift) so calendar
-    //   itemStyle/lineStyle gradients render like every other view's fill/stroke.
-    if let v = zrPaintFromStyleValue(dict["fill"]) { s.fill = v }
-    if let v = zrPaintFromStyleValue(dict["stroke"]) { s.stroke = v }
-    if let v = numOpt(dict["lineWidth"]) { s.lineWidth = v }
-    if let v = dict["lineCap"] as? String { s.lineCap = v }
-    if let v = dict["lineJoin"] as? String { s.lineJoin = v }
-    if let v = numOpt(dict["miterLimit"]) { s.miterLimit = v }
-    if let v = numOpt(dict["opacity"]) { s.opacity = v }
-    if let v = numOpt(dict["fillOpacity"]) { s.fillOpacity = v }
-    if let v = numOpt(dict["strokeOpacity"]) { s.strokeOpacity = v }
-    if let v = numOpt(dict["shadowBlur"]) { s.shadowBlur = v }
-    if let v = dict["shadowColor"] as? String { s.shadowColor = v }
-    if let v = numOpt(dict["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = numOpt(dict["shadowOffsetY"]) { s.shadowOffsetY = v }
-    if let v = numOpt(dict["lineDashOffset"]) { s.lineDashOffset = v }
-    // lineDash: `getLineStyle` maps the option `type` (solid/dashed/dotted) → the style key `lineDash`
-    //   (a string preset OR a number[] | false). Mirror BarView.barStyleFromDict's mapping onto the
-    //   split-line polyline stroke; without it the dashed/dotted splitLine drew solid.
-    switch dict["lineDash"] {
-    case let str as String:
-        if str == "dashed" { s.lineDash = .dashed }
-        else if str == "dotted" { s.lineDash = .dotted }
-        else if str == "solid" { s.lineDash = .solid }
-    case let arr as [Double]: s.lineDash = .values(arr)
-    case let arri as [Int]: s.lineDash = .values(arri.map(Double.init))
-    case let b as Bool where b == false: s.lineDash = .`false`
-    default: break
+/// `nameMap[idx]`, where `nameMap` is whatever the option has. JS reads undefined from a number and
+///   beyond the end of an array.
+private func calendarNameMapItem(_ nameMap: Any?, _ idx: Int) -> Any? {
+    if let arr = nameMap as? [Any] {
+        return idx >= 0 && idx < arr.count ? arr[idx] : nil
     }
-    return s
+    return (nameMap as? [String: Any])?[String(idx)]
 }
 
 /// Convert a JS `number[][]` (each inner `[x, y]`) to `[VectorArray]` for a `PolylineShape.points`.
 private func pointsToVector(_ points: [[Double]]) -> [VectorArray] {
     return points.map { VectorArray($0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0) }
 }
-
-/// replacement for the JS `date.setMonth(date.getMonth() + n)` in-place mutation.
-///   Foundation.Date is a value type, so this returns a new Date `n` months later. Uses a Gregorian
-///   calendar in the current timezone to match JS local `Date` semantics (cf. util/time.swift's non-UTC
-///   getters, which use `TimeZone.current`). Reconcile with the `Calendar` coord's date parsing (which
-///   also uses number.parseDate) at integration.
-private func calendarSetMonthPlus(_ date: Foundation.Date, _ n: Int) -> Foundation.Date {
-    var cal = Foundation.Calendar(identifier: .gregorian)
-    cal.timeZone = TimeZone.current
-    return cal.date(byAdding: .month, value: n, to: date) ?? date
-}
-
-// note bridge: echarts' EN locale (mirrors core/locale/EN.ts `time.monthAbbr` / `time.dayOfWeekAbbr`,
-//   ported as i18n/langEN.swift) — used as the defensive fallback above.
-// Used as a fallback when the (not-yet-ported) locale model supplies no month/day names, so the
-// calendar month/week label index lookups stay in range. Remove once core/locale lands.
-private let calendarEnMonthAbbr: [Any] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-]
-private let calendarEnDayOfWeekAbbr: [Any] = [
-    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
-]

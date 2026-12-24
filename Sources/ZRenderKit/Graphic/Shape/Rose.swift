@@ -44,7 +44,7 @@ public struct RoseShape: PathShape {
         switch key {
         case "cx": if let v = value as? Double { cx = v }
         case "cy": if let v = value as? Double { cy = v }
-        case "r": if let v = value as? [Double] { r = v }
+        case "r": if let v = util.numberArrayValue(value) { r = v }
         case "k": if let v = value as? Double { k = v }
         case "n": if let v = value as? Double { n = v }
         default: break

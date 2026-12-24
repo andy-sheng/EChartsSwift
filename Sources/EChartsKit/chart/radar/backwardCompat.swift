@@ -39,7 +39,7 @@ public func radarBackwardCompat(_ option: inout ECUnitOption) {
     // let polarOptArr = option.polar;
     // if (polarOptArr) { ... }
     //   JS truthiness: any non-null polar value (single object OR array, even empty) enters the block.
-    if let polarOptRaw = option["polar"], jsTruthy(polarOptRaw) {
+    if let polarOptRaw = option["polar"], number.jsTruthy(polarOptRaw) {
         // if (!zrUtil.isArray(polarOptArr)) { polarOptArr = [polarOptArr]; }
         var polarOptArr: [Any]
         if !util.isArray(polarOptRaw) {
@@ -63,14 +63,14 @@ public func radarBackwardCompat(_ option: inout ECUnitOption) {
             }
 
             // if (polarOpt.indicator) {
-            if jsTruthy(polarOpt["indicator"]) {
+            if number.jsTruthy(polarOpt["indicator"]) {
                 // if (polarOpt.type && !polarOpt.shape) { polarOpt.shape = polarOpt.type; }
-                if jsTruthy(polarOpt["type"]) && !jsTruthy(polarOpt["shape"]) {
+                if number.jsTruthy(polarOpt["type"]) && !number.jsTruthy(polarOpt["shape"]) {
                     polarOpt["shape"] = polarOpt["type"]
                 }
 
                 // option.radar = option.radar || [];
-                var radarVal: Any = jsTruthy(option["radar"]) ? option["radar"]! : [Any]()
+                var radarVal: Any = number.jsTruthy(option["radar"]) ? option["radar"]! : [Any]()
                 // if (!zrUtil.isArray(option.radar)) { option.radar = [option.radar]; }
                 if !util.isArray(radarVal) {
                     radarVal = [radarVal]
@@ -98,25 +98,11 @@ public func radarBackwardCompat(_ option: inout ECUnitOption) {
             // }
             if var seriesOpt = seriesOptAny as? [String: Any],
                 (seriesOpt["type"] as? String) == "radar",
-                jsTruthy(seriesOpt["polarIndex"]) {
+                number.jsTruthy(seriesOpt["polarIndex"]) {
                 seriesOpt["radarIndex"] = seriesOpt["polarIndex"]
                 series[index] = seriesOpt
             }
         }
         option["series"] = series
-    }
-}
-
-// JS truthiness (nil / NSNull / '' / false / 0 / NaN are falsy). Not an upstream symbol — a file-local
-//   helper (same shape as the `jsTruthy` in sibling preprocessor/series ports).
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let s as String: return !s.isEmpty
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    default: return true
     }
 }

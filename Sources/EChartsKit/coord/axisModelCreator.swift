@@ -24,51 +24,40 @@ import ZRenderKit
 // import axisDefault from './axisDefault';                               -> axisDefault (coord/axisDefault.swift; map is `axisDefault.option`)
 // import ComponentModel from '../model/Component';                       -> ComponentModel (model/Component.swift)
 // import { getLayoutParams, mergeLayoutParam, fetchLayoutMode } from '../util/layout';
-//     -> all three ported: layout.fetchLayoutMode / layout.getLayoutParams / layout.mergeLayoutParam
-//        (util/layout.swift). The layout-mode param extraction/merge in `mergeDefaultAndTheme` is
-//        implemented below (calls all three) — no longer deferred.
+//     -> layout.fetchLayoutMode / layout.getLayoutParams / layout.mergeLayoutParam (util/layout.swift)
 // import OrdinalMeta from '../data/OrdinalMeta';                         -> OrdinalMeta (data/OrdinalMeta.swift)
 // import { DimensionName, BoxLayoutOptionMixin, OrdinalRawValue } from '../util/types';
 //     -> DimensionName / BoxLayoutOptionMixin / OrdinalRawValue (util/types.swift)
 // import { AxisBaseOption, AXIS_TYPES, CategoryAxisBaseOption } from './axisCommonTypes';
-//     -> TODO: requires the full coord/axisCommonTypes (still a minimal stub — only `AxisScaleType`). The axis
-//        option interfaces `AxisBaseOption` / `CategoryAxisBaseOption` are modeled as the dynamic option
-//        bag ([String: Any]) per the option-tree convention, and `AXIS_TYPES` is inlined below (see
-//        `AXIS_TYPES` / `AXIS_TYPES_ORDER`) until the full axisCommonTypes lands.
+//     -> the axis option interfaces are the dynamic option bag ([String: Any]), see `AxisBaseOption` below;
+//        `AXIS_TYPES` is declared in coord/axisHelper.swift.
 // import GlobalModel from '../model/Global';                             -> GlobalModel (model/Global.swift)
 // import { each, merge } from 'zrender/src/core/util';                   -> util.each / util.merge (ZRenderKit)
 // import { EChartsExtensionInstallRegisters } from '../extension';       -> EChartsExtensionInstallRegisters
-//     (currently the stub registrar in coord/axisStatistics.swift; extended below with the
-//      registerComponentModel / registerSubTypeDefaulter surface — Phase 6b registrar wiring).
+//     (coord/axisStatistics.swift; extended below with registerComponentModel / registerSubTypeDefaulter).
 // import { BaseAxisBreakPayload } from '../component/axis/axisAction';
 // import { AxisBreakUpdateResult, getAxisBreakHelper } from '../component/axis/axisBreakHelper';
-//     -> TODO: requires component/axis/{axisAction,axisBreakHelper} (still absent, out of scope this phase — Phase 6b).
-//        Minimal stubs are provided below so the creator's method set ports faithfully.
-
-// ============================================================================
-// note stubs — replace when the sibling modules land (all Phase 6b).
+//     -> TODO: component/axis/{axisAction,axisBreakHelper}.ts are not ported: no expand / collapse / toggle
+//        actions for axis breaks. The types below only keep the method set of the creator.
 
 // upstream: import { AxisBaseOption, AXIS_TYPES, CategoryAxisBaseOption } from './axisCommonTypes';
-//   `AXIS_TYPES` (= `{value: 1, category: 1, time: 1, log: 1} as const`) belongs to axisCommonTypes; it
-//   is currently the module-level placeholder declared in coord/axisHelper.swift (note there), so
-//   it is NOT redeclared here. `AXIS_TYPES_ORDER` preserves the JS object insertion order that
-//   `each(AXIS_TYPES, ...)` iterates (Swift dictionaries are unordered), keeping registration order.
+//   `AXIS_TYPES` (= `{value: 1, category: 1, time: 1, log: 1} as const`) is declared in coord/axisHelper.swift.
+//   `AXIS_TYPES_ORDER` keeps the insertion order that `each(AXIS_TYPES, ...)` iterates.
 private let AXIS_TYPES_ORDER: [String] = ["value", "category", "time", "log"]
 
 // upstream: interfaces `AxisBaseOption` / `CategoryAxisBaseOption` from axisCommonTypes.
-//   modeled as the dynamic option bag ([String: Any]) per the option-tree convention until
-//   the full coord/axisCommonTypes.swift lands (keyed access replaces `.type` / `.data`).
+//   modeled as the dynamic option bag ([String: Any]) (keyed access replaces `.type` / `.data`).
 public typealias AxisBaseOption = [String: Any]
 
 // upstream: import { BaseAxisBreakPayload } from '../component/axis/axisAction';
-public typealias BaseAxisBreakPayload = Any                                // TODO: requires component/axis/axisAction (not ported)
+public typealias BaseAxisBreakPayload = Any
 
 // upstream: import { AxisBreakUpdateResult, getAxisBreakHelper } from '../component/axis/axisBreakHelper';
-public struct AxisBreakUpdateResult {                                      // TODO: requires component/axis/axisBreakHelper (not ported)
+public struct AxisBreakUpdateResult {
     public var breaks: [Any]
     public init(breaks: [Any]) { self.breaks = breaks }
 }
-public protocol AxisBreakHelper {                                          // TODO: requires component/axis/axisBreakHelper (not ported)
+public protocol AxisBreakHelper {
     func updateModelAxisBreak(_ model: Any, _ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult
 }
 // getAxisBreakHelper(): AxisBreakHelper | undefined — installed by an optional module; nil in this port.
@@ -77,10 +66,7 @@ func getAxisBreakHelper() -> AxisBreakHelper? {
 }
 
 // upstream: import { EChartsExtensionInstallRegisters } from '../extension';
-//   The registration surface (`registerComponentModel` / `registerSubTypeDefaulter`) is Phase 6b. The
-//   base stub (coord/axisStatistics.swift) only models `registerProcessor`; these two registrar methods
-//   are added as no-op note stubs so the creator's structure ports faithfully.
-//   NOTE: upstream `registerComponentModel(AxisModel)` passes the generated CLASS. Swift cannot
+//   Upstream `registerComponentModel(AxisModel)` passes the generated CLASS. Swift cannot
 //   synthesize a subclass of the runtime `BaseAxisModelClass` (see `axisModelCreator`), so the single
 //   `AxisModel` reference type is registered via a factory closure that carries the per-type closure
 //   captures (`axisName` / `axisType` / merged `defaultOption`).
@@ -91,30 +77,12 @@ extension EChartsExtensionInstallRegisters {
     public func registerComponentModel(_ componentModelType: ComponentFullType, _ factory: @escaping AxisModelFactory) {
         // upstream: registerComponentModel(ComponentModelClass) { ComponentModel.registerClass(ComponentModelClass); }
         //
-        // PORT-STUB (Phase 6b — "dynamic axis-model synthesis"). This CANNOT be forwarded to
-        // `ComponentModel.registerClass(_:)` today, and the blocker is structural, not cosmetic:
+        // This CANNOT be forwarded to `ComponentModel.registerClass(_:)`: that registry is keyed by the
+        // STATIC `type` of a class, which the four axis types would share, and it makes the models through
+        // the metatype, which would never call `factory`.
         //
-        //   1. `ComponentModel.registerClass` takes a `Constructor` (= `ClassManageable.Type`, util/clazz.swift)
-        //      and keys the registry off the class's STATIC `type`. Upstream keys each generated subclass by
-        //      its full type ('xAxis.category', 'xAxis.value', …); a single Swift `AxisModel` class has ONE
-        //      static `type`, so all four axis types would collide on one key — the per-type closure captures
-        //      (`axisName` / `axisType` / merged `defaultOption`) carried by `factory` have nowhere to live.
-        //   2. Instantiation goes back through the metatype (`model/Global.swift`:
-        //      `componentModelClass.init(newCmptOptionBag, self, self)`), so even a successful registration
-        //      would never invoke `factory`, leaving the created `AxisModel` unconfigured — see the
-        //      AxisModel class note below for that rationale in full.
-        //   3. Registering under the full type would rewrite `storage['xAxis']` from `.clz` to `.container`
-        //      (util/clazz.swift `ClassManagement.registerClass`), DISPLACING the live stand-in
-        //      `EChartsXAxisModel` / `EChartsYAxisModel` that the cartesian path depends on today.
-        //
-        // Wiring this therefore requires a factory-capable class registry (`ClassManagement` +
-        // `ComponentModel.getClass` + the `Global.swift` instantiation site) — out of scope for a
-        // single-file port. Until then the hand-written stand-ins serve; note `axisModelCreator` itself
-        // has no live caller — its only callers are `installPolarAxisModels` (PolarAxisModel.swift:244)
-        // and `installParallelAxisModel` (ParallelAxisModel.swift:360), and neither of THOSE is invoked
-        // anywhere; core/ECharts.swift registers AngleAxisModel / RadiusAxisModel (861-862) and
-        // ParallelAxisModel (900) directly via `ComponentModel.registerClass`. So this stub is inert
-        // rather than lossy.
+        // Nothing depends on it: nobody calls `axisModelCreator`. ECharts.swift registers hand-written models instead
+        // (EChartsXAxisModel, EChartsYAxisModel, AngleAxisModel, RadiusAxisModel, ParallelAxisModel, SingleAxisModel).
         PortStub.hit("axisModelCreator.registerComponentModel",
                      "axis model classes are not registered dynamically; ECharts.swift's hand-written "
                      + "stand-in models (EChartsXAxisModel / EChartsYAxisModel / …) serve instead")
@@ -142,7 +110,7 @@ extension EChartsExtensionInstallRegisters {
 // ============================================================================
 
 // type Constructor<T> = new (...args: any[]) => T;
-//   -> note: expressed as `ComponentModel.Type` at the `BaseAxisModelClass` parameter below.
+//   -> expressed as `ComponentModel.Type` at the `BaseAxisModelClass` parameter below.
 
 public protocol AxisModelExtendedInCreator: AnyObject {
     func getCategories(_ rawData: Bool?) -> [OrdinalRawValue]?             // OrdinalRawValue[] | CategoryAxisBaseOption['data']
@@ -165,8 +133,7 @@ public func axisModelCreator(
     //   AxisModelCtor extends Constructor<ComponentModel<AxisOptionT>>>, and the generated `AxisModel`
     //   extends the RUNTIME `BaseAxisModelClass`. Swift cannot subclass a runtime metatype, so the
     //   file-scope `AxisModel` (below) statically extends `AxisBaseModel` (the conventional axis-model
-    //   base). `BaseAxisModelClass` is retained for API fidelity but is not used as the superclass —
-    //   re-narrow once the registrar / dynamic-class wiring lands (Phase 6b).
+    //   base). `BaseAxisModelClass` is retained for API fidelity but is not used as the superclass.
     _ = BaseAxisModelClass
 
     util.each(AXIS_TYPES_ORDER) { axisType, _ in
@@ -242,18 +209,12 @@ public final class AxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     }
 
     // private __ordinalMeta: OrdinalMeta;
-    //   modeled as a plain Optional rather than an IUO — an implicit unwrap here is a latent
-    //   SIGTRAP (PORTING.md §12) because `getCategories`/`getOrdinalMeta` can be reached before
-    //   `optionUpdated` has built the meta. Mirrors the EChartsXAxisModel / EChartsYAxisModel stand-ins
-    //   (core/ECharts.swift:197, 219); PolarAxisModel (:113) / SingleAxisModel (:179) / ParallelAxisModel
-    //   still use an IUO here and should be converted in the same pass.
+    //   modeled as a plain Optional rather than an IUO, because `getCategories`/`getOrdinalMeta` can be
+    //   reached before `optionUpdated` has built the meta.
     private var __ordinalMeta: OrdinalMeta?
 
-    // this override is not exercised in the current build — AxisModel is only instantiated by
-    //   the factory passed to registers.registerComponentModel(...), which is still a PortStub that does
-    //   not invoke the factory (Phase 6b registrar wiring). Live polar/parallel axes use their own
-    //   overrides (e.g. PolarAxisModel.mergeDefaultAndTheme). The body is a faithful port kept ready for
-    //   when the dynamic-class factory is wired; it is not a live behavior fix today.
+    // Not exercised: AxisModel is only made by the factory of `registerComponentModel`, which is never called.
+    //   The axis models in use have their own overrides (e.g. PolarAxisModel.mergeDefaultAndTheme).
     public override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
         // const layoutMode = fetchLayoutMode(this);
         let layoutMode = layout.fetchLayoutMode(self)

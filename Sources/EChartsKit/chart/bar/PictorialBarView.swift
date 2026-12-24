@@ -30,16 +30,13 @@ import ZRenderKit
 //   import {parsePercent, isNumeric} from '../../util/number';       -> `number.parsePercent` / `number.isNumeric`.
 //   import ChartView from '../../view/Chart';                        -> `ChartView`.
 //   import PictorialBarSeriesModel from './PictorialBarSeries';      -> `PictorialBarSeriesModel`.
-//   import ExtensionAPI / SeriesData / GlobalModel / Model / util/types / Cartesian2D / Axis2D    -> ported peers.
+//   import ExtensionAPI / SeriesData / GlobalModel / Model / util/types / Cartesian2D / Axis2D
 //   import { getDefaultLabel } from '../helper/labelHelper';         -> `labelHelper.getDefaultLabel`.
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';  -> `labelStyle.*`.
-//   import ZRImage from 'zrender/src/graphic/Image';                 -> `ZRenderKit.ZRImage`. `symbol.createSymbol`
-//       emits one for an `image://` symbol (via graphic.makeImage), so the ZRImage branch in updateCommon is live.
+//   import ZRImage from 'zrender/src/graphic/Image';                 -> `ZRenderKit.ZRImage`.
 //   import { getECData } from '../../util/innerStore';               -> `innerStore.getECData`.
 //   import { createClipPath } from '../helper/createClipPathFromCoordSys';  -> `createClipPath`.
 //   import { SERIES_TYPE_PICTORIAL_BAR } from '../../layout/barCommon';  -> `SERIES_TYPE_PICTORIAL_BAR`.
-//   import { symbolVisual } from visual/symbol.ts — the symbol-visual stages are run inline from render
-//       (the port invokes visual stages from the view; see ScatterView / slim-visual-stage-ordering).
 
 // upstream: const BAR_BORDER_WIDTH_QUERY = ['itemStyle', 'borderWidth'];
 private let PB_BAR_BORDER_WIDTH_QUERY = ["itemStyle", "borderWidth"]
@@ -160,12 +157,6 @@ open class PictorialBarView: ChartView {
         let data = seriesModel.getData()
         let oldData = self._data
 
-        // Symbol-visual stages (visual/symbol.ts): populate the per-item symbol / symbolSize visuals from
-        //   the series option, which getSymbolMeta reads. Run inline here (the port invokes visual stages
-        //   from the view — see ScatterView / slim-visual-stage-ordering).
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel)
-
         guard let cartesian = seriesModel.coordinateSystem as? Cartesian2D else {
             return
         }
@@ -246,13 +237,18 @@ open class PictorialBarView: ChartView {
                 //   `setItemGraphicEl(dataIndex, nil)`) must be applied to `oldData`, not `data`.
                 if let oldData = oldData,
                    let bar = oldData.getItemGraphicEl(dataIndex) as? PictorialBarElement {
-                    pbRemoveBar(oldData, dataIndex, bar.__pictorialSymbolMeta?.animationModel, bar)
+                    var animationModel = bar.__pictorialSymbolMeta?.animationModel
+                    // The old item model does not own its global model, which is gone after `notMerge`.
+                    if animationModel != nil && animationModel?.ecModel == nil {
+                        animationModel = seriesModel
+                    }
+                    pbRemoveBar(oldData, dataIndex, animationModel, bar)
                 }
             })
             .execute()
 
         // Do clipping. pictorialBar clip defaults to false.
-        let clipPath: Path? = ((seriesModel.get("clip", true) as? Bool) ?? false)
+        let clipPath: Path? = number.jsTruthy(seriesModel.get("clip", true))
             ? createClipPath(seriesModel.coordinateSystem, false, seriesModel)
             : nil
         if let clipPath = clipPath {
@@ -268,9 +264,8 @@ open class PictorialBarView: ChartView {
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         let group = self.group
         let data = self._data
-        // Global default is the JS-truthy string "auto", not a Bool. A Bool-only cast skipped the
-        // official scale-to-zero leave transition when a legend hid the pictorial series.
-        if pbTruthy(ecModel.get("animation")) {
+        // The global default is the JS-truthy string "auto", not a Bool.
+        if number.jsTruthy(ecModel.get("animation")) {
             if let data = data {
                 data.eachItemGraphicEl({ el, _ in
                     if let bar = el as? PictorialBarElement {
@@ -289,18 +284,6 @@ open class PictorialBarView: ChartView {
 // ================================================================================================
 // Free helpers — upstream module-level functions. Prefixed `pb` to avoid basename/symbol collisions.
 // ================================================================================================
-
-// upstream: `!!value` JS truthiness for symbolRepeat / boundingData etc.
-private func pbTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let arr = v as? [Any] { return !arr.isEmpty }
-    return true
-}
 
 // defaultOption numbers may box as Int OR Double (int-vs-double trap). Coerce to Double.
 private func pbDouble(_ v: Any?) -> Double? {
@@ -326,19 +309,21 @@ func pbGetSymbolMeta(
 
     let symbolRepeatRaw = itemModel.get("symbolRepeat")
     let symbolRepeat: Any? = (symbolRepeatRaw is NSNull) ? nil : symbolRepeatRaw
-    let symbolClip = (itemModel.get("symbolClip") as? Bool) ?? false
+    let symbolClip = number.jsTruthy(itemModel.get("symbolClip"))
     let symbolPosition = (itemModel.get("symbolPosition") as? String) ?? "start"
     let symbolRotate = pbDouble(itemModel.get("symbolRotate"))
     let rotation = (symbolRotate ?? 0) * Double.pi / 180
     let symbolPatternSize = pbDouble(itemModel.get("symbolPatternSize")) ?? 2
     // upstream itemModel.isAnimationEnabled() = parentModel.isAnimationEnabled() && !!getShallow('animation').
     let isAnimationEnabled = ((opt.seriesModel.isAnimationEnabled() ?? false)
-        && pbTruthy(itemModel.getShallow("animation")))
+        && number.jsTruthy(itemModel.getShallow("animation")))
 
     let symbolMeta = PBSymbolMeta()
     symbolMeta.dataIndex = dataIndex
     symbolMeta.layout = layout
-    symbolMeta.itemModel = itemModel
+    // note (ownership, PORTING §17): the bar element stores the item model, and the series owns the
+    //   element through its data.
+    symbolMeta.itemModel = itemModel.holdParentWeakly()
     symbolMeta.symbolType = (data.getItemVisual(dataIndex, "symbol") as? String) ?? "circle"
     symbolMeta.style = data.getItemVisual(dataIndex, "style")
     symbolMeta.symbolClip = symbolClip
@@ -347,7 +332,7 @@ func pbGetSymbolMeta(
     symbolMeta.symbolPatternSize = symbolPatternSize
     symbolMeta.rotation = rotation
     symbolMeta.animationModel = isAnimationEnabled ? itemModel : nil
-    symbolMeta.hoverScale = isAnimationEnabled && ((itemModel.get(["emphasis", "scale"]) as? Bool) ?? false)
+    symbolMeta.hoverScale = isAnimationEnabled && number.jsTruthy(itemModel.get(["emphasis", "scale"]))
     symbolMeta.z2 = pbDouble(itemModel.getShallow("z", true)) ?? 0
 
     pbPrepareBarLength(itemModel, symbolRepeat, layout, opt, symbolMeta)
@@ -397,7 +382,7 @@ private func pbPrepareBarLength(
     else if symbolBoundingData != nil {
         boundingLength = pbConvertToCoordOnAxis(valueAxis, symbolBoundingData) - zeroPx
     }
-    else if pbTruthy(symbolRepeat) {
+    else if number.jsTruthy(symbolRepeat) {
         boundingLength = opt.coordSysExtent[valueDim.index][pxSignIdx] - zeroPx
     }
     else {
@@ -406,7 +391,7 @@ private func pbPrepareBarLength(
 
     out.boundingLength = boundingLength
 
-    if pbTruthy(symbolRepeat) {
+    if number.jsTruthy(symbolRepeat) {
         out.repeatCutLength = layoutWH
     }
 
@@ -439,24 +424,15 @@ private func pbPrepareSymbolSize(
     let categorySize = Swift.abs(layout[categoryDim.wh] ?? Double.nan)
 
     let symbolSizeVisual = data.getItemVisual(dataIndex, "symbolSize")
-    var parsed: [Any]
-    if let arr = symbolSizeVisual as? [Any] {
-        parsed = arr
-    }
-    else if symbolSizeVisual == nil || symbolSizeVisual is NSNull {
-        // will parse to number below
-        parsed = ["100%", "100%"]
-    }
-    else {
-        parsed = [symbolSizeVisual!, symbolSizeVisual!]
-    }
+    // will parse to number below
+    let parsed = number.optionPair(util.isNull(symbolSizeVisual) ? "100%" : symbolSizeVisual)
 
     // NOTE: percentage symbolSize (like '100%') does not consider lineWidth.
     var parsedNum: [Double] = [0, 0]
     parsedNum[categoryDim.index] = number.parsePercent(parsed[categoryDim.index], categorySize)
     parsedNum[valueDim.index] = number.parsePercent(
         parsed[valueDim.index],
-        pbTruthy(symbolRepeat) ? categorySize : Swift.abs(boundingLength)
+        number.jsTruthy(symbolRepeat) ? categorySize : Swift.abs(boundingLength)
     )
 
     out.symbolSize = parsedNum
@@ -513,7 +489,7 @@ private func pbPrepareLayoutInfo(
 
     // Note: rotation does not affect the layout of symbols.
 
-    if pbTruthy(symbolRepeat) {
+    if number.jsTruthy(symbolRepeat) {
         let absBoundingLength = Swift.abs(boundingLength)
 
         var symbolMarginStr = String(describing: util.retrieve(pbOptString(itemModel.get("symbolMargin")), "15%") ?? "15%")
@@ -548,7 +524,9 @@ private func pbPrepareLayoutInfo(
         }
 
         pathLen = repeatTimes * uLenWithMargin - endFix
-        out.repeatTimes = repeatTimes
+        // not limited upstream, which never returns for an infinite number of symbols. More than
+        //   this can not be told apart in a bar.
+        out.repeatTimes = repeatTimes.isNaN ? 0 : Swift.min(Swift.max(repeatTimes, 0), 1e4)
         out.symbolMargin = symbolMarginNumeric
     }
 
@@ -604,7 +582,7 @@ private func pbSetRectShapeWH(_ shape: inout RectShape, _ wh: String, _ value: D
 private func pbOptString(_ v: Any?) -> String? {
     if v == nil || v is NSNull { return nil }
     if let s = v as? String { return s }
-    if let d = pbDouble(v) { return String(d) }
+    if let d = pbDouble(v) { return number.jsNumberString(d) }
     return nil
 }
 
@@ -889,7 +867,7 @@ private func pbGetItemModel(_ data: SeriesData, _ dataIndex: Int) -> Model {
     itemModel.isAnimationEnabledOverride = {
         guard let itemModel = weakItemModel else { return false }
         return (weakHostModel?.isAnimationEnabled() ?? false)
-            && pbTruthy(itemModel.getShallow("animation"))
+            && number.jsTruthy(itemModel.getShallow("animation"))
     }
     // upstream getAnimationDelayParams(this, path):
     //   { index: path.__pictorialAnimationIndex, count: path.__pictorialRepeatTimes }
@@ -924,7 +902,7 @@ private func pbCreateBar(
     bundle.x = symbolMeta.bundlePosition[0]
     bundle.y = symbolMeta.bundlePosition[1]
 
-    if pbTruthy(symbolMeta.symbolRepeat) {
+    if number.jsTruthy(symbolMeta.symbolRepeat) {
         pbCreateOrUpdateRepeatSymbols(bar, opt, symbolMeta, false)
     }
     else {
@@ -952,7 +930,7 @@ private func pbUpdateBar(_ bar: PictorialBarElement, _ opt: PBCreateOpts, _ symb
         animationModel, dataIndex
     )
 
-    if pbTruthy(symbolMeta.symbolRepeat) {
+    if number.jsTruthy(symbolMeta.symbolRepeat) {
         pbCreateOrUpdateRepeatSymbols(bar, opt, symbolMeta, true)
     }
     else {
@@ -1008,8 +986,7 @@ private func pbRemoveBar(
     //   only from inside the per-path `removeElement` completion, so with ZERO paths (symbolRepeat
     //   resolving to 0 repeats and no main path) it leaks the bar — it stays attached to the view
     //   group forever once `setItemGraphicEl(dataIndex, nil)` drops the handle. The port detaches it
-    //   immediately (un-animated) in that degenerate case only. Flagged explicitly so a diff-vs-
-    //   upstream audit reads this as an intentional divergence rather than ported code.
+    //   immediately (un-animated) in that degenerate case only.
     if paths.isEmpty, let parent = bar.parent as? Group {
         _ = parent.remove(bar)
     }
@@ -1020,7 +997,7 @@ private func pbRemoveBar(
 // upstream: function getShapeStr(data, symbolMeta)
 private func pbGetShapeStr(_ data: SeriesData, _ symbolMeta: PBSymbolMeta) -> String {
     let sym = (data.getItemVisual(symbolMeta.dataIndex, "symbol") as? String) ?? "none"
-    return [sym, String(pbTruthy(symbolMeta.symbolRepeat)), String(symbolMeta.symbolClip)].joined(separator: ":")
+    return [sym, String(number.jsTruthy(symbolMeta.symbolRepeat)), String(symbolMeta.symbolClip)].joined(separator: ":")
 }
 
 // upstream: function updateAttr<T>(el, immediateAttrs, animationAttrs, symbolMeta, isUpdate?, cb?)
@@ -1047,11 +1024,6 @@ private func pbUpdateAttr(
     }
 }
 
-// the `extend({image, x, y, width, height}, style)` bridge that used to live here as
-//   `pbImageStyleFromDict` is the SAME upstream expression as Symbol._updateCommon's image branch;
-//   the single definition now lives next to it as `symbolImageStyleFromDict`
-//   (chart/helper/SymbolElement.swift) and is used by both call sites.
-
 // upstream: function updateCommon(bar, opt, symbolMeta)
 private func pbUpdateCommon(_ bar: PictorialBarElement, _ opt: PBCreateOpts, _ symbolMeta: PBSymbolMeta) {
     let dataIndex = symbolMeta.dataIndex
@@ -1065,7 +1037,7 @@ private func pbUpdateCommon(_ bar: PictorialBarElement, _ opt: PBCreateOpts, _ s
 
     let focus: InnerFocus? = emphasisModel.get("focus")
     let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let hoverScale = (emphasisModel.get("scale") as? Bool) ?? false
+    let hoverScale = number.jsTruthy(emphasisModel.get("scale"))
 
     let styleDict = symbolMeta.style as? [String: Any]
 
@@ -1079,20 +1051,9 @@ private func pbUpdateCommon(_ bar: PictorialBarElement, _ opt: PBCreateOpts, _ s
         //           width: pathStyle.width, height: pathStyle.height
         //       }, symbolMeta.style));
         //   } else { path.useStyle(symbolMeta.style); }
-        //   An `image://` symbol IS created now (symbol.createSymbol's image branch → ZRImage), so the
-        //   image branch is live: keep the image + its geometry, overlay the item visual style.
+        //   Keep the image + its geometry, overlay the item visual style.
         if let imagePath = path as? ZRImage {
             imagePath.useStyle(symbolImageStyleFromDict(imagePath.imageStyle, symbolMeta.style))
-            // TODO [ZRenderKit/Image.ZRImage.stateStyleSync]: the emphasis / blur / select state styles set below write the inherited
-            //   `Displayable.style` (CommonStyleProps), but ZRImage renders from its own
-            //   `imageStyle` and `_syncCommonStyle` is one-way (imageStyle -> style). State styles
-            //   applied to a ZRImage are therefore inert (hover opacity on an `image://` pictorial
-            //   symbol is silently dropped). The real fix — syncing the applied state style back
-            //   into `imageStyle`, or a ZRImage override of the state-style apply — belongs in
-            //   ZRenderKit (Sources/ZRenderKit/Graphic/Image.swift) and is out of scope here.
-            //   Tracked as `ZRenderKit/Image.ZRImage.stateStyleSync`: a ZRImage override of the
-            //   state-style apply that mirrors the applied CommonStyleProps subset back into
-            //   `imageStyle` before `dirtyStyle()`. Grep that id for the other end of the gap.
         }
         else if let shapePath = path as? Path {
             shapePath.useStyle(barStyleFromDict(symbolMeta.style))
@@ -1117,30 +1078,24 @@ private func pbUpdateCommon(_ bar: PictorialBarElement, _ opt: PBCreateOpts, _ s
 
     let barPositionOutside = opt.valueDim.posDesc[symbolMeta.boundingLength > 0 ? 1 : 0]
     guard let barRect = bar.__pictorialBarRect else {
-        states.toggleHoverEmphasis(bar, focus, blurScope, (emphasisModel.get("disabled") as? Bool) ?? false)
+        states.toggleHoverEmphasis(bar, focus, blurScope, number.jsTruthy(emphasisModel.get("disabled")))
         return
     }
     barRect.ignoreClip = true
-
-    func inheritColorString(_ v: Any?) -> ColorString? {
-        if let s = v as? String { return s }
-        if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-        return nil
-    }
 
     let labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
     var labelOpt = SetLabelStyleOpt()
     labelOpt.labelFetcher = opt.seriesModel
     labelOpt.labelDataIndex = Double(dataIndex)
     labelOpt.defaultText = labelHelper.getDefaultLabel(opt.seriesModel.getData(), Double(dataIndex))
-    labelOpt.inheritColor = inheritColorString(styleDict?["fill"])
+    labelOpt.inheritColor = styleDict?["fill"]
     // `pbDouble`, not `as? Double` — the visual style can box opacity as an Int, which
     //   `as? Double` silently drops (upstream passes `symbolMeta.style.opacity` through unconditionally).
     labelOpt.defaultOpacity = pbDouble(styleDict?["opacity"])
     labelOpt.defaultOutsidePosition = barPositionOutside
     labelStyle.setLabelStyle(barRect, labelStatesModels, labelOpt)
 
-    states.toggleHoverEmphasis(bar, focus, blurScope, (emphasisModel.get("disabled") as? Bool) ?? false)
+    states.toggleHoverEmphasis(bar, focus, blurScope, number.jsTruthy(emphasisModel.get("disabled")))
 }
 
 // upstream: function toIntTimes(times)

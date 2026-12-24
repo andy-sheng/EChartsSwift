@@ -1,4 +1,4 @@
-// NativePainter — installs the `svgPatternRasterizer` renderer seam declared by ZRenderKit's
+// ApplePainterSupport — installs the `svgPatternRasterizer` renderer seam declared by ZRenderKit's
 // parseSVG. ZRenderKit has no pixel backend, so it delegates rasterizing an SVG `<pattern>` content
 // group to a raster tile across this seam. The native backend rasterizes the group with the same
 // immediate-mode `CGRenderer` route used for snapshots (`renderToImage`) and encodes the result as a
@@ -29,10 +29,8 @@ private let _installOnce: Void = {
     }
 }()
 
-/// Install NativePainter's `svgPatternRasterizer` so `parseSVG` can resolve `<pattern>` paint servers
-/// to image-tile `Pattern` fills. Idempotent. Called automatically the first time a `CALayerPainter`
-/// is constructed (see `CALayerPainter.init`); call it directly if you parse SVG before any painter
-/// exists.
+/// Install the native `svgPatternRasterizer` so `parseSVG` can resolve `<pattern>` paint servers
+/// to image-tile `Pattern` fills. Idempotent. Part of `installNativePlatformAPI()`.
 public func installSVGPatternRasterizer() {
     _ = _installOnce
 }

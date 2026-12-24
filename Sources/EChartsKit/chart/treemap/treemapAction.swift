@@ -54,6 +54,7 @@ public func installTreemapAction(_ registers: EChartsExtensionInstallRegisters) 
     // }
     // These noop registrations make the upstream actions dispatchable. TreemapView emits
     // `treemapMove` / `treemapRender` with rootRect, and updateView re-runs treemapLayout for that rect.
+    // The layout reads the target of these actions from the payload.
     for actionType in treemapActionTypes {
         var info = ActionInfo(type: actionType)
         info.update = "updateView"

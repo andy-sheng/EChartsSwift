@@ -34,7 +34,7 @@ import ZRenderKit
 //   import LogScale from '../scale/Log';             -> sibling scale/LogScale.swift (`LogScale`)
 //   import type Scale from '../scale/Scale';         -> sibling scale/Scale.swift (`Scale`)
 //   import { updateIntervalOrLogScaleForNiceOrAligned } from './axisHelper';
-//       -> sibling coord/axisHelper.swift caseless enum `axisHelper` (same tier, this phase).
+//       -> sibling coord/axisHelper.swift caseless enum `axisHelper`.
 //   import { warn } from '../util/log';              -> sibling util/log.swift (`log.warn`).
 //   import {
 //       increaseInterval, isLogScale, getIntervalPrecision, intervalScaleEnsureValidExtent,
@@ -43,9 +43,9 @@ import ZRenderKit
 //          `helper.isLogScale`, `helper.getIntervalPrecision`, `helper.intervalScaleEnsureValidExtent`).
 //   import { assert } from 'zrender/src/core/util';  -> ZRenderKit `util.assert`.
 //   import { adoptScaleRawExtentInfoAndPrepare } from './scaleRawExtentInfo';
-//       -> sibling coord/scaleRawExtentInfo.swift top-level free function (real impl, this phase).
+//       -> sibling coord/scaleRawExtentInfo.swift top-level free function.
 //   import { hasBreaks } from '../scale/break';      -> sibling scale/break.swift top-level `hasBreaks`.
-//   import type Axis from './Axis';                  -> shared `Axis` placeholder in coord/axisStatistics.swift.
+//   import type Axis from './Axis';                  -> sibling coord/Axis.swift (`Axis`).
 //
 // NOTE: upstream is a named-export free-function module (`import { scaleCalcAlign } from './axisAlignTicks'`),
 //   so it is ported as a top-level free function (CONVENTIONS §2), matching the sibling coord modules

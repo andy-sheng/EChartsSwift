@@ -28,22 +28,17 @@ import ZRenderKit
 //   import {getECData} from '../../util/innerStore';                -> `innerStore.getECData`.
 //   import { isHighDownDispatcher, setAsHighDownDispatcher, setDefaultStateProxy, enableHoverFocus,
 //            Z2_EMPHASIS_LIFT } from '../../util/states';
-//       -> util/states IS ported (util/states.swift); treemap's states/emphasis/high-down dispatch is
-//          still DEFERRED here. `Z2_EMPHASIS_LIFT` is inlined below as its upstream literal (10).
-//   import DataDiffer from '../../data/DataDiffer';                 -> TODO: DataDiffer IS ported, but treemap's hierarchical dualTravel diff/reuse is deferred; static rebuild used.
-//   import * as helper from '../helper/treeHelper';                 -> treeHelper IS ported (chart/helper/treeHelper.swift)
-//       and USED: `retrieveTargetInfo` in `render()`, `aboveViewRoot` in `_renderBreadcrumb`'s findTarget
-//       and in treemapAction.swift. Only the `reRoot` descriptor / `_doAnimation` consumers are deferred.
+//       -> `states.*` (util/states.swift). `Z2_EMPHASIS_LIFT` is inlined below as its upstream literal (10).
+//   import DataDiffer from '../../data/DataDiffer';                 -> `DataDiffer` (data/DataDiffer.swift).
+//   import * as helper from '../helper/treeHelper';                 -> `treeHelper` (chart/helper/treeHelper.swift).
 //   import Breadcrumb from './Breadcrumb';                          -> sibling Breadcrumb.swift.
 //   import RoamController, { RoamEventParams } from '../../component/helper/RoamController';
-//       -> RoamController IS ported (component/helper/RoamController.swift); the live host owns the
-//          controller, while this view ports upstream's controller options and pan/zoom handlers.
+//       -> RoamController (component/helper/RoamController.swift).
 //   import BoundingRect, { RectLike } from 'zrender/src/core/BoundingRect';  -> `BoundingRect` (ZRenderKit).
-//   import * as matrix from 'zrender/src/core/matrix';             -> `matrix` (ZRenderKit) — used by the deferred zoom.
-//   import * as animationUtil from '../../util/animation';         -> TODO: the treemap _doAnimation subsystem is deferred; static render is the final state.
+//   import * as matrix from 'zrender/src/core/matrix';             -> `matrix` (ZRenderKit).
+//   import * as animationUtil from '../../util/animation';         -> `createWrap` is written out in `_doAnimation`.
 //   import makeStyleMapper from '../../model/mixin/makeStyleMapper';
-//       -> note: makeStyleMapper's treemap-custom mapping (strokeColor→stroke, strokeWidth→lineWidth)
-//          is approximated by `Model.getItemStyle()` + the three-field clear below.
+//       -> `makeStyleMapper` (model/mixin/makeStyleMapper.swift).
 //   import ChartView from '../../view/Chart';                      -> `ChartView` (view/Chart.swift).
 //   import Tree, { TreeNode } from '../../data/Tree';              -> `Tree` / `TreeNode` (data/Tree.swift).
 //   import TreemapSeriesModel, { TreemapSeriesNodeItemOption } from './TreemapSeries';  -> sibling TreemapSeries.swift.
@@ -52,7 +47,7 @@ import ZRenderKit
 //   import Model from '../../model/Model';                         -> `Model`.
 //   import { LayoutRect } from '../../util/layout';                -> `LayoutRect` (== BoundingRect).
 //   import { calculateCurrentZoom, treemapClampZoom, TreemapLayoutNode } from './treemapLayout';
-//       -> sibling treemapLayout.swift (zoom helpers used only by the deferred roam).
+//       -> sibling treemapLayout.swift.
 //   import Element from 'zrender/src/Element';                     -> `Element`.
 //   import Displayable from 'zrender/src/graphic/Displayable';     -> `Displayable`.
 //   import { makeInner, convertOptionIdName } from '../../util/model';  -> `model.makeInner` / `model.convertOptionIdName`.
@@ -64,8 +59,7 @@ import ZRenderKit
 //   import { windowOpen } from '../../util/format';                -> `format.windowOpen` (link node click).
 //   import { TextStyleProps } from 'zrender/src/graphic/Text';     -> `TextStyleProps`.
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//       -> label/labelStyle IS ported (label/labelStyle.swift); treemap still uses a MINIMAL faithful
-//          NORMAL-state label (node name, centered) instead of the full setLabelStyle path (see `prepareText`).
+//       -> `labelStyle.*` (label/labelStyle.swift).
 
 // const Group = graphic.Group;  /  const Rect = graphic.Rect;  -> ZRenderKit `Group` / `Rect` used directly.
 
@@ -86,8 +80,6 @@ private let Z2_BG = Z2_EMPHASIS_LIFT * 2
 private let Z2_CONTENT = Z2_EMPHASIS_LIFT * 3
 
 // const getStateItemStyle = makeStyleMapper([ ['fill','color'], ['stroke','strokeColor'], ... ]);
-// makeStyleMapper IS ported (model/mixin/makeStyleMapper.swift), so the treemap-custom
-//   option→style mapping is now ported EXACTLY (was previously approximated by `Model.getItemStyle()`).
 //   `borderColor`/`borderWidth` are occupied (the container gap), so the rect stroke reads
 //   `strokeColor`/`strokeWidth` instead. Closure params: (model, excludes, includes) — pass nils.
 private let getStateItemStyle = makeStyleMapper([
@@ -140,10 +132,16 @@ private struct ReRoot {
     var direction: String?
 }
 
-private struct RenderResult {
-    var lastsForAnimation: LastCfgStorage
-    var willDeleteEls: RenderElementStorage
-    var willInvisibleEls: [Rect]
+// note (ownership, PORTING.md §13): a class, because the view keeps the results whose transition is running.
+private final class RenderResult {
+    let lastsForAnimation: LastCfgStorage
+    let willDeleteEls: RenderElementStorage
+    let willInvisibleEls: [Rect]
+    init(lastsForAnimation: LastCfgStorage, willDeleteEls: RenderElementStorage, willInvisibleEls: [Rect]) {
+        self.lastsForAnimation = lastsForAnimation
+        self.willDeleteEls = willDeleteEls
+        self.willInvisibleEls = willInvisibleEls
+    }
 }
 
 private struct TreemapElementMeta {
@@ -179,10 +177,14 @@ open class TreemapView: ChartView {
     // private _breadcrumb: Breadcrumb;
     private var _breadcrumb: Breadcrumb?
     // private _controller: RoamController;
-    // The live EChartsView owns the controller because it owns zr; its listeners are configured here.
+    // nil without a zr, that is, for a chart that is rendered without a view.
+    private var _controller: RoamController?
 
     // private _oldTree: Tree;
     private var _oldTree: Tree?
+    // note (ownership, PORTING.md §13): `Tree.data` is weak, and the series drops the old list before the next
+    //   render. The diff still reads ids and raw indices of the old nodes, so the view keeps their list.
+    private var _oldData: SeriesData?
 
     // private _state: 'ready' | 'animating' = 'ready';
     private var _state: String = "ready"
@@ -204,6 +206,10 @@ open class TreemapView: ChartView {
 
     // zrender's `inner(el)` fields used by the upstream treemap animation. Kept per element identity.
     private var _elementMeta: [ObjectIdentifier: TreemapElementMeta] = [:]
+
+    // note (ownership, PORTING.md §13): the results whose transition is running. The animators of the elements
+    //   that a result lists keep the callbacks of the transition, so the callbacks must not keep the result.
+    private var _animatingResults: [RenderResult] = []
 
     // seriesModel; api; ecModel; (injected in render)
     public var seriesModel: TreemapSeriesModel?
@@ -269,7 +275,7 @@ open class TreemapView: ChartView {
         // const containerGroup = this._giveContainerGroup(layoutInfo);
         let containerGroup = self._giveContainerGroup(layoutInfo)
         // const hasAnimation = seriesModel.get('animation');
-        let hasAnimation = (seriesModel.get("animation") as? Bool) != false
+        let hasAnimation = number.jsTruthy(seriesModel.get("animation"))
         let shouldAnimate = hasAnimation && !isInit && (
             payloadType.isEmpty
                 || payloadType == "treemapZoomToNode"
@@ -285,6 +291,8 @@ open class TreemapView: ChartView {
             self._renderFinally(renderResult)
         }
 
+        self._resetController(api)
+
         // this._renderBreadcrumb(seriesModel, api, targetInfo);
         let breadcrumbTargetInfo: FoundTargetInfo?
         if payloadType == "treemapMove" {
@@ -295,117 +303,6 @@ open class TreemapView: ChartView {
             breadcrumbTargetInfo = targetInfo
         }
         self._renderBreadcrumb(seriesModel, api, breadcrumbTargetInfo)
-    }
-
-    // Test hook for the rendered container. Upstream roam changes the root layout rather than scaling it.
-    var _containerGroupForTest: Group? { return self._containerGroup }
-
-    // Upstream `_resetController`. EChartsView supplies the live controller after the view root is attached
-    // to zr; all options, pointer containment and dispatched action payloads remain the upstream ones.
-    func resetRoamController(_ controller: RoamController, _ api: ExtensionAPI) {
-        guard let seriesModel = self.seriesModel else { controller.disable(); return }
-        controller.enable(seriesModel.get("roam"), RoamOption(
-            component: seriesModel,
-            api: api,
-            isInSelf: { [weak self] _, x, y in
-                guard let group = self?._containerGroup,
-                      let rect = group.getBoundingRect() else { return false }
-                return rect.contain(x - group.x, y - group.y)
-            },
-            isInClip: nil,
-            roamTrigger: seriesModel.get("roamTrigger") as? String
-        ))
-        controller
-            .off("pan")
-            .off("zoom")
-            .on("pan", { [weak self] event in
-                self?._onPan(event)
-            })
-            .on("zoom", { [weak self] event in
-                self?._onZoom(event)
-            })
-
-        if let zr = api.getZr(), self._roamZr !== zr {
-            self._unbindRoamFrameObservers()
-            self._roamZr = zr
-            self._roamMouseDownToken = zr.onWithToken("mousedown", { [weak self] _, _ in
-                guard let self, let seriesModel = self.seriesModel, let api = self.api else { return nil }
-                self._paintedPanBreadcrumbTarget = self._resolveBreadcrumbTarget(seriesModel, api)
-                return nil
-            })
-            let clearPanSnapshot: EventCallback = { [weak self] _, _ in
-                self?._paintedPanBreadcrumbTarget = nil
-                return nil
-            }
-            self._roamMouseUpToken = zr.onWithToken("mouseup", clearPanSnapshot)
-            self._roamGlobalOutToken = zr.onWithToken("globalout", clearPanSnapshot)
-            self._roamRenderedToken = zr.onWithToken("rendered", { [weak self, weak controller] _, _ in
-                guard let self, let controller, controller.isDragging(),
-                      let seriesModel = self.seriesModel, let api = self.api else { return nil }
-                self._paintedPanBreadcrumbTarget = self._resolveBreadcrumbTarget(seriesModel, api)
-                return nil
-            })
-        }
-    }
-
-    // Upstream `_onPan`: move the root rect and let treemapLayout re-layout every tile.
-    private func _onPan(_ event: RoamEventParams) {
-        guard self._state != "animating",
-              abs(event.dx) > DRAG_THRESHOLD || abs(event.dy) > DRAG_THRESHOLD,
-              let seriesModel = self.seriesModel,
-              let root = seriesModel.getData().tree?.root,
-              let rootLayout = root.getLayout() as? [String: Any],
-              let x = treemapNumber(rootLayout["x"]),
-              let y = treemapNumber(rootLayout["y"]),
-              let width = treemapNumber(rootLayout["width"]),
-              let height = treemapNumber(rootLayout["height"]),
-              let api = self.api else { return }
-
-        var payload = Payload(type: "treemapMove")
-        payload.other["from"] = self.uid
-        payload.other["seriesId"] = seriesModel.id
-        payload.other["rootRect"] = [
-            "x": x + event.dx, "y": y + event.dy,
-            "width": width, "height": height,
-        ] as [String: Double]
-        self._pendingPanBreadcrumbTarget = self._paintedPanBreadcrumbTarget
-            ?? self._resolveBreadcrumbTarget(seriesModel, api)
-        api.dispatchAction(payload)
-    }
-
-    // Upstream `_onZoom`: scale the current root rect about the pointer in container coordinates and
-    // dispatch `treemapRender`, preserving border and label sizes because layout is recomputed.
-    private func _onZoom(_ event: RoamEventParams) {
-        guard self._state != "animating",
-              let seriesModel = self.seriesModel,
-              let root = seriesModel.getData().tree?.root,
-              let rootLayout = root.getLayout() as? [String: Any],
-              let rootX = treemapNumber(rootLayout["x"]),
-              let rootY = treemapNumber(rootLayout["y"]),
-              let rootWidth = treemapNumber(rootLayout["width"]),
-              let rootHeight = treemapNumber(rootLayout["height"]),
-              let layoutInfo = seriesModel.layoutInfo,
-              let api = self.api else { return }
-
-        let currentZoom = calculateCurrentZoom(
-            (width: layoutInfo.width, height: layoutInfo.height),
-            (width: rootWidth, height: rootHeight)
-        )
-        let newZoom = treemapClampZoom(currentZoom * event.scale, seriesModel)
-        let zoomScale = newZoom / currentZoom
-        let mouseX = event.originX - layoutInfo.x
-        let mouseY = event.originY - layoutInfo.y
-
-        var payload = Payload(type: "treemapRender")
-        payload.other["from"] = self.uid
-        payload.other["seriesId"] = seriesModel.id
-        payload.other["rootRect"] = [
-            "x": mouseX + (rootX - mouseX) * zoomScale,
-            "y": mouseY + (rootY - mouseY) * zoomScale,
-            "width": rootWidth * zoomScale,
-            "height": rootHeight * zoomScale,
-        ] as [String: Double]
-        api.dispatchAction(payload)
     }
 
     private func _giveContainerGroup(_ layoutInfo: LayoutRect) -> Group {
@@ -430,6 +327,7 @@ open class TreemapView: ChartView {
     private func _doRender(
         _ containerGroup: Group, _ seriesModel: TreemapSeriesModel, _ reRoot: ReRoot?
     ) -> RenderResult {
+        // const thisTree = seriesModel.getData().tree;
         guard let thisTree = seriesModel.getData().tree else {
             return RenderResult(
                 lastsForAnimation: LastCfgStorage(),
@@ -438,6 +336,9 @@ open class TreemapView: ChartView {
             )
         }
         let oldTree = self._oldTree
+        if let oldTree, oldTree.data == nil { oldTree.data = self._oldData }
+
+        // Clear last shape records.
         let lastsForAnimation = LastCfgStorage()
         let thisStorage = RenderElementStorage()
         let oldStorage = self._storage
@@ -471,15 +372,21 @@ open class TreemapView: ChartView {
                 }
             }
 
+            // When 'render' is triggered by action,
+            // 'this' and 'old' may be the same tree,
+            // we use rawIndex in that case.
             if sameTree {
                 oldViewChildren = thisViewChildren
                 for (index, child) in thisViewChildren.enumerated() where !child.isRemoved() {
                     processNode(index, index)
                 }
             }
+            // Diff hierarchically (diff only in each subtree, but not whole).
+            // because, consistency of view is important.
             else {
                 let oldAny = oldViewChildren.map { $0 as Any }
                 let newAny = thisViewChildren.map { $0 as Any }
+                // Identify by name or raw index.
                 let key: DiffKeyGetter = { value, _ in (value as! TreeNode).getId() }
                 DataDiffer<Void>(oldAny, newAny, key, key)
                     .add { processNode($0, nil) }
@@ -489,11 +396,17 @@ open class TreemapView: ChartView {
             }
         }
 
+        // Notice: When thisTree and oldTree are the same tree (see list.cloneShallow),
+        // the oldTree is actually losted, so we cannot find all of the old graphic
+        // elements from tree. So we use this strategy: make element storage, move
+        // from old storage to new storage, clear old storage.
+
         dualTravel(
             [thisTree.root], oldTree.map { [$0.root] } ?? [], containerGroup,
             oldTree == nil || oldTree === thisTree, 0
         )
 
+        // Process all removing.
         let willDeleteEls = RenderElementStorage()
         func moveDeleted<T: Element>(_ source: inout [Int: T], _ destination: inout [Int: T]) {
             for (rawIndex, element) in source {
@@ -509,7 +422,13 @@ open class TreemapView: ChartView {
         moveDeleted(&oldStorage.content, &willDeleteEls.content)
 
         self._oldTree = thisTree
+        self._oldData = seriesModel.getData()
         self._storage = thisStorage
+        if oldTree !== thisTree {
+            // The nodes of the old tree can no longer be shown.
+            self._paintedPanBreadcrumbTarget = nil
+            self._pendingPanBreadcrumbTarget = nil
+        }
         return RenderResult(
             lastsForAnimation: lastsForAnimation,
             willDeleteEls: willDeleteEls,
@@ -536,7 +455,7 @@ open class TreemapView: ChartView {
         _ seriesModel: TreemapSeriesModel, _ reRoot: ReRoot?
     ) {
         _ = containerGroup
-        let duration = treemapNumber(seriesModel.get("animationDurationUpdate")) ?? 0
+        let duration = number.optionNumber(seriesModel.get("animationDurationUpdate")) ?? 0
         let easing = (seriesModel.get("animationEasing") as? String).map(AnimationEasing.named)
             ?? .named("cubicOut")
 
@@ -604,12 +523,18 @@ open class TreemapView: ChartView {
             for (rawIndex, element) in store {
                 guard let last = lasts[rawIndex] else { continue }
                 var target: ElementProps = [:]
-                if let oldShape = last.oldShape, let finalShape = element.shape as? RectShape {
+                if let oldShape = last.oldShape, var shape = element.shape as? RectShape {
+                    let finalShape = shape
                     target["shape"] = [
                         "x": finalShape.x, "y": finalShape.y,
                         "width": finalShape.width, "height": finalShape.height,
                     ] as [String: Any]
-                    _ = element.setShape(oldShape)
+                    // Only the box is animated. The rest, such as `r`, is not in the target.
+                    shape.x = oldShape.x
+                    shape.y = oldShape.y
+                    shape.width = oldShape.width
+                    shape.height = oldShape.height
+                    _ = element.setShape(shape)
                 }
                 if last.fadein {
                     // `Rect` stores its rich style in `pathStyle`; the inherited Displayable
@@ -639,12 +564,15 @@ open class TreemapView: ChartView {
         }
 
         self._state = "animating"
+        self._animatingResults.append(renderResult)
         var remaining = animations.count
-        let finishOne: () -> Void = { [weak self] in
+        let finishOne: () -> Void = { [weak self, weak renderResult] in
             remaining -= 1
-            if remaining == 0 {
-                self?._state = "ready"
-                self?._renderFinally(renderResult)
+            // Without a result, `remove` has already cleared the view.
+            if remaining == 0, let self, let renderResult {
+                self._animatingResults.removeAll { $0 === renderResult }
+                self._state = "ready"
+                self._renderFinally(renderResult)
             }
         }
         func config() -> ElementAnimateConfig {
@@ -652,7 +580,7 @@ open class TreemapView: ChartView {
             config.duration = duration
             config.delay = 0
             config.easing = easing
-            config.setToFinal = false
+            config.setToFinal = true
             config.scope = "treemap-transition"
             config.done = finishOne
             config.aborted = finishOne
@@ -660,6 +588,153 @@ open class TreemapView: ChartView {
         }
         for animation in animations {
             animation.element.animateTo(animation.target, config())
+        }
+    }
+
+    private func _resetController(_ api: ExtensionAPI) {
+        guard let seriesModel = self.seriesModel else { return }
+
+        // Init controller.
+        if self._controller == nil, let zr = api.getZr() {
+            let controller = RoamController(zr)
+            controller.on("pan", { [weak self] e in self?._onPan(e) })
+            controller.on("zoom", { [weak self] e in self?._onZoom(e) })
+            self._controller = controller
+            self._bindRoamFrameObservers(zr)
+        }
+
+        self._controller?.enable(
+            seriesModel.get("roam"),
+            RoamOption(
+                component: seriesModel,
+                api: api,
+                isInSelf: { [weak self] _, x, y in
+                    guard let containerGroup = self?._containerGroup,
+                          let rect = containerGroup.getBoundingRect() else { return false }
+                    // Currently only x, y exist in tranform.
+                    return rect.contain(x - containerGroup.x, y - containerGroup.y)
+                },
+                roamTrigger: seriesModel.get("roamTrigger") as? String
+            )
+        )
+    }
+
+    private func _clearController() {
+        self._controller?.dispose()
+        self._controller = nil
+        self._unbindRoamFrameObservers()
+    }
+
+    // Keeps `_paintedPanBreadcrumbTarget` up to date, see there.
+    private func _bindRoamFrameObservers(_ zr: ZRenderType) {
+        self._unbindRoamFrameObservers()
+        self._roamZr = zr
+        self._roamMouseDownToken = zr.onWithToken("mousedown", { [weak self] _, _ in
+            guard let self, let seriesModel = self.seriesModel, let api = self.api else { return nil }
+            self._paintedPanBreadcrumbTarget = self._resolveBreadcrumbTarget(seriesModel, api)
+            return nil
+        })
+        let clearPanSnapshot: EventCallback = { [weak self] _, _ in
+            self?._paintedPanBreadcrumbTarget = nil
+            return nil
+        }
+        self._roamMouseUpToken = zr.onWithToken("mouseup", clearPanSnapshot)
+        self._roamGlobalOutToken = zr.onWithToken("globalout", clearPanSnapshot)
+        self._roamRenderedToken = zr.onWithToken("rendered", { [weak self] _, _ in
+            guard let self, let controller = self._controller, controller.isDragging(),
+                  let seriesModel = self.seriesModel, let api = self.api else { return nil }
+            self._paintedPanBreadcrumbTarget = self._resolveBreadcrumbTarget(seriesModel, api)
+            return nil
+        })
+    }
+
+    private func _unbindRoamFrameObservers() {
+        guard let zr = self._roamZr else { return }
+        if let token = self._roamMouseDownToken { zr.off("mousedown", token: token) }
+        if let token = self._roamMouseUpToken { zr.off("mouseup", token: token) }
+        if let token = self._roamGlobalOutToken { zr.off("globalout", token: token) }
+        if let token = self._roamRenderedToken { zr.off("rendered", token: token) }
+        self._roamMouseDownToken = nil
+        self._roamMouseUpToken = nil
+        self._roamGlobalOutToken = nil
+        self._roamRenderedToken = nil
+        self._roamZr = nil
+        self._paintedPanBreadcrumbTarget = nil
+        self._pendingPanBreadcrumbTarget = nil
+    }
+
+    private func _onPan(_ e: RoamEventParams) {
+        if self._state != "animating"
+            && (abs(e.dx) > DRAG_THRESHOLD || abs(e.dy) > DRAG_THRESHOLD) {
+            // These param must not be cached.
+            guard let seriesModel = self.seriesModel,
+                  let api = self.api,
+                  let root = seriesModel.getData().tree?.root,
+                  let rootLayout = treemapRootRect(root) else {
+                return
+            }
+
+            var payload = Payload(type: "treemapMove")
+            payload.other["from"] = self.uid
+            payload.other["seriesId"] = seriesModel.id
+            payload.other["rootRect"] = [
+                "x": rootLayout.x + e.dx, "y": rootLayout.y + e.dy,
+                "width": rootLayout.width, "height": rootLayout.height
+            ] as [String: Double]
+            self._pendingPanBreadcrumbTarget = self._paintedPanBreadcrumbTarget
+                ?? self._resolveBreadcrumbTarget(seriesModel, api)
+            api.dispatchAction(payload)
+        }
+    }
+
+    private func _onZoom(_ e: RoamEventParams) {
+        var mouseX = e.originX
+        var mouseY = e.originY
+        let zoomDelta = e.scale
+
+        if self._state != "animating" {
+            // These param must not be cached.
+            guard let seriesModel = self.seriesModel,
+                  let root = seriesModel.getData().tree?.root,
+                  let rootLayout = treemapRootRect(root),
+                  let layoutInfo = seriesModel.layoutInfo else {
+                return
+            }
+
+            let rect = rootLayout.clone()
+
+            let currZoom = calculateCurrentZoom(
+                (width: layoutInfo.width, height: layoutInfo.height),
+                (width: rootLayout.width, height: rootLayout.height)
+            )
+            var newZoom = currZoom * zoomDelta
+
+            newZoom = treemapClampZoom(newZoom, seriesModel)
+            let zoomScale = newZoom / currZoom
+            // A treemap without a size has no zoom.
+            guard zoomScale.isFinite else { return }
+
+            // Transform mouse coord from global to containerGroup.
+            mouseX -= layoutInfo.x
+            mouseY -= layoutInfo.y
+
+            // Scale root bounding rect.
+            var m = matrix.create()
+            m = matrix.translate(m, [-mouseX, -mouseY])
+            m = matrix.scale(m, [zoomScale, zoomScale])
+            m = matrix.translate(m, [mouseX, mouseY])
+
+            rect.applyTransform(m)
+
+            // The tiles are laid out again for the scaled rect, so borders and labels keep their size.
+            var payload = Payload(type: "treemapRender")
+            payload.other["from"] = self.uid
+            payload.other["seriesId"] = seriesModel.id
+            payload.other["rootRect"] = [
+                "x": rect.x, "y": rect.y,
+                "width": rect.width, "height": rect.height
+            ] as [String: Double]
+            self.api?.dispatchAction(payload)
         }
     }
 
@@ -682,8 +757,8 @@ open class TreemapView: ChartView {
             // const nodeClick = this.seriesModel.get('nodeClick', true);
             guard let seriesModel = self.seriesModel else { return nil }
             let nodeClickRaw = seriesModel.get("nodeClick", true)
-            // if (!nodeClick) { return; }  — falsy is `false` / nil / '' here.
-            if nodeClickRaw == nil || (nodeClickRaw as? Bool) == false || (nodeClickRaw as? String) == "" {
+            // if (!nodeClick) { return; }
+            if !number.jsTruthy(nodeClickRaw) {
                 return nil
             }
             // Bind WITHOUT returning on a non-String value: upstream only string-compares inside the
@@ -736,19 +811,8 @@ open class TreemapView: ChartView {
         _ seriesModel: TreemapSeriesModel, _ api: ExtensionAPI,
         _ targetInfoIn: FoundTargetInfo?
     ) {
-        // if (!targetInfo) { ... viewport center ... root fallback }
-        var targetInfo = targetInfoIn
-        if targetInfo == nil {
-            let leafDepth = seriesModel.get("leafDepth", true)
-            targetInfo = leafDepth != nil && !(leafDepth is NSNull)
-                ? seriesModel.getViewRoot().map { FoundTargetInfo(node: $0) }
-                // FIXME better way? Find breadcrumb tail on center of containerGroup.
-                : self.findTarget(api.getWidth() / 2, api.getHeight() / 2)
-
-            if targetInfo == nil {
-                targetInfo = seriesModel.getData().tree.map { FoundTargetInfo(node: $0.root) }
-            }
-        }
+        // if (!targetInfo) { ... }
+        let targetInfo = targetInfoIn ?? self._resolveBreadcrumbTarget(seriesModel, api)
 
         // (this._breadcrumb || (this._breadcrumb = new Breadcrumb(this.group))).render(seriesModel, api, node, onSelect);
         if self._breadcrumb == nil {
@@ -757,14 +821,15 @@ open class TreemapView: ChartView {
         guard let targetInfo = targetInfo else {
             return
         }
-        self._breadcrumb!.render(seriesModel, api, targetInfo.node) { [weak self] node in
+        // note (ownership, PORTING.md §13): the breadcrumb stores this closure on its elements.
+        self._breadcrumb!.render(seriesModel, api, targetInfo.node) { [weak self, weak seriesModel] node in
             // if (this._state !== 'animating') {
             //     helper.aboveViewRoot(seriesModel.getViewRoot(), node)
             //         ? this._rootToNode({node: node}) : this._zoomToNode({node: node});
             // }
             guard let self = self, self._state != "animating" else { return }
             // `getViewRoot()` is `TreeNode?` in the sibling port (upstream is non-null).
-            guard let viewRoot = seriesModel.getViewRoot() else { return }
+            guard let viewRoot = seriesModel?.getViewRoot() else { return }
             if treeHelper.aboveViewRoot(viewRoot, node) {
                 self._rootToNode(FoundTargetInfo(node: node))
             }
@@ -774,53 +839,46 @@ open class TreemapView: ChartView {
         }
     }
 
+    // The block `if (!targetInfo) { ... }` of `_renderBreadcrumb`, which the pan needs before it dispatches.
     private func _resolveBreadcrumbTarget(
         _ seriesModel: TreemapSeriesModel, _ api: ExtensionAPI
     ) -> FoundTargetInfo? {
-        let leafDepth = seriesModel.get("leafDepth", true)
-        if leafDepth != nil, !(leafDepth is NSNull), let viewRoot = seriesModel.getViewRoot() {
-            return FoundTargetInfo(node: viewRoot)
-        }
-        if let target = self.findTarget(api.getWidth() / 2, api.getHeight() / 2) {
-            return target
-        }
-        return seriesModel.getData().tree.map { FoundTargetInfo(node: $0.root) }
-    }
+        // targetInfo = seriesModel.get('leafDepth', true) != null
+        //     ? {node: seriesModel.getViewRoot()} : this.findTarget(api.getWidth() / 2, api.getHeight() / 2);
+        // `getViewRoot()` is `TreeNode?` in the sibling port (upstream is non-null).
+        var targetInfo = !util.isNull(seriesModel.get("leafDepth", true))
+            ? seriesModel.getViewRoot().map { FoundTargetInfo(node: $0) }
+            // FIXME
+            // better way?
+            // Find breadcrumb tail on center of containerGroup.
+            : self.findTarget(api.getWidth() / 2, api.getHeight() / 2)
 
-    private func _unbindRoamFrameObservers() {
-        guard let zr = self._roamZr else { return }
-        if let token = self._roamMouseDownToken { zr.off("mousedown", token: token) }
-        if let token = self._roamMouseUpToken { zr.off("mouseup", token: token) }
-        if let token = self._roamGlobalOutToken { zr.off("globalout", token: token) }
-        if let token = self._roamRenderedToken { zr.off("rendered", token: token) }
-        self._roamMouseDownToken = nil
-        self._roamMouseUpToken = nil
-        self._roamGlobalOutToken = nil
-        self._roamRenderedToken = nil
-        self._roamZr = nil
-        self._paintedPanBreadcrumbTarget = nil
-        self._pendingPanBreadcrumbTarget = nil
+        // if (!targetInfo) { targetInfo = {node: seriesModel.getData().tree.root}; }
+        if targetInfo == nil {
+            targetInfo = seriesModel.getData().tree.map { FoundTargetInfo(node: $0.root) }
+        }
+        return targetInfo
     }
 
     /**
      * @override
      */
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // this._clearController();  -> DEFERRED (roam not ported).
+        self._clearController()
         // this._containerGroup && this._containerGroup.removeAll();
         _ = self._containerGroup?.removeAll()
         // this._storage = createStorage();
         self._storage = RenderElementStorage()
         self._elementMeta.removeAll()
+        self._animatingResults.removeAll()
         // this._state = 'ready';
         self._state = "ready"
         // this._breadcrumb && this._breadcrumb.remove();
         self._breadcrumb?.remove()
-        self._unbindRoamFrameObservers()
     }
 
     open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        self._unbindRoamFrameObservers()
+        self._clearController()
     }
 
     // private _zoomToNode(targetInfo: FoundTargetInfo) { this.api.dispatchAction({
@@ -829,7 +887,7 @@ open class TreemapView: ChartView {
     //   `treemapZoomToNode` is registered (as a noop with update:'updateView') by installTreemapAction;
     //   the actual re-root is performed by the treemapLayout stage, which reads the payload's target node
     //   through `treeHelper.retrieveTargetInfo` on the ensuing update. The driver delivers this payload to
-    //   that stage via `ECharts.runSeriesStageHandler(treemapLayout, …, _payload)` — without that thread
+    //   that stage via `ECharts.runSeriesStageHandler(treemapLayout, …, payload)` — without that thread
     //   the stage sees `payloadType == nil` and the drill-down is a no-op.
     private func _zoomToNode(_ targetInfo: FoundTargetInfo) {
         guard let seriesModel = self.seriesModel, let api = self.api else { return }
@@ -1062,7 +1120,7 @@ open class TreemapView: ChartView {
         let upperLabelHeight = (thisLayout["upperLabelHeight"] as? Double) ?? 0
         if let bg { renderBackground(group, bg, isParent && upperLabelHeight != 0, bgWasOld) }
 
-        // Phase 49 (hover-emphasis): upstream TreemapView.ts:817-825.
+        // upstream TreemapView.ts:817-825.
         //   const emphasisModel = nodeModel.getModel('emphasis');
         //   const focus = ...; const blurScope = ...; const isDisabled = ...;
         //   const focusOrIndices = focus === 'ancestor' ? thisNode.getAncestorsIndices()
@@ -1071,7 +1129,7 @@ open class TreemapView: ChartView {
         let focus: InnerFocus? = emphasisModel.get("focus")
         let focusOrIndices = treemapResolveFocus(focus, thisNode)
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
 
         // No children, render content.
         if isParent {
@@ -1079,8 +1137,9 @@ open class TreemapView: ChartView {
             // hover listener on the "group" of a non-leaf node — the descendants' hover events would be
             // heard. So the BACKGROUND rect is the highDown dispatcher (upstream TreemapView.ts:828-841).
             //   `toggleHoverEmphasis` == setAsHighDownDispatcher(bg, !isDisabled) + enableHoverFocus(bg,…)
-            //   (freshly-created bg is not yet a dispatcher, so the upstream `if isHighDownDispatcher(group)
-            //   setAsHighDownDispatcher(group,false)` reset is a no-op here).
+            if states.isHighDownDispatcher(group) {
+                states.setAsHighDownDispatcher(group, false)
+            }
             // Only for enabling highlight/downplay: data.setItemGraphicEl(thisNode.dataIndex, bg);
             if let bg {
                 data.setItemGraphicEl(thisNode.dataIndex, bg)
@@ -1098,11 +1157,14 @@ open class TreemapView: ChartView {
             if let content { renderContent(group, content, contentWasOld) }
 
             // (bg as ECElement).disableMorphing = true;
-            //   `ECElement` is an augmentation interface Swift cannot add stored props for;
-            //   the flag lives in the `makeInner` side store (animation/morphTransitionHelper.swift),
+            //   Kept in the `makeInner` side store (animation/morphTransitionHelper.swift),
             //   read by `getPathList` — so the node BACKGROUND rect is not a universalTransition morph
             //   endpoint (only its content rect is), exactly as upstream.
             if let bg { getMorphInner(bg).disableMorphing = true }
+
+            if let bg, states.isHighDownDispatcher(bg) {
+                states.setAsHighDownDispatcher(bg, false)
+            }
             // Leaf node: the whole node GROUP is the highDown dispatcher (upstream TreemapView.ts:852-859) —
             //   its child traverse (in enableHoverEmphasis) attaches the state proxy to the bg + content.
             // Only for enabling highlight/downplay: data.setItemGraphicEl(thisNode.dataIndex, group);
@@ -1146,13 +1208,13 @@ open class TreemapView: ChartView {
                 // const emphasisStyle = getStateItemStyle(itemStyleEmphasisModel);
                 // emphasisStyle.fill = itemStyleEmphasisModel.get('borderColor'); (blur/select likewise)
                 //   The BACKGROUND rect's state fill is the state's `borderColor` (not `color`), since the
-                //   background represents the container border/gap.
+                //   background represents the container border/gap. Without one the state clears the fill.
                 var emphasisStyle = getStateItemStyle(itemStyleEmphasisModel, nil, nil)
-                emphasisStyle["fill"] = itemStyleEmphasisModel.get("borderColor")
+                emphasisStyle["fill"] = itemStyleEmphasisModel.get("borderColor") ?? NSNull()
                 var blurStyle = getStateItemStyle(itemStyleBlurModel, nil, nil)
-                blurStyle["fill"] = itemStyleBlurModel.get("borderColor")
+                blurStyle["fill"] = itemStyleBlurModel.get("borderColor") ?? NSNull()
                 var selectStyle = getStateItemStyle(itemStyleSelectModel, nil, nil)
-                selectStyle["fill"] = itemStyleSelectModel.get("borderColor")
+                selectStyle["fill"] = itemStyleSelectModel.get("borderColor") ?? NSNull()
 
                 if useUpperLabel {
                     // const upperLabelWidth = thisWidth - 2 * borderWidth;
@@ -1170,11 +1232,13 @@ open class TreemapView: ChartView {
                 // bg.setStyle(normalStyle); — upstream does not fade a newly-created tile. Treemap's
                 // own transition machinery handles drill/roll/update geometry separately.
                 bg.useStyle(barStyleFromDict(normalStyle))
-                // Phase 49 (hover-emphasis): upstream stamps the emphasis/blur/select itemStyle states +
-                //   setDefaultStateProxy on the bg rect (TreemapView.ts:910-914). Ported faithfully via the
-                //   treemap `getStateItemStyle` mapping (with the background's `fill = borderColor` override
-                //   above) rather than `setStatesStylesFromModel` (standard itemStyle mapping), so the state
-                //   colors now match upstream.
+                // `useStyle` starts from the default style, which fills black. A node without a border colour,
+                // as every node of an empty treemap, has no fill.
+                if visualBorderColor == nil { bg.pathStyle.fill = nil }
+                // The emphasis/blur/select itemStyle states + setDefaultStateProxy on the bg rect
+                //   (TreemapView.ts:910-914), through the treemap `getStateItemStyle` mapping (with the
+                //   background's `fill = borderColor` override above) rather than `setStatesStylesFromModel`
+                //   (standard itemStyle mapping).
                 // bg.ensureState('emphasis').style = emphasisStyle; (blur/select likewise)
                 bg.ensureState("emphasis").style = emphasisStyle
                 bg.ensureState("blur").style = blurStyle
@@ -1222,12 +1286,13 @@ open class TreemapView: ChartView {
                 let blurStyle = getStateItemStyle(itemStyleBlurModel, nil, nil)
                 let selectStyle = getStateItemStyle(itemStyleSelectModel, nil, nil)
 
-                prepareText(content, visualColor as? String, nodeStyle["opacity"] as? Double, nil)
+                prepareText(content, visualColor, nodeStyle["opacity"] as? Double, nil)
 
                 // content.setStyle(normalStyle); — no ad-hoc opacity entrance in upstream.
                 content.useStyle(barStyleFromDict(normalStyle))
-                // Phase 49 (hover-emphasis): emphasis/blur/select itemStyle states + setDefaultStateProxy on
-                //   the content rect (TreemapView.ts:961-962). Ported faithfully via `getStateItemStyle`.
+                if visualColor == nil { content.pathStyle.fill = nil }
+                // The emphasis/blur/select itemStyle states + setDefaultStateProxy on the content rect
+                //   (TreemapView.ts:961-962).
                 // content.ensureState('emphasis').style = emphasisStyle; (blur/select likewise)
                 content.ensureState("emphasis").style = emphasisStyle
                 content.ensureState("blur").style = blurStyle
@@ -1243,16 +1308,15 @@ open class TreemapView: ChartView {
             }
         }
 
-        // upstream: processInvisible(element) — DEFERRED (delayed invisible is an animation concern).
+        // upstream: processInvisible(element) is written out in renderBackground and renderContent.
 
         // upstream: prepareText(rectEl, visualColor, visualOpacity, upperLabelRect)
-        // Routes the tile label through the shared label core (labelStyle.setLabelStyle /
-        //   getLabelStatesModels) — the label is ATTACHED as `rectEl`'s textContent and positioned by
-        //   the host's textConfig (createTextConfig writes position "inside" by default), so the view no
+        // The label is ATTACHED as `rectEl`'s textContent and positioned by
+        //   the host's textConfig (createTextConfig writes position "inside" by default).
         //   longer builds/positions a ZRText by hand.
         func prepareText(
             _ rectEl: Rect,
-            _ visualColor: String?,
+            _ visualColor: Any?,
             _ visualOpacity: Double?,
             _ upperLabelRect: RectLike?
         ) {
@@ -1263,7 +1327,7 @@ open class TreemapView: ChartView {
             let defaultText = model.convertOptionIdName(nodeModel.get("name"), nil)
 
             // const isShow = normalLabelModel.getShallow('show');
-            let isShow = (normalLabelModel.getShallow("show") as? Bool) ?? false
+            let isShow = number.jsTruthy(normalLabelModel.getShallow("show"))
 
             // setLabelStyle(rectEl, getLabelStatesModels(nodeModel, upperLabelRect ? 'upperLabel' : 'label'),
             //   { defaultText: isShow ? defaultText : null, inheritColor, defaultOpacity, labelFetcher, labelDataIndex });
@@ -1289,13 +1353,11 @@ open class TreemapView: ChartView {
             }
 
             if let up = upperLabelRect {
-                // upstream: rectEl.setTextConfig({ layoutRect: upperLabelRect }) — a field MERGE. The
-                //   ported `setTextConfig` REPLACES the config (see Element.swift note), so mutate
-                //   the existing config to preserve the `position` just written by setLabelStyle.
-                var tc = rectEl.textConfig ?? ElementTextConfig()
+                // upstream: rectEl.setTextConfig({ layoutRect: upperLabelRect });
+                var tc = ElementTextConfig()
                 tc.layoutRect = up
                 rectEl.setTextConfig(tc)
-                // (textEl as ECElement).disableLabelLayout = true -> DEFERRED (no ECElement.disableLabelLayout field).
+                innerStore.getECElementProps(textEl).disableLabelLayout = true
             }
 
             // const textStyle = textEl.style;
@@ -1307,23 +1369,14 @@ open class TreemapView: ChartView {
             textStyle.truncateMinChar = 2
             textStyle.lineOverflow = "truncate"
 
-            // addDrillDownIcon(textStyle, upperLabelRect, thisLayout): a leaf-root node (a node at
-            //   `leafDepth` that still has hidden children — i.e. it is drillable) gets its label
-            //   prefixed with the series `drillDownIcon` (default '▶').
-            if upperLabelRect == nil,
-               (thisLayout["isLeafRoot"] as? Bool) ?? false,
-               let icon = seriesModel.get("drillDownIcon", true) as? String, !icon.isEmpty,
-               let curText = textStyle.text, !curText.isEmpty {
-                textStyle.text = icon + "  " + curText
-                if let emphasisState = textEl.getState("emphasis"),
-                   var emphasisStyle = emphasisState.textStyle,
-                   let emphasisText = emphasisStyle.text, !emphasisText.isEmpty {
-                    emphasisStyle.text = icon + "  " + emphasisText
-                    emphasisState.textStyle = emphasisStyle
-                }
+            textStyle.text = addDrillDownIcon(textStyle.text, upperLabelRect, thisLayout)
+            if let textEmphasisState = textEl.getState("emphasis") {
+                let text = addDrillDownIcon(textEmphasisState.textStyle?.text, upperLabelRect, thisLayout)
+                textEmphasisState.textStyle?.text = text
             }
 
-            textEl.useStyle(textStyle)
+            textEl.textStyle = textStyle
+            textEl.dirtyStyle()
             textEl.name = "treemapLabel"
 
             // Upstream assigns `textEl.beforeUpdate` so animation, roam and re-root always use the
@@ -1339,12 +1392,24 @@ open class TreemapView: ChartView {
                 if currentStyle.width != width || currentStyle.height != height {
                     currentStyle.width = width
                     currentStyle.height = height
-                    textEl.useStyle(currentStyle)
+                    textEl.textStyle = currentStyle
+                    textEl.dirtyStyle()
                 }
             }
             textEl.beforeUpdateCallback = updateLabelBox
             updateLabelBox()
 
+        }
+
+        // function addDrillDownIcon(style, upperLabelRect, thisLayout)
+        // takes and returns `style.text`, because the styles are values here. A leaf-root node (a node at
+        // `leafDepth` that still has hidden children, so it is drillable) gets the series `drillDownIcon`.
+        func addDrillDownIcon(_ text: String?, _ upperLabelRect: RectLike?, _ thisLayout: [String: Any]) -> String? {
+            guard upperLabelRect == nil, (thisLayout["isLeafRoot"] as? Bool) ?? false, let text = text else {
+                return text
+            }
+            let iconChar = seriesModel.get("drillDownIcon", true)
+            return number.jsTruthy(iconChar) ? "\(number.jsString(iconChar)) \(text)" : text
         }
     }
 }
@@ -1360,6 +1425,15 @@ private func calculateZ2(_ depth: Double, _ z2InLevel: Double) -> Double {
     return depth * Z2_BASE + z2InLevel
 }
 
+// The rect of `root.getLayout()`.
+private func treemapRootRect(_ root: TreeNode) -> BoundingRect? {
+    guard let layout = root.getLayout() as? [String: Any],
+          let x = number.optionNumber(layout["x"]), let y = number.optionNumber(layout["y"]),
+          let width = number.optionNumber(layout["width"]), let height = number.optionNumber(layout["height"])
+    else { return nil }
+    return BoundingRect(x, y, width, height)
+}
+
 // Helpers (not upstream symbols): build the `{x,y,width,height,r}` RectShape / RectLike bags.
 private func makeRectShape(_ x: Double, _ y: Double, _ width: Double, _ height: Double, _ r: Any?) -> RectShape {
     var shape = RectShape()
@@ -1367,22 +1441,8 @@ private func makeRectShape(_ x: Double, _ y: Double, _ width: Double, _ height: 
     shape.y = y
     shape.width = width
     shape.height = height
-    shape.r = rectRadiusFromOption(r)
+    shape.r = barRectRadiusFromOption(r)
     return shape
-}
-
-// upstream `r: borderRadius` where borderRadius = get('borderRadius') || 0 — a scalar OR a
-// per-corner `number[]` ([r1,r2,r3,r4] shorthands). A falsy scalar (nil / 0) → no rounding.
-private func rectRadiusFromOption(_ r: Any?) -> RectRadius? {
-    if let arr = r as? [Double] {
-        return arr.isEmpty ? nil : .array(arr)
-    }
-    if let arr = r as? [Any] {
-        let ds = arr.map { ($0 as? Double) ?? Double(($0 as? Int) ?? 0) }
-        return ds.isEmpty ? nil : .array(ds)
-    }
-    let d = (r as? Double) ?? Double((r as? Int) ?? 0)
-    return d != 0 ? .number(d) : nil
 }
 
 private func makeRectLike(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> RectLike {
@@ -1409,7 +1469,7 @@ private func treemapNormalizeCssArray4(_ p: NumberOrNumberArray?) -> [Double] {
     }
 }
 
-// Phase 49 (hover-emphasis): resolve a treemap node `emphasis.focus` string to its lineage index set
+// Resolve a treemap node `emphasis.focus` string to its lineage index set
 //   (upstream TreemapView.ts:822-825). 'ancestor' / 'descendant' → that side's dataIndices (the
 //   ARRAY-focus form `states.blurSeries` consumes); any other focus ('self'/'series'/indices/nil) passes
 //   through unchanged.
@@ -1419,16 +1479,6 @@ private func treemapResolveFocus(_ focus: InnerFocus?, _ node: TreeNode) -> Inne
     case "descendant": return node.getDescendantIndices()
     default:           return focus
     }
-}
-
-private func treemapNumber(_ value: Any?) -> Double? {
-    if let value = value as? Double { return value }
-    if let value = value as? Int { return Double(value) }
-    if let value = value as? NSNumber,
-       !(value === kCFBooleanTrue || value === kCFBooleanFalse) {
-        return value.doubleValue
-    }
-    return nil
 }
 
 // export default TreemapView;  -> `open class TreemapView` above.

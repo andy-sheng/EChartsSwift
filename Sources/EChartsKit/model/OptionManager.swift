@@ -22,14 +22,14 @@ import Foundation
 import ZRenderKit  // upstream: each, clone, map, isTypedArray, setAsPrimitive, isArray, isObject from 'zrender/src/core/util'
 
 // upstream imports (translated against the conventional public API of sibling files):
-//   import ExtensionAPI from '../core/ExtensionAPI';                 -> ExtensionAPI (util/types.swift placeholder protocol; core/ExtensionAPI not ported yet)
+//   import ExtensionAPI from '../core/ExtensionAPI';                 -> ExtensionAPI (core/ExtensionAPI.swift)
 //   import {
 //       OptionPreprocessor, MediaQuery, ECUnitOption, MediaUnit, ECBasicOption, SeriesOption
 //   } from '../util/types';                                         -> OptionPreprocessor / MediaQuery / ECUnitOption / MediaUnit / ECBasicOption / SeriesOption (EChartsKit util/types.swift)
-//   import GlobalModel, { InnerSetOptionOpts } from './Global';     -> GlobalModel (util/types.swift placeholder; real type lands this phase). InnerSetOptionOpts -> `Any?` (see setOption note).
-//   import { normalizeToArray } from '../util/model';               -> model.normalizeToArray (EChartsKit util/model.swift)
+//   import GlobalModel, { InnerSetOptionOpts } from './Global';     -> GlobalModel (model/Global.swift). InnerSetOptionOpts -> `Any?` (see setOption note).
+//   import { normalizeToArray } from '../util/model';               -> model.normalizeToArray (EChartsKit util/modelUtil.swift)
 //   import { each, clone, map, isTypedArray, setAsPrimitive, isArray, isObject } from 'zrender/src/core/util'; -> util.* (ZRenderKit)
-//   import { DatasetOption } from '../component/dataset/install';   -> dynamic bag (dataset option) — component/dataset not ported; accessed via the `[String: Any]` bag.
+//   import { DatasetOption } from '../component/dataset/install';   -> dynamic bag (dataset option)
 //   import { error } from '../util/log';                            -> log.error (EChartsKit util/log.swift)
 
 private let QUERY_REG = try! NSRegularExpression(pattern: "^(min|max)?(.+)$")
@@ -94,8 +94,7 @@ final class OptionManager {
     //   (`rawOption.baseOption`, `baseOption = rawOption`, `clone(rawOption)`), which the typed
     //   `ECBasicOption` struct cannot support. Reserved keys are accessed by string.
     // upstream `opt: InnerSetOptionOpts` (from model/Global). It is read only by the
-    //   commented-out `mergeToBackupOption`, so it is unused by the active code; typed `Any?` to
-    //   avoid a fragile cross-file dependency until model/Global lands.
+    //   commented-out `mergeToBackupOption`, so it is unused by the active code and typed `Any?`.
     func setOption(
         _ rawOption: ECUnitOption?,
         _ optionPreprocessorFuncs: [OptionPreprocessor],
@@ -112,8 +111,8 @@ final class OptionManager {
                 if let seriesDict = series as? [String: Any],
                    let data = seriesDict["data"],
                    util.isTypedArray(data) {
-                    // setAsPrimitive(series.data) — resolved no-op. The provider `util.setAsPrimitive`
-                    //   is ported (ZRenderKit util), but neither overload accepts this operand and it
+                    // setAsPrimitive(series.data) — resolved no-op. No overload of `util.setAsPrimitive`
+                    //   (ZRenderKit util) accepts this operand, and it
                     //   needs none: `isTypedArray` matches `ContiguousArray<…>`, a VALUE type with no
                     //   in-band slot and no identity. What the tag buys upstream (clone must not
                     //   traverse/copy the user's typed array) already holds — `util.clone` matches
@@ -217,7 +216,6 @@ final class OptionManager {
             let timelineModel = ecModel.getComponent("timeline")
             if let timelineModel = timelineModel {
                 // upstream: option = clone(timelineOptions[(timelineModel as TimelineModel).getCurrentIndex()]);
-                //   `TimelineModel` (component/timeline) is now ported; read the real current index.
                 var currentIndex = (timelineModel as? TimelineModel)?.getCurrentIndex() ?? 0
                 // upstream `timelineOptions[currentIndex]` is `undefined` when out of range, and
                 //   `clone(undefined)` yields `undefined` (→ nil here). Guard the Swift index access;
@@ -239,9 +237,6 @@ final class OptionManager {
     func getMediaOption(_ ecModel: GlobalModel) -> [ECUnitOption] {
         // const ecWidth = this._api.getWidth();
         // const ecHeight = this._api.getHeight();
-        // upstream: const ecWidth = this._api.getWidth(); const ecHeight = this._api.getHeight();
-        //   `core/ExtensionAPI` now provides `getWidth()`/`getHeight()` (forwarded to the EC instance),
-        //   so viewport-driven media resolution reads the real size.
         _ = ecModel  // upstream `getMediaOption(ecModel)` never reads `ecModel`.
         let ecWidth: Double = self._api.getWidth()
         let ecHeight: Double = self._api.getHeight()
@@ -357,6 +352,10 @@ private func parseRawOption(
     _ isNew: Bool
 ) -> ParsedRawOption {
     var rawOption: ECUnitOption = rawOptionIn ?? [:]
+    // A JSON `null` is absent, as every check below is a truthiness check upstream.
+    for key in ["baseOption", "timeline", "options", "media"] where rawOption[key] is NSNull {
+        rawOption[key] = nil
+    }
     var mediaList: [MediaUnit] = []
     var mediaDefault: MediaUnit?
     var baseOption: ECUnitOption
@@ -364,7 +363,7 @@ private func parseRawOption(
     let declaredBaseOption = rawOption["baseOption"] as? ECUnitOption
     // Compatible with ec2, [RAW_OPTION_PATTERNS] above.
     let timelineOnRoot = rawOption["timeline"]
-    let timelineOptionsOnRoot = rawOption["options"] as? [ECUnitOption]
+    var timelineOptionsOnRoot = rawOption["options"] as? [ECUnitOption]
     let mediaOnRoot = rawOption["media"]
     let hasMedia = rawOption["media"] != nil
     let hasTimeline = (
@@ -396,9 +395,7 @@ private func parseRawOption(
     if hasMedia {
         if util.isArray(mediaOnRoot) {
             // Media entries come from the dynamic ECUnitOption bag as [[String: Any]], NOT typed
-            // MediaUnit structs — `as? [MediaUnit]` was always nil, silently dropping all media
-            // (PORT_STATUS §29 #0c). Build the typed MediaUnit/MediaQuery from the bag by key,
-            // exactly as the timeline `options` path reads its entries.
+            // MediaUnit structs. Build the typed MediaUnit/MediaQuery from the bag by key.
             util.each(mediaOnRoot as? [Any]) { rawMediaAny, _ in
                 guard let rawMedia = rawMediaAny as? [String: Any] else { return }
                 // upstream: if (singleMedia && singleMedia.option) { ... }
@@ -424,20 +421,15 @@ private func parseRawOption(
         }
     }
 
-    doPreprocess(baseOption)
-    util.each(timelineOptionsOnRoot) { option, _ in doPreprocess(option) }
-    util.each(mediaList) { media, _ in doPreprocess(media.option) }
+    doPreprocess(&baseOption)
+    for i in 0..<(timelineOptionsOnRoot?.count ?? 0) { doPreprocess(&timelineOptionsOnRoot![i]) }
+    for i in 0..<mediaList.count { doPreprocess(&mediaList[i].option) }
 
-    // POTENTIAL-BUG: upstream preprocessors mutate the shared `option` object in place (JS reference).
-    //   The conventional `OptionPreprocessor = (ECUnitOption, Bool) -> Void` typealias takes the
-    //   option by value (`ECUnitOption` = `[String: Any]`), so mutations cannot propagate back to
-    //   the stored `baseOption`/`timelineOptions`/`mediaList`. Preprocessing via THIS seam is
-    //   therefore effectively a no-op until the typealias returns/mutates via `inout`. Currently
-    //   inert: the built-in preprocessors run separately via `&opt` in ECharts.setOption, and no
-    //   external preprocessor is registered here (echarts.registerPreprocessor is not ported).
-    func doPreprocess(_ option: ECUnitOption) {
-        util.each(optionPreprocessorFuncs) { preProcess, _ in
-            preProcess(option, isNew)
+    // upstream preprocessors mutate the shared `option` object; it is a value here, so it is
+    //   passed `inout` and the loops above write the result back into its container.
+    func doPreprocess(_ option: inout ECUnitOption) {
+        for preProcess in optionPreprocessorFuncs {
+            preProcess(&option, isNew)
         }
     }
 
@@ -455,16 +447,21 @@ private func parseRawOption(
  * Can use max or min as prefix.
  */
 // Build a typed MediaQuery from the dynamic `query` bag (media entries live in the [String: Any]
-// option tree — see parseRawOption §29 #0c). Only the six min/max width/height/aspectRatio keys
+// option tree). Only the six min/max width/height/aspectRatio keys
 // are meaningful to applyMediaQuery.
 private func buildMediaQuery(_ d: [String: Any]) -> MediaQuery {
+    // An absent key does not take part in the query; a value that is not numeric becomes NaN, which
+    // compares false like in upstream.
+    func bound(_ attr: String) -> Double? {
+        return d[attr].map { number.numericToNumber($0) }
+    }
     var q = MediaQuery()
-    q.minWidth = d["minWidth"] as? Double
-    q.maxWidth = d["maxWidth"] as? Double
-    q.minHeight = d["minHeight"] as? Double
-    q.maxHeight = d["maxHeight"] as? Double
-    q.minAspectRatio = d["minAspectRatio"] as? Double
-    q.maxAspectRatio = d["maxAspectRatio"] as? Double
+    q.minWidth = bound("minWidth")
+    q.maxWidth = bound("maxWidth")
+    q.minHeight = bound("minHeight")
+    q.maxHeight = bound("maxHeight")
+    q.minAspectRatio = bound("minAspectRatio")
+    q.maxAspectRatio = bound("maxAspectRatio")
     return q
 }
 

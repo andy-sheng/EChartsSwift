@@ -23,7 +23,7 @@ import ZRenderKit
 //   import Element from 'zrender/src/Element';        → ZRenderKit.Element
 //   import { DataModel, ECEventData, BlurScope, InnerFocus, SeriesDataType,
 //            ComponentMainType, ComponentItemTooltipOption } from './types';  → sibling types.swift
-//   import { makeInner } from './model';              → sibling model.swift (`model.makeInner`)
+//   import { makeInner } from './model';              → sibling modelUtil.swift (`model.makeInner`)
 
 public enum SSRItemType: String {   // upstream: type SSRItemType = 'chart' | 'legend'
     case chart = "chart"
@@ -40,10 +40,10 @@ public final class ECData {
     public var dataIndex: Double?
     // `weak` (upstream relies on GC). This is a BACK-reference from a graphic element to
     //   the model that owns it, and a strong edge closes a permanent retain cycle: `makeInner`'s
-    //   backing `WeakMap` is an NSMapTable with weak KEYS but STRONG VALUES, so this bag is retained
-    //   while its Element key lives; the marker views assign `dataModel = mlModel/mpModel/maModel`,
+    //   `WeakMap` hangs this bag on its Element key, so it is retained while the key lives; the marker
+    //   views assign `dataModel = mlModel/mpModel/maModel`,
     //   and `markerModel.setData(data)` makes the model own the `SeriesData`, whose `_graphicEls`
-    //   strongly holds those same Elements. The weak key would then never be cleared. The referenced
+    //   strongly holds those same Elements. They would then never be released. The referenced
     //   models are owned by `GlobalModel` (component/series maps) for their whole lifetime, so `weak`
     //   does not shorten the useful lifetime; if the model IS torn down, readers fall back to the
     //   `ecModel.getSeriesByIndex(...)` arm (ECharts.swift packEventData) rather than resurrecting it.
@@ -71,8 +71,7 @@ public final class ECData {
     public struct TooltipConfig {
         // Target item name to locate tooltip.
         public var name: String
-        // upstream `ComponentItemTooltipOption<unknown>`; depends on sibling
-        //   types.swift modeling `ComponentItemTooltipOption` as a generic.
+        // upstream `ComponentItemTooltipOption<unknown>`
         public var option: ComponentItemTooltipOption<Any>
         public init(name: String, option: ComponentItemTooltipOption<Any>) {
             self.name = name
@@ -89,32 +88,15 @@ public final class ECData {
 public enum innerStore {
 
     // upstream `makeInner<ECData, Element>()` lazily creates an empty `{}` bag per host.
-    //   Swift generics cannot construct `T` without a factory, so we assume the sibling
-    //   `model.makeInner(_:)` API takes a factory closure: `(@escaping () -> T) -> (Host) -> T`.
+    //   Swift generics cannot construct `T` without a factory, so `model.makeInner(_:)` takes one.
     public static let getECData: (Element) -> ECData = model.makeInner { ECData() }
 
     // ------------------------------------------------------------------------
-    // note (adaptation, NO upstream symbol — nothing to grep for upstream). Upstream augments
-    //   zrender's `Element` IN PLACE (`(el as ECElement).tooltipDisabled = true`, CustomView.ts:1052)
-    //   because TS declaration-merges `interface ECElement extends Element`. In THIS port `ECElement`
+    // Not in upstream. Upstream augments zrender's `Element` IN PLACE
+    //   (`(el as ECElement).tooltipDisabled = true`, CustomView.ts:1052). In THIS port `ECElement`
     //   (util/types.swift) is a plain protocol that NO concrete scene-graph type conforms to, so its
-    //   props have to live in a per-element side store — the same idiom `states.getHighDownInner`
-    //   already uses for the high-down half of that same interface.
-    //   Only the props actually READ at runtime are modeled; add more here as they go live (the rest
-    //   are still marked `// upstream: (el as ECElement).<prop>` + DEFERRED at their call sites).
-    //
-    //   WHICH BAG? (the rule, stated once on `ECElement` itself — util/types.swift — and mirrored on
-    //     `states.HighDownInner`; there are exactly TWO bags for the one upstream interface and a third
-    //     must not be invented):
-    //       • high-down props — `hoverState`, `selected`, `onHoverStateChange`, `z2EmphasisLift`,
-    //         `z2SelectLift`, `highDownSilentOnTouch` → `states.getHighDownInner` (util/states.swift),
-    //         which also carries upstream's `ExtendedProps`.
-    //       • EVERYTHING ELSE — `tooltipDisabled` (live, below) and, when they land,
-    //         `disableLabelAnimation` / `forceLabelAnimation` / `disableLabelLayout` /
-    //         `disableMorphing` → HERE.
-    //   PLACEMENT: upstream `util/innerStore.ts` contains only `ECData` + `setCommonECData`, so this
-    //     store is an ADDITION to the file (it is the file that already owns the `makeInner`-on-Element
-    //     idiom); it has no upstream line to diff against — see the rule above instead.
+    //   props live in per-element side stores: the high-down ones in `states.getHighDownInner`,
+    //   `disableMorphing` in `getMorphInner` (animation/morphTransitionHelper.swift), the others here.
     // ------------------------------------------------------------------------
     public final class ECElementProps {
         /// upstream `ECElement['tooltipDisabled']` — "Force disable triggering tooltip".
@@ -128,11 +110,15 @@ public enum innerStore {
         public var forceLabelAnimation: Bool?
         public var disableLabelAnimation: Bool?
 
-        /// Per-element stores used by LabelManager._animateLabels. Upstream keeps these in
-        /// `labelLayoutInnerStore(textEl)` / `labelLineAnimationStore(guideLine)` WeakMaps.
-        /// They live in the already-designated ECElement side store in Swift.
-        public var labelOldLayout: [String: Double]?
-        public var labelLineOldPoints: [[Double]]?
+        /// Upstream `ECElement.disableLabelLayout`.
+        public var disableLabelLayout: Bool?
+
+        /// `labelLayoutInnerStore(textEl)` and, for `oldLayout`, `labelLineAnimationStore(guideLine)` of
+        /// LabelManager.ts.
+        var oldLayout: [String: Any]?
+        var oldLayoutSelect: [String: Any]?
+        var oldLayoutEmphasis: [String: Any]?
+        var needsUpdateLabelLine: Bool?
         public init() {}
     }
     public static let getECElementProps: (Element) -> ECElementProps = model.makeInner { ECElementProps() }

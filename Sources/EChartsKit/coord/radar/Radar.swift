@@ -66,7 +66,8 @@ public final class Radar: CoordinateSystemMaster {
     public var startAngle: Double = 0
 
     // upstream: private _model: RadarModel;
-    private let _model: RadarModel
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _model: RadarModel!
 
     // upstream: private _indicatorAxes: IndicatorAxis[];
     private var _indicatorAxes: [IndicatorAxis] = []
@@ -156,7 +157,7 @@ public final class Radar: CoordinateSystemMaster {
 
         let center = (radarModel.get("center") as? [Any]) ?? []
         // const clockwise = radarModel.get('clockwise') || false;
-        let clockwise = (radarModel.get("clockwise") as? Bool) ?? false
+        let clockwise = number.jsTruthy(radarModel.get("clockwise"))
         let viewSize = Swift.min(refContainer.width, refContainer.height) / 2
         self.cx = number.parsePercent(center.count > 0 ? center[0] : nil, refContainer.width) + refContainer.x
         self.cy = number.parsePercent(center.count > 1 ? center[1] : nil, refContainer.height) + refContainer.y
@@ -164,7 +165,7 @@ public final class Radar: CoordinateSystemMaster {
         // this.startAngle = radarModel.get('startAngle') * Math.PI / 180;
         //   default startAngle is 90 (stored as an Int literal) → coerce Int→Double, else the whole
         //   radar rotates 90° (axis[0] would point right instead of up).
-        let startAngleDeg = radarNumOpt(radarModel.get("startAngle")) ?? 0
+        let startAngleDeg = number.optionNumber(radarModel.get("startAngle")) ?? 0
         self.startAngle = startAngleDeg * Double.pi / 180
 
         // radius may be single value like `20`, `'80%'`, or array like `[10, '80%']`
@@ -199,10 +200,10 @@ public final class Radar: CoordinateSystemMaster {
     //   Witnesses `CoordinateSystemMaster.update` (which has a no-op default in the protocol extension).
     public func update(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         let indicatorAxes = self._indicatorAxes
-        let radarModel = self._model
+        let radarModel = self._model!
 
         let splitNumber = helper.ensureValidSplitNumber(
-            radarNumOpt(radarModel.get("splitNumber")), RADAR_DEFAULT_SPLIT_NUMBER
+            number.optionNumber(radarModel.get("splitNumber")), RADAR_DEFAULT_SPLIT_NUMBER
         )
         let dummyScale = IntervalScale()
         dummyScale.setExtent(0, splitNumber)
@@ -220,6 +221,9 @@ public final class Radar: CoordinateSystemMaster {
         // console.warn('Not implemented.');
         return false
     }
+
+    // upstream does not define the optional `getRect` for this coordinate system.
+    public func getRect() -> RectLike? { nil }
 
     // upstream: static dimensions: string[] = [];  (Radar dimensions is based on the data.)
     //   The coord-sys creator reports this static (empty) dimension list.
@@ -241,7 +245,7 @@ public final class Radar: CoordinateSystemMaster {
             if (radarSeries.get("coordinateSystem") as? String) == COORD_SYS_TYPE_RADAR {
                 // Inject coordinate system
                 // const radar = radarSeries.coordinateSystem = radarList[radarSeries.get('radarIndex') || 0];
-                let radarIndex = Int(radarNumOpt(radarSeries.get("radarIndex")) ?? 0)
+                let radarIndex = number.optionInt(radarSeries.get("radarIndex") ?? 0.0) ?? -1
                 let radar = radarIndex >= 0 && radarIndex < radarList.count ? radarList[radarIndex] : nil
                 radarSeries.coordinateSystem = radar
                 if let radar = radar {
@@ -254,16 +258,6 @@ public final class Radar: CoordinateSystemMaster {
         }
         return radarList
     }
-}
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]`
-// defaultOption literals use (e.g. `"startAngle": 90`). A bare `as? Double` returns nil on an
-// Int, which silently drops the value — the recurring Int-vs-Double option-read trap.
-private func radarNumOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }
 
 // JS `isNumber` for the dynamic radius option value (Double / Int / NSNumber, excluding Bool).

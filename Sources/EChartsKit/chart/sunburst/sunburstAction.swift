@@ -31,7 +31,7 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                       -> `GlobalModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                 -> `ExtensionAPI`.
 //   import { extend } from 'zrender/src/core/util';                     -> `util.extend`.
-//   import { deprecateReplaceLog } from '../../util/log';               -> note: dev-only deprecation log (skipped).
+//   import { deprecateReplaceLog } from '../../util/log';               -> EChartsKit.log
 //   import { EChartsExtensionInstallRegisters } from '../../extension'; -> `EChartsExtensionInstallRegisters`.
 //   import { retrieveTargetInfo, aboveViewRoot } from '../helper/treeHelper';  -> `treeHelper.*` (sibling helper).
 
@@ -48,9 +48,7 @@ public func installSunburstAction(_ registers: EChartsExtensionInstallRegisters)
     _ = registers   // registration flows through the module-global `registerAction` (see legendAction.swift).
 
     // registers.registerAction({type: ROOT_TO_NODE_ACTION, update: 'updateView'}, handler)
-    //   `updateView` collapses to a full `update()` in the driver (partial-update fast paths
-    //   unported), which re-runs the layout stage around the new view root and re-renders — the exact
-    //   re-root the drill-down needs.
+    //   `updateView` re-runs the layout stage around the new view root and re-renders.
     var rootToNodeInfo = ActionInfo(type: ROOT_TO_NODE_ACTION)
     rootToNodeInfo.update = "updateView"
     registerAction(rootToNodeInfo) { payload, ecModel, _ in
@@ -76,10 +74,10 @@ public func installSunburstAction(_ registers: EChartsExtensionInstallRegisters)
                 // const originViewRoot = model.getViewRoot();
                 // if (originViewRoot) { payload.direction = aboveViewRoot(...) ? 'rollUp' : 'drillDown'; }
                 //   `getViewRoot()` is non-optional in the port (always resolves), so the `if` is implicit.
-                //   The dynamic `direction` field lives in `payload.other` (same form as the registry's
-                //   treemapRootToNode convention). No view reads it upstream (sunburstAction.ts is the only
-                //   file under chart/sunburst that mentions it), but it IS observable on the emitted
-                //   `sunburstrootttonode` event, so the write is replicated and returned below.
+                //   The dynamic `direction` field lives in `payload.other`. No view reads it upstream
+                //   (sunburstAction.ts is the only file under chart/sunburst that mentions it), but it IS
+                //   observable on the emitted `sunburstrootttonode` event, so the write is replicated and
+                //   returned below.
                 payload.other["direction"] = treeHelper.aboveViewRoot(model.getViewRoot(), targetInfo.node)
                     ? "rollUp" : "drillDown"
                 // model.resetViewRoot(targetInfo.node);
@@ -93,10 +91,7 @@ public func installSunburstAction(_ registers: EChartsExtensionInstallRegisters)
     }
 
     // registers.registerAction({type: HIGHLIGHT_ACTION, update: 'none'}, handler)  — a DEPRECATED alias
-    //   that resolves the target node's dataIndex and fast-forwards to the ported `highlight` action.
-    //   The sunburst emphasis/blur state wiring it forwards into is now ported (SunburstPiece routes
-    //   `states.toggleHoverEmphasis`; `highlight`/`downplay` are registered in actionRegister.swift and
-    //   dispatch through `updateDirectly` → `view.highlight`/`downplay`).
+    //   that resolves the target node's dataIndex and fast-forwards to the `highlight` action.
     var highlightInfo = ActionInfo(type: HIGHLIGHT_ACTION)
     highlightInfo.update = "none"
     registerAction(highlightInfo) { payload, ecModel, api in
@@ -119,8 +114,9 @@ public func installSunburstAction(_ registers: EChartsExtensionInstallRegisters)
             }
         }
 
-        // if (__DEV__) { deprecateReplaceLog('sunburstHighlight', 'highlight'); }
-        //   dev-only deprecation log skipped (no __DEV__ / logging path wired; see the import note above).
+        if __DEV__ {
+            log.deprecateReplaceLog("sunburstHighlight", "highlight")
+        }
 
         // api.dispatchAction(extend(payload, {type: 'highlight'}));
         payload.type = "highlight"
@@ -130,15 +126,16 @@ public func installSunburstAction(_ registers: EChartsExtensionInstallRegisters)
     }
 
     // registers.registerAction({type: UNHIGHLIGHT_ACTION, update: 'updateView'}, handler)  — a DEPRECATED
-    //   alias that fast-forwards to the ported `downplay` action (no target-node resolution upstream).
+    //   alias that fast-forwards to the `downplay` action (no target-node resolution upstream).
     var unhighlightInfo = ActionInfo(type: UNHIGHLIGHT_ACTION)
     unhighlightInfo.update = "updateView"
     registerAction(unhighlightInfo) { payload, _, api in
         // payload = extend({}, payload);  — value-type clone.
         var payload = payload
 
-        // if (__DEV__) { deprecateReplaceLog('sunburstUnhighlight', 'downplay'); }
-        //   dev-only deprecation log skipped (see the import note above).
+        if __DEV__ {
+            log.deprecateReplaceLog("sunburstUnhighlight", "downplay")
+        }
 
         // api.dispatchAction(extend(payload, {type: 'downplay'}));
         payload.type = "downplay"

@@ -70,13 +70,11 @@ public func matrixPrepareCustom(_ coordSys: Matrix) -> [String: Any] {
 private func matrixDataToLayoutOptFromDict(_ opt: [String: Any]?) -> MatrixDataToLayoutOpt? {
     guard let opt = opt else { return nil }
     var out = MatrixDataToLayoutOpt()
-    if let clampInt = opt["clamp"] as? Int {
+    if let clampInt = number.optionInt(opt["clamp"]) {
         out.clamp = clampInt
     } else if let clampKind = opt["clamp"] as? String {
         out.clamp = MatrixClampOption.byKind(clampKind)
     }
-    if let ignore = opt["ignoreMergeCells"] as? Bool {
-        out.ignoreMergeCells = ignore
-    }
+    out.ignoreMergeCells = number.jsTruthy(opt["ignoreMergeCells"])
     return out
 }

@@ -9,12 +9,16 @@ recordings.
 ```
 Oracle/
   dump-displaylist.js   # the generator: ECharts SSR → fixtures
+  dump-geometry.js      # bounding rects and hit tests of zrender shapes → fixtures/geometry.json
+  dump-interactions.js  # charts after updates, highlights, mouse moves, resizes → fixtures/interactions.json
   options/*.json        # inputs: minimal ECharts options, one per geometry case
+  interactions.json     # inputs of dump-interactions.js: options and actions, step by step
   fixtures/*.json       # outputs: the golden recordings (generated; commit them)
   README.md             # this file
 ```
 
-The Swift consumer lives at `Tests/ZRenderKitTests/GoldenTests.swift`.
+The Swift consumers live at `Tests/ZRenderKitTests/GoldenTests.swift`, `GeometryGoldenTests.swift` and
+`Tests/EChartsKitTests/InteractionGoldenTests.swift`.
 
 ---
 
@@ -55,21 +59,17 @@ cd Oracle
 node dump-displaylist.js            # regenerate every fixture from options/*.json
 node dump-displaylist.js sector     # just options/sector.json → fixtures/sector.json
 node dump-displaylist.js path/to/opt.json myname   # arbitrary option file
+node dump-geometry.js               # fixtures/geometry.json
+node dump-interactions.js           # fixtures/interactions.json
 ```
 
-### Getting ECharts (node_modules-free checkout supported)
+### Getting ECharts
 
-The script resolves ECharts in this order:
+The script takes the first of these:
 
-1. `require('echarts')` — if installed normally;
-2. `ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js` env var;
-3. a hard-coded fallback to the clone this harness was authored against.
-
-If none resolve it prints the fix and exits non-zero. The simplest durable setup:
-
-```bash
-cd Oracle && npm init -y && npm i echarts@6
-```
+1. the `ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js` env var,
+2. `upstream/echarts/dist/echarts.js`, the pinned version (`scripts/sync-upstream.sh` downloads it),
+3. `require('echarts')`.
 
 The CommonJS UMD bundle (`dist/echarts.js`) runs under plain `node` — no jsdom/browser
 needed; the SVG renderer and SSR path are bundled in. (We pin to the ECharts version
@@ -81,17 +81,24 @@ recorded in each fixture's `echartsVersion` field; bump deliberately and re-base
 
 `Tests/ZRenderKitTests/GoldenTests.swift` has two layers:
 
-- **`testRebuiltDMatchesOracle()` — runs today.** For every Path element it drives a
-  Swift `PathRebuilder` (`GoldenPathRebuilder`) with the fixture's `pathCommands` and
-  asserts our canonical formatter reproduces `rebuiltD` exactly. This pins down the
-  `PathRebuilder` surface **and** the JS↔Swift number-formatting contract *before* any
-  geometry is ported. `testAllFixturesLoad()` checks the fixtures decode.
+- **`testRebuiltDMatchesOracle()`** drives a Swift `PathRebuilder` (`GoldenPathRebuilder`) with the
+  fixture's `pathCommands`, for every Path element, and asserts our canonical formatter reproduces
+  `rebuiltD` exactly. This pins down the `PathRebuilder` surface **and** the JS↔Swift
+  number-formatting contract, independent of the shape math. `testAllFixturesLoad()` checks the
+  fixtures decode.
 
-- **`testSwiftBuildPathMatchesOracle()` — the intended end state**, written out but
-  compiled out behind `#if PORT_TODO_GOLDEN` because it references not-yet-ported types
-  (`PathProxy`, `Sector`, …). It shows the real pattern: build the path the Swift way
-  (`Sector.buildPath(proxy, shape)`), replay through `proxy.rebuildPath(rb, 1)`, then make
-  the *identical* assertion `rb.dString == el.rebuiltD`.
+- **`testSwiftBuildPathMatchesOracle()`** builds each shape the Swift way (`Sector.buildPath(...)`),
+  replays it through `proxy.rebuildPath(rb, 1)`, and makes the *identical* assertion
+  `rb.dString == el.rebuiltD`.
+
+`Tests/ZRenderKitTests/GeometryGoldenTests.swift` compares `getBoundingRect()` and `contain()` of the
+shapes with `fixtures/geometry.json`, which `dump-geometry.js` writes from the zrender in `upstream/`.
+
+`Tests/EChartsKitTests/InteractionGoldenTests.swift` plays the steps of `interactions.json` in a live
+`EChartsView` and compares every element of the display list, after every step, with the recording of
+`dump-interactions.js`: path in pixels, text, paint, z order, states. To add a scenario, append it to
+`interactions.json` with short animations, and run the script. A scenario with a function in its option does
+not fit into JSON; write a test with the values that echarts.js gives, as in `CustomElementUpdateTests.swift`.
 
 ### Number-format parity (load-bearing)
 
@@ -103,7 +110,7 @@ re-check both formatters.
 
 ---
 
-## Adding a new fixture (as later phases land)
+## Adding a new fixture
 
 1. Drop a `options/<name>.json` — either a bare ECharts option, or
    `{ "description": "...", "option": { ... } }`. Prefer one shape per fixture (isolate the
@@ -111,8 +118,8 @@ re-check both formatters.
    hits `PathProxy`.
 2. `node dump-displaylist.js <name>` → `fixtures/<name>.json`. Commit both files.
 3. Add `<name>` to `GoldenTests.allFixtures`. `testRebuiltDMatchesOracle` now covers it.
-4. When the matching Swift shape is ported, add a case to the (un-guarded) layer-2 test so
-   the Swift `buildPath` itself — not just the replay — is checked against `rebuiltD`.
+4. Add a case to `testSwiftBuildPathMatchesOracle` so the Swift `buildPath` itself — not just the
+   replay — is checked against `rebuiltD`.
 
 ### Current fixtures (geometry foundation)
 

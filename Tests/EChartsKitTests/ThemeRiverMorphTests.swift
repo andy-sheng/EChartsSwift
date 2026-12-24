@@ -9,19 +9,19 @@ import XCTest
 
 final class ThemeRiverMorphTests: XCTestCase {
 
-    // Collect every ThemeRiverBand (name "item") across the chart views' groups.
-    private func bands(_ ec: ECharts) -> [ThemeRiverBand] {
-        var out: [ThemeRiverBand] = []
+    // Collect every ECPolygon (name "item") across the chart views' groups.
+    private func bands(_ ec: ECharts) -> [ECPolygon] {
+        var out: [ECPolygon] = []
         for v in ec.testChartViews {
             _ = v.group.traverse({ el in
-                if let b = el as? ThemeRiverBand, b.name == "item" { out.append(b) }
+                if let b = el as? ECPolygon, b.name == "item" { out.append(b) }
                 return false
             })
         }
         return out
     }
 
-    private func firstBand(_ ec: ECharts) -> ThemeRiverBand? { bands(ec).first }
+    private func firstBand(_ ec: ECharts) -> ECPolygon? { bands(ec).first }
 
     // A themeRiver on a time-type singleAxis: 2 layers (Alpha/Beta) over 3 time samples. Rows are
     // [date, value, layerName].

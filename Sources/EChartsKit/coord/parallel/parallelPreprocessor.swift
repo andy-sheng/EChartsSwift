@@ -99,7 +99,7 @@ private func mergeAxisOptionFromParallel(_ option: inout ECUnitOption) {
 
         // const parallelIndex = axisOption.parallelIndex || 0;
         //   `|| 0` (JS falsy): a missing/0 parallelIndex resolves to 0.
-        let parallelIndex = Int(numOpt(axisOption["parallelIndex"]) ?? 0)
+        let parallelIndex = Int(number.optionNumber(axisOption["parallelIndex"]) ?? 0)
 
         // const parallelOption = modelUtil.normalizeToArray(option.parallel)[parallelIndex] as ParallelSeriesOption;
         let parallelOption = (parallelIndex >= 0 && parallelIndex < parallelList.count)
@@ -126,14 +126,4 @@ private func mergeAxisOptionFromParallel(_ option: inout ECUnitOption) {
     else if !axes.isEmpty {
         option["parallelAxis"] = axes[0]
     }
-}
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]` option
-// literals use. A bare `as? Double` returns nil on an Int, silently dropping the value — the
-// recurring Int-vs-Double option-read trap.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }

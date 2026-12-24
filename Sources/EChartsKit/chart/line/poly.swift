@@ -273,7 +273,7 @@ public struct ECPolylineShape: PathShape {
         switch key {
         case "points": if let v = polyPointsFromAny(value) { points = v }
         case "__points": if let v = polyPointsFromAny(value) { __points = v }
-        case "smooth": if let v = lineHelperToNumberOpt(value) { smooth = v }
+        case "smooth": if let v = number.optionNumber(value) { smooth = v }
         case "smoothConstraint": if let v = value as? Bool { smoothConstraint = v }
         case "smoothMonotone": smoothMonotone = value as? String
         case "connectNulls": if let v = value as? Bool { connectNulls = v }
@@ -447,12 +447,12 @@ public struct ECPolygonShape: PathShape {
     public mutating func animationSet(_ key: String, _ value: Any?) {
         switch key {
         case "points": if let v = polyPointsFromAny(value) { points = v }
-        case "smooth": if let v = lineHelperToNumberOpt(value) { smooth = v }
+        case "smooth": if let v = number.optionNumber(value) { smooth = v }
         case "smoothConstraint": if let v = value as? Bool { smoothConstraint = v }
         case "smoothMonotone": smoothMonotone = value as? String
         case "connectNulls": if let v = value as? Bool { connectNulls = v }
         case "stackedOnPoints": if let v = polyPointsFromAny(value) { stackedOnPoints = v }
-        case "stackedOnSmooth": if let v = lineHelperToNumberOpt(value) { stackedOnSmooth = v }
+        case "stackedOnSmooth": if let v = number.optionNumber(value) { stackedOnSmooth = v }
         default: break
         }
     }
@@ -519,6 +519,6 @@ public final class ECPolygon: Path {
 //   may carry `[Any]` (e.g. from an option dict). Normalise both.
 private func polyPointsFromAny(_ value: Any?) -> [Double]? {
     if let v = value as? [Double] { return v }
-    if let v = value as? [Any] { return v.map { lineHelperToNumberOpt($0) ?? Double.nan } }
+    if let v = value as? [Any] { return v.map { number.optionNumber($0) ?? Double.nan } }
     return nil
 }

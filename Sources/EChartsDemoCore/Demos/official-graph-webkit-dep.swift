@@ -48,7 +48,7 @@ private let webkitDepJSON: [String: Any] = {
 
 // webkitDep.nodes.map(function (node, idx) { node.id = idx; return node; })
 // Each raw node is `{ name, value, category }`; the example stamps its index on as `id` (a NUMBER —
-// jsPlus stringifies it to "0", "1", ... exactly as JS does, so the ids stay index-aligned).
+// the engine stringifies it to "0", "1", ... exactly as JS does, so the ids stay index-aligned).
 private let webkitDepNodes: [[String: Any]] = {
     let raw = (webkitDepJSON["nodes"] as? [[String: Any]]) ?? []
     return raw.enumerated().map { idx, node in

@@ -2,7 +2,7 @@
 //
 // Covers the two new subsystems:
 //   (a) theme/dark.ts — the built-in "dark" theme, resolved by name via `registerTheme('dark', ...)`
-//       (installed in ECharts.installOnce), merged into the option by GlobalModel.mergeTheme.
+//       (a built-in entry of the theme registry), merged into the option by GlobalModel.mergeTheme.
 //       Asserts the dark theme sets `backgroundColor` (dark) + `textStyle.color` (light), and that a
 //       chart renders through the full pipeline with the dark palette (the "dark-theme demo").
 //   (b) core/locale.ts + i18n/{langEN,langZH} — the locale registry. Asserts registerLocale ZH
@@ -19,10 +19,6 @@ import CoreGraphics
 #endif
 
 final class ThemeLocaleTests: XCTestCase {
-
-    // Some suites register empty-data `series.bar` doubles into the GLOBAL registry; re-register the
-    // real model so this order-independent test uses the real data pipeline.
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
 
     private func barOption() -> [String: Any] {
         return [
@@ -94,8 +90,7 @@ final class ThemeLocaleTests: XCTestCase {
 
     /// registerLocale('ZH', ...) round-trips known localized strings through the registered Model.
     func testRegisterLocaleZHRoundTrips() {
-        // ZH is registered by default (installOnce → registerDefaultLocales), but re-register to
-        // exercise registerLocale explicitly and make the test order-independent.
+        // ZH is built in, but re-register to exercise registerLocale explicitly.
         locale.registerLocale("ZH", langZH.option)
 
         let zh = locale.getLocaleModel("ZH")
@@ -107,6 +102,32 @@ final class ThemeLocaleTests: XCTestCase {
         // Case-insensitive lookup key (registerLocale upper-cases the name).
         locale.registerLocale("zh", langZH.option)
         XCTAssertEqual(locale.getLocaleModel("ZH")?.get(["toolbox", "restore", "title"]) as? String, "还原")
+    }
+
+    /// What the app registers must survive the creation of the first chart. (In a process that has not
+    /// created a chart yet, installing the built-ins on first use would overwrite it.)
+    func testAppRegistrationWinsOverBuiltins() {
+        let lang = "FR"
+        defer {
+            locale.registerLocale(lang, langFR.option)
+            ECharts.registerTheme("vintage", vintageTheme.theme)
+        }
+        locale.registerLocale(lang, ["toolbox": ["restore": ["title": "app restore"]]])
+        ECharts.registerTheme("vintage", ["color": ["#123456"]])
+
+        let ec = ECharts(width: 400, height: 300, theme: "vintage", locale: lang)
+        ec.setOption(barOption())
+        XCTAssertEqual(ec.getModel()?.getLocaleModel().get(["toolbox", "restore", "title"]) as? String, "app restore")
+        XCTAssertEqual(ec.getModel()?.get("color") as? [String], ["#123456"])
+        ec.dispose()
+    }
+
+    /// `registerDefaultLocales` is kept for source compatibility and must not undo a registration.
+    func testRegisterDefaultLocalesKeepsAppLocale() {
+        defer { locale.registerLocale("ES", langES.option) }
+        locale.registerLocale("ES", ["toolbox": ["restore": ["title": "app"]]])
+        locale.registerDefaultLocales()
+        XCTAssertEqual(locale.getLocaleModel("ES")?.get(["toolbox", "restore", "title"]) as? String, "app")
     }
 
     /// createLocaleObject clones a known locale, and merges the default (EN) under a non-builtin lang.
@@ -145,7 +166,7 @@ final class ThemeLocaleTests: XCTestCase {
 
     // MARK: - (c) broadened locale spread (FR / DE / ES / JA / RU / PT-br)
 
-    /// Each newly-ported built-in locale is registered (installOnce → registerDefaultLocales) and
+    /// Each newly-ported built-in locale is registered (core/locale.swift) and
     /// exposes its toolbox / aria / time strings through the registered Model. Also checks the
     /// case-insensitive lookup key (registerLocale upper-cases the name).
     func testBroadenedLocalesRegistered() {

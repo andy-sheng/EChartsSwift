@@ -28,10 +28,10 @@ import ZRenderKit
 // import {getDataItemValue} from '../../util/model';      -> model.getDataItemValue (EChartsKit)
 // import { createSourceFromSeriesDataOption, Source, isSourceInstance } from '../Source';
 //   `Source`, `createSourceFromSeriesDataOption`, `isSourceInstance` live in
-//   data/Source.swift (ported by a sibling agent this phase); referenced by conventional API.
+//   data/Source.swift.
 // import {ArrayLike, Dictionary} from 'zrender/src/core/types';   -> ZRenderKit
 // import SeriesData from '../SeriesData';
-//   `SeriesData` (+ its `DataStore`) ported by a sibling agent this phase.
+//   -> `SeriesData` (data/SeriesData.swift).
 // import { error } from '../../util/log';                          -> log.error (EChartsKit)
 
 public protocol DataProvider: AnyObject {
@@ -116,14 +116,12 @@ public final class DefaultDataProvider: DataProvider {
         // Typed array. TODO IE10+?
         if sourceFormat == SOURCE_FORMAT_TYPED_ARRAY {
             if __DEV__ {
-                if dimSize == nil {
-                    // throw new Error('Typed array data must specify dimension size');
-                    fatalError("Typed array data must specify dimension size")
-                }
+                // throw new Error('Typed array data must specify dimension size');
+                util.assert(dimSize != nil, "Typed array data must specify dimension size")
             }
             self._offset = 0
             self._dimSize = dimSize ?? 0
-            self._data = data
+            self._data = typedArrayToDoubles(data)
         }
 
         if __DEV__ {
@@ -206,7 +204,11 @@ private func mountMethods(_ provider: DefaultDataProvider, _ data: OptionSourceD
 
     let methods = providerMethods[getMethodMapKey(sourceFormat, seriesLayoutBy)]
     if __DEV__ {
-        util.assert(methods != nil, "Invalide sourceFormat: " + sourceFormat)
+        // upstream asserts. The format is unknown when the user gives a `source` of an
+        //   unsupported shape or none at all, which must not stop the app: the data is empty then.
+        if methods == nil {
+            log.error("Invalide sourceFormat: " + sourceFormat)
+        }
     }
 
     // extend(provider, methods) — copy the per-format fields onto the provider.
@@ -230,31 +232,7 @@ private func mountMethods(_ provider: DefaultDataProvider, _ data: OptionSourceD
     }
     else {
         let rawItemGetter = getRawSourceItemGetter(sourceFormat, seriesLayoutBy)
-        // PORT PERF (no upstream analogue — JS is untyped): the row-indexed getters below read
-        //   `rawData[idx]` after `rawData as? [Any?]` (getItemSimply / countSimply). When `_data`
-        //   holds a concrete element type (e.g. an inline series `[[Double]]`), `array as? [Any?]`
-        //   bridges EVERY element into a fresh `[Any?]` — O(n) per call. Since `getItem` runs once
-        //   per datum during initData, that is O(n²) (measured: ~9 s for a 10k-point line-lttb).
-        //   Pre-bridge the outer array to `[Any?]` ONCE here so every subsequent per-call cast is a
-        //   same-type O(1) check. Only for the formats whose getters index a `[Any?]` outer array
-        //   (ORIGINAL — inline series data — and OBJECT_ROWS); ARRAY_ROWS/KEYED_COLUMNS getters cast
-        //   to other element types and must keep their raw storage. `appendData` for these formats
-        //   already reassigns `_data` as `[Any?]`, so this is consistent with the append path.
-        if (sourceFormat == SOURCE_FORMAT_ORIGINAL || sourceFormat == SOURCE_FORMAT_OBJECT_ROWS),
-           let bridged = provider._data as? [Any?] {
-            provider._data = bridged
-        }
-        // Same trap for ARRAY_ROWS (a `dataset.source` table): both its getters index `rawData as?
-        //   [[Any]]` per call, and when `_data`'s dynamic type is `Array<Any>` (each row a `[Any]`
-        //   boxed as `Any`) that outer cast DEEP-validates every row on EVERY call — O(rows) per
-        //   getItem, O(rows²) over initData (measured ~14s for candlestick-large's 20k×7 dataset).
-        //   Pre-bridge the table to a true `[[Any]]` ONCE so the per-call cast is a same-type O(1)
-        //   check. (KEYED_COLUMNS is excluded — its getter casts to a `[String: [...]]` dict, not a row
-        //   table.) appendData for array-rows reassigns `_data` wholesale, so this stays consistent.
-        if sourceFormat == SOURCE_FORMAT_ARRAY_ROWS,
-           let bridged = provider._data as? [[Any]] {
-            provider._data = bridged
-        }
+        provider._data = bridgeRawData(data, sourceFormat)
         // upstream binds the `data` reference; we read `provider._data` live so that
         // `appendData` (which reassigns `_data`, since Swift arrays are value types) is visible.
         provider._getItem = { [unowned provider] idx, out in
@@ -264,6 +242,44 @@ private func mountMethods(_ provider: DefaultDataProvider, _ data: OptionSourceD
         provider._count = { [unowned provider] in
             rawCounter(provider._data ?? [], startIndex, dimsDef)
         }
+    }
+}
+
+// PORT PERF (no upstream analogue — JS is untyped): the getters and counters below cast the whole
+//   `rawData` to one container type (`[Any?]`, `[[Any]]`, `[String: [Any?]]`) on every call. When the
+//   value has exactly this type already, that is a cheap check. Otherwise (`[[Double]]` series data,
+//   a `[Any]` of rows, ...) every element is converted again, and since `getItem` runs once per datum,
+//   reading n items takes O(n²). So everything that calls a getter converts the data once, up front.
+func bridgeRawData(_ data: OptionSourceData, _ sourceFormat: SourceFormat) -> OptionSourceData {
+    switch sourceFormat {
+    case SOURCE_FORMAT_ORIGINAL, SOURCE_FORMAT_OBJECT_ROWS:
+        if let bridged = data as? [Any?] { return bridged }
+    case SOURCE_FORMAT_ARRAY_ROWS:
+        if let bridged = data as? [[Any]] { return bridged }
+    case SOURCE_FORMAT_KEYED_COLUMNS:
+        if let bridged = data as? [String: [OptionDataValue]] { return bridged }
+        // Upstream reads `undefined` from a column that is null or a single value.
+        if let columns = data as? [String: Any] {
+            return columns.compactMapValues { $0 as? [OptionDataValue] }
+        }
+    default:
+        break
+    }
+    return data
+}
+
+// The typed array methods read a `[Double]`, as `ContiguousArray<Float>` etc. have no common type.
+private func typedArrayToDoubles(_ data: OptionSourceData) -> OptionSourceData {
+    switch data {
+    case let data as ContiguousArray<Double>: return Array(data)
+    case let data as ContiguousArray<Float>: return data.map { Double($0) }
+    case let data as ContiguousArray<Int8>: return data.map { Double($0) }
+    case let data as ContiguousArray<UInt8>: return data.map { Double($0) }
+    case let data as ContiguousArray<Int16>: return data.map { Double($0) }
+    case let data as ContiguousArray<UInt16>: return data.map { Double($0) }
+    case let data as ContiguousArray<Int32>: return data.map { Double($0) }
+    case let data as ContiguousArray<UInt32>: return data.map { Double($0) }
+    default: return data
     }
 }
 
@@ -329,7 +345,7 @@ private func fillStorageForTypedArray<Buffer: ParsedValueBuffer>(
 }
 
 private let countForTypedArray: (DefaultDataProvider) -> Double = { provider in
-    if let data = provider._data as? [Double] {
+    if let data = provider._data as? [Double], provider._dimSize > 0 {
         return Double(data.count) / provider._dimSize
     }
     return 0
@@ -354,7 +370,7 @@ private let providerMethods: [String: ProviderMethods] = [
         pure: true,
         appendData: { _, _ in
             // throw new Error('Do not support appendData when set seriesLayoutBy: "row".');
-            fatalError("Do not support appendData when set seriesLayoutBy: \"row\".")
+            log.error("Do not support appendData when set seriesLayoutBy: \"row\".")
         }
     ),
 
@@ -390,12 +406,12 @@ private let providerMethods: [String: ProviderMethods] = [
         persistent: false,
         appendData: { provider, newData in
             if __DEV__ {
-                // upstream asserts `isTypedArray(newData)`; Swift typed arrays are
-                // `[Double]`/`ContiguousArray<Double>`, which `util.isTypedArray` does not detect.
+                // upstream asserts `isTypedArray(newData)`; a `[Double]` is as good here, and
+                // `util.isTypedArray` does not detect it.
                 // assert(isTypedArray(newData),
                 //     'Added data must be TypedArray if data in initialization is TypedArray');
             }
-            provider._data = newData
+            provider._data = typedArrayToDoubles(newData)
         },
 
         // Clean self if data is already used.
@@ -413,7 +429,7 @@ private func appendDataSimply(_ provider: DefaultDataProvider, _ newDataAny: Opt
     for i in 0..<newData.count {
         data.append(newData[i])
     }
-    provider._data = data
+    provider._data = bridgeRawData(data, provider.getSource().sourceFormat)
 }
 
 
@@ -521,9 +537,11 @@ public func getRawSourceItemGetter(
 ) -> RawSourceItemGetter {
     let method = rawSourceItemGetterMap[getMethodMapKey(sourceFormat, seriesLayoutBy)]
     if __DEV__ {
-        util.assert(method != nil, "Do not support get item on \"" + sourceFormat + "\", \"" + seriesLayoutBy + "\".")
+        if method == nil {
+            log.error("Do not support get item on \"" + sourceFormat + "\", \"" + seriesLayoutBy + "\".")
+        }
     }
-    return method!
+    return method ?? { _, _, _, _, _ in NSNull() }
 }
 
 
@@ -540,11 +558,11 @@ private let countSimply: RawSourceDataCounter = { rawData, _, _ in
 
 private let rawSourceDataCounterMap: [String: RawSourceDataCounter] = [
     SOURCE_FORMAT_ARRAY_ROWS + "_" + SERIES_LAYOUT_BY_COLUMN: { rawData, startIndex, _ in
-        let len = Double((rawData as? [Any?])?.count ?? 0)
+        let len = Double((rawData as? [[Any]])?.count ?? 0)
         return Swift.max(0, len - startIndex)
     },
     SOURCE_FORMAT_ARRAY_ROWS + "_" + SERIES_LAYOUT_BY_ROW: { rawData, startIndex, _ in
-        let row = (rawData as? [[OptionDataValue]])?.first
+        let row = (rawData as? [[Any]])?.first
         if let row = row {
             return Swift.max(0, Double(row.count) - startIndex)
         }
@@ -564,9 +582,11 @@ public func getRawSourceDataCounter(
 ) -> RawSourceDataCounter {
     let method = rawSourceDataCounterMap[getMethodMapKey(sourceFormat, seriesLayoutBy)]
     if __DEV__ {
-        util.assert(method != nil, "Do not support count on \"" + sourceFormat + "\", \"" + seriesLayoutBy + "\".")
+        if method == nil {
+            log.error("Do not support count on \"" + sourceFormat + "\", \"" + seriesLayoutBy + "\".")
+        }
     }
-    return method!
+    return method ?? { _, _, _ in 0 }
 }
 
 
@@ -611,9 +631,11 @@ private let rawSourceValueGetterMap: [SourceFormat: RawSourceValueGetter] = [
 public func getRawSourceValueGetter(_ sourceFormat: SourceFormat) -> RawSourceValueGetter {
     let method = rawSourceValueGetterMap[sourceFormat]
     if __DEV__ {
-        util.assert(method != nil, "Do not support get value on \"" + sourceFormat + "\".")
+        if method == nil {
+            log.error("Do not support get value on \"" + sourceFormat + "\".")
+        }
     }
-    return method!
+    return method ?? { _, _, _ in nil }
 }
 
 
@@ -641,16 +663,12 @@ public func retrieveRawValue(
         return nil
     }
 
-    // (Phase 31: un-stubbed. `SeriesData.getRawDataItem/getStore/getDimensionIndex` and
-    //  `DataStore.getSource/getDimensionProperty` + `model.getDataItemValue` + the
-    //  `getRawSourceValueGetter` map have all landed, so the faithful body is enabled — the tooltip
-    //  content model reads the raw value through this.)
     // Consider data may be not persistent.
     let dataItem = data.getRawDataItem(Int(dataIndex))
 
     // upstream: `if (dataItem == null) { return; }` — `getRawDataItem` returns `OptionDataItem`
     //   (= Any); an out-of-range/absent item comes back nullish (nil or NSNull).
-    if retrieveRawValueIsNullish(dataItem) {
+    if util.isNull(dataItem) {
         return nil
     }
 
@@ -673,13 +691,6 @@ public func retrieveRawValue(
         return result
     }
 }
-
-// upstream JS `dataItem == null` on a value typed `OptionDataItem` (= Any here).
-private func retrieveRawValueIsNullish(_ v: Any?) -> Bool {
-    guard let v = v else { return true }
-    return v is NSNull
-}
-
 
 /**
  * Compatible with some cases (in pie, map) like:

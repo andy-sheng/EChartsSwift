@@ -33,13 +33,12 @@ import ZRenderKit
 //   import { Dictionary } from '../util/types';                          -> `[String: T]`.
 //   import { calcBandWidth } from '../coord/axisBand';                   -> `calcBandWidth` (coord/axisBand.swift).
 //   import { createBandWidthBasedAxisContainShapeHandler, makeAxisStatKey2 } from '../chart/helper/axisSnippets';
-//     -> TODO: chart/helper/axisSnippets.ts NOT yet ported (PREREQ). The stubs at the
-//        bottom mirror the upstream one-liners so this file compiles (same convention as barGrid.swift).
+//     -> chart/helper/axisSnippets.swift.
 //   import { createSimpleOverallStageHandler, makeCallOnlyOnce } from '../util/model';
 //     -> `model.makeCallOnlyOnce`; the overall stage handler is invoked directly by the ECharts driver
 //        (see ECharts.swift layout stage), so `createSimpleOverallStageHandler` collapses to the bare
 //        `barLayoutPolar(ecModel)` free function exported below (same as `pieLayout` / `boxplotLayout`).
-//   import { EChartsExtensionInstallRegisters } from '../extension';     -> stub registrar (axisStatistics.swift).
+//   import { EChartsExtensionInstallRegisters } from '../extension';     -> coord/axisStatistics.swift.
 //   import { registerAxisContainShapeHandler } from '../coord/scaleRawExtentInfo';
 //     -> `registerAxisContainShapeHandler`.
 //   import { getStartValue, requireAxisStatisticsForBaseBar, SERIES_TYPE_BAR } from './barCommon';
@@ -78,20 +77,21 @@ private typealias BarWidthAndOffsetOnAxis = [StackId: BarWidthAndOffset]
 
 // upstream: type LastStackCoords = Record<StackId, {p: number, n: number}[]>;
 //   `{p, n}` is mutated in place → `final class`; the outer per-baseValue array is sparse (indexed by the
-//   category ordinal), modeled as `[Int: LastStackCoord]`.
+//   category ordinal), modeled as a dictionary.
 private final class LastStackCoord {
     var p: Double
     var n: Double
     init(p: Double, n: Double) { self.p = p; self.n = n }
 }
-private typealias LastStackCoords = [StackId: [Int: LastStackCoord]]
+private typealias LastStackCoords = [StackId: [Double?: LastStackCoord]]
 
 private let STACK_PREFIX = "__ec_stack_"
 
 // upstream: function getSeriesStackId(seriesModel) { return seriesModel.get('stack') || '__ec_stack_' + seriesModel.seriesIndex; }
 private func getSeriesStackId(_ seriesModel: SeriesModel) -> StackId {
-    if let stack = seriesModel.get("stack") as? String, !stack.isEmpty {
-        return stack
+    let stack = seriesModel.get("stack")
+    if number.jsTruthy(stack) {
+        return number.jsString(stack)
     }
     return STACK_PREFIX + "\(Int(seriesModel.seriesIndex))"
 }
@@ -144,23 +144,23 @@ private func layoutPerAxisPerSeries(
         lastStackCoords[stackId] = [:]
     }
 
-    // POTENTIAL-BUG: `mapDimension` returns `String?`; for a bar's value/base axis the mapped dim is
-    //   always present (matches barGrid.swift), so force-unwrapped.
-    let valueDim = data.mapDimension(valueAxis.dim)!
-    let baseDim = data.mapDimension(baseAxis.dim)!
-    let stacked = isDimensionStacked(data, valueDim /* , baseDim */)
+    // A dimension is missing when `encode` does not map it, its values are NaN then.
+    let valueDim = data.mapDimension(valueAxis.dim)
+    let baseDim = data.mapDimension(baseAxis.dim)
+    let stacked = valueDim != nil && isDimensionStacked(data, valueDim! /* , baseDim */)
     // clampLayout = baseAxis.dim !== 'radius' || !seriesModel.get('roundCap', true)
-    let roundCap = (seriesModel.get("roundCap", true) as? Bool) ?? false
+    let roundCap = number.jsTruthy(seriesModel.get("roundCap", true))
     let clampLayout = baseAxis.dim != "radius" || !roundCap
 
     let valueAxisStart = valueAxis.dataToCoord(getStartValue(valueAxis))
 
     let len = data.count()
     for idx in 0..<len {
-        let value = polarToNumber(data.get(valueDim, idx))
-        let baseValue = polarToNumber(data.get(baseDim, idx))
+        let value = number.numberOrNaN(valueDim.flatMap { data.get($0, idx) })
+        let baseValue = number.numberOrNaN(baseDim.flatMap { data.get($0, idx) })
         // `baseValue` indexes lastStackCoords per category (ordinal number).
-        let baseValueKey = Int(baseValue)
+        // NaN is no key that can be found again.
+        let baseValueKey = baseValue.isNaN ? nil : baseValue
 
         let sign = value >= 0 ? "p" : "n"
         var baseCoord = valueAxisStart
@@ -276,7 +276,7 @@ private func calcRadialBar(_ axis: Axis, _ seriesType: String) -> BarWidthAndOff
         let barCategoryGapOption = seriesModel.get("barCategoryGap")
 
         // upstream: `if (barWidth && !stacks[stackId].width)`. `parsePercent` returns NaN when absent;
-        //   JS treats NaN (and 0) as falsy → `polarTruthy` replicates it (matches barGrid's barGridTruthy).
+        //   JS treats NaN (and 0) as falsy → `polarTruthy` replicates it.
         if polarTruthy(barWidth) && stackItem.width == 0 {
             barWidth = number.mathMin(remainedWidth, barWidth)
             stackItem.width = barWidth
@@ -288,6 +288,7 @@ private func calcRadialBar(_ axis: Axis, _ seriesType: String) -> BarWidthAndOff
         if barGapOption != nil { gapOption = barGapOption }
         if barCategoryGapOption != nil { categoryGapOption = barCategoryGapOption }
     })
+    stackIdList = sortedAsObjectKeys(stackIdList)
 
     var result: BarWidthAndOffsetOnAxis = [:]
 
@@ -369,39 +370,18 @@ public func registerBarPolarAxisHandlers(
 // local port helpers (NOT in upstream barPolar.ts).
 // ============================================================================
 
-// `data.get(...)` returns `ParsedValue` (Any); numeric bar data is stored as `Double`. Mirrors the
-//   upstream `as number` numeric coercions (matches barGrid.swift `barGridToNumber`).
-private func polarToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}
-
 // JS truthiness for the dynamic option-bag / parsePercent values (`!!x`, `x && ...`) — 0/NaN → false.
 private func polarTruthy(_ v: Double) -> Bool {
     return v != 0 && !v.isNaN
 }
 
-
-// ============================================================================
-// TODO: stubs for `chart/helper/axisSnippets.ts` (PREREQ, not yet ported). Mirror the
-//   upstream one-liners so this file compiles; remove them and import the real symbols from
-//   chart/helper/axisSnippets.swift when it lands (same convention as barGrid.swift's identical stubs —
-//   these must stay behavior-identical to barGrid's copies).
-// ============================================================================
-
-private func createBandWidthBasedAxisContainShapeHandler(_ axisStatKey: AxisStatKey) -> AxisContainShapeHandler {
-    // [AXIS_CONTAIN_SHAPE_COMMON_STRATEGY]: expand `Scale` extent by half bandWidth.
-    return { axis, ecModel in
-        let bandWidthResult = calcBandWidth(axis, CalculateBandWidthOpt(fromStat: CalculateBandWidthOpt.FromStat(key: axisStatKey)))
-        if number.isNullableNumberFinite(bandWidthResult.w2) {
-            return [-bandWidthResult.w2 / 2, bandWidthResult.w2 / 2]
-        }
-        return nil
+// The order in which JS visits the keys of an object: the integer-like ones first, ascending, then the
+//   others in insertion order. It decides which stack is the innermost one.
+private func sortedAsObjectKeys(_ keys: [StackId]) -> [StackId] {
+    func arrayIndex(_ key: StackId) -> UInt32? {
+        guard let index = UInt32(key), index < UInt32.max, String(index) == key else { return nil }
+        return index
     }
-}
-
-private func makeAxisStatKey2(_ seriesType: ComponentSubType, _ coordSysType: String) -> AxisStatKey {
-    return seriesType + AXIS_STAT_KEY_DELIMITER + coordSysType
+    return keys.filter { arrayIndex($0) != nil }.sorted { arrayIndex($0)! < arrayIndex($1)! }
+        + keys.filter { arrayIndex($0) == nil }
 }

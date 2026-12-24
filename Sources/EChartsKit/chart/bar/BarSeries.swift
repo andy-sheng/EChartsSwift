@@ -122,10 +122,8 @@ open class BarSeriesModel: BaseBarSeriesModel {
         //     createInvertedIndices: !!this.get('realtimeSort', true) || null
         // });
         // `!!this.get('realtimeSort', true) || null` -> `true` when realtimeSort is truthy, else `nil`
-        //   (JS `false || null === null`). realtimeSort defaults to a Bool in defaultOption.
-        // `!!` truthiness modeled via a Bool cast; realtimeSort is a Bool in defaultOption,
-        //   so non-Bool values (not producible from the option schema) are ignored — JS/Swift diff only.
-        let createInvertedIndices: Bool? = ((self.get("realtimeSort", true) as? Bool) ?? false) ? true : nil
+        //   (JS `false || null === null`).
+        let createInvertedIndices: Bool? = number.jsTruthy(self.get("realtimeSort", true)) ? true : nil
         return createSeriesData(nil, self, CreateSeriesDataOpt(
             useEncodeDefaulter: true,
             createInvertedIndices: createInvertedIndices
@@ -138,7 +136,7 @@ open class BarSeriesModel: BaseBarSeriesModel {
     open override func getProgressive() -> Any? {
         // Do not support progressive in normal mode.
         // return this.get('large') ? this.get('progressive') : false;
-        return ((self.get("large") as? Bool) ?? false)
+        return number.jsTruthy(self.get("large"))
             ? self.get("progressive")
             : false
     }

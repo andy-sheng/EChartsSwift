@@ -9,11 +9,6 @@ import ZRenderKit
 
 final class ZZCoordWitnessTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     func testCartesianAxisWitnessesResolveThroughProtocol() {
         let view = EChartsView(width: 400, height: 260)
         view.setOption([
@@ -39,5 +34,18 @@ final class ZZCoordWitnessTests: XCTestCase {
         let other = coord.getOtherAxis(base)
         XCTAssertNotNil(other, "coordSys.getOtherAxis(xAxis) must resolve through the protocol witness")
         XCTAssertEqual((other as? Axis2D)?.dim, "y", "getOtherAxis(x) → the y axis")
+    }
+
+    func testTheBaseAxisOfASeriesOnASingleAxis() throws {
+        let ec = ECharts(width: 400, height: 260)
+        ec.setOption([
+            "singleAxis": ["type": "value"] as [String: Any],
+            "series": [["type": "scatter", "coordinateSystem": "singleAxis", "data": [1.0, 2.0]] as [String: Any]]
+        ])
+        let model = try XCTUnwrap(ec.getModel()?.getComponent("singleAxis") as? SingleAxisModel)
+        let axis = try XCTUnwrap(model.axis as? Axis)
+        let baseAxis = ec.getModel()?.getSeriesByIndex(0)?.getBaseAxis() as? Axis
+        XCTAssertEqual(baseAxis?.dim, "single")
+        XCTAssertTrue(baseAxis === axis)
     }
 }

@@ -38,18 +38,31 @@ public struct RectShape: PathShape {
 
     public init() {}
 
-    // Keyed access for animateTo({shape: {...}}). r (corner radii) is not tweened.
+    // Keyed access for animateTo({shape: {...}}). `r` is exposed like upstream's `number | number[]`.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "x": return x
         case "y": return y
         case "width": return width
         case "height": return height
+        case "r":
+            switch r {
+            case .none: return nil
+            case .some(.number(let n)): return n
+            case .some(.array(let arr)): return arr
+            }
         default: return nil
         }
     }
 
     public mutating func animationSet(_ key: String, _ value: Any?) {
+        if key == "r" {
+            if let radius = value as? RectRadius { r = radius }
+            else if let n = util.numberValue(value) { r = .number(n) }
+            else if let arr = util.numberArrayValue(value) { r = .array(arr) }
+            else if util.isNull(value) { r = nil }
+            return
+        }
         guard let v = value as? Double else { return }
         switch key {
         case "x": x = v

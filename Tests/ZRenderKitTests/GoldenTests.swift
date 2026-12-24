@@ -8,14 +8,12 @@
 // formatter render it to the same `rebuiltD`.
 //
 // Two layers live here:
-//   1. testRebuiltDMatchesOracle()         — RUNS TODAY. Feeds each fixture's recorded
-//      pathCommands through a Swift `PathRebuilder` and asserts our canonical formatter
-//      reproduces the fixture's `rebuiltD` byte-for-byte. This pins the PathRebuilder
-//      surface + the cross-language number formatting before any shape math exists.
-//   2. testSwiftBuildPathMatchesOracle()    — the INTENDED end-state pattern, written
-//      out but compiled-out behind `#if PORT_TODO_GOLDEN` because it references types
-//      not ported yet (PathProxy, Sector, RectShape, ...). As each phase lands, port the
-//      type, then flip the shape into layer 1's data-driven loop (or enable the flag).
+//   1. testRebuiltDMatchesOracle()         — feeds each fixture's recorded pathCommands
+//      through a Swift `PathRebuilder` and asserts our canonical formatter reproduces the
+//      fixture's `rebuiltD` byte-for-byte. This pins the PathRebuilder surface + the
+//      cross-language number formatting, independent of the shape math.
+//   2. testSwiftBuildPathMatchesOracle()    — builds each shape with the ported `buildPath`
+//      and asserts the same `rebuiltD`.
 //
 // See Oracle/README.md for how fixtures map to tests and how to add new ones.
 
@@ -154,7 +152,7 @@ final class GoldenTests: XCTestCase {
         }
         for cmd in commands {
             guard case let .op(op) = cmd.first else {
-                throw XCTSkip("malformed command (missing op): \(cmd)")
+                throw FixtureError(description: "malformed command (missing op): \(cmd)")
             }
             let n = nums(cmd)
             switch op {
@@ -166,17 +164,22 @@ final class GoldenTests: XCTestCase {
             case "ellipse": rb.ellipse(n[0], n[1], n[2], n[3], n[4], n[5], n[6], flag(cmd))
             case "rect": rb.rect(n[0], n[1], n[2], n[3])
             case "closePath": rb.closePath()
-            default: throw XCTSkip("unknown op in fixture: \(op)")
+            default: throw FixtureError(description: "unknown op in fixture: \(op)")
             }
         }
     }
 
-    // MARK: - Layer 1: harness self-check (RUNS TODAY)
+    /// A broken fixture is a failure, not a reason to skip.
+    struct FixtureError: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    // MARK: - Layer 1: harness self-check
 
     /// For every Path element in every fixture: drive a Swift `PathRebuilder` with the
     /// oracle's recorded commands and assert our canonical formatter reproduces the
     /// oracle's `rebuiltD` byte-for-byte. Locks in the PathRebuilder surface + the
-    /// JS<->Swift number-format contract before any geometry is ported.
+    /// JS<->Swift number-format contract.
     func testRebuiltDMatchesOracle() throws {
         for name in Self.allFixtures {
             let fixture = try loadFixture(name)
@@ -203,9 +206,9 @@ final class GoldenTests: XCTestCase {
         }
     }
 
-    // MARK: - Layer 2: TRUE GEOMETRY PARITY (RUNS TODAY)
+    // MARK: - Layer 2: geometry parity
 
-    // The intended end-state, now real. For each shape we instantiate the ported `…Shape`
+    // For each shape we instantiate the ported `…Shape`
     // struct with the params from `Oracle/options/<name>.json`, set it on the ported `Path`
     // subclass, build the path the *Swift* way (`getUpdatedPathProxy` → `beginPath` +
     // `buildPath`), replay through the GoldenPathRebuilder, and assert the canonical `d`

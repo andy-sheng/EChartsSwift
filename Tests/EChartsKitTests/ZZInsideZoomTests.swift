@@ -7,8 +7,8 @@
 //     EChartsView._injectWheelForTest(zrDelta, x, y)
 //       -> zr.handler.mousewheel(ZRRawEvent{zrDelta,zrX,zrY})   (ZRenderKit Handler)
 //       -> handler.dispatchToElement(...) -> zr-level "mousewheel" trigger
-//       -> EChartsView._bindInsideZoom's listener
-//       -> _handleInsideZoomWheel: RoamController scale + InsideZoomView.zoom range recompute
+//       -> the listener of the RoamController of roams.swift
+//       -> InsideZoomView.zoom range recompute
 //       -> ec.dispatchAction({type:'dataZoom', batch:[{dataZoomId,start,end}]})
 //       -> setRawRange -> update() -> dataZoomProcessor re-filters the series data
 //
@@ -19,12 +19,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZInsideZoomTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-    }
 
     /// 10 categories c0..c9, series data [0..9], grid + category xAxis + value yAxis, and an INSIDE
     /// dataZoom over the full [0, 100] window.

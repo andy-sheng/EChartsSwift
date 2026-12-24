@@ -19,9 +19,8 @@
 */
 
 // import { DatasetModel } from '../../component/dataset/install';
-//   -> component/dataset/datasetInstall.swift (Phase 27). `DatasetModel` is a protocol (data-layer
-//      forward reference in sourceHelper.swift); `DatasetModelImpl` is the concrete ComponentModel.
-//      The dataset host path here is now fully wired (see `_getUpstreamSourceManagers`).
+//   -> component/dataset/datasetInstall.swift. `DatasetModel` is a protocol (sourceHelper.swift);
+//      `DatasetModelImpl` is the concrete ComponentModel.
 // import SeriesModel from '../../model/Series';                       -> SeriesModel (model/Series.swift)
 // import { setAsPrimitive, map, isTypedArray, assert, each, retrieve2 } from 'zrender/src/core/util';
 //   -> ZRenderKit `util.*` (setAsPrimitive/map/isTypedArray/assert/each/retrieve2).
@@ -34,7 +33,7 @@
 // import { querySeriesUpstreamDatasetModel, queryDatasetUpstreamDatasetModels } from './sourceHelper';
 //   -> sourceHelper.swift (namespace enum `sourceHelper`).
 // import { applyDataTransform } from './transform';
-//   -> data/helper/transform.swift (Phase 27). Used by `_applyTransform` (dataset transform).
+//   -> data/helper/transform.swift. Used by `_applyTransform` (dataset transform).
 // import DataStore, { DataStoreDimensionDefine } from '../DataStore';  -> data/DataStore.swift.
 // import { DefaultDataProvider } from './dataProvider';               -> data/helper/dataProvider.swift.
 // import { SeriesDataSchema } from './SeriesDataSchema';              -> data/helper/SeriesDataSchema.swift.
@@ -47,15 +46,14 @@ public typealias DataStoreMap = [String: DataStore]
 
 // Host of a SourceManager. Upstream typing is `DatasetModel | SeriesModel`; modeled here as a
 // marker protocol both host kinds conform to (SeriesModel via the extension below;
-// DatasetModelImpl conforms directly — see component/dataset/datasetInstall.swift, Phase 27).
+// DatasetModelImpl conforms directly — see component/dataset/datasetInstall.swift).
 // Only `uid` is required by SourceManager itself.
 public protocol SourceManagerHost: AnyObject {
     var uid: String { get }
 }
 
-// Retroactive conformance so a `SeriesModel` can be held as `_sourceHost` without editing
-// Series.swift. `uid` is inherited from ComponentModel. (Integration NOTE: do NOT also add
-// `: SourceManagerHost` to the SeriesModel class decl — that would be a duplicate conformance.)
+// Retroactive conformance so a `SeriesModel` can be held as `_sourceHost`. `uid` is inherited from
+// ComponentModel.
 extension SeriesModel: SourceManagerHost {}
 
 /**
@@ -114,14 +112,6 @@ public final class SourceManager {
         self._dirty = true
     }
 
-    /// Release cached sources/stores when the owning chart is disposed.
-    func dispose() {
-        _setLocalSource([], [])
-        _storeList = []
-        _upstreamSignList = []
-        _dirty = true
-    }
-
     private func _setLocalSource(
         _ sourceList: [Source],
         _ upstreamSignList: [String]
@@ -141,7 +131,7 @@ public final class SourceManager {
     private func _getVersionSign() -> String {
         // upstream: this._sourceHost.uid + '_' + this._versionSignBase (JS number coercion;
         // `_versionSignBase` is integer-valued so it prints without a fraction).
-        return self._sourceHost.uid + "_" + jsNumberStr(self._versionSignBase)
+        return self._sourceHost.uid + "_" + number.jsNumberString(self._versionSignBase)
     }
 
     /**
@@ -163,6 +153,9 @@ public final class SourceManager {
 
         let upSourceMgrList = self._getUpstreamSourceManagers()
         let hasUpstream = !upSourceMgrList.isEmpty
+        if self._isUpstreamCyclic() {
+            log.error("A dataset must not be its own upstream. Its transform is ignored.")
+        }
         // upstream: `let resultSourceList: Source[]; let upstreamSignList: string[];`
         // (assigned in each branch, then asserted non-null before use.)
         var resultSourceList: [Source]!
@@ -224,10 +217,9 @@ public final class SourceManager {
             // which is JS-distinct (`null !== undefined` -> true). Model the first `!==` faithfully as:
             // NOT (both sides are real values AND equal). `seriesLayoutBy != nil` treats a nil local as
             // JS `null`; `upMetaRawOption?.seriesLayoutBy` optional-chains a nil up-field / absent
-            // upMetaRawOption to JS `undefined`. This restores the dataset-upstream distinction that a
-            // plain `nil == nil` collapsed (previously undercounted `needsCreateSource`).
+            // upMetaRawOption to JS `undefined`.
             let needsCreateSource = !(seriesLayoutBy != nil && seriesLayoutBy == upMetaRawOption?.seriesLayoutBy)
-                || (jsTruthy(sourceHeader) != jsTruthy(upMetaRawOption?.sourceHeader ?? nil))
+                || (number.jsTruthy(sourceHeader) != number.jsTruthy(upMetaRawOption?.sourceHeader ?? nil))
                 || (dimensions != nil)
             resultSourceList = needsCreateSource ? [createSource(
                 data,
@@ -241,9 +233,18 @@ public final class SourceManager {
             // Has upstream dataset.
             if hasUpstream {
                 // const result = this._applyTransform(upSourceMgrList);
-                let result = self._applyTransform(upSourceMgrList)
-                resultSourceList = result.sourceList
-                upstreamSignList = result.upstreamSignList
+                // upstream lets the error of an illegal transform option propagate out of
+                //   `setOption`. Here it is reported, and the dataset has no data.
+                do {
+                    let result = try self._applyTransform(upSourceMgrList)
+                    resultSourceList = result.sourceList
+                    upstreamSignList = result.upstreamSignList
+                }
+                catch {
+                    log.error((error as? EChartsError)?.message ?? "\(error)")
+                    resultSourceList = [createSource([Any](), SourceMetaRawOption(), nil)]
+                    upstreamSignList = upSourceMgrList.map { $0._getVersionSign() }
+                }
             }
             // Is root dataset.
             else {
@@ -268,7 +269,7 @@ public final class SourceManager {
 
     private func _applyTransform(
         _ upMgrList: [SourceManager]
-    ) -> (sourceList: [Source], upstreamSignList: [String]) {
+    ) throws -> (sourceList: [Source], upstreamSignList: [String]) {
         // const datasetModel = this._sourceHost as DatasetModel;
         let datasetModel = self._sourceHost as! DatasetModel
         // const transformOption = datasetModel.get('transform', true);
@@ -276,64 +277,57 @@ public final class SourceManager {
         // const fromTransformResult = datasetModel.get('fromTransformResult', true);
         let fromTransformResult = datasetModel.get("fromTransformResult", true)
 
-        if __DEV__ {
-            // assert(fromTransformResult != null || transformOption != null);
-            util.assert(!isNullish(fromTransformResult) || !isNullish(transformOption))
+        // assert(fromTransformResult != null || transformOption != null);
+        // `fromDatasetIndex` alone is a mistake in the option, which must not stop the app.
+        if util.isNull(fromTransformResult) && util.isNull(transformOption) {
+            var errMsg = ""
+            if __DEV__ {
+                errMsg = "A dataset with an upstream dataset must have `transform` or `fromTransformResult`."
+            }
+            try doThrow(errMsg)
         }
 
-        if !isNullish(fromTransformResult) {
+        if !util.isNull(fromTransformResult) {
             var errMsg = ""
             if upMgrList.count != 1 {
                 if __DEV__ {
                     errMsg = "When using `fromTransformResult`, there should be only one upstream dataset"
                 }
-                doThrow(errMsg)
+                try doThrow(errMsg)
             }
         }
 
         // let sourceList: Source[];
-        var sourceList: [Source]!
+        var sourceList: [Source] = []
         var upSourceList: [Source] = []
         var upstreamSignList: [String] = []
-        util.each(upMgrList) { upMgr, _ in
+        for upMgr in upMgrList {
             upMgr.prepareSource()
             // const upSource = upMgr.getSource(fromTransformResult || 0);
-            let upSource = upMgr.getSource(optNumberOrZero(fromTransformResult))
+            let upSource = upMgr.getSource(number.or(number.numberCoerce(fromTransformResult), 0))
             var errMsg = ""
             // if (fromTransformResult != null && !upSource) { ... doThrow ... }
-            if !isNullish(fromTransformResult) && upSource == nil {
+            if !util.isNull(fromTransformResult) && upSource == nil {
                 if __DEV__ {
-                    errMsg = "Can not retrieve result by `fromTransformResult`: " + jsAnyString(fromTransformResult)
+                    errMsg = "Can not retrieve result by `fromTransformResult`: " + number.jsToString(fromTransformResult)
                 }
-                doThrow(errMsg)
+                try doThrow(errMsg)
             }
             // upstream pushes the (possibly undefined) upSource; here upSource is non-nil on the
             // reachable path (fromTransformResult nil -> getSource(0) always yields the main source).
-            upSourceList.append(upSource!)
+            if let upSource = upSource { upSourceList.append(upSource) }
             upstreamSignList.append(upMgr._getVersionSign())
         }
 
-        if jsTruthy(transformOption) {
+        if number.jsTruthy(transformOption) {
             // sourceList = applyDataTransform(transformOption, upSourceList, { datasetIndex: datasetModel.componentIndex });
-            //   `applyDataTransform` is `throws` in the port (upstream `throwError` throws a JS Error
-            //   that bubbles through `prepareSource`); route a bad-transform error to `doThrow`
-            //   (fatalError) to keep the `prepareSource` chain non-throwing, matching the existing
-            //   `doThrow` convention in this file for option-level transform errors.
-            do {
-                sourceList = try applyDataTransform(
-                    transformOption!,
-                    upSourceList,
-                    DataTransformInfoForPrint(datasetIndex: datasetModel.componentIndex)
-                )
-            }
-            catch let err as EChartsError {
-                doThrow(err.message ?? "")
-            }
-            catch {
-                doThrow("\(error)")
-            }
+            sourceList = try applyDataTransform(
+                transformOption!,
+                upSourceList,
+                DataTransformInfoForPrint(datasetIndex: datasetModel.componentIndex)
+            )
         }
-        else if !isNullish(fromTransformResult) {
+        else if !util.isNull(fromTransformResult) {
             // sourceList = [cloneSourceShallow(upSourceList[0])];
             sourceList = [cloneSourceShallow(upSourceList[0])]
         }
@@ -370,7 +364,7 @@ public final class SourceManager {
      */
     public func getSource(_ sourceIndex: Double? = nil) -> Source? {
         // upstream: `sourceIndex = sourceIndex || 0`
-        let sourceIndex = Int(sourceIndex ?? 0)
+        let sourceIndex = Int(exactly: sourceIndex ?? 0) ?? -1
         let source = sourceIndex >= 0 && sourceIndex < self._sourceList.count
             ? self._sourceList[sourceIndex] : nil
         if source == nil {
@@ -463,10 +457,32 @@ public final class SourceManager {
         else {
             // return map(queryDatasetUpstreamDatasetModels(sourceHost as DatasetModel),
             //     datasetModel => datasetModel.getSourceManager());
-            return util.map(
-                sourceHelper.queryDatasetUpstreamDatasetModels(sourceHost as! DatasetModel)
-            ) { datasetModel, _ in datasetModel.getSourceManager() }
+            return self._isUpstreamCyclic() ? [] : self._queryDatasetUpstreamSourceManagers()
         }
+    }
+
+    private func _queryDatasetUpstreamSourceManagers() -> [SourceManager] {
+        return util.map(
+            sourceHelper.queryDatasetUpstreamDatasetModels(self._sourceHost as! DatasetModel)
+        ) { datasetModel, _ in datasetModel.getSourceManager() }
+    }
+
+    /**
+     * not part of upstream, which recurses until the JS stack is exhausted and then throws.
+     * Swift would crash. It takes only `dataset: {source: [...], transform: {...}}`: without
+     * `fromDatasetIndex` a transform reads the first dataset, which is this dataset itself.
+     */
+    private func _isUpstreamCyclic() -> Bool {
+        if isSeries(self._sourceHost) {
+            return false
+        }
+        var visited: [SourceManager] = [self]
+        // There is at most one upstream dataset.
+        while let next = visited.last!._queryDatasetUpstreamSourceManagers().first {
+            if visited.contains(where: { $0 === next }) { return true }
+            visited.append(next)
+        }
+        return false
     }
 
     private func _getSourceMetaRawOption() -> SourceMetaRawOption {
@@ -504,7 +520,7 @@ public final class SourceManager {
 public func disableTransformOptionMerge(_ datasetModel: DatasetModel) {
     // const transformOption = datasetModel.option.transform;
     let transformOption = (datasetModel.option as? [String: Any])?["transform"]
-    if jsTruthy(transformOption) {
+    if number.jsTruthy(transformOption) {
         // transformOption && setAsPrimitive(datasetModel.option.transform);
         //
         // upstream tags the transform option OBJECT itself and every holder of that
@@ -542,56 +558,6 @@ func isSeries(_ sourceHost: SourceManagerHost) -> Bool {
 }
 
 // upstream: `function doThrow(errMsg) { throw new Error(errMsg); }`.
-// Fires on invalid dataset transform config (a dev/authoring error); maps a JS throw to the
-// port's established fatalError-on-dev-error pattern, consistent with the __DEV__ asserts above.
-func doThrow(_ errMsg: String) -> Never {
-    fatalError(errMsg)
-}
-
-// JS `x == null` (null or undefined). NSNull models an explicit JS `null`.
-private func isNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
-// JS `x || 0` for an option value that should be a number index (used for `getSource(fromTransformResult || 0)`).
-// Coerces Int/Double/NSNumber/number-like-String to Double; nil / non-truthy (0/NaN) -> 0.
-private func optNumberOrZero(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return (d != 0 && !d.isNaN) ? d : 0
-    case let i as Int: return i != 0 ? Double(i) : 0
-    case let n as NSNumber: let d = n.doubleValue; return (d != 0 && !d.isNaN) ? d : 0
-    case let s as String:
-        if let d = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), d != 0, !d.isNaN { return d }
-        return 0
-    default: return 0
-    }
-}
-
-// JS `'' + value` for an arbitrary option value (used only in a dev error message).
-private func jsAnyString(_ v: Any?) -> String {
-    guard let v = v, !(v is NSNull) else { return "" }
-    if let d = v as? Double { return jsNumberStr(d) }
-    if let i = v as? Int { return String(i) }
-    if let s = v as? String { return s }
-    return "\(v)"
-}
-
-// JS `Number.prototype.toString` for a Double (integral values print without a fraction).
-// (Local shim; mirrors the one in data/Source.swift. Used by `_getVersionSign`.)
-private func jsNumberStr(_ x: Double) -> String {   // JS number-to-string shim
-    if x == x.rounded() && Swift.abs(x) < 1e15 {
-        return String(Int(x))
-    }
-    return String(x)
-}
-
-// JS truthiness for an arbitrary value (used for `!!sourceHeader !== !!upMetaRawOption.sourceHeader`).
-// (Local shim; mirrors the one in data/Source.swift.)
-private func jsTruthy(_ v: Any?) -> Bool {   // JS truthiness shim
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
+func doThrow(_ errMsg: String) throws {
+    throw EChartsError(message: errMsg)
 }

@@ -92,6 +92,7 @@ final class AxisBreakUnitTests: XCTestCase {
 
     func testBreakMarkerBuiltAtBreakMidpoint() {
         let scale = makeBrokenIntervalScale()
+        scale.setConfig(IntervalScaleConfig(interval: 50))
         // A 400px axis; onBand=false (value axis).
         let axis = Axis("x", scale, [0, 400])
         let group = Group()

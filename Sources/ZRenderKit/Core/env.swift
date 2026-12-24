@@ -81,8 +81,7 @@ let env: Env = {
 //
 // We replicate that branch faithfully here (node = true, svgSupported = true); every other
 // flag stays at the `Env` class default (`false`), exactly as upstream's node branch leaves
-// them. This resolves the prior divergence where `if env.node` / `if env.svgSupported`
-// gates would have branched opposite to upstream (PORT_STATUS §3 item 4).
+// them.
 func configureNativeEnv(_ env: Env) {
     // Faithful to upstream's windowless (node) branch:
     env.node = true
@@ -112,7 +111,7 @@ func configureNativeEnv(_ env: Env) {
 // `'ontouchstart' in window`, `'onpointerdown' in window`, `typeof SVGRect !== 'undefined'`,
 // `typeof document !== 'undefined'` — have no iOS equivalent and are hardcoded false/dropped
 // below. The regex UA-parsing portion is translated faithfully for diffability; the feature-
-// detection lines are deliberately non-faithful stubs (PORT_STATUS §3 item 5).
+// detection lines are deliberately non-faithful stubs.
 func detect(_ ua: String, _ env: Env) {
     let browser = env.browser
     let firefox = firstMatch(ua, #"Firefox\/([\d.]+)"#)

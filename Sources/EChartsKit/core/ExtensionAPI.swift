@@ -4,24 +4,20 @@ import Foundation
 import ZRenderKit
 
 // import * as zrUtil from 'zrender/src/core/util';            -> `util` (ZRenderKit)
-// import {EChartsType} from './echarts';                      -> note stub below
+// import {EChartsType} from './echarts';                      -> `EChartsType` below
 //
-// import type {CoordinateSystemMaster} from '../coord/CoordinateSystem';  -> note below (now ported)
+// import type {CoordinateSystemMaster} from '../coord/CoordinateSystem';  -> coord/CoordinateSystem.swift
 // import type Element from 'zrender/src/Element';             -> ZRenderKit.Element
 // import type ComponentModel from '../model/Component';       -> ComponentModel
-// import type ComponentView from '../view/Component';         -> ComponentView (util/types.swift stub)
-// import type ChartView from '../view/Chart';                 -> ChartView (util/types.swift stub)
+// import type ComponentView from '../view/Component';         -> view/ComponentView.swift
+// import type ChartView from '../view/Chart';                 -> view/Chart.swift
 // import type SeriesModel from '../model/Series';             -> SeriesModel
 // import type GlobalModel from '../model/Global';             -> GlobalModel
 // import { COMPONENT_MAIN_TYPE_SERIES } from '../util/types'; -> COMPONENT_MAIN_TYPE_SERIES (util/types.swift)
 
 // EChartsType is the public ECharts instance facade; the concrete `ECharts` (core/ECharts.swift)
-//   is ported and conforms to it. This protocol is kept as a minimal seam so the `ecInstance` back-pointer
-//   and `availableMethods` binding type-check without depending on the full instance API.
+//   conforms to it. This protocol is kept as a minimal seam, without the full instance API.
 public protocol EChartsType: AnyObject {}
-
-// CoordinateSystemMaster (coord/CoordinateSystem.ts) is now ported — see coord/CoordinateSystem.swift.
-//   The placeholder protocol previously stubbed here is replaced by the real one there.
 
 private let availableMethods: [String] = [
     "getDom",
@@ -58,10 +54,9 @@ open class ExtensionAPI {
         // zrUtil.each(availableMethods, function (methodName: string) {
         //     (this as any)[methodName] = zrUtil.bind((ecInstance as any)[methodName], ecInstance);
         // }, this);
-        // dynamic method binding. Swift cannot copy methods onto an instance at runtime;
-        //   the `availableMethods` forwarding to `ecInstance` (getDom/getZr/getWidth/... — see the
-        //   interface note above) is replicated as explicit forwarding methods when EChartsType lands
-        //   in Phase 6b. `ecInstance` is intentionally not retained here yet.
+        // Swift cannot copy methods onto an instance at runtime: `EChartsExtensionAPI` (core/ECharts.swift)
+        //   overrides the forwarding methods below, so `ecInstance` is not retained here.
+        // TODO: getDom, isSSR, on, off, getDataURL, getOption, getId and updateLabelLayout are not forwarded.
         _ = ecInstance
         _ = availableMethods
     }
@@ -101,8 +96,7 @@ open class ExtensionAPI {
     }
     // Returns nil for a series with no live view — e.g. a legend-filtered (toggled-off) series, whose
     //   view is not created/rendered. Upstream `getViewOfSeriesModel` likewise returns undefined then;
-    //   callers (allLeaveBlur / blurSeries) must guard (a force-unwrap here crashed on legend hover after
-    //   a series was hidden).
+    //   callers (allLeaveBlur / blurSeries) must guard.
     open func getViewOfSeriesModel(_ seriesModel: SeriesModel) -> ChartView? {
         fatalError("abstract method ExtensionAPI.getViewOfSeriesModel must be overridden") // abstract
     }
@@ -124,9 +118,7 @@ open class ExtensionAPI {
         fatalError("abstract method ExtensionAPI.usingTHL must be overridden") // abstract
     }
 
-    // part of the `availableMethods` forwarding to `ecInstance` (see init note). Declared as
-    //   faithful-signature abstract members so layout math (`layout.createBoxLayoutReference`) can read
-    //   the viewport size; the real forwarding is wired when EChartsType lands (Phase 6b).
+    // part of the `availableMethods` forwarding to `ecInstance` (see init note).
     open func getWidth() -> Double {
         fatalError("abstract method ExtensionAPI.getWidth must be overridden") // abstract
     }
@@ -141,7 +133,7 @@ open class ExtensionAPI {
     //   PORT SEAM: this port's `ECharts` driver is host-independent and owns NO ZRender — the live host
     //   (`EChartsView`) creates one and wires `ec.getRoot()` into it. `EChartsExtensionAPI` therefore
     //   resolves the zr through the root group's `__zr` back-pointer (set by `zr.add(root)`), which is
-    //   live from the first `_syncRoot` onward. Returns nil in pure headless (no host zr): a consumer
+    //   live from `init` on. Returns nil in pure headless (no host zr): a consumer
     //   must then degrade gracefully — see BrushView's note.
     open func getZr() -> ZRenderType? {
         return nil
@@ -156,9 +148,6 @@ open class ExtensionAPI {
     }
 
     // part of the `availableMethods` forwarding to `ecInstance` (`getDevicePixelRatio`).
-    //   Upstream returns `zr.painter.dpr` (the device pixel ratio). Used by `util/decal`'s tile
-    //   rasterization (createOrUpdatePatternFromDecal). Defaults to 1 (the headless/test dpr); the
-    //   host painter overrides via this open method when a real dpr is wired.
     open func getDevicePixelRatio() -> Double {
         return 1
     }
@@ -173,12 +162,11 @@ open class ExtensionAPI {
         fatalError("abstract method ExtensionAPI.dispatchAction must be overridden") // abstract
     }
 
-    // part of the `availableMethods` forwarding to `ecInstance` (`getConnectedDataURL` /
-    //   `getDataURL`). Upstream returns a DATA-URL STRING of the rendered chart (a `<canvas>.toDataURL`).
-    //   The headless port returns the ENCODED image `Data` (PNG/JPEG bytes) produced by the host-injected
-    //   rasterizer (see ECharts `getRenderedImage`); nil when no host renderer is wired. Only the
-    //   toolbox SaveAsImage feature reads this in the ported slice. `opts` = { type, backgroundColor,
-    //   connectedBackgroundColor, excludeComponents, pixelRatio } (the upstream option bag).
+    // part of the `availableMethods` forwarding to `ecInstance` (`getConnectedDataURL`). Upstream returns a
+    //   DATA-URL STRING of the rendered chart (a `<canvas>.toDataURL`). The port returns the ENCODED image
+    //   `Data` (PNG/JPEG bytes) produced by the host-injected rasterizer (see ECharts `getRenderedImage`);
+    //   nil when no host renderer is wired. `opts` = { type, backgroundColor, connectedBackgroundColor,
+    //   excludeComponents, pixelRatio } (the upstream option bag).
     open func getConnectedDataURL(_ opts: [String: Any]) -> Data? { return nil }
 
     // PORT SEAM (no upstream analog on ExtensionAPI): the toolbox SaveAsImage `onclick` downloads the

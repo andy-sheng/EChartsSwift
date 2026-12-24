@@ -1,5 +1,5 @@
 // Ported from echarts/src/scale/Time.ts — keep in sync with upstream
-// NOTE (PORT_STATUS §8): on-disk basename renamed `Time.swift` -> `TimeScale.swift` to avoid the
+// NOTE: on-disk basename renamed `Time.swift` -> `TimeScale.swift` to avoid the
 // case-insensitive (macOS APFS) object-file collision with `util/time.swift` (`time.swift.o`),
 // which silently dropped this file's symbols from the EChartsKit static archive. Type names and
 // upstream mapping are unchanged; re-sync stays mechanical.
@@ -65,24 +65,24 @@ import ZRenderKit
 //       -> sibling types.swift (`ScaleTick`, `TimeScaleTickTime`, `AxisBreakOption`); NullUndefined
 //          collapses to Optional (CONVENTIONS §6). See the `TimeScaleTick` -> `ScaleTick` note below.
 //   import {TimeAxisLabelFormatterParsed} from '../coord/axisCommonTypes';
-//       -> forward-ref placeholder in time.swift (`TimeAxisLabelFormatterParsed`).
+//       -> `TimeAxisLabelFormatterParsed` in time.swift.
 //   import { warn } from '../util/log';                      -> sibling log.swift (`log.warn`).
 //   import { LocaleOption } from '../core/locale';           -> sibling core/locale.swift (`LocaleOption`).
-//   import Model from '../model/Model';                      -> forward-ref placeholder `Model` in types.swift.
+//   import Model from '../model/Model';                      -> model/Model.swift (`Model`).
 //   import { each, filter, indexOf, isNumber, map } from 'zrender/src/core/util';   -> ZRenderKit `util`.
 //   import { BreakScaleMapper, getBreaksUnsafe, getScaleBreakHelper, simplyParseBreakOption } from './break';
 //       -> sibling break.swift (caseless enum `` `break` ``; `break` is a Swift keyword so the namespace
-//          is back-tick escaped, matching minorTicks.swift / Interval.swift).
+//          is back-tick escaped).
 //   import type { ScaleCalcNiceMethod } from '../coord/axisNiceTicks';
-//       -> coord/axisNiceTicks.swift (`ScaleCalcNiceMethod`, landed; see the note at the bottom of this file).
+//       -> coord/axisNiceTicks.swift (`ScaleCalcNiceMethod`).
 //   import { getMinorTicks } from './minorTicks';            -> sibling minorTicks.swift (`minorTicks.getMinorTicks`).
 //   import {
 //       getScaleLinearSpanEffective, getScaleExtentForTickUnsafe, initBreakOrLinearMapper, ScaleMapperGeneric
 //   } from './scaleMapper';
-//       -> sibling swift (caseless enum `scaleMapper`; `ScaleMapperGeneric` is the mapper mixin,
-//          satisfied on the `Scale` base — CONVENTIONS §2, see Interval.swift).
+//       -> top-level functions of scaleMapper.swift; `ScaleMapperGeneric` is the `ScaleMapper` class, the
+//          base class of `Scale`.
 //   import { removeDuplicates, removeDuplicatesGetKeyFromValueProp } from '../util/model';
-//       -> sibling model.swift (`model.removeDuplicates`, `model.removeDuplicatesGetKeyFromValueProp`).
+//       -> sibling modelUtil.swift (`model.removeDuplicates`, `model.removeDuplicatesGetKeyFromValueProp`).
 //
 // NOTE on the tick element type: upstream `getTicks()`/`createIntervalTicks()` return
 //   `TimeScaleTick[]` (which only narrows `ScaleTick['time']` to be required). Swift override
@@ -113,9 +113,7 @@ fileprivate func bisect(
 }
 
 // upstream: type TimeScaleSetting = { locale; useUTC; breakOption };
-//   `locale: Model<LocaleOption>` -> `Model` (forward-ref placeholder in types.swift; the
-//   `<LocaleOption>` generic argument is dropped — note: core/locale.swift is ported, but the
-//   `Model` placeholder here is not yet generic, so the argument is still dropped).
+//   `locale: Model<LocaleOption>` -> `Model` (the `<LocaleOption>` generic argument is dropped).
 public struct TimeScaleSetting {
     public var locale: Model
     public var useUTC: Bool
@@ -321,9 +319,8 @@ public final class TimeScale: Scale, ClassManageable {
         // upstream: return isNumber(val) ? Math.round(val) : +numberUtil.parseDate(val);
         //   `Math.round` rounds half **up** -> `floor(x + 0.5)` (CONVENTIONS §5).
         //   `+parseDate(val)` -> the `Date`'s ms-since-epoch timestamp.
-        return util.isNumber(val)
-            ? floor((val as! Double) + 0.5)
-            : number.parseDate(val).timeIntervalSince1970 * 1000
+        return number.optionNumber(val).map { number.mathRound($0) }
+            ?? number.timestamp(number.parseDate(val))
     }
 
 }
@@ -357,8 +354,8 @@ fileprivate func isPrimaryUnitValueAndGreaterSame(
     _ valueB: Double,
     _ isUTC: Bool
 ) -> Bool {
-    return time.roundTime(Date(timeIntervalSince1970: valueA / 1000), unit, isUTC).timeIntervalSince1970 * 1000
-        == time.roundTime(Date(timeIntervalSince1970: valueB / 1000), unit, isUTC).timeIntervalSince1970 * 1000
+    return number.timestamp(time.roundTime(number.jsDate(valueA), unit, isUTC))
+        == number.timestamp(time.roundTime(number.jsDate(valueB), unit, isUTC))
 }
 
 // function isUnitValueSame(
@@ -505,7 +502,9 @@ fileprivate func getFirstTimestampOfUnit(_ timestamp: Double, _ unitName: TimeUn
     // upstream: indexOf(primaryTimeUnits, unitName) — `unitName` is a `TimeUnit` matched against the
     //   `PrimaryTimeUnit[]` by string identity (returns -1 for non-primary units). Compared via rawValue.
     let upperUnitIdx = Swift.max(0, util.indexOf(time.primaryTimeUnits.map { $0.rawValue }, unitName.rawValue) - 1)
-    return time.roundTime(Date(timeIntervalSince1970: timestamp / 1000), time.primaryTimeUnits[Int(upperUnitIdx)], isUTC).timeIntervalSince1970 * 1000
+    return number.timestamp(
+        time.roundTime(number.jsDate(timestamp), time.primaryTimeUnits[Int(upperUnitIdx)], isUTC)
+    )
 }
 
 fileprivate func createEstimateNiceMultiple(
@@ -514,9 +513,9 @@ fileprivate func createEstimateNiceMultiple(
 ) -> (Double, Double) -> Double {
     var tmpDate = Date(timeIntervalSince1970: 0)   // new Date(0)
     tmpDate = time.jsDateSet(tmpDate, setMethodName, 1)
-    let tmpTime = tmpDate.timeIntervalSince1970 * 1000
+    let tmpTime = number.timestamp(tmpDate)
     tmpDate = time.jsDateSet(tmpDate, setMethodName, 1 + dateMethodInterval)
-    let approxTimeInterval = tmpDate.timeIntervalSince1970 * 1000 - tmpTime
+    let approxTimeInterval = number.timestamp(tmpDate) - tmpTime
 
     return { tickVal, targetValue in
         // Only in month that accurate result can not get by division of
@@ -566,7 +565,7 @@ fileprivate func createIntervalTicks(
         let estimateNiceMultiple = createEstimateNiceMultiple(setMethodName, interval)
 
         var dateTime = minTimestamp
-        var date = Date(timeIntervalSince1970: dateTime / 1000)   // new Date(dateTime)
+        var date = number.jsDate(dateTime)
 
         // if (isDate) {
         //     d -= 1; // Starts with 0;   PENDING
@@ -587,13 +586,13 @@ fileprivate func createIntervalTicks(
             }
 
             date = time.jsDateSet(date, setMethodName, time.jsDateGet(date, getMethodName) + interval)
-            dateTime = date.timeIntervalSince1970 * 1000
+            dateTime = number.timestamp(date)
 
             if let brk = brk {
                 let moreMultiple = brk.calcNiceTickMultiple(dateTime, estimateNiceMultiple)
                 if moreMultiple > 0 {
                     date = time.jsDateSet(date, setMethodName, time.jsDateGet(date, getMethodName) + moreMultiple * interval)
-                    dateTime = date.timeIntervalSince1970 * 1000
+                    dateTime = number.timestamp(date)
                 }
             }
         }
@@ -799,8 +798,8 @@ fileprivate func createIntervalTicks(
 
 // upstream: export const calcNiceForTimeScale: ScaleCalcNiceMethod = function (scale: TimeScale, opt) { ... };
 //   `const = function` -> a free function (matches the free-function convention used across this tier);
-//   the `ScaleCalcNiceMethod` typing is preserved via the forward-ref placeholder below. The `scale`
-//   parameter is concretely `TimeScale` (TS bivariance) — kept as `TimeScale` here.
+//   `ScaleCalcNiceMethod` is in coord/axisNiceTicks.swift. The `scale` parameter is concretely
+//   `TimeScale` (TS bivariance) — kept as `TimeScale` here.
 public func calcNiceForTimeScale(_ scale: TimeScale, _ opt: ScaleCalcNiceMethodOpt) {
     var extent = scale.getExtent()
     // If extent start and end are same, expand them
@@ -819,7 +818,7 @@ public func calcNiceForTimeScale(_ scale: TimeScale, _ opt: ScaleCalcNiceMethodO
         comps.month = Int(time.jsDateGet(d, "getMonth")) + 1   // JS month is 0-based
         comps.day = Int(time.jsDateGet(d, "getDate"))
         let localMidnight = time.calendar(false).date(from: comps) ?? d
-        extent[1] = localMidnight.timeIntervalSince1970 * 1000
+        extent[1] = number.timestamp(localMidnight)
         extent[0] = extent[1] - time.ONE_DAY
     }
     scale.setExtent(extent[0], extent[1])
@@ -856,20 +855,6 @@ public func calcNiceForTimeScale(_ scale: TimeScale, _ opt: ScaleCalcNiceMethodO
 }
 
 // upstream: Scale.registerClass(TimeScale);
-// upstream runs this side-effecting registration at module import time. Swift libraries have
-//  no import-time hook, so it is exposed as an idempotent static bootstrap the EChartsKit registration
-//  entry point must invoke once (mirrors Interval.swift's `registerScaleClass`).
-extension TimeScale {
-    @discardableResult
-    public static func registerScaleClass() -> Bool {
-        Scale.registerClass(TimeScale.self)
-        return true
-    }
-}
+// Not registered, see Interval.swift.
 
 // upstream: export default TimeScale;  -> `public final class TimeScale` above.
-
-// upstream: import type { ScaleCalcNiceMethod, ScaleCalcNiceMethodOpt } from '../coord/axisNiceTicks';
-//   Now that coord/axisNiceTicks.swift has landed, `ScaleCalcNiceMethod` / `ScaleCalcNiceMethodOpt`
-//   are defined there (their real owner); the forward-declaration placeholder previously kept here
-//   has been removed per its own instructions.

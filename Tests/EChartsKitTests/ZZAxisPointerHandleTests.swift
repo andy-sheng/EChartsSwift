@@ -25,14 +25,6 @@ import ZRenderKit
 
 final class ZZAxisPointerHandleTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
-
     // A category x-axis with an always-on axisPointer + draggable handle, parked at category "A".
     //   `throttle` defaults to the mobile-perf 40ms (test 1 uses that). Test 2 passes `throttle: 0` so
     //   the drag dispatch runs SYNCHRONOUSLY: the throttle's fixRate `diff = currCall - lastExec - delay`
@@ -225,5 +217,15 @@ final class ZZAxisPointerHandleTests: XCTestCase {
             "releasing the handle must dispatch hideTip")
         XCTAssertFalse(view.tooltipView?.isShown() ?? true,
             "releasing the handle must hide its temporary tooltip")
+    }
+
+    /// The handle is drawn with the z of the axisPointer, 50 by default, above the series.
+    func testHandleHasTheZOfTheAxisPointer() {
+        let view = makeHandleView()
+        XCTAssertEqual(handleIcon(in: view)?.z, 50)
+        XCTAssertEqual(handleIcon(in: view)?.silent, false)
+        view.setOption(["xAxis": ["axisPointer": ["z": 77.0, "value": "B"] as [String: Any]] as [String: Any]])
+        XCTAssertEqual(handleIcon(in: view)?.z, 77)
+        view.dispose()
     }
 }

@@ -24,18 +24,15 @@
 // } from 'zrender/src/core/util';
 //   -> `isTypedArray`/`clone`/`isArray`/`isObject`/`isArrayLike`/`assert`/`each`/`map`/
 //      `isNumber`/`isString`/`keys` are ZRenderKit.util.* ; `HashMap`/`createHashMap` are
-//      the EChartsKit local shim (same module — see util/model.swift; ZRenderKit has not
-//      yet ported them, see ZRenderKit/Core/util.swift note).
-//      `hasOwn` is not ported; replicated inline (own-key check is trivial on a Swift dict).
+//      the EChartsKit local shim (util/modelUtil.swift; ZRenderKit does not have them).
+//      `hasOwn` is replicated inline (own-key check is trivial on a Swift dict).
 // import { ... SourceFormat, SeriesLayoutBy, DimensionDefinition, ... } from '../util/types';
 //   -> same module (util/types.swift).
 // import { DatasetOption } from '../component/dataset/install';
-//   -> note: dataset/install is ported (component/dataset/datasetInstall.swift); there is no
-//      typed `DatasetOption` here, so `DatasetOption['source']` is read as `Any?`.
+//   -> there is no typed `DatasetOption` here, so `DatasetOption['source']` is read as `Any?`.
 // import { getDataItemValue } from '../util/model';        -> model.getDataItemValue (same module).
 // import { BE_ORDINAL, guessOrdinal } from './helper/sourceHelper';
-//   -> sourceHelper ported separately this phase (sibling data file); referenced via its
-//      conventional namespace `sourceHelper.BE_ORDINAL` / `sourceHelper.guessOrdinal`.
+//   -> `sourceHelper.BE_ORDINAL` / `sourceHelper.guessOrdinal` (helper/sourceHelper.swift).
 import Foundation
 import ZRenderKit
 
@@ -288,7 +285,7 @@ public func detectSourceFormat(_ data: Any?) -> SourceFormat {
         while i < len {
             let item = dataArr[i]
 
-            if item == nil {
+            if item == nil || item is NSNull {
                 i += 1
                 continue
             }
@@ -369,7 +366,7 @@ private func determineSourceDimensions(
         if (sourceHeader as? String) == "auto" || sourceHeader == nil {
             arrayRowsTravelFirst({ val, _ in
                 // '-' is regarded as null/undefined.
-                if val != nil && (val as? String) != "-" {
+                if val != nil && !(val is NSNull) && (val as? String) != "-" {
                     if util.isString(val) {
                         if startIndex == nil { startIndex = 1 }
                     }
@@ -381,11 +378,11 @@ private func determineSourceDimensions(
             }, seriesLayoutBy, dataArrayRows, 10)
         }
         else {
-            if util.isNumber(sourceHeader), let n = sourceHeader as? Double {
+            if let n = number.optionNumber(sourceHeader) {
                 startIndex = n
             }
             else {
-                startIndex = jsTruthy(sourceHeader) ? 1 : 0
+                startIndex = number.jsTruthy(sourceHeader) ? 1 : 0
             }
         }
 
@@ -394,7 +391,7 @@ private func determineSourceDimensions(
             arrayRowsTravelFirst({ val, index in
                 // upstream: dimensionsDefine[index] = (val != null ? val + '' : '');
                 //   `index` is contiguous here, so growing/appending reproduces the assignment.
-                let name: DimensionDefinitionLoose = (val != nil ? plusEmptyString(val) : "")
+                let name: DimensionDefinitionLoose = (val != nil && !(val is NSNull) ? number.jsToString(val) : "")
                 if index < dimensionsDefine!.count {
                     dimensionsDefine![index] = name
                 }
@@ -521,14 +518,19 @@ private func normalizeDimensionsOption(_ dimensionsDefine: [DimensionDefinitionL
     return util.map(dimensionsDefine, { rawItemAny, index in
         // rawItem = isObject(rawItem) ? rawItem : { name: rawItem };
         var rawItem = DimensionDefinition()
-        if util.isObject(rawItemAny), let d = rawItemAny as? DimensionDefinition {
+        if let d = rawItemAny as? DimensionDefinition {
             rawItem = d
+        }
+        else if let d = rawItemAny as? [String: Any] {
+            // The form in which a dimension is written in an option: `{ name: 'cc', type: 'time' }`.
+            rawItem.name = dimensionNameStr(d["name"])
+            rawItem.displayName = dimensionNameStr(d["displayName"])
+            rawItem.type = (d["type"] as? String).flatMap { DataStoreDimensionType(rawValue: $0) }
         }
         else {
             // { name: rawItem } — rawItem may be string|number; the `+ ''` coercion below
-            // (and here) normalizes a number-form name like 2012. (rawItemAny is a non-optional
-            // loose dim value here — upstream's `null` case can't occur in this Swift typing.)
-            rawItem.name = plusEmptyString(rawItemAny)
+            // (and here) normalizes a number-form name like 2012.
+            rawItem.name = dimensionNameStr(rawItemAny)
         }
         // Other fields will be discarded.
         var item = DimensionDefinition()
@@ -564,7 +566,7 @@ private func normalizeDimensionsOption(_ dimensionsDefine: [DimensionDefinitionL
             // item.name += '-' + exist.count++;
             let old = exist!.count
             exist!.count += 1
-            item.name = item.name! + "-" + jsNumberStr(old)
+            item.name = item.name! + "-" + number.jsNumberString(old)
         }
 
         return item
@@ -603,8 +605,7 @@ public func shouldRetrieveDataByName(_ source: Source) -> Bool {
 
 // ============================================================================
 // Local helpers (not part of upstream): mutable counter box for `normalizeDimensionsOption`
-// (upstream uses a `{ count: number }` object aliased through a HashMap), plus JS value
-// coercions (`'' + x`, JS truthiness) used by the routines above.
+// (upstream uses a `{ count: number }` object aliased through a HashMap) and its name coercion.
 // ============================================================================
 
 private final class CountBox {   // upstream: { count: number }
@@ -612,30 +613,11 @@ private final class CountBox {   // upstream: { count: number }
     init() {}
 }
 
-// JS `'' + x` string coercion. Only called when the value is non-null.
-private func plusEmptyString(_ v: Any?) -> String {   // JS string coercion shim
-    guard let v = v else { return "undefined" }
-    if let s = v as? String { return s }
-    if let d = v as? Double { return jsNumberStr(d) }
-    if let i = v as? Int { return String(i) }
-    if let b = v as? Bool { return b ? "true" : "false" }
-    return String(describing: v)
-}
-
-// JS `Number.prototype.toString` for a Double (integral values print without a fraction).
-private func jsNumberStr(_ x: Double) -> String {   // JS number-to-string shim
-    if x == x.rounded() && Swift.abs(x) < 1e15 {
-        return String(Int(x))
-    }
-    return String(x)
-}
-
-// JS truthiness for an arbitrary value (used for `sourceHeader ? 1 : 0`).
-private func jsTruthy(_ v: Any?) -> Bool {   // JS truthiness shim
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
+// The name of a dimension as a string (it may be a number like 2012), or nil when the user left it
+// null. The null can be an `NSNull`, a missing entry, or a `nil` boxed in `Any` by an `[Any?]` literal.
+private func dimensionNameStr(_ v: Any?) -> String? {
+    guard let v = v, !(v is NSNull) else { return nil }
+    let mirror = Mirror(reflecting: v)
+    if mirror.displayStyle == .optional { return dimensionNameStr(mirror.children.first?.value) }
+    return number.jsString(v)
 }

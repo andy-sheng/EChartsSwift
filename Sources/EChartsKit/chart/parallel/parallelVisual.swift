@@ -47,11 +47,11 @@ public let parallelVisual: StageHandler = {
         //     inactive: seriesModel.get('inactiveOpacity')
         // };
         // note (CONVENTIONS trap 1): opacities are stored as bare `Int`/`Double` in the option bag,
-        //   so each is read through `numOpt` (a plain `as? Double` would silently drop an Int literal).
+        //   so each is read through `number.optionNumber` (a plain `as? Double` would silently drop an Int literal).
         let opacityMap: [String: Double?] = [
-            "normal": numOpt(seriesModel.get(["lineStyle", "opacity"])),
-            "active": numOpt(seriesModel.get("activeOpacity")),
-            "inactive": numOpt(seriesModel.get("inactiveOpacity"))
+            "normal": number.optionNumber(seriesModel.get(["lineStyle", "opacity"])),
+            "active": number.optionNumber(seriesModel.get("activeOpacity")),
+            "inactive": number.optionNumber(seriesModel.get("inactiveOpacity"))
         ]
 
         // return { progress(params, data) { ... } };
@@ -66,7 +66,7 @@ public let parallelVisual: StageHandler = {
                 // if (activeState === 'normal' && data.hasItemOption) {
                 if activeState == "normal" && data.hasItemOption {
                     // const itemOpacity = data.getItemModel<...>(dataIndex).get(opacityAccessPath, true);
-                    let itemOpacity = numOpt(data.getItemModel(dataIndex).get(opacityAccessPath, true))
+                    let itemOpacity = number.optionNumber(data.getItemModel(dataIndex).get(opacityAccessPath, true))
                     // itemOpacity != null && (opacity = itemOpacity);
                     if itemOpacity != nil {
                         opacity = itemOpacity
@@ -86,11 +86,3 @@ public let parallelVisual: StageHandler = {
 
     return handler
 }()
-
-// INT-vs-DOUBLE option reader (CONVENTIONS trap 1). Not an upstream symbol.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}

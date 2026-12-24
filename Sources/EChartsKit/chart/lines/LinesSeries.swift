@@ -27,19 +27,16 @@ import ZRenderKit
 //   import SeriesModel from '../../model/Series';                    -> SeriesModel (model/Series.swift).
 //   import SeriesData from '../../data/SeriesData';                  -> SeriesData (data/SeriesData.swift).
 //   import { concatArray, mergeAll, map, isNumber } from 'zrender/src/core/util';
-//       -> ZRenderKit `util` (`util.mergeAll`, `util.map`, `util.isNumber`). `concatArray` is a
-//          note in ZRenderKit.util (typed-array concat) — Swift `a + b` is used inline for the
-//          `ContiguousArray` flat-coord buffers in `appendData`.
+//       -> ZRenderKit `util` (`util.mergeAll`, `util.map`, `util.isNumber`). `concatArray` is Swift
+//          `a + b` on the `ContiguousArray` flat-coord buffers in `appendData`.
 //   import CoordinateSystem from '../../core/CoordinateSystem';
-//       -> core/CoordinateSystemManager (CoordinateSystemManager.get); the __DEV__ "Unknown coordinate
-//          system" guard in getInitialData is ported below.
+//       -> core/CoordinateSystemManager (CoordinateSystemManager.get).
 //   import { ... option mixins ... } from '../../util/types';        -> util/types.swift (type-only; the
 //       dynamic option tree is the `[String: Any]` bag per CONVENTIONS §2).
 //   import GlobalModel from '../../model/Global';                    -> GlobalModel (model/Global.swift).
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
-//       -> component/tooltip/tooltipMarkup.swift (createTooltipMarkup); used in formatTooltip below.
-//   import { LineDrawModelOption } from '../helper/baseDraw';        -> type-only (the `effect` sub-option
-//       shape); DEFERRED (effect is animated, CONVENTIONS §5).
+//       -> component/tooltip/tooltipMarkup.swift (createTooltipMarkup).
+//   import { LineDrawModelOption } from '../helper/baseDraw';        -> type-only (the `effect` sub-option shape).
 //
 // Feature detection:
 //   const Uint32Arr = typeof Uint32Array === 'undefined' ? Array : Uint32Array;
@@ -81,8 +78,8 @@ private func compatEc2(_ seriesOpt: inout [String: Any]) {
         let ep1 = (itemOpt.count > 1 ? itemOpt[1] : nil) as? [String: Any] ?? [:]
         let coords: [Any] = [ep0["coord"] as Any, ep1["coord"] as Any]
         var target: [String: Any] = ["coords": coords]
-        if jsTruthy(ep0["name"]) { target["fromName"] = ep0["name"] }
-        if jsTruthy(ep1["name"]) { target["toName"] = ep1["name"] }
+        if number.jsTruthy(ep0["name"]) { target["fromName"] = ep0["name"] }
+        if number.jsTruthy(ep1["name"]) { target["toName"] = ep1["name"] }
         // mergeAll([target, itemOpt[0], itemOpt[1]])
         return util.mergeAll([target, ep0, ep1])
     }
@@ -131,8 +128,6 @@ open class LinesSeriesModel: SeriesModel {
     public override class var type: ComponentFullType { return "series.lines" }
 
     // static readonly dependencies = ['grid', 'polar', 'geo', 'calendar'];
-    //   TODO: only grid/cartesian2d is renderable now (polar/geo/calendar coord systems
-    //   for lines not ported); the dependency list is kept verbatim so registration/topo order matches.
     open override class var dependencies: [String] {
         return ["grid", "polar", "geo", "calendar"]
     }
@@ -159,8 +154,9 @@ open class LinesSeriesModel: SeriesModel {
         var opt = (self.option as? [String: Any]) ?? [:]
 
         // The input data may be null/undefined.
-        // option.data = option.data || [];   (JS: [] is truthy, only nullish falls through)
-        if opt["data"] == nil || opt["data"] is NSNull {
+        // option.data = option.data || [];
+        // anything else that is no array is replaced too, upstream throws for it.
+        if !(opt["data"] is [Any]) {
             opt["data"] = [Any]()
         }
 
@@ -176,7 +172,7 @@ open class LinesSeriesModel: SeriesModel {
         // if (result.flatCoords) { option.data = new Float32Array(result.count); }
         if result.flatCoords != nil {
             // upstream `new Float32Array(count)` (a zero-filled placeholder, one slot per line —
-            //   the real coords live in `_flatCoords`). Modeled as a `[Double]` of zeros so the ported
+            //   the real coords live in `_flatCoords`). Modeled as a `[Double]` of zeros so the
             //   Source/DataStore pipeline (which expects an array-like) can build `count` line data items.
             opt["data"] = [Double](repeating: 0, count: Int(result.count))
         }
@@ -194,8 +190,12 @@ open class LinesSeriesModel: SeriesModel {
         // compatEc2(option);
         compatEc2(&opt)
 
-        // if (option.data) { ... }   (JS truthy — an empty array is truthy, only nullish is skipped)
-        if let d = opt["data"], !(d is NSNull) {
+        // if (option.data) { ... }
+        if number.jsTruthy(opt["data"]) {
+            // As in `init`.
+            if !(opt["data"] is [Any]) {
+                opt["data"] = [Any]()
+            }
             // Only update when have option data to merge.
             // const result = this._processFlatCoordsArray(option.data);
             let result = self._processFlatCoordsArray(opt["data"])
@@ -225,7 +225,7 @@ open class LinesSeriesModel: SeriesModel {
             }
             else {
                 // this._flatCoords = concatArray(this._flatCoords, result.flatCoords);
-                //   concatArray -> ContiguousArray `+` (CONVENTIONS §8; util.concatArray is a note).
+                //   concatArray -> ContiguousArray `+` (CONVENTIONS §8).
                 self._flatCoords = self._flatCoords! + resultFlatCoords
                 self._flatCoordsOffset = (self._flatCoordsOffset ?? []) + (result.flatCoordsOffset ?? [])
             }
@@ -239,7 +239,8 @@ open class LinesSeriesModel: SeriesModel {
     }
 
     // _getCoordsFromItemModel(idx: number)
-    open func _getCoordsFromItemModel(_ idx: Int) -> [[Double]] {
+    // upstream returns the option as it is. Here every coord has its two values, `undefined` is NaN.
+    open func _getCoordsFromItemModel(_ idx: Int) -> [[ScaleDataValue]] {
         // const itemModel = this.getData().getItemModel<LinesDataItemOption>(idx);
         let itemModel = self.getData().getItemModel(idx)
         // const coords = (itemModel.option instanceof Array) ? itemModel.option : itemModel.getShallow('coords');
@@ -282,9 +283,12 @@ open class LinesSeriesModel: SeriesModel {
     //   Upstream fills the caller-owned `out` scratch (reused across the layout loop) and returns the
     //   point count. Kept as an `inout` fill (a data method, not a math out-param — CONVENTIONS §3 targets
     //   vector/matrix modules); `out[i] = out[i] || []` becomes an append-if-missing.
-    open func getLineCoords(_ idx: Int, _ out: inout [[Double]]) -> Int {
+    //   The values are not converted to numbers: a coord may name a category or a date.
+    open func getLineCoords(_ idx: Int, _ out: inout [[ScaleDataValue]]) -> Int {
         // if (this._flatCoordsOffset) {
         if let offsets = self._flatCoordsOffset, let flat = self._flatCoords {
+            // A line that is not there has no points, as in `getLineCoordsCount`.
+            guard idx * 2 + 1 < offsets.count else { return 0 }
             // const offset = this._flatCoordsOffset[idx * 2];
             let offset = Int(offsets[idx * 2])
             // const len = this._flatCoordsOffset[idx * 2 + 1];
@@ -292,8 +296,7 @@ open class LinesSeriesModel: SeriesModel {
             // for (let i = 0; i < len; i++) {
             for i in 0..<len {
                 // out[i] = out[i] || [];
-                if i >= out.count { out.append([0, 0]) }
-                else if out[i].count < 2 { out[i] = [0, 0] }
+                if i >= out.count { out.append([0.0, 0.0]) }
                 // out[i][0] = this._flatCoords[offset + i * 2];
                 // out[i][1] = this._flatCoords[offset + i * 2 + 1];
                 //   BOUNDS-TOLERANT READ (not upstream-shaped, deliberately). `_processFlatCoordsArray`
@@ -304,8 +307,7 @@ open class LinesSeriesModel: SeriesModel {
                 //   offset pointing past the end of the array it indexes. That is upstream's own latent
                 //   bug: in JS the read yields `undefined`, the coords become NaN and the lines simply do
                 //   not draw. In Swift the same expression traps and takes the process down
-                //   (PORTING.md §12). Degrade to NaN — the value JS arrives at — so behaviour matches and
-                //   `official-lines-ny` no longer kills the host on a plain re-render.
+                //   (PORTING.md §12). Degrade to NaN — the value JS arrives at — so behaviour matches.
                 let ix = offset + i * 2
                 out[i][0] = ix >= 0 && ix < flat.count ? flat[ix] : Double.nan
                 out[i][1] = ix >= 0 && ix + 1 < flat.count ? flat[ix + 1] : Double.nan
@@ -319,8 +321,7 @@ open class LinesSeriesModel: SeriesModel {
             // for (let i = 0; i < coords.length; i++) {
             for i in 0..<coords.count {
                 // out[i] = out[i] || [];
-                if i >= out.count { out.append([0, 0]) }
-                else if out[i].count < 2 { out[i] = [0, 0] }
+                if i >= out.count { out.append([0.0, 0.0]) }
                 // out[i][0] = coords[i][0];  out[i][1] = coords[i][1];
                 out[i][0] = coords[i][0]
                 out[i][1] = coords[i][1]
@@ -351,7 +352,8 @@ open class LinesSeriesModel: SeriesModel {
             let len = dataArr.count
             // Store offset and len of each segment
             // const coordsOffsetAndLenStorage = new Uint32Arr(len);
-            var coordsOffsetAndLenStorage = ContiguousArray<UInt32>(repeating: 0, count: len)
+            // a line of no points takes one entry of the data and two entries here.
+            var coordsOffsetAndLenStorage = ContiguousArray<UInt32>(repeating: 0, count: len * 2)
             // const coordsStorage = new Float64Arr(len);
             var coordsStorage = ContiguousArray<Double>(repeating: 0, count: len)
             // let coordsCursor = 0;  let offsetCursor = 0;  let dataCount = 0;
@@ -361,10 +363,18 @@ open class LinesSeriesModel: SeriesModel {
             // for (let i = 0; i < len;) {
             var i = 0
             while i < len {
+                // upstream reads `undefined` past the end and throws 'Invalid data format.' in
+                //   the loop below. That read would trap here, so stop after the last complete line.
+                guard let count = number.optionInt(dataArr[i]), count >= 0, count <= (len - i - 1) / 2 else {
+                    if __DEV__ {
+                        log.error("Invalid data format.")
+                    }
+                    break
+                }
                 // dataCount++;
                 dataCount += 1
                 // const count = data[i++];
-                let count = Int(linesNum(dataArr[i])); i += 1
+                i += 1
                 // Offset
                 // coordsOffsetAndLenStorage[offsetCursor++] = coordsCursor + startOffset;
                 coordsOffsetAndLenStorage[offsetCursor] = UInt32(coordsCursor + startOffset); offsetCursor += 1
@@ -374,18 +384,13 @@ open class LinesSeriesModel: SeriesModel {
                 // for (let k = 0; k < count; k++) {
                 for _ in 0..<count {
                     // const x = data[i++];  const y = data[i++];
-                    let x = linesNum(dataArr[i]); i += 1
-                    let y = linesNum(dataArr[i]); i += 1
+                    let x = number.numberCoerce(dataArr[i]); i += 1
+                    let y = number.numberCoerce(dataArr[i]); i += 1
                     // coordsStorage[coordsCursor++] = x;  coordsStorage[coordsCursor++] = y;
                     coordsStorage[coordsCursor] = x; coordsCursor += 1
                     coordsStorage[coordsCursor] = y; coordsCursor += 1
-
                     // if (i > len) { if (__DEV__) { throw new Error('Invalid data format.'); } }
-                    if i > len {
-                        if __DEV__ {
-                            log.error("Invalid data format.")
-                        }
-                    }
+                    //   (checked above)
                 }
             }
 
@@ -424,7 +429,8 @@ open class LinesSeriesModel: SeriesModel {
         lineData.hasItemOption = false
 
         // lineData.initData(option.data, [], function (dataItem, dimName, dataIndex, dimIndex) { ... });
-        lineData.initData(opt?["data"] ?? [Any](), [String?](), { [weak lineData] _, dataItem, _, _, dimIndex in
+        //   `data: null` in a later option gets here too, upstream throws for it.
+        lineData.initData(opt?["data"] is [Any] ? opt!["data"]! : [Any](), [String?](), { [weak lineData] _, dataItem, _, _, dimIndex in
             // dataItem is simply coords
             // if (dataItem instanceof Array) { return NaN; }
             if dataItem is [Any] {
@@ -440,7 +446,7 @@ open class LinesSeriesModel: SeriesModel {
                 if let value = value, !(value is NSNull) {
                     if let valueArr = value as? [Any] {
                         // dimIndex is a `DimensionIndex` (== Double); index at the Int boundary.
-                        return valueArr[Int(dimIndex)]
+                        return Int(dimIndex) < valueArr.count ? valueArr[Int(dimIndex)] : Double.nan
                     }
                     return value
                 }
@@ -471,7 +477,7 @@ open class LinesSeriesModel: SeriesModel {
         // let itemName = itemModel.get('name');
         var itemName = itemModel.get("name") as? String
         // if (!itemName) {
-        if !jsTruthy(itemName) {
+        if !number.jsTruthy(itemName) {
             // const fromName = itemModel.get('fromName');
             let fromName = itemModel.get("fromName")
             // const toName = itemModel.get('toName');
@@ -479,9 +485,9 @@ open class LinesSeriesModel: SeriesModel {
             // const nameArr = [];
             var nameArr: [String] = []
             // fromName != null && nameArr.push(fromName);
-            if let fromName = fromName, !(fromName is NSNull) { nameArr.append(linesToStr(fromName)) }
+            if let fromName = fromName, !(fromName is NSNull) { nameArr.append(number.jsToString(fromName)) }
             // toName != null && nameArr.push(toName);
-            if let toName = toName, !(toName is NSNull) { nameArr.append(linesToStr(toName)) }
+            if let toName = toName, !(toName is NSNull) { nameArr.append(number.jsToString(toName)) }
             // itemName = nameArr.join(' > ');
             itemName = nameArr.joined(separator: " > ")
         }
@@ -495,14 +501,7 @@ open class LinesSeriesModel: SeriesModel {
 
     // preventIncremental() { return !!this.get(['effect', 'show']); }
     open override func preventIncremental() -> Bool {
-        // this pipeline hook is LIVE, not dormant. `preventIncremental` is a real `open func` slot on the base
-        //   `SeriesModel` CLASS BODY (Series.swift:837) — declared there, not in an extension, so this
-        //   `override` is dynamically dispatched — and `Scheduler.restorePipelines` (Scheduler.swift:343)
-        //   gates `progressiveEnabled: jsTruthy(progressive) && !seriesModel.preventIncremental()` on it,
-        //   which in turn feeds `__preparePipelineContext` -> `pipelineContext.progressiveRender`.
-        //   Only the `effect` RENDER itself is deferred (animated trail, CONVENTIONS §5); the flag read
-        //   below is faithful to upstream `!!this.get(['effect','show'])` and is already consumed.
-        return jsTruthy(self.get(["effect", "show"]))
+        return number.jsTruthy(self.get(["effect", "show"]))
     }
 
     // getProgressive()
@@ -511,7 +510,7 @@ open class LinesSeriesModel: SeriesModel {
         let progressive = (self.option as? [String: Any])?["progressive"]
         // if (progressive == null) { return this.option.large ? 1e4 : this.get('progressive'); }
         if progressive == nil || progressive is NSNull {
-            return jsTruthy((self.option as? [String: Any])?["large"]) ? (1e4 as Any) : self.get("progressive")
+            return number.jsTruthy((self.option as? [String: Any])?["large"]) ? (1e4 as Any) : self.get("progressive")
         }
         // return progressive;
         return progressive
@@ -523,11 +522,11 @@ open class LinesSeriesModel: SeriesModel {
         let progressiveThreshold = (self.option as? [String: Any])?["progressiveThreshold"]
         // if (progressiveThreshold == null) { return this.option.large ? 2e4 : this.get('progressiveThreshold'); }
         if progressiveThreshold == nil || progressiveThreshold is NSNull {
-            return jsTruthy((self.option as? [String: Any])?["large"])
-                ? 2e4 : linesNum(self.get("progressiveThreshold"))
+            return number.jsTruthy((self.option as? [String: Any])?["large"])
+                ? 2e4 : number.numberCoerce(self.get("progressiveThreshold"))
         }
         // return progressiveThreshold;
-        return linesNum(progressiveThreshold)
+        return number.numberCoerce(progressiveThreshold)
     }
 
     // getZLevelKey()
@@ -535,7 +534,7 @@ open class LinesSeriesModel: SeriesModel {
         // const effectModel = this.getModel('effect');
         let effectModel = self.getModel("effect")
         // const trailLength = effectModel.get('trailLength');
-        let trailLength = linesNum(effectModel.get("trailLength"))
+        let trailLength = number.numberCoerce(effectModel.get("trailLength"))
         // return this.getData().count() > this.getProgressiveThreshold()
         //     ? this.id
         //     : (effectModel.get('show') && trailLength > 0 ? trailLength + '' : '');
@@ -543,15 +542,13 @@ open class LinesSeriesModel: SeriesModel {
             return self.id   // PENDING: See `GET_ZLEVEL_KEY_FOR_PROGRESSIVE`
         }
         else {
-            return (jsTruthy(effectModel.get("show")) && trailLength > 0) ? linesTrailStr(trailLength) : ""
+            return (number.jsTruthy(effectModel.get("show")) && trailLength > 0) ? number.jsNumberString(trailLength) : ""
         }
     }
 
     // static defaultOption: LinesSeriesOption = { ... }
     open override class var defaultOption: ModelOption? {
         return [
-            // coordinateSystem defaults to 'geo' upstream, but ONLY cartesian2d is rendered by the ported
-            //   static view (polar/geo/calendar are deferred in linesLayout). The default is kept faithful.
             "coordinateSystem": "geo",
             // zlevel: 0,
             "z": 2.0,
@@ -567,9 +564,6 @@ open class LinesSeriesModel: SeriesModel {
             // Geo coordinate system
             "geoIndex": 0.0,
 
-            // TODO: `effect` (moving-dot / trail) render is ANIMATED and DEFERRED
-            //   (CONVENTIONS §5). The option sub-tree is preserved verbatim for the diffable surface +
-            //   the (deferred) effect pipeline.
             "effect": [
                 "show": false,
                 "period": 4.0,
@@ -580,10 +574,6 @@ open class LinesSeriesModel: SeriesModel {
                 "trailLength": 0.2
             ] as [String: Any],
 
-            // `large` IS wired end-to-end: `large` + `largeThreshold` reach `pipelineContext.large` via
-            //   Scheduler.updateStreamModes → modelUtil.preparePipelineContext; the linesLayout STAGE
-            //   branches on it to pack the `linesPoints` buffer, and LinesView reads the SAME flag to draw
-            //   that buffer through chart/helper/LargeLineDraw. Only the PROGRESSIVE half is still deferred.
             "large": false,
             // Available when large is true
             "largeThreshold": 2000.0,
@@ -610,53 +600,11 @@ open class LinesSeriesModel: SeriesModel {
 
 // ─── JS coercion shims (not upstream symbols) ─────────────────────────────────────────────────────
 
-// Coerce a dynamic option/data value to Double. A bare `as? Double` drops an Int (INT-vs-DOUBLE trap);
-//   nil / non-numeric collapse to NaN (mirrors JS `+x`).
-private func linesNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
-}
-
-// Coerce a dynamic `[[x, y], ...]` coords value (stored as `[[Double]]`, `[[Any]]`, `[Any]` of arrays) to
-//   `[[Double]]`. Non-array / short rows are skipped defensively.
-private func linesCoords2D(_ v: Any?) -> [[Double]] {
+// The coords of a data item: a list of `[x, y]`. What a coord does not have is NaN.
+private func linesCoords2D(_ v: Any?) -> [[ScaleDataValue]] {
     guard let outer = v as? [Any] else { return [] }
-    return outer.map { row -> [Double] in
-        if let d = row as? [Double] { return d }
-        if let arr = row as? [Any] { return arr.map { linesNum($0) } }
-        return []
+    return outer.map { row in
+        let coord = row as? [ScaleDataValue] ?? []
+        return coord.count == 2 ? coord : [coord.count > 0 ? coord[0] : Double.nan, coord.count > 1 ? coord[1] : Double.nan]
     }
-}
-
-// `nameArr.push(fromName)` — coerce a dynamic name value to its string form.
-private func linesToStr(_ v: Any?) -> String {
-    if let s = v as? String { return s }
-    if let d = v as? Double { return "\(d)" }
-    if let i = v as? Int { return "\(i)" }
-    if let n = v as? NSNumber { return "\(n)" }
-    return ""
-}
-
-// `trailLength + ''` — JS number→string. 0.2 -> "0.2"; integral values drop the trailing ".0".
-private func linesTrailStr(_ v: Double) -> String {
-    if v == v.rounded() && v.isFinite {
-        return String(Int(v))
-    }
-    return "\(v)"
-}
-
-// Mirrors JavaScript truthiness for a dynamic `Any?` value (nil / NSNull / false / 0 / NaN / "" are falsy).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

@@ -17,11 +17,6 @@ import ZRenderKit
 
 final class CandlestickGrowTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(CandlestickSeriesModel.self)
-    }
-
     private func makeChart(animation: Bool) -> ECharts {
         let ec = ECharts(width: 520, height: 340)
         ec.setOption([

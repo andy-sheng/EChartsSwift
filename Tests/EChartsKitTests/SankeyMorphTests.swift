@@ -100,4 +100,39 @@ final class SankeyMorphTests: XCTestCase {
         XCTAssertEqual(nodeRects(ec).count, 5, "count change rebuilds a single set of node rects, no duplicate")
         XCTAssertEqual(linkPaths(ec).count, 5, "count change rebuilds a single set of link ribbons, no duplicate")
     }
+
+    /// Nothing of a highlight that still fades goes over to the kept node. The dim state of a node takes its
+    /// opacity from the running fades, so it would come out too bright.
+    func testUpdateDuringTheFadeOfAHighlight() throws {
+        func option(opacity: Double) -> [String: Any] {
+            return [
+                "animationDuration": 0, "animationDurationUpdate": 30, "stateAnimation": ["duration": 10_000],
+                "series": [[
+                    "type": "sankey", "data": [["name": "a"], ["name": "b"]],
+                    "links": [["source": "a", "target": "b", "value": 1]],
+                    "itemStyle": ["opacity": opacity], "emphasis": ["itemStyle": ["opacity": 0.9]]
+                ] as [String: Any]]
+            ]
+        }
+        let view = EChartsView(width: 400, height: 300)
+        defer { view.dispose() }
+        view.zr.animation.onStartLoop = {}
+        view.setOption(option(opacity: 1))
+        view.zr.animation.update()
+        let node = try XCTUnwrap(nodeRects(view.ec).first)
+        var highlight = Payload(type: "highlight")
+        highlight.other = ["seriesIndex": 0, "dataIndex": 0]
+        view.dispatchAction(highlight)
+        view.zr.animation.update()
+        XCTAssertEqual(node.currentStates, ["emphasis"])
+        XCTAssertTrue(node.animators.contains { $0.__fromStateTransition != nil })
+
+        view.setOption(option(opacity: 0.5))
+        XCTAssertTrue(nodeRects(view.ec).contains { $0 === node })
+        XCTAssertEqual(node.currentStates, [])
+        XCTAssertEqual(node.pathStyle.opacity, 0.5)
+        XCTAssertFalse(node.animators.contains { $0.__fromStateTransition != nil })
+        let blur = try XCTUnwrap(node.stateProxy?("blur", nil)?.style?["opacity"] as? Double)
+        XCTAssertEqual(blur, 0.05, accuracy: 1e-9)
+    }
 }

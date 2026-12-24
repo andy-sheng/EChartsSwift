@@ -76,7 +76,7 @@ public enum aria {
     // upstream: function ariaVisual(ecModel, api) { ... setDecal(); setLabel(); }
     //
     // The port splits out the LABEL generation (pure data + locale, RETURNED as a String?) from the
-    // DECAL generation (the ported `setDecal` static below). Returns `nil` when aria is disabled / has no series (upstream:
+    // DECAL generation (`setDecal` below). Returns `nil` when aria is disabled / has no series (upstream:
     // the early `return`s that leave `aria-label` unset).
     // ------------------------------------------------------------------------
     public static func ariaLabel(_ ecModel: GlobalModel, _ api: ExtensionAPI) -> String? {
@@ -84,7 +84,7 @@ public enum aria {
 
         // upstream: // See "area enabled" detection code in `GlobalModel.ts`.
         //   if (!ariaModel.get('enabled')) { return; }
-        if !jsTruthy(ariaModel.get("enabled")) {
+        if !number.jsTruthy(ariaModel.get("enabled")) {
             return nil
         }
 
@@ -121,7 +121,7 @@ public enum aria {
         let ariaModel = ecModel.getModel("aria")
 
         // upstream: if (!ariaModel.get('enabled')) { return; }
-        if !jsTruthy(ariaModel.get("enabled")) {
+        if !number.jsTruthy(ariaModel.get("enabled")) {
             return
         }
 
@@ -143,7 +143,7 @@ public enum aria {
 
         // upstream: const decalModel = ariaModel.getModel('decal'); const useDecal = decalModel.get('show');
         let decalModel = ariaModel.getModel(["decal"])
-        if !jsTruthy(decalModel.get("show")) {
+        if !number.jsTruthy(decalModel.get("show")) {
             return
         }
 
@@ -257,7 +257,7 @@ public enum aria {
         labelModel.option = labelOpt
 
         // upstream: if (!labelModel.get('enabled')) { return; }
-        if !jsTruthy(labelModel.get("enabled")) {
+        if !number.jsTruthy(labelModel.get("enabled")) {
             return nil
         }
 
@@ -329,7 +329,7 @@ public enum aria {
                 //       ? labelModel.get(['series', 'multiple', withName])
                 //       : labelModel.get(['series', 'single', withName]);
                 let seriesName = seriesModel.get("name")
-                let withName = jsTruthy(seriesName) ? "withName" : "withoutName"
+                let withName = number.jsTruthy(seriesName) ? "withName" : "withoutName"
                 seriesLabel = seriesCnt > 1
                     ? str(labelModel.get(["series", "multiple", withName]))
                     : str(labelModel.get(["series", "single", withName]))
@@ -485,17 +485,6 @@ public enum aria {
 
     // ---- port-local helpers -------------------------------------------------
 
-    // JS truthiness for an option value (mirrors Series.swift's private `jsTruthy`).
-    private static func jsTruthy(_ v: Any?) -> Bool {
-        guard let v = v else { return false }
-        if let b = v as? Bool { return b }
-        if let d = v as? Double { return d != 0 && !d.isNaN }
-        if let i = v as? Int { return i != 0 }
-        if let n = v as? NSNumber { return n.doubleValue != 0 }
-        if let s = v as? String { return !s.isEmpty }
-        return true
-    }
-
     // Coerce an option value to a String (locale templates are strings; upstream `replace` returns the
     // raw value unchanged when it is not a string, but every template read here is a string key).
     private static func str(_ v: Any?) -> String {
@@ -522,19 +511,7 @@ public enum aria {
     // JS `Number.prototype.toString` style: integral doubles print without a trailing ".0" ("120", not
     // "120.0"); strings pass through.
     private static func numStr(_ v: Any) -> String {
-        if let s = v as? String { return s }
-        if let i = v as? Int { return String(i) }
-        if let d = v as? Double {
-            if d.isNaN { return "NaN" }
-            if d == d.rounded() && abs(d) < 1e15 { return String(Int(d)) }
-            return String(d)
-        }
-        if let n = v as? NSNumber {
-            let d = n.doubleValue
-            if d == d.rounded() && abs(d) < 1e15 { return String(Int(d)) }
-            return String(d)
-        }
-        return "\(v)"
+        return number.jsString(v)
     }
 
     // zrUtil.indexOf(excludeDimensionId, j) === -1  →  is dimension index `j` present in the exclude list?

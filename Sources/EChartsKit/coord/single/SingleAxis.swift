@@ -26,17 +26,13 @@ import ZRenderKit
 //   import Scale from '../../scale/Scale';                             -> Scale (scale/Scale.swift).
 //   import { OptionAxisType } from '../axisCommonTypes';               -> OptionAxisType (String alias).
 //   import SingleAxisModel, { SingleAxisPosition } from './AxisModel'; -> SingleAxisModel / SingleAxisPosition.
-//       `SingleAxisModel` is landed (coord/single/SingleAxisModel.swift — named
-//       `SingleAxisModel.swift`, NOT `AxisModel.swift`, to avoid a SwiftPM object-name collision with the
-//       existing coord/cartesian/AxisModel.swift). It exports:
-//         - `public typealias SingleAxisPosition = String`  (upstream: 'top' | 'bottom' | 'left' | 'right')
-//         - `open class SingleAxisModel: AxisBaseModel` with narrowed `axis: SingleAxis` /
-//           `coordinateSystem: Single`.
+//       (coord/single/SingleAxisModel.swift, NOT `AxisModel.swift`, to avoid a SwiftPM object-name
+//       collision with coord/cartesian/AxisModel.swift.)
 //       The inherited `Axis.model: AxisBaseModel!` already supplies the model slot (upstream narrows it to
-//       `SingleAxisModel`, but Swift cannot narrow an inherited settable stored property — see Axis2D for
-//       the same convention; callers cast where they need the concrete `SingleAxisModel`).
+//       `SingleAxisModel`, but Swift cannot narrow an inherited settable stored property;
+//       callers cast where they need the concrete `SingleAxisModel`).
 //   import { LayoutOrient } from '../../util/types';                   -> LayoutOrient (util/types.swift, String-raw enum).
-//   import Single from './Single';                                     -> Single (sibling, this batch).
+//   import Single from './Single';                                     -> Single (sibling).
 
 // upstream:
 //   interface SingleAxis {
@@ -72,7 +68,8 @@ public final class SingleAxis: Axis {
     public var orient: LayoutOrient = .horizontal
 
     // upstream: coordinateSystem: Single;  (injected by `Single._init`).
-    public var coordinateSystem: Single!
+    // note (ownership, PORTING §17): weak. The single owns its axis.
+    public weak var coordinateSystem: Single!
 
     // upstream (property narrowing): model: SingleAxisModel;  — see the import note above; the inherited
     //   `Axis.model: AxisBaseModel!` slot is reused (Swift cannot narrow an inherited stored property).

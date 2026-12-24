@@ -11,19 +11,6 @@ import ZRenderKit
 
 final class HeatmapRenderTests: XCTestCase {
 
-    // Other suites register test doubles into the GLOBAL ComponentModel registry (e.g. CartesianCoordTests
-    // installs Test{X,Y}AxisModel, which — unlike the real axis models — never merge the category
-    // `boundaryGap: true` default, so their category axes are NOT onBand). Heatmap on cartesian REQUIRES two
-    // onBand category axes (the faithful __DEV__ guard traps otherwise), so re-register the real axis
-    // models + the heatmap series model here to make this suite order-independent (same pattern as
-    // BarChartRenderTests re-registering BarSeriesModel).
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-    }
-
     /// A 5×3 category grid with an ascending value field, colored by a continuous visualMap.
     private func heatmapOption() -> [String: Any] {
         return [

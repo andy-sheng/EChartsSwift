@@ -36,9 +36,10 @@ import ZRenderKit
 
 // upstream: function getSortedIndices(data: SeriesData, sort: FunnelSeriesOption['sort'])
 private func getSortedIndices(_ data: SeriesData, _ sort: Any?) -> [Int] {
-    let valueDim = data.mapDimension("value")!
+    let valueDim = data.mapDimension("value")
     // const valueArr = data.mapArray(valueDim, function (val: number) { return val; });
-    let valueArr = data.mapArray(valueDim) { args in
+    //   Without a dimension `mapArray` passes the index.
+    let valueArr = data.mapArray(valueDim.map { [$0] } ?? []) { args in
         return args[0]
     }
     var indices: [Int] = []
@@ -129,7 +130,7 @@ private func labelLayout(_ data: SeriesData) {
             var y1: Double = Double.nan
             var x2: Double = Double.nan
             var y2: Double = Double.nan
-            let labelLineLen = asDouble(labelLineModel.get("length"))
+            let labelLineLen = number.numberCoerce(labelLineModel.get("length"))
             if util.isString(labelPosition) {
                 if !isHorizontal && util.indexOf(["top", "bottom"], labelPositionStr!) > -1 {
                     labelPosition = "left"
@@ -296,7 +297,8 @@ public func funnelLayout(
         // upstream typed callback param `seriesModel: FunnelSeriesModel`.
         let seriesModel = seriesModelBase as! FunnelSeriesModel
         let data = seriesModel.getData()
-        let valueDim = data.mapDimension("value")!
+        // It is missing when `encode` does not name it.
+        let valueDim = data.mapDimension("value")
         let sort = seriesModel.get("sort")
 
         let layoutRef = layout.createBoxLayoutReference(seriesModel, api)
@@ -316,9 +318,9 @@ public func funnelLayout(
             number.parsePercent(seriesModel.get("minSize"), viewWidth),
             number.parsePercent(seriesModel.get("maxSize"), viewWidth)
         ]
-        let dataExtent = data.getDataExtent(valueDim)
-        var min = asDoubleOpt(seriesModel.get("min"))
-        var max = asDoubleOpt(seriesModel.get("max"))
+        let dataExtent = valueDim.map { data.getDataExtent($0) } ?? model.initExtentForUnion()
+        var min = number.optionNumber(seriesModel.get("min"))
+        var max = number.optionNumber(seriesModel.get("max"))
         if min == nil {
             min = Swift.min(dataExtent[0], 0)
         }
@@ -331,7 +333,7 @@ public func funnelLayout(
         // `funnelAlign` is always a string (defaultOption 'center'); coerced to a non-optional so the
         //   `switch funnelAlign` below matches String literal cases directly.
         let funnelAlign = (seriesModel.get("funnelAlign") as? String) ?? ""
-        var gap = asDouble(seriesModel.get("gap"))
+        var gap = number.numberCoerce(seriesModel.get("gap"))
         let viewSize = isHorizontal ? viewWidth : viewHeight
         var itemSize = (viewSize - gap * Double(data.count() - 1)) / Double(data.count())
 
@@ -341,7 +343,7 @@ public func funnelLayout(
         let getLinePoints: (Int?, Double) -> [[Double]] = { idx, offset in
             // End point index is data.count() and we assign it 0
             if isHorizontal {
-                let val = jsNumOr0(idx != nil ? data.get(valueDim, idx!) : nil)
+                let val = jsNumOr0(idx != nil && valueDim != nil ? data.get(valueDim!, idx!) : nil)
                 let itemHeight = number.linearMap(val, [minV, maxV], sizeExtent, true)
                 var y0: Double = Double.nan
                 switch funnelAlign {
@@ -360,7 +362,7 @@ public func funnelLayout(
                     [offset, y0 + itemHeight]
                 ]
             }
-            let val = jsNumOr0(idx != nil ? data.get(valueDim, idx!) : nil)
+            let val = jsNumOr0(idx != nil && valueDim != nil ? data.get(valueDim!, idx!) : nil)
             let itemWidth = number.linearMap(val, [minV, maxV], sizeExtent, true)
             var x0: Double = Double.nan
             switch funnelAlign {
@@ -399,7 +401,7 @@ public func funnelLayout(
             let itemModel = data.getItemModel(idx)
 
             if isHorizontal {
-                var width = asDoubleOpt(itemModel.get(["itemStyle", "width"]))
+                var width = number.optionNumber(itemModel.get(["itemStyle", "width"]))
                 if width == nil {
                     width = itemSize
                 }
@@ -420,7 +422,7 @@ public func funnelLayout(
                 ] as [String: Any])
             }
             else {
-                var height = asDoubleOpt(itemModel.get(["itemStyle", "height"]))
+                var height = number.optionNumber(itemModel.get(["itemStyle", "height"]))
                 if height == nil {
                     height = itemSize
                 }
@@ -454,24 +456,8 @@ private func isOrientHorizontal(_ seriesModel: FunnelSeriesModel) -> Bool {
 // ─── JS coercion shims (not upstream symbols) ─────────────────────────────────────────────────────
 // The dynamic option bag / ParsedValue store returns `Any?`; upstream reads these slots as `number`.
 
-// JS number coercion (returns NaN when not a number).
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
-// Optional number: nil when the slot is absent/null/non-numeric (models `x == null`).
-private func asDoubleOpt(_ v: Any?) -> Double? {
-    if v == nil || v is NSNull { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
-}
-
 // Models `data.get(valueDim, idx) as number || 0`: JS falsy (0 / NaN / null / undefined) → 0.
 private func jsNumOr0(_ v: Any?) -> Double {
-    let d = asDouble(v)
+    let d = number.numberCoerce(v)
     return (d != 0 && !d.isNaN) ? d : 0
 }

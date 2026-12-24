@@ -46,32 +46,20 @@ public final class EcStatLCG {
 
 // JS unary `+value` numeric coercion — permissive, NaN on failure.
 private func cluToNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    case let b as Bool: return b ? 1 : 0
-    default: return Double.nan
-    }
+    return ecStatNum(v) ?? Double.nan
 }
 
 // upstream util/number.js `isNumber(value)`: `value = value===null?NaN:+value; typeof value==='number' && !isNaN(value)`.
 private func cluIsNumber(_ v: Any?) -> Bool {
-    if v == nil || v is NSNull { return false }
-    return !cluToNum(v).isNaN
-}
-
-// A config number that participates in Swift `Optional` chaining (nil on failure, unlike `cluToNum`'s NaN).
-private func cluConfigNumber(_ v: Any?) -> Double? {
-    let n = cluToNum(v)
-    return n.isNaN ? nil : n
+    return ecStatNum(v) != nil
 }
 
 // upstream: sparse-array assignment (`arr[idx] = value` past the end pads with `undefined` holes).
 // NSNull() stands in for those holes, matching the convention already used by the sibling transform ports
 // (ecSimpleTransformAggregate.swift).
 private func cluSetAt(_ row: inout [Any], _ idx: Int, _ value: Any) {
+    // In JS a negative index makes a property that no one reads.
+    if idx < 0 { return }
     while row.count <= idx { row.append(NSNull()) }
     row[idx] = value
 }
@@ -374,9 +362,9 @@ public final class EcStatHierarchicalKMeansStepper {
 private struct EcStatNewDims { var indices: [Int]; var names: [Any] }
 
 private func cluParseNewDimItem(_ cfg: Any) -> (Int, Any) {
-    if let n = cluConfigNumber(cfg) { return (Int(n), NSNull()) }
-    if let dict = cfg as? [String: Any], let n = cluConfigNumber(dict["index"]) {
-        return (Int(n), dict["name"] ?? NSNull())
+    if let n = ecStatInt(cfg) { return (n, NSNull()) }
+    if let dict = cfg as? [String: Any], let n = ecStatInt(dict["index"]) {
+        return (n, dict["name"] ?? NSNull())
     }
     return (0, NSNull())   // upstream throws "Illegle new dimensions config."; degrade instead (see transform closure's error handling).
 }
@@ -395,18 +383,6 @@ private func cluParseNewDims(_ cfg: Any?) -> EcStatNewDims? {
     return EcStatNewDims(indices: [idx], names: [name])
 }
 
-// upstream `normalizeExistingDimensions(transformParams, dimensionsConfig)` — resolves `config.dimensions`
-// (dim names/indices as the CALLER wrote them) to concrete store indices via `upstream.getDimensionInfo`.
-private func cluNormalizeExistingDimensions(_ upstream: ExternalSource, _ dimensionsConfig: Any?) -> [Int]? {
-    guard let cfg = dimensionsConfig, !(cfg is NSNull) else { return nil }
-    if let arr = cfg as? [Any] {
-        let result = arr.compactMap { upstream.getDimensionInfo($0).map { Int($0.index) } }
-        return result.isEmpty ? nil : result
-    }
-    guard let dimInfo = upstream.getDimensionInfo(cfg) else { return nil }
-    return [Int(dimInfo.index)]
-}
-
 // MARK: - src/transform/clustering.js
 
 // upstream: export const clustering: DataTransformOption's transform (`type: 'ecStat:clustering'`).
@@ -415,33 +391,34 @@ let ecStatClusteringTransform = ExternalDataTransform(
     transform: { params in
         let config = (params.config as? [String: Any]) ?? [:]
 
-        // NOTE: like the sibling ecStat/echarts-simple-transform ports, this closure is non-throwing —
-        //   a malformed config degrades to an empty result (the page renders blank rather than crashing)
-        //   instead of upstream's `throw new Error(...)`.
-        guard let clusterCountNum = cluConfigNumber(config["clusterCount"]), clusterCountNum > 0 else {
+        // NOTE: like in the sibling ecStat/echarts-simple-transform ports, a malformed config is logged
+        //   and gives an empty result instead of upstream's `throw new Error(...)`.
+        guard let clusterCount = ecStatNum(config["clusterCount"]).flatMap({ Int(exactly: $0.rounded(.up)) }),
+              clusterCount > 0
+        else {
             log.error("ecStat:clustering failed: config param \"clusterCount\" need to be specified as an interger greater than 1.")
             return ExternalDataTransformResultItem(data: [[Any]]())
         }
-        let clusterCount = Int(clusterCountNum)
 
         if clusterCount == 1 {
             // upstream: `return [{}, {data: []}]` — the first item's `data` key is entirely absent, which
             //   downstream treats as a hard error ("Transform result data should be not be null or
-            //   undefined"). Degrade to an empty result instead of mirroring that throw (this closure
-            //   can't throw).
+            //   undefined"). Degrade to an empty result instead of mirroring that throw.
             return ExternalDataTransformResultItem(data: [[Any]]())
         }
 
         guard let clusterIdxDims = cluParseNewDims(config["outputClusterIndexDimension"]),
-              let outputClusterIndexDimension = clusterIdxDims.indices.first
+              let outputClusterIndexDimension = clusterIdxDims.indices.first, outputClusterIndexDimension >= 0
         else {
             log.error("ecStat:clustering failed: outputClusterIndexDimension is required as a number.")
             return ExternalDataTransformResultItem(data: [[Any]]())
         }
-        let centroidDims = cluParseNewDims(config["outputCentroidDimensions"])
+        // Only an array has an effect, a single dimension is ignored.
+        let centroidDims = config["outputCentroidDimensions"] is [Any]
+            ? cluParseNewDims(config["outputCentroidDimensions"]) : nil
 
         let raw = (try? params.upstream.cloneRawData()) as? [[Any]] ?? []
-        let dims = cluNormalizeExistingDimensions(params.upstream, config["dimensions"])
+        let dims = try ecStatExistingDimensions(params.upstream, config["dimensions"])
 
         let stepper = EcStatHierarchicalKMeansStepper(
             data: raw,

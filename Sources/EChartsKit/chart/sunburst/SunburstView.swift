@@ -58,6 +58,9 @@ open class SunburstView: ChartView {
 
     // upstream: private _oldChildren: DrawTreeNode[];
     private var _oldChildren: [TreeNode]?
+    // note (ownership, PORTING §17): the data that owns `_oldChildren`. The next render still asks the old nodes for
+    //   their ids, and a node does not keep its tree and data alive.
+    private var _oldData: SeriesData?
 
     // Persistent per-node SunburstPiece registry keyed by `node.getId()` — the port's stand-in for
     //   upstream's `node.piece` slot (TreeNode carries no `piece` field; see the DrawTreeNode
@@ -94,7 +97,7 @@ open class SunburstView: ChartView {
         let group = self.group
 
         // const renderLabelForZeroData = seriesModel.get('renderLabelForZeroData');
-        let renderLabelForZeroData = (seriesModel.get("renderLabelForZeroData") as? Bool) ?? false
+        let renderLabelForZeroData = number.jsTruthy(seriesModel.get("renderLabelForZeroData"))
 
         // const newChildren: DrawTreeNode[] = [];
         // newRoot.eachNode(function (node) { newChildren.push(node); });
@@ -128,6 +131,7 @@ open class SunburstView: ChartView {
 
         // this._oldChildren = newChildren;
         self._oldChildren = newChildren
+        self._oldData = data
     }
 
     // upstream: function dualTravel(newChildren, oldChildren) { ... }  (nested in render)
@@ -186,7 +190,7 @@ open class SunburstView: ChartView {
     ) {
         var newNode = newNodeIn
         // if (!renderLabelForZeroData && newNode && !newNode.getValue()) { newNode = null; }
-        if !renderLabelForZeroData, let nn = newNode, !zrValueTruthy(nn.getValue()) {
+        if !renderLabelForZeroData, let nn = newNode, !number.jsTruthy(nn.getValue()) {
             newNode = nil
         }
 
@@ -332,13 +336,6 @@ open class SunburstView: ChartView {
         // upstream returns `undefined` (falsy) when there is no item layout.
         return false
     }
-}
-
-// Models upstream `!newNode.getValue()`: a `number` value is JS-falsy when 0 or NaN. `getValue()`
-//   returns `Any?` (Double | nil) in the sibling Tree port.
-private func zrValueTruthy(_ value: Any?) -> Bool {
-    guard let v = value as? Double else { return false }
-    return v != 0 && !v.isNaN
 }
 
 // export default SunburstView;  -> `open class SunburstView` above.

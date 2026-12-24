@@ -6,10 +6,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZDatasetProbeTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
 
     // Series with NO own data -> must read rows from `dataset.source` via the wired SourceManager.
     func testSeriesReadsFromDatasetSource() {

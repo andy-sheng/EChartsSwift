@@ -36,7 +36,7 @@ import ZRenderKit
 //   import { getRandomIdBase } from '../../util/number';  -> `number.getRandomIdBase`.
 //   import Model from '../../model/Model';           -> `Model` (model/Model.swift).
 //   import { TooltipOption } from './TooltipModel';  -> `TooltipOption` (= [String: Any], TooltipModel.swift).
-//   import tokens from '../../visual/tokens';        -> `tokens` (visual/tokens.swift, TASK 1).
+//   import tokens from '../../visual/tokens';        -> `tokens` (visual/tokens.swift).
 
 // upstream:
 //   type RichTextStyle = { fontSize: number | string, fill: string, fontWeight?: number | string };
@@ -87,12 +87,12 @@ func getTooltipTextStyle(
 ) -> (nameStyle: TextStyle, valueStyle: TextStyle) {
     // `textStyle.color || tokens.color.tertiary` — JS truthiness (empty string / null are falsy).
     let colorVal = textStyle["color"]
-    let nameFontColor = jsTruthy(colorVal) ? number.jsString(colorVal) : tokens.color.tertiary
-    let nameFontSize: Any = jsTruthy(textStyle["fontSize"]) ? textStyle["fontSize"]! : (12 as Double)
-    let nameFontWeight: Any = jsTruthy(textStyle["fontWeight"]) ? textStyle["fontWeight"]! : "400"
-    let valueFontColor = jsTruthy(colorVal) ? number.jsString(colorVal) : tokens.color.secondary
-    let valueFontSize: Any = jsTruthy(textStyle["fontSize"]) ? textStyle["fontSize"]! : (14 as Double)
-    let valueFontWeight: Any = jsTruthy(textStyle["fontWeight"]) ? textStyle["fontWeight"]! : "900"
+    let nameFontColor = number.jsTruthy(colorVal) ? number.jsString(colorVal) : tokens.color.tertiary
+    let nameFontSize: Any = number.jsTruthy(textStyle["fontSize"]) ? textStyle["fontSize"]! : (12 as Double)
+    let nameFontWeight: Any = number.jsTruthy(textStyle["fontWeight"]) ? textStyle["fontWeight"]! : "400"
+    let valueFontColor = number.jsTruthy(colorVal) ? number.jsString(colorVal) : tokens.color.secondary
+    let valueFontSize: Any = number.jsTruthy(textStyle["fontSize"]) ? textStyle["fontSize"]! : (14 as Double)
+    let valueFontWeight: Any = number.jsTruthy(textStyle["fontWeight"]) ? textStyle["fontWeight"]! : "900"
 
     if renderMode == .html {
         // `textStyle` is probably from user input, should be encoded to reduce security risk.
@@ -427,7 +427,7 @@ func buildNameValue(
         ? ""
         : ctx.markupStyleCreator.makeTooltipMarker(
             fragment.markerType!,
-            jsTruthy(fragment.markerColor) ? fragment.markerColor! : tokens.color.secondary,
+            number.jsTruthy(fragment.markerColor) ? fragment.markerColor! : tokens.color.secondary,
             renderMode
         )
     let readableName = noName
@@ -703,19 +703,5 @@ public class TooltipMarkupStyleCreator {
         let styleName = _generateStyleName()
         richTextStyles[styleName] = finalStl
         return "{" + styleName + "|" + text + "}"
-    }
-}
-
-// JS truthiness helper (`textStyle.color || default`, `fragment.markerColor || default`).
-//   Reproduces `Boolean(x)` for the value kinds reachable here (string / number / bool / null).
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
     }
 }

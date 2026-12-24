@@ -92,7 +92,7 @@ public final class CartesianAxisPointer: BaseAxisPointer {
             else if axisPointerType == "shadow" {
                 pointerOption = pointerShapeBuilderShadow(
                     axis, pixelValue, thisExtent, otherExtent,
-                    axisPointerModel.get("seriesDataIndices") as? [AxisTriggerDataIndex],
+                    AxisTriggerDataIndex.fromOption(axisPointerModel.get("seriesDataIndices")),
                     axisPointerModel.ecModel!
                 )
             }
@@ -133,7 +133,7 @@ public final class CartesianAxisPointer: BaseAxisPointer {
                 axis.grid.getRect(), axisModel, cartesianAxisHelper.LayoutOpt(labelInside: false)
             )
         )
-        layoutInfo.labelMargin = axisPointerModel.get(["handle", "margin"]) as? Double
+        layoutInfo.labelMargin = number.optionNumber(axisPointerModel.get(["handle", "margin"]))
         let pos = viewHelper.getTransformedPosition(axis, value, layoutInfo)
         return AxisPointerHandleTransform(
             x: pos[0],

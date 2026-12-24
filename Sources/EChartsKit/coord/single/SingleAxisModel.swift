@@ -81,7 +81,8 @@ public typealias SingleAxisOption = AxisBaseOption
 //   is replaced by that base-class conformance. `AxisModelExtendedInCreator` (getCategories /
 //   getOrdinalMeta / updateAxisBreaks) is NOT implemented here — like CartesianAxisModel it is provided
 //   by the subclass `axisModelCreator` generates from this class (see integration notes / install).
-public final class SingleAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
+// also `CoordinateSystemHostModel`, which upstream does not have to declare (structural typing).
+public final class SingleAxisModel: AxisBaseModel, AxisModelExtendedInCreator, CoordinateSystemHostModel {
 
     // static type = COMPONENT_TYPE_SINGLE_AXIS;
     // type = SingleAxisModel.type;  (the instance `type` mirrors the static via ComponentModel's `type`.)
@@ -104,7 +105,7 @@ public final class SingleAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     // getCoordSysModel() { return this; }
     //   The single coordinate system and single axis are the same model, so the axis model IS its own
     //   coord-sys model. `AxisModelCommonMixin.getCoordSysModel()` returns `Any?`, so `self` is returned.
-    public func getCoordSysModel() -> Any? {
+    public override func getCoordSysModel() -> Any? {
         return self
     }
 
@@ -177,6 +178,12 @@ public final class SingleAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
 
     // private __ordinalMeta: OrdinalMeta;
     private var __ordinalMeta: OrdinalMeta!
+
+    // upstream (generated AxisModel): mergeDefaultAndTheme(option, ecModel)
+    public override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
+        mergeAxisTheme(option, ecModel)
+        super.mergeDefaultAndTheme(option, ecModel)
+    }
 
     // upstream (generated AxisModel): optionUpdated() { if (this.option.type === 'category') this.__ordinalMeta = OrdinalMeta.createByAxisModel(this); }
     public override func optionUpdated(_ newCptOption: ModelOption?, _ isInit: Bool) {

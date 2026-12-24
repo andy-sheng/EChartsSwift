@@ -23,13 +23,6 @@ import ZRenderKit
 
 final class ZZTooltipFormatterTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
-
     private func makeBarView(tooltip: [String: Any]) -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
         view.setOption([
@@ -227,15 +220,8 @@ final class ZZTooltipFormatterTests: XCTestCase {
     // ---- (6) the STRING formatter's TIME-AXIS pre-pass (upstream `timeFormat(params0.axisValue, …)`) ----
     // Upstream runs the template through `timeFormat` (this port's `time.format`) BEFORE `formatTpl`
     // when `params0.axisType` contains 'time', so `{yyyy}`/`{MM}`/`{dd}` resolve against the hovered
-    // AXIS VALUE. The pre-pass is ported, and the axis path now stamps the `axisType`/`axisValue` it
-    // reads — but it is DORMANT, see the TODO on `isTimeAxis` in TooltipView.swift: the axis
-    // models `ECharts.setOption` instantiates report `type == "xAxis"` instead of upstream's
-    // `"xAxis.time"`. This test pins BOTH halves: the gap itself (so the day `EChartsXAxisModel.type`
-    // is fixed, this fails loudly and the expectation below flips) and the formatter the branch calls.
-    func testStringFormatterTimeAxisPrePassIsDormantOnTheKnownAxisTypeGap() {
-        // The `time.format` (upstream `timeFormat`) call the pre-pass makes, on the value the axis path
-        // really stamps into `cbParams.axisValue` — i.e. what the tooltip WILL show once the model type
-        // carries its subType.
+    // AXIS VALUE.
+    func testStringFormatterFormatsTheTimeOfATimeAxis() {
         XCTAssertEqual(time.format(1546387200000.0, "D={yyyy}/{MM}/{dd}", true), "D=2019/01/02",
                        "the ported timeFormat must format the hovered axis value")
 
@@ -248,20 +234,13 @@ final class ZZTooltipFormatterTests: XCTestCase {
         }
         let probeView = makeTimeAxisView(tooltip: ["trigger": "axis", "formatter": probe])
         hoverTimeAxisDatum1(probeView)
-        // The axis path DOES stamp both slots — the value is right, the type is the port's main-type-only
-        // form (upstream would be "xAxis.time"). That single missing subType is the whole gap.
         XCTAssertEqual(seenAxisValue as? Double, 1546387200000.0,
                        "cbParams.axisValue must carry the hovered timestamp")
-        XCTAssertEqual(seenAxisType, "xAxis",
-                       "KNOWN GAP (TODO in TooltipView.swift): EChartsXAxisModel.type omits the "
-                       + "subType, so `axisType.indexOf('time')` never matches. When this becomes "
-                       + "'xAxis.time', flip the string-formatter expectation below to 'D=2019/01/02'.")
+        XCTAssertEqual(seenAxisType, "xAxis.time")
 
-        // The observable consequence of the gap: the template reaches the box UNFORMATTED.
         let view = makeTimeAxisView(tooltip: ["trigger": "axis", "formatter": "D={yyyy}/{MM}/{dd}"])
         hoverTimeAxisDatum1(view)
-        XCTAssertEqual(view.tooltipView?.contentEl?.textStyle?.text ?? "", "D={yyyy}/{MM}/{dd}",
-                       "with the axisType gap the time template is shown verbatim (see TODO)")
+        XCTAssertEqual(view.tooltipView?.contentEl?.textStyle?.text ?? "", "D=2019/01/02")
     }
 
     private func makeTimeAxisView(tooltip: [String: Any]) -> EChartsView {

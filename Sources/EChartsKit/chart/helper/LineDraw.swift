@@ -27,13 +27,16 @@ import ZRenderKit
 //   import { getLabelStatesModels } from '../../label/labelStyle';   -> `labelStyle.getLabelStatesModels`.
 //   import { ILineDraw, ListForLineDraw } from './baseDraw';         -> note: `baseDraw` NOT ported;
 //       `ListForLineDraw` is just `SeriesData` here, and `ILineDraw` collapses onto the concrete class.
-//   incremental/progressive mode (incrementalPrepareUpdate / incrementalUpdate /
-//       eachRendered / _progressiveEls) is ported (mirroring SymbolDraw). `updateData` /
-//       `updateLayout` / `remove` (the merge-mode enter/update/leave DIFF that reuses + tweens each
-//       ECLine across a setOption) are ported faithfully.
+
+// upstream: interface LineLike extends graphic.Group
+//   for `toPixel` see `LineDrawSeriesScope`.
+public protocol LineLike: Group {
+    func updateData(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?)
+    func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?)
+}
 
 /// upstream `LineLikeCtor` — the per-edge element factory (default `ECLine`).
-public typealias LineLikeCtor = (SeriesData, Int, LineDrawSeriesScope?) -> ECLine
+public typealias LineLikeCtor = (SeriesData, Int, LineDrawSeriesScope?) -> LineLike
 
 // upstream: class LineDraw implements ILineDraw
 //   Conforms to `MarkerDraw` (component/marker/MarkerView.swift) so MarkLineView can host it in the
@@ -46,7 +49,8 @@ public final class LineDraw: MarkerDraw {
     private let _LineCtor: LineLikeCtor
     private var _lineData: SeriesData?
     private var _seriesScope: LineDrawSeriesScope?
-    private var _progressiveEls: [ECLine]?
+    private var _toPixel: (([Double]) -> [Double])?
+    private var _progressiveEls: [LineLike]?
 
     // upstream: constructor(LineCtor?) { this._LineCtor = LineCtor || LineGroup; }
     public init(_ lineCtor: LineLikeCtor? = nil) {
@@ -54,7 +58,8 @@ public final class LineDraw: MarkerDraw {
     }
 
     // upstream: updateData(lineData)
-    public func updateData(_ lineData: SeriesData) {
+    //   for `toPixel` see `LineDrawSeriesScope`.
+    public func updateData(_ lineData: SeriesData, _ toPixel: (([Double]) -> [Double])? = nil) {
         // Remove progressive els.
         self._progressiveEls = nil
 
@@ -69,7 +74,9 @@ public final class LineDraw: MarkerDraw {
             _ = group.removeAll()
         }
 
-        let seriesScope = makeLineDrawSeriesScope(lineData)
+        var seriesScope = makeLineDrawSeriesScope(lineData)
+        seriesScope.toPixel = toPixel
+        self._toPixel = toPixel
 
         lineData.diff(oldLineData)
             .add({ [weak self] idx in
@@ -90,7 +97,7 @@ public final class LineDraw: MarkerDraw {
     public func updateLayout() {
         guard let lineData = self._lineData else { return }
         lineData.eachItemGraphicEl({ el, idx in
-            (el as? ECLine)?.updateLayout(lineData, idx)
+            (el as? LineLike)?.updateLayout(lineData, idx, self._toPixel)
         })
     }
 
@@ -110,10 +117,9 @@ public final class LineDraw: MarkerDraw {
 
         // upstream: function updateIncrementalAndHover(el)
         // HOVER_LAYER_FOR_INCREMENTAL === 2 (util/graphic.ts) is not ported as a named
-        //   constant; inlined here (same substitute as SymbolDraw). `isEffectObject` (el has
-        //   animators) is unused for the default ECLine and follows SymbolDraw's reduction.
+        //   constant; inlined here (same substitute as SymbolDraw).
         func updateIncrementalAndHover(_ el: Element) -> Bool {
-            if !el.isGroup {
+            if !el.isGroup && !isEffectObject(el) {
                 (el as? Displayable)?.incremental = incrementalId
                 el.ensureState("emphasis").hoverLayer = 2
             }
@@ -141,24 +147,12 @@ public final class LineDraw: MarkerDraw {
 
     // upstream: eachRendered(cb)
     public func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // upstream: graphic.traverseElements(this._progressiveEls || this.group, cb);
-        // `util/graphic.traverseElements` not ported. When `_progressiveEls` exists,
-        //   traverse each (progressive mode); otherwise traverse the group via `Group.traverse`
-        //   (same substitute as SymbolDraw.eachRendered).
-        if let progressiveEls = self._progressiveEls {
-            for el in progressiveEls {
-                _ = cb(el)
-            }
-        }
-        else {
-            _ = self.group.traverse(cb)
-        }
+        traverseElements(self._progressiveEls ?? [self.group], cb)
     }
 
     // upstream: _doAdd(lineData, idx, seriesScope)
     private func _doAdd(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope) {
-        let itemLayout = lineData.getItemLayout(idx)
-        if !lineNeedsDraw(itemLayout) {
+        if !lineNeedsDraw(eclinePoints(lineData, idx, seriesScope.toPixel)) {
             return
         }
         let el = self._LineCtor(lineData, idx, seriesScope)
@@ -171,9 +165,9 @@ public final class LineDraw: MarkerDraw {
         _ oldLineData: SeriesData?, _ newLineData: SeriesData,
         _ oldIdx: Int, _ newIdx: Int, _ seriesScope: LineDrawSeriesScope
     ) {
-        var itemEl = oldLineData?.getItemGraphicEl(oldIdx) as? ECLine
+        var itemEl = oldLineData?.getItemGraphicEl(oldIdx) as? LineLike
 
-        if !lineNeedsDraw(newLineData.getItemLayout(newIdx)) {
+        if !lineNeedsDraw(eclinePoints(newLineData, newIdx, seriesScope.toPixel)) {
             if let itemEl = itemEl { _ = self.group.remove(itemEl) }
             return
         }
@@ -189,6 +183,10 @@ public final class LineDraw: MarkerDraw {
     }
 }
 
+private func isEffectObject(_ el: Element) -> Bool {
+    return !el.animators.isEmpty
+}
+
 // upstream: function makeSeriesScope(lineData): LineDrawSeriesScope
 //   Renamed (SymbolDraw already owns a file-scope `makeSeriesScope(SeriesData) -> SymbolDrawSeriesScope`
 //   in the same module; overloading a free function by return type alone is ambiguous in Swift).
@@ -200,7 +198,7 @@ func makeLineDrawSeriesScope(_ lineData: SeriesData) -> LineDrawSeriesScope {
     scope.emphasisLineStyle = emphasisModel.getModel(["lineStyle"]).getLineStyle()
     scope.blurLineStyle = hostModel.getModel(["blur", "lineStyle"]).getLineStyle()
     scope.selectLineStyle = hostModel.getModel(["select", "lineStyle"]).getLineStyle()
-    scope.emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+    scope.emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
     scope.blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
     scope.focus = emphasisModel.get("focus")
     scope.labelStatesModels = labelStyle.getLabelStatesModels(hostModel)

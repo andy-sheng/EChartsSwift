@@ -23,11 +23,6 @@ import ZRenderKit
 
 final class ZZChartEventTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     private func makeBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
         view.setOption([

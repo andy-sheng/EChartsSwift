@@ -14,7 +14,7 @@ import ZRenderKit
 final class ZZTreemapRoamTests: XCTestCase {
 
     /// A small 2-level treemap. `roam` defaults to `true` for treemap; the inert test overrides it false.
-    private func makeTreemapView(roam: Any? = nil) -> EChartsView {
+    private func makeTreemapView(roam: Any? = nil, animationDurationUpdate: Double? = nil) -> EChartsView {
         let view = EChartsView(width: 400, height: 400)
         var series: [String: Any] = [
             "type": "treemap", "left": "5%", "top": 20.0, "width": "90%", "height": 320.0,
@@ -30,6 +30,7 @@ final class ZZTreemapRoamTests: XCTestCase {
             ]
         ]
         if let roam = roam { series["roam"] = roam }
+        if let duration = animationDurationUpdate { series["animationDurationUpdate"] = duration }
         view.setOption(["series": [series]])
         _ = view.zr.storage.getDisplayList(true)
         return view
@@ -43,13 +44,13 @@ final class ZZTreemapRoamTests: XCTestCase {
     private func treemapGroup(_ view: EChartsView) -> Group? {
         guard let sm = treemapSeries(view),
               let v = view.ec.api.getViewOfSeriesModel(sm) as? TreemapView else { return nil }
-        return v._containerGroupForTest
+        return v.group.childAt(0) as? Group
     }
 
     private func treemapGroup(_ view: EChartsView, seriesIndex: Int) -> Group? {
         guard let sm = view.ec.getModel()?.getSeriesByIndex(Double(seriesIndex)) as? TreemapSeriesModel,
               let v = view.ec.api.getViewOfSeriesModel(sm) as? TreemapView else { return nil }
-        return v._containerGroupForTest
+        return v.group.childAt(0) as? Group
     }
 
     private func rootRect(_ view: EChartsView, seriesIndex: Int = 0) -> (x: Double, y: Double, width: Double, height: Double)? {
@@ -140,6 +141,26 @@ final class ZZTreemapRoamTests: XCTestCase {
         XCTAssertEqual(after.y, before.y, accuracy: 1e-6)
         XCTAssertEqual(after.width, before.width, accuracy: 1e-6)
         XCTAssertEqual(after.height, before.height, accuracy: 1e-6)
+    }
+
+    // Upstream `_state`: while a click zooms to a tile, roam does nothing. It works again after the transition.
+    func testDrillTransitionBlocksRoamUntilItHasFinished() throws {
+        let view = makeTreemapView(animationDurationUpdate: 20)
+        let before = try XCTUnwrap(rootRect(view))
+        for type in ["mousedown", "mouseup", "click"] {
+            view._injectPointerForTest(type: type, zrX: 200, zrY: 200)
+        }
+        let drilled = try XCTUnwrap(rootRect(view))
+        XCTAssertTrue(drilled.x != before.x || drilled.y != before.y, "the click must center the tile")
+
+        view._injectWheelForTest(zrDelta: -3, zrX: 200, zrY: 200)
+        XCTAssertEqual(try XCTUnwrap(rootRect(view)).width, drilled.width, accuracy: 1e-6)
+
+        view.zr.animation.update()
+        usleep(60_000)
+        view.zr.animation.update()
+        view._injectWheelForTest(zrDelta: -3, zrX: 200, zrY: 200)
+        XCTAssertEqual(try XCTUnwrap(rootRect(view)).width, drilled.width / 1.2, accuracy: 0.5)
     }
 
     func testNamedTreemapBreadcrumbUsesTheLastPaintedCenterThroughoutOnePanFrame() throws {
@@ -238,5 +259,16 @@ final class ZZTreemapRoamTests: XCTestCase {
         XCTAssertEqual(secondAfter.x - secondBefore.x, 35, accuracy: 0.5,
                        "roam must follow the newly visible second series")
         XCTAssertEqual(secondAfter.y - secondBefore.y, -20, accuracy: 0.5)
+
+        // Hiding the first series has disposed the controller of its view.
+        XCTAssertNotNil(view._injectLegendClickForTest(name: "First"))
+        _ = view.zr.storage.getDisplayList(true)
+        let firstBefore = try XCTUnwrap(rootRect(view, seriesIndex: 0))
+        view._injectPointerForTest(type: "mousedown", zrX: 250, zrY: 220)
+        view._injectPointerForTest(type: "mousemove", zrX: 285, zrY: 200)
+        view._injectPointerForTest(type: "mouseup", zrX: 285, zrY: 200)
+        let firstAfter = try XCTUnwrap(rootRect(view, seriesIndex: 0))
+        XCTAssertEqual(firstAfter.x - firstBefore.x, 35, accuracy: 0.5)
+        XCTAssertEqual(firstAfter.y - firstBefore.y, -20, accuracy: 0.5)
     }
 }

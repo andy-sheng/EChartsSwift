@@ -27,8 +27,18 @@ public enum locale {
 
     // upstream: const localeStorage: Dictionary<LocaleOption> = {};
     //           const localeModels: Dictionary<Model> = {};
-    private static var localeStorage: [String: LocaleOption] = [:]
-    private static var localeModels: [String: Model] = [:]
+    // Both start with the built-in locales (see `builtinLocales`), so they are there before the first
+    //   chart is created and a later `registerLocale` of the app always wins.
+    private static var localeStorage: [String: LocaleOption] = {
+        var storage: [String: LocaleOption] = [:]
+        for (name, localeObj) in builtinLocales { storage[name.uppercased()] = localeObj }
+        return storage
+    }()
+    private static var localeModels: [String: Model] = {
+        var models: [String: Model] = [:]
+        for (name, localeObj) in builtinLocales { models[name.uppercased()] = Model(localeObj) }
+        return models
+    }()
 
     // upstream:
     //   export const SYSTEM_LANG = !env.domSupported ? DEFAULT_LOCALE : (function () {
@@ -81,27 +91,27 @@ public enum locale {
     // upstream (module bottom):
     //   registerLocale(LOCALE_EN, langEN);
     //   registerLocale(LOCALE_ZH, langZH);
-    // A caseless enum has no module side-effect slot, so the default registration runs on
-    // first access via this idempotent installer (invoked from ECharts.installOnce()).
+    // A caseless enum has no module side-effect slot, so these two are the initial value of
+    // `localeStorage` / `localeModels` instead of calls.
     //
     // Upstream only side-effect-registers EN + ZH from core/locale.ts; the other i18n/langXX
     // bundles are opt-in in the browser build (the user imports the bundle, which calls
     // `registerLocale`). In this native port there is no per-file import step, so the built-in
     // spread is registered here too (still opt-in at USE time: a chart only picks a locale up by
-    // name via `init(locale:)`). Keyed by the standard locale code; `registerLocale` upper-cases
-    // the key so lookups are case-insensitive (e.g. "PT-br" -> "PT-BR").
-    private static var _defaultsRegistered = false
-    public static func registerDefaultLocales() {
-        if _defaultsRegistered { return }
-        _defaultsRegistered = true
-        registerLocale(LOCALE_EN, langEN.option)
-        registerLocale(LOCALE_ZH, langZH.option)
+    // name via `init(locale:)`). Keyed by the standard locale code; the key is upper-cased as in
+    // `registerLocale`, so lookups are case-insensitive (e.g. "PT-br" -> "PT-BR").
+    private static let builtinLocales: [(String, LocaleOption)] = [
+        (LOCALE_EN, langEN.option),
+        (LOCALE_ZH, langZH.option),
         // Broadened built-in locale spread (ported from upstream/echarts/src/i18n/lang*.ts).
-        registerLocale("FR", langFR.option)
-        registerLocale("DE", langDE.option)
-        registerLocale("ES", langES.option)
-        registerLocale("JA", langJA.option)
-        registerLocale("RU", langRU.option)
-        registerLocale("PT-br", langPTbr.option)
-    }
+        ("FR", langFR.option),
+        ("DE", langDE.option),
+        ("ES", langES.option),
+        ("JA", langJA.option),
+        ("RU", langRU.option),
+        ("PT-br", langPTbr.option)
+    ]
+
+    /// The built-in locales are always registered. Kept for source compatibility; does nothing.
+    public static func registerDefaultLocales() {}
 }

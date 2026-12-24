@@ -31,19 +31,19 @@ import ZRenderKit
 //   import * as zrUtil from 'zrender/src/core/util';                 -> ZRenderKit.util (+ `createHashMap`/`HashMap` shim, util/modelUtil.swift).
 //   import {groupData, SINGLE_REFERRING} from '../../util/model';    -> `model.groupData` / `model.SINGLE_REFERRING` (util/modelUtil.swift).
 //   import LegendVisualProvider from '../../visual/LegendVisualProvider';
-//       -> visual/LegendVisualProvider.swift (ported). Wired in `init` (self.legendVisualProvider = LegendVisualProvider(...)).
+//       -> visual/LegendVisualProvider.swift.
 //   import { ... } from '../../util/types';                          -> type-only; the dynamic option tree is
 //       the `[String: Any]` bag per CONVENTIONS §2. The interface/type declarations
 //       (ThemeRiverSeriesLabelOption, ThemerRiverDataItem, ThemeRiverStatesMixin, ThemeRiverStateOption,
 //       ThemeRiverSeriesOption, …) describe the option tree — kept as documentation only, no Swift types emitted.
 //   import SingleAxis from '../../coord/single/SingleAxis';
-//       -> coord/single/SingleAxis.swift (ported); `getAxisTooltipData` still types `baseAxis` loosely as `Any?`.
+//       -> coord/single/SingleAxis.swift; `getAxisTooltipData` types `baseAxis` loosely as `Any?`.
 //   import GlobalModel from '../../model/Global';                    -> GlobalModel (model/Global.swift).
 //   import Single from '../../coord/single/Single';
-//       -> coord/single/Single.swift (the coord-sys master, ported);
+//       -> coord/single/Single.swift;
 //          `coordinateSystem` uses the inherited `Any?` slot (model/Series.swift) — cast to `Single` at layout time.
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
-//       -> component/tooltip/tooltipMarkup.swift (ported); `createTooltipMarkup` used below.
+//       -> component/tooltip/tooltipMarkup.swift.
 
 // const DATA_NAME_INDEX = 2;
 private let DATA_NAME_INDEX = 2
@@ -68,9 +68,8 @@ open class ThemeRiverSeriesModel: SeriesModel {
     public var nameMap: HashMap<Double> = createHashMap()
 
     // coordinateSystem: Single;
-    //   upstream types `coordinateSystem: Single`; coord/single/Single.swift is ported, but the
-    //   inherited `open var coordinateSystem: Any?` slot (model/Series.swift) is used unchanged here and cast
-    //   to `Single` in themeRiverLayout.
+    //   the inherited `open var coordinateSystem: Any?` slot (model/Series.swift) is used unchanged here and
+    //   cast to `Single` in themeRiverLayout.
 
     /**
      * @override
@@ -84,8 +83,8 @@ open class ThemeRiverSeriesModel: SeriesModel {
         // Enable legend selection for each DATA ITEM (themeRiver legend entries are layer names). Use
         //   functions (not direct data refs) because the data reference may change.
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getData() },
-            { [unowned self] in self.getRawData() }
+            { [weak self] in self?.getData() },
+            { [weak self] in self?.getRawData() }
         )
     }
 
@@ -298,7 +297,7 @@ open class ThemeRiverSeriesModel: SeriesModel {
         groupResult.buckets.each { itemsIn, key in
             var items = itemsIn
             items.sort { index1, index2 in
-                return trNum(data.get(timeDim, index1)) - trNum(data.get(timeDim, index2)) < 0
+                return number.numberCoerce(data.get(timeDim, index1)) - number.numberCoerce(data.get(timeDim, index2)) < 0
             }
             layerSeries.append(["name": key, "indices": items])
         }
@@ -311,7 +310,7 @@ open class ThemeRiverSeriesModel: SeriesModel {
      * Get data indices for show tooltip content
      */
     // getAxisTooltipData(dim: string | string[], value: number, baseAxis: SingleAxis)
-    //   `baseAxis: SingleAxis` (coord/single/SingleAxis.swift, ported) typed loosely as `Any?` here.
+    //   `baseAxis: SingleAxis` (coord/single/SingleAxis.swift) typed loosely as `Any?` here.
     open func getAxisTooltipData(_ dimIn: Any?, _ value: Double, _ baseAxis: Any?) -> (dataIndices: [Int], nestestValue: Double?) {
         // if (!zrUtil.isArray(dim)) { dim = dim ? [dim] : []; }
         var dim: [String]
@@ -350,7 +349,7 @@ open class ThemeRiverSeriesModel: SeriesModel {
             // for (let j = 0; j < pointNum; ++j) {
             for j in 0..<pointNum {
                 // const theValue = data.get(dim[0], layerSeries[i].indices[j]) as number;
-                let theValue = trNum(data.get(dim[0], layerIndices[j]))
+                let theValue = number.numberCoerce(data.get(dim[0], layerIndices[j]))
                 // const dist = Math.abs(theValue - value);
                 let dist = Swift.abs(theValue - value)
                 // if (dist <= minDist) {
@@ -420,29 +419,7 @@ open class ThemeRiverSeriesModel: SeriesModel {
 // ─── JS coercion shims (not upstream symbols) ─────────────────────────────────────────────────────
 
 // JS `x + ''` for a ParsedValue / option value of unknown type (used for `item[0] + ''` time keys and
-//   `data.get('name', idx) as string`). Mirrors util/modelUtil.swift's private `jsToString`.
+//   `data.get('name', idx) as string`). The rest is `number.jsToString`.
 private func trToString(_ val: Any?) -> String {
-    switch val {
-    case nil: return "undefined"
-    case is NSNull: return "undefined"
-    case let s as String: return s
-    case let d as Double:
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    case let i as Int: return String(i)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: val!)
-    }
-}
-
-// Coerce a ParsedValue (`Any?`) that upstream reads `as number` into a Double. The `[String: Any]`
-//   value store may hold Int / Double / NSNumber; a bare `as? Double` drops an Int (INT-vs-DOUBLE trap).
-private func trNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
+    return val is NSNull ? "undefined" : number.jsToString(val)
 }

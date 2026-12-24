@@ -35,7 +35,7 @@ import ImageIO
 //   import {getLeastCommonMultiple} from './number';           -> number.getLeastCommonMultiple
 //   import {createSymbol} from './symbol';                     -> symbol.createSymbol
 //   import ExtensionAPI from '../core/ExtensionAPI';           -> ExtensionAPI
-//   import { brushSingle } from 'zrender/src/canvas/graphic';  -> rasterized inline (renderer seam §9)
+//   import { brushSingle } from 'zrender/src/canvas/graphic';  -> `brushDecal` / `brushSymbol` below
 //   import {DecalDashArrayX, DecalDashArrayY, InnerDecalObject, DecalObject} from './types';
 //
 // PORT MODELING NOTES
@@ -43,18 +43,17 @@ import ImageIO
 // * A `DecalObject` at runtime is the dynamic option bag `[String: Any]` (the aria-palette entries in
 //   globalDefault.swift and `itemStyle.decal` are both plain dicts). So `createOrUpdatePatternFromDecal`
 //   takes `Any?` (a `[String: Any]` decal, the sentinel String `"none"`, or nil) rather than the typed
-//   `DecalObject` struct (kept in util/types.swift for provenance).
+//   `DecalObject` struct (util/types.swift).
 // * `PatternObject` maps to the ZRenderKit `Pattern` (the ImagePatternObject arm). The generated tile is
 //   rasterized to a PNG `data:` URI carried in `Pattern.image` as `.url(...)` (the `string` arm of the
 //   upstream `ImageLike | string`, modeled by the `ImageSource` enum);
-//   the NativePainter renderer (`CGRenderer.fillPatternClipped`/`tilePattern`) decodes + tiles it. The
-//   SVG arm is the deferred svg backend seam (CONVENTIONS §9).
+//   the renderer (`CGRenderer.fillPatternClipped`/`tilePattern`) decodes + tiles it. There is no svg
+//   painter, so the SVG arm has no counterpart.
 // * `decalMap` (the WeakMap keyed by the decal object's IDENTITY) is dropped — our decal objects are value
-//   dicts with no stable identity. `decalCache` (the value-keyed LRU) is preserved as `decalCache` below
-//   and is the real dedup: identical decal options → the same tile/Pattern.
+//   dicts with no stable identity. `decalCache` gives identical decal options the same tile.
 // * `brushSingle(ctx, symbol)` (zrender canvas backend) is reproduced by rasterizing each `createSymbol`
 //   Path into a CoreGraphics bitmap (see `brushDecal`), matching the canvas render exactly enough for the
-//   image-pattern tile. dpr is read from `api.getDevicePixelRatio()` (1 in this port; getZr/isSVG=false).
+//   image-pattern tile.
 
 // upstream: const decalKeys = ['symbol','symbolSize','symbolKeepAspect','color','backgroundColor',
 //   'dashArrayX','dashArrayY','maxTileWidth','maxTileHeight'];
@@ -66,8 +65,7 @@ private let decalKeys: [String] = [
 ]
 
 // upstream: const decalCache = new LRU<HTMLCanvasElement | SVGVNode>(100);
-//   Here it caches the finished `Pattern` (image tile + transform) keyed by the value cacheKey.
-private var _decalCache: [String: Pattern] = [:]
+let decalCache = LRU<ImageSource>(100)
 
 /**
  * Create or update pattern image from decal options
@@ -92,7 +90,7 @@ public func createOrUpdatePatternFromDecal(
     // upstream: const dpr = api.getDevicePixelRatio(); const zr = api.getZr();
     //   const isSVG = zr.painter.type === 'svg';
     let dpr = api.getDevicePixelRatio()
-    let isSVG = false   // canvas backend only in this port (svg painter not ported, §9)
+    let isSVG = false   // there is no svg painter
 
     // upstream: decalMap dirty/lookup — dropped (value dicts have no identity; see header note).
 
@@ -122,17 +120,13 @@ public func createOrUpdatePatternFromDecal(
 // upstream: function setPatternnSource(pattern) { ... } (nested; returns the assembled Pattern here).
 private func setPatternSource(_ decalOpt: DecalOpt, dpr: Double, isSVG: Bool) -> Pattern? {
     // upstream: build the cacheKey from [dpr, ...decalKeys values]; join(',') + (isSVG ? '-svg' : '').
-    var keys: [String] = [numToken(dpr)]
+    var keys: [String] = [number.jsNumberString(dpr)]
     for k in decalKeys {
         keys.append(anyToken(decalOpt.raw[k]))
     }
     let cacheKey = keys.joined(separator: ",") + (isSVG ? "-svg" : "")
-    if let cached = _decalCache[cacheKey] {
-        // upstream reuses the cached HTMLCanvasElement/SVGVNode as the pattern image; here the whole
-        //   Pattern is cached (same tile → same data URI + geometry).
-        // NOTE: `cached.image` is already an `ImageSource` — pass it through unwrapped; do NOT
-        //   re-wrap in `.url(...)` (that would nest an ImageSource inside the String arm).
-        return Pattern(cached.image, .repeat)
+    if let cache = decalCache.get(.string(cacheKey)) {
+        return Pattern(cache, .repeat)
     }
 
     // upstream:
@@ -169,9 +163,9 @@ private func setPatternSource(_ decalOpt: DecalOpt, dpr: Double, isSVG: Bool) ->
     //   subsequent hit on this cacheKey with a permanently blank tile.
     guard let dataURI = dataURI else { return nil }
 
-    let pattern = Pattern(.url(dataURI), .repeat)
-    _decalCache[cacheKey] = pattern
-    return pattern
+    let image = ImageSource.url(dataURI)
+    _ = decalCache.put(.string(cacheKey), image)
+    return Pattern(image, .repeat)
 }
 
 /**
@@ -206,7 +200,7 @@ func getPatternSize(
     // upstream: const height = lineBlockLengthY * lineBlockLengthsX.length * symbolArray.length;
     let height = lineBlockLengthY * Double(lineBlockLengthsX.count) * Double(symbolArray.count)
 
-    // upstream __DEV__ warnings when width/height > maxTileWidth/Height (log-only; skipped).
+    // TODO: the __DEV__ warnings of upstream when width/height > maxTileWidth/Height are not logged.
 
     // upstream:
     //   return { width: Math.max(1, Math.min(width, maxTileWidth)),
@@ -239,8 +233,8 @@ private func brushDecal(
         space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     ) else { return nil }
 
-    // Flip to canvas space (origin top-left, +y DOWN) so the CGPathRebuilder's arc convention +
-    // the symbol coordinates (canvas space) map 1:1 (see NativePainter/CGPathRebuilder header).
+    // Flip to canvas space (origin top-left, +y DOWN) so the DecalCGPathBuilder's arc convention +
+    // the symbol coordinates (canvas space) map 1:1 (see ApplePainterSupport/CGPathRebuilder.swift).
     ctx.translateBy(x: 0, y: CGFloat(pxH))
     ctx.scaleBy(x: 1, y: -1)
 
@@ -365,8 +359,9 @@ private func cgColor(fromString s: String) -> CGColor? {
     if s.isEmpty || s == "none" || s == "transparent" { return nil }
     guard let rgba = color.parse(s), rgba.count >= 3 else { return nil }
     let a = rgba.count > 3 ? rgba[3] : 1
+    // `init(red:green:blue:alpha:)` is the Generic RGB space, which shifts the colors.
     return CGColor(
-        red: CGFloat(rgba[0] / 255), green: CGFloat(rgba[1] / 255),
+        srgbRed: CGFloat(rgba[0] / 255), green: CGFloat(rgba[1] / 255),
         blue: CGFloat(rgba[2] / 255), alpha: CGFloat(a)
     )
 }
@@ -531,7 +526,7 @@ struct DecalOpt {
         self.raw = merged
 
         self.symbolSize = decalToDouble(merged["symbolSize"], 1)
-        self.symbolKeepAspect = (merged["symbolKeepAspect"] as? Bool) ?? true
+        self.symbolKeepAspect = number.jsTruthy(merged["symbolKeepAspect"])
         self.color = (merged["color"] as? String) ?? "rgba(0, 0, 0, 0.2)"
         // if (decalOpt.backgroundColor === 'none') { decalOpt.backgroundColor = null; }
         let bg = merged["backgroundColor"] as? String
@@ -545,18 +540,11 @@ struct DecalOpt {
 // ---- port-local numeric coercion helpers (JS `isNumber` / `Math.ceil(+x)`; Int-vs-Double trap) ----
 
 private func isNumberLike(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is Bool { return false }          // JS isNumber(true) === false
-    return v is Int || v is Double || v is Float || v is NSNumber
+    return number.optionNumber(v) != nil
 }
 
 private func toDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? Float { return Double(f) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return 0
+    return number.optionNumber(v) ?? (v as? String).flatMap { Double($0) } ?? 0
 }
 
 private func decalToDouble(_ v: Any?, _ fallback: Double) -> Double {
@@ -564,18 +552,9 @@ private func decalToDouble(_ v: Any?, _ fallback: Double) -> Double {
     return toDouble(v)
 }
 
-// cacheKey token for a number: JS `'' + value` (integral doubles print without ".0").
-private func numToken(_ d: Double) -> String {
-    if d == d.rounded() && abs(d) < 1e15 { return String(Int(d)) }
-    return String(d)
-}
-
 // cacheKey token for any decal option value (string / number / bool / array).
 private func anyToken(_ v: Any?) -> String {
     guard let v = v else { return "" }
-    if let s = v as? String { return s }
-    if let b = v as? Bool { return b ? "true" : "false" }
-    if isNumberLike(v) { return numToken(toDouble(v)) }
     if let arr = v as? [Any] { return "[" + arr.map { anyToken($0) }.joined(separator: ",") + "]" }
-    return "\(v)"
+    return number.jsString(v)
 }

@@ -7,15 +7,6 @@
 // (== `OrdinalNumber`) used to locate body cells. Off-by-one here mislays every cell,
 // so the leaf-indexing / ordinal-sorting logic is ported verbatim.
 //
-// This file OWNS (upstream declares them in MatrixDim.ts; the sibling matrixCoordHelper.swift /
-// MatrixBodyCorner.swift / MatrixModel.swift / MatrixView.swift reference them as forward types):
-//   typealias MatrixXYLocator, class MatrixXYLocatorRange, protocol MatrixCellLayoutInfo,
-//   class MatrixDimensionCell, class MatrixDimensionLevelInfo, struct MatrixDimPair, class MatrixDim.
-//
-// It USES (defined by sibling matrixCoordHelper.swift — do NOT redeclare):
-//   MatrixCellLayoutInfoType (Int constants .level/.leaf/.nonLeaf), setDimXYValue, createNaNRectLike.
-// And by sibling MatrixModel.swift: MatrixDimensionModel.
-//
 // upstream imports:
 //   import { createHashMap, defaults, each, eqNaN, isArray, isObject, isString }
 //                                                    from 'zrender/src/core/util'; -> `util.*` (ZRenderKit)
@@ -185,7 +176,8 @@ public final class MatrixDim {
     // upstream: number. It is a count (array size) -> Int.
     private var _leavesCount: Int = 0
 
-    private let _model: MatrixDimensionModel   // sibling MatrixModel.swift
+    // note (ownership, PORTING §17): unowned. Only the dimension model holds this object (`MatrixDimensionModel.dim`).
+    private unowned let _model: MatrixDimensionModel   // sibling MatrixModel.swift
     private var _ordinalMeta: OrdinalMeta!
     // Only for uniformly parsing.
     private var _scale: OrdinalScale!
@@ -201,7 +193,7 @@ public final class MatrixDim {
 
         var dimModelData: Any? = dimModel.get("data", true)
         let length: Any? = dimModel.get("length", true)
-        if !matrixDimIsNullish(dimModelData) && !util.isArray(dimModelData) {
+        if !util.isNull(dimModelData) && !util.isArray(dimModelData) {
             if __DEV__ {
                 log.error("Illegal echarts option - matrix.\(self.dim).data must be an array if specified.")
             }
@@ -211,8 +203,8 @@ public final class MatrixDim {
             // JS `if (dimModelData)`: a (possibly empty) array is truthy; null/undefined is falsy.
             self._initByDimModelData(data)
         }
-        else if !matrixDimIsNullish(length), let n = matrixDimAsNumber(length) {
-            let len = n.isNaN ? 0 : Int(n)
+        else if !util.isNull(length), let n = matrixDimAsNumber(length) {
+            let len = number.optionInt(n) ?? 0
             var generated = [Any?](repeating: nil, count: max(0, len))
             for i in 0..<generated.count {
                 generated[i] = nil
@@ -253,7 +245,7 @@ public final class MatrixDim {
                     if let dict = option as? [String: Any] {
                         cellOption = dict
                         let v = dict["value"]
-                        if !matrixDimIsNullish(v) && !util.isString(v) {
+                        if !util.isNull(v) && !util.isString(v) {
                             invalidOption = true
                             cellOption = [:]   // {value: null}
                         }
@@ -429,7 +421,7 @@ public final class MatrixDim {
     }
 
     public func shouldShow() -> Bool {
-        return matrixDimJsTruthy(self._model.getShallow("show", true))
+        return number.jsTruthy(self._model.getShallow("show", true))
     }
 
     /**
@@ -608,11 +600,6 @@ private func matrixDimRectSetWH(_ r: RectLike, _ dimIdx: Int, _ v: Double) {
     if dimIdx == 0 { r.width = v } else { r.height = v }
 }
 
-// JS `value == null` (null | undefined). Option bags may carry NSNull for an explicit null.
-private func matrixDimIsNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
 // Normalize a loose option value to `[Any?]` iff it is an array (JS `isArray`), else nil.
 // NSNull elements collapse to nil so downstream `isString`/`isObject` checks see a JS-like null.
 private func matrixDimLooseArray(_ any: Any?) -> [Any?]? {
@@ -622,22 +609,7 @@ private func matrixDimLooseArray(_ any: Any?) -> [Any?]? {
     return nil
 }
 
-// Coerce a dynamic option value to Double when numeric (tolerates the Int / NSNumber boxing that
-// option-bag literals use — the recurring Int-vs-Double numeric-read trap). nil if not numeric.
+// Coerce a dynamic option value to Double when it is a number or a numeric string, else nil.
 private func matrixDimAsNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    if let s = v as? String { return Double(s) }
-    return nil
-}
-
-// JS `!!x` truthiness for a dynamic option value.
-private func matrixDimJsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
+    return number.optionNumber(v) ?? (v as? String).flatMap { Double($0) }
 }

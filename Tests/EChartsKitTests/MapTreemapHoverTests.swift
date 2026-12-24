@@ -100,6 +100,36 @@ final class MapTreemapHoverTests: XCTestCase {
                       "moving off the map region must clear its emphasis via the mouseout leg")
     }
 
+    /// A finger that selects a region does not highlight it as well. A map series has a `selectedMode` by default,
+    /// the geo component has not.
+    func testTouchOnASelectableRegionGivesNoEmphasis() {
+        ECharts.registerMap("hoverToy", makeToyGeoJSON())
+        func emphasized(_ option: [String: Any], byTouch: Bool) -> Bool {
+            let view = EChartsView(width: 520, height: 320)
+            defer { view.dispose() }
+            view.setOption(option)
+            _ = view.zr.storage.getDisplayList(true)
+            let event = ZRRawEvent()
+            event.type = "mousemove"
+            event.zrX = 260
+            event.zrY = 160
+            event.zrByTouch = byTouch
+            view.zr.handler.mousemove(event)
+            return containsState(view.ec.getRoot(), "emphasis")
+        }
+        let series: [String: Any] = ["type": "map", "map": "hoverToy", "data": [["name": "Central", "value": 1.0] as [String: Any]]]
+        let cases: [(String, [String: Any], Bool)] = [
+            ("map", ["series": [series]], false),
+            ("map, selectedMode false", ["series": [series.merging(["selectedMode": false]) { $1 }]], true),
+            ("geo", ["geo": ["map": "hoverToy"]], true),
+            ("geo, selectedMode single", ["geo": ["map": "hoverToy", "selectedMode": "single"]], false)
+        ]
+        for (name, option, expected) in cases {
+            XCTAssertEqual(emphasized(option, byTouch: true), expected, name)
+            XCTAssertTrue(emphasized(option, byTouch: false), name)
+        }
+    }
+
     // MARK: - Treemap (leaf tile groups)
 
     func testTreemapTileHoverEntersEmphasis() {

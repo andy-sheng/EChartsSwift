@@ -29,13 +29,6 @@ final class ZZTooltipPositionTests: XCTestCase {
     private let viewWidth: Double = 400
     private let viewHeight: Double = 300
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
-
     /// A 3-bar chart whose `tooltip` carries `positionOption` as its `position`, with the box shadow
     /// zeroed so the rendered `el.x/y` is exactly `computed + borderWidth`.
     private func makeBarView(position positionOption: Any?) -> EChartsView {
@@ -263,7 +256,7 @@ final class ZZTooltipPositionTests: XCTestCase {
 
         // Drive the AXIS branch directly: it has no hovered element, so `rect` is nil and the string
         // keyword cannot apply — upstream lands in the `refixTooltipPosition` else-branch.
-        tooltipView._showAxisTooltip([], x: 100, y: 100)
+        tooltipView._showAxisTooltip([], TryShowParams(offsetX: 100, offsetY: 100))
         guard let contentEl = tooltipView.contentEl else { XCTFail("no tooltip content"); return }
         let boxRect = contentEl.getBoundingRect()!
         // refixTooltipPosition with gapH/gapV 20 (no align set): 100 + 20 unless it would overflow.

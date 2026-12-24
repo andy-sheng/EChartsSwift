@@ -3,7 +3,7 @@
 import Foundation
 import ZRenderKit
 // import { isFunction, extend, createHashMap } from 'zrender/src/core/util';
-//   -> util.isFunction / util.extend (ZRenderKit); createHashMap (EChartsKit modelUtil shim)
+//   -> util.isFunction / util.extend (ZRenderKit); createHashMap (EChartsKit util/modelUtil.swift)
 // import { StageHandler, CallbackDataParams, ZRColor, Dictionary, InnerDecalObject } from '../util/types';
 //   -> StageHandler / CallbackDataParams / ZRColor / Dictionary / InnerDecalObject (EChartsKit util/types.swift + ZRenderKit Dictionary)
 // import makeStyleMapper from '../model/mixin/makeStyleMapper';  -> makeStyleMapper (EChartsKit model/mixin)
@@ -91,8 +91,7 @@ let seriesStyleTask: StageHandler = {
         if decalOption != nil {
             data.setVisual("decal", decalOption)
             // decalOption.dirty = true;
-            // TODO: InnerDecalObject is a value struct; the in-place `dirty = true`
-            //   mutation does not propagate to the stored visual. Requires decal-pattern rendering (out of scope).
+            //   not needed: util/decal.swift does not cache patterns by object identity.
         }
 
         // TODO
@@ -190,7 +189,7 @@ let dataStyleTask: StageHandler = {
                 if let decal = (sharedModel.option as? [String: Any])?["decal"] {
                     data.setItemVisual(idx, "decal", decal)
                     // sharedModel.option.decal.dirty = true;
-                    // TODO: value-type option bag; `dirty = true` mutation not propagated. Requires decal-pattern rendering.
+                    //   not needed, see above.
                 }
 
                 if let ck = colorKey as? String, style[ck] != nil {   // colorKey in style
@@ -271,7 +270,8 @@ let dataColorPaletteTask: StageHandler = {
                         // value-type writeback (CONVENTIONS §3) — upstream mutates the stored
                         //   item-visual object in place; here we copy, set the key, and write it back — semantically equivalent.
                         var itemStyle = (data.ensureUniqueItemVisual(idx, "style") as? [String: Any]) ?? [:]
-                        itemStyle[colorKey] = paletteColor
+                        // `undefined` (more items than colors) draws nothing.
+                        itemStyle[colorKey] = paletteColor ?? ZRColor.color("none")
                         data.setItemVisual(idx, "style", itemStyle)
                     }
                 }

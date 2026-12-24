@@ -10,13 +10,11 @@ import Foundation
 //                    isString, keys, logError, map } from '../core/util';   → Core/util.swift
 // upstream: import { ArrayLike, Dictionary } from '../core/types';          → Core/types.swift
 // upstream: import easingFuncs, { AnimationEasing } from './easing';        → Animation/easing.swift
-// upstream: import Animation from './Animation';                            → ZRender.swift (Animation stub)
+// upstream: import Animation from './Animation';                            → Animation/Animation.swift
 // upstream: import { createCubicEasingFunc } from './cubicEasing';
-//   PORTED: animation/cubicEasing.ts lives as `easing.createCubicEasingFunc` (easing.swift:415)
-//   and is wired as the `easingFuncs[easing] || createCubicEasingFunc(easing)` fallback at
-//   Animator.swift:471 and Clip.swift:187 — named/cubic easings no longer fall through to nil.
+//   → `easing.createCubicEasingFunc` (Animation/easing.swift)
 // upstream: import { isLinearGradient, isRadialGradient } from '../svg/helper';
-//   svg/helper.ts not ported — modeled as local `.type` checks below.
+//   → modeled as local `.type` checks below.
 
 // upstream: type NumberArray = ArrayLike<number>     → [Double]
 // upstream: type InterpolatableType = string | number | NumberArray | NumberArray[];
@@ -29,11 +27,9 @@ public typealias InterpolatableType = Any
 /// Swift has no dynamic member access on an arbitrary `T`, so the animation target conforms
 /// to this protocol and `Track.step` / `Animator.whenWithKeys` / `saveTo` route keyed
 /// get/set through it.
-/// the Element animate wiring has landed — `Element` conforms directly, and the
-/// style-bag / shape-bag conform via `StyleAnimationAccessor` (Displayable.swift) and
-/// `ShapeAnimationAccessor` / `PathStyleAnimationAccessor` (Path.swift). If a target does NOT
-/// conform, `whenWithKeys` reads `nil` for every initial value and builds no tracks (the
-/// animator is inert), which is the safe render-only default.
+/// `Element` conforms directly, and the style-bag / shape-bag conform via
+/// `StyleAnimationAccessor` (Displayable.swift) and `ShapeAnimationAccessor` (Path.swift). If a target
+/// does NOT conform, `whenWithKeys` reads `nil` for every initial value and builds no tracks.
 public protocol AnimationTarget: AnyObject {
     func animationGet(_ key: String) -> Any?
     func animationSet(_ key: String, _ value: Any?)
@@ -60,8 +56,6 @@ public struct ParsedColorStop {
 //   / ParsedRadialGradientObject { r }). The TS subtype hierarchy is flattened into one
 //   `final class` (reference type — `fillColorStops` mutates `.colorStops` in place); the
 //   linear-only (x2/y2) and radial-only (r) fields coexist as optionals.
-// gradient tweening is wired — `util.isGradientObject` (Core/util.swift) detects the
-//   `Gradient` base and the parse path below (see the `isGradientObject` branch) is live.
 public final class ParsedGradientObject {
     public var colorStops: [ParsedColorStop] = []
     public var x: Double = 0
@@ -99,13 +93,20 @@ fileprivate func interpolate1DArray(
         out.append(contentsOf: repeatElement(0, count: len - out.count))
     }
     for i in 0..<len {
-        out[i] = interpolateNumber(p0[i], p1[i], percent)
+        out[i] = interpolateNumber(p0[i], cell(p1, i), percent)
     }
     return out
 }
 
 // Same live-output semantics as upstream `interpolate2DArray(out, p0, p1, percent)`: grow missing
 // rows/cells, overwrite only the p0-sized prefix, and never truncate existing rows or columns.
+/// A missing number is `undefined` upstream and gives NaN.
+fileprivate func cell(_ row: [Double], _ i: Int) -> Double {
+    return i < row.count ? row[i] : Double.nan
+}
+fileprivate func cell(_ rows: [[Double]], _ i: Int, _ j: Int) -> Double {
+    return i < rows.count && j < rows[i].count ? rows[i][j] : Double.nan
+}
 fileprivate func interpolate2DArray(
     _ outValue: [[Double]],
     _ p0: [[Double]],
@@ -122,7 +123,7 @@ fileprivate func interpolate2DArray(
             out[i].append(contentsOf: repeatElement(0, count: len2 - out[i].count))
         }
         for j in 0..<len2 {
-            out[i][j] = interpolateNumber(p0[i][j], p1[i][j], percent)
+            out[i][j] = interpolateNumber(cell(p0, i, j), cell(p1, i, j), percent)
         }
     }
     return out
@@ -137,7 +138,7 @@ fileprivate func add1DArray(
     let len = p0.count
     var out = [Double](repeating: 0, count: len)
     for i in 0..<len {
-        out[i] = p0[i] + p1[i] * sign
+        out[i] = p0[i] + cell(p1, i) * sign
     }
     return out
 }
@@ -154,7 +155,7 @@ fileprivate func add2DArray(
     for i in 0..<len {
         var row = [Double](repeating: 0, count: len2)
         for j in 0..<len2 {
-            row[j] = p0[i][j] + p1[i][j] * sign
+            row[j] = cell(p0, i, j) + cell(p1, i, j) * sign
         }
         out.append(row)
     }
@@ -241,8 +242,13 @@ fileprivate func fillArray(
         let len2 = arr0.count > 0 ? arr0[0].count : 0
         for i in 0..<arr0.count {
             for j in 0..<len2 {
-                if arr0[i][j].isNaN {
-                    arr0[i][j] = arr1[i][j]
+                if cell(arr0, i, j).isNaN {
+                    if j < arr0[i].count {
+                        arr0[i][j] = cell(arr1, i, j)
+                    }
+                    else {
+                        arr0[i].append(cell(arr1, i, j))
+                    }
                 }
             }
         }
@@ -263,7 +269,7 @@ public func cloneValue(_ value: InterpolatableType?) -> InterpolatableType? {
         }
         if util.isArrayLike(firstElement(value)) {
             // a generic array-of-arrays that isn't [[Double]] (e.g. nested [Any])
-            //   is value-copied shallowly; exact nested-clone fidelity unverified.
+            //   is value-copied shallowly.
             if let vAny = value as? [Any] {
                 var ret: [Any] = []
                 for i in 0..<vAny.count {
@@ -283,7 +289,7 @@ public func cloneValue(_ value: InterpolatableType?) -> InterpolatableType? {
     return value
 }
 
-fileprivate func rgba2String(_ rgba: [Double]) -> String {
+func rgba2String(_ rgba: [Double]) -> String {
     var rgba = rgba
     rgba[0] = floorOrZero(rgba[0])
     rgba[1] = floorOrZero(rgba[1])
@@ -294,7 +300,7 @@ fileprivate func rgba2String(_ rgba: [Double]) -> String {
     }
 
     // 'rgba(' + rgba.join(',') + ')'
-    return "rgba(" + rgba.map { color.numToStr($0) }.joined(separator: ",") + ")"
+    return "rgba(" + rgba.map { util.numberToString($0) }.joined(separator: ",") + ")"
 }
 
 fileprivate func guessArrayDim(_ value: Any?) -> Int {
@@ -419,7 +425,7 @@ public final class Track {
             }
         }
         else {
-            if util.isNumber(rawValue) && !util.eqNaN(rawValue as! Double) {
+            if let number = util.numberValue(rawValue), !util.eqNaN(number) {
                 valType = VALUE_TYPE_NUMBER
             }
             else if util.isString(rawValue) {
@@ -640,8 +646,7 @@ public final class Track {
             w = easingFunc(w)
         }
 
-        // see AnimationTarget — Element / the style & shape bags now conform, so keyed
-        //   set/get routes through them; a non-conforming target still no-ops (safe default).
+        // a target that is no `AnimationTarget` is not animated.
         let t = target as? AnimationTarget
 
         if self.discrete {
@@ -667,8 +672,8 @@ public final class Track {
             }
         }
         else if isGradientValueType(valType) {
-            // gradient output is a plain dictionary mirroring the JS object literal;
-            //   wire to a real LinearGradient/RadialGradient once gradient tweening lands.
+            // a plain dictionary like the object literal of upstream; `animValueToZRColor` (Path.swift)
+            //   makes the gradient from it.
             guard let val = valOf(frame) as? ParsedGradientObject,
                   let nextVal = valOf(nextFrame) as? ParsedGradientObject else {
                 return
@@ -768,7 +773,11 @@ public typealias AnimationPropSetter<T> = (_ target: T, _ key: String, _ value: 
 public final class Animator<T> {
 
     // upstream: animation?: Animation  (the Phase-3 Animation type-surface stub lives in ZRender.swift)
-    public var animation: Animation?
+    // Weak: an Animation holds the animators that no element owns, see `Clip.__owner`.
+    public weak var animation: Animation?
+
+    // Whether the running clip keeps this animator alive, see `Animation.animate`.
+    var __ownedByClip = false
 
     public var targetName: String?
 
@@ -779,7 +788,28 @@ public final class Animator<T> {
     private var _tracks: Dictionary<Track> = [:]
     private var _trackKeys: [String] = []
 
-    private var _target: T
+    // note (ownership, PORTING §17): an Element holds its animators (`Element.animators`), so an
+    //   Element target is referenced weakly; every other target (style/shape accessors, plain objects) is
+    //   owned by the animator as upstream. `_target` is nil once an Element target is gone.
+    private var _strongTarget: T?
+    private weak var _elementTarget: Element?
+    private var _target: T? {
+        get {
+            if let strongTarget = self._strongTarget { return strongTarget }
+            guard let el = self._elementTarget else { return nil }
+            return el as? T
+        }
+        set {
+            if let el = newValue as? Element {
+                self._elementTarget = el
+                self._strongTarget = nil
+            }
+            else {
+                self._elementTarget = nil
+                self._strongTarget = newValue
+            }
+        }
+    }
 
     private var _loop: Bool
     private var _delay: Double = 0
@@ -813,7 +843,12 @@ public final class Animator<T> {
         _ allowDiscreteAnimation: Bool? = nil,  // If doing discrete animation on the values can't be interpolated
         _ additiveTo: [Animator<Any>]? = nil
     ) {
-        self._target = target
+        if let el = target as? Element {
+            self._elementTarget = el
+        }
+        else {
+            self._strongTarget = target
+        }
         self._loop = loop
         if loop && additiveTo != nil {
             util.logError("Can' use additive animation on looped animation.")
@@ -838,7 +873,8 @@ public final class Animator<T> {
         return self._loop
     }
 
-    public func getTarget() -> T {
+    /// Nil when the target was an Element that has been released (upstream always returns the target).
+    public func getTarget() -> T? {
         return self._target
     }
 
@@ -875,7 +911,7 @@ public final class Animator<T> {
                     let lastFinalKf = addtiveTrackKfs.count > 0 ? addtiveTrackKfs[addtiveTrackKfs.count - 1] : nil
                     // Use the last state of additived animator.
                     initialValue = lastFinalKf?.value
-                    if additiveTrack.valType == VALUE_TYPE_COLOR, let iv = initialValue {
+                    if additiveTrack.valType == VALUE_TYPE_COLOR, let iv = initialValue, asArray1D(iv).count >= 3 {
                         // Convert to rgba string
                         initialValue = rgba2String(asArray1D(iv))
                     }
@@ -899,7 +935,10 @@ public final class Animator<T> {
 
                 self._trackKeys.append(propName)
             }
-            track!.addKeyframe(time, cloneValue(props[propName]), easing)
+            var value = props[propName]
+            // The typed color is a string or a gradient object upstream.
+            if let color = value as? ZRColor { value = zrColorToAnimValue(color) }
+            track!.addKeyframe(time, cloneValue(value), easing)
         }
         self._maxTime = Swift.max(self._maxTime, time)
         return self
@@ -989,39 +1028,18 @@ public final class Animator<T> {
         self._started = 1
 
         // Duration-0 fast path: a zero-length animation IS its final state, so apply every track's
-        // last-keyframe value directly and finish WITHOUT scheduling a Clip. This is required for
-        // correctness, not merely an optimization:
+        // last-keyframe value directly and finish WITHOUT scheduling a Clip:
         //   (1) A `life: 0` Clip is only resolved by an animation-loop tick, so a SYNCHRONOUS state
-        //       jump — the `stateTransition`-off path does `animateTo(target, { duration: 0 })` — would
-        //       never apply until the next frame, or never at all in a one-shot/headless render. This
-        //       is what made a hovered line/scatter symbol fail to enlarge (its emphasis scaleX stayed
-        //       at the resting value).
+        //       jump (`animateTo(target, { duration: 0 })`) would never apply until the next frame, or
+        //       never at all in a one-shot/headless render.
         //   (2) `Track.prepare` computes `kf.percent = kf.time / maxTime = 0 / 0 = NaN` when maxTime is
-        //       0; a subsequent overlapping transition (e.g. downplay right after) then interpolates
-        //       from/to NaN and corrupts the property to NaN — this is what left the symbol scale at NaN
-        //       (invisible) and never restored on mouse-out.
-        // Mirrors the discrete-track direct-set in the main loop below (same `animationSet(propName,
-        // lastKf.rawValue)` shape); zrender relies on a rAF tick to resolve life-0 clips, which a
-        // faithful static/loop-driven port cannot, so we settle them at start() instead.
+        //       0; a subsequent overlapping transition (e.g. downplay right after) would then interpolate
+        //       from/to NaN.
         if self._maxTime <= 0 {
             for i in 0..<self._trackKeys.count {
                 let track = self._tracks[self._trackKeys[i]]!
                 if track.needsAnimate(), let lastKf = track.keyframes.last {
-                    // Resolve the real per-track target. For a SUB-BAG animator (targetName "style" /
-                    //   "shape") the base `Element.animate(key)` deferred the sub-target, so `self._target`
-                    //   is the host ELEMENT — writing `element.animationSet("fill", ...)` is a no-op (the
-                    //   fill lives on the pathStyle accessor). The non-zero step path is saved by
-                    //   `_updateAnimationTargets` re-pointing, but that runs AFTER this settle. So fetch the
-                    //   live accessor here (via the host's `animationGet(targetName)`), exactly as
-                    //   `_updateAnimationTargets` would — without it, a duration-0 state jump (the
-                    //   stateTransition-off emphasis/select) never applies its style, which is the
-                    //   "hover has no visible effect" bug.
-                    var applyTarget = self._target as? AnimationTarget
-                    if let host = self._target as? Element, let tn = self.targetName, !tn.isEmpty,
-                       let acc = host.animationGet(tn) as? AnimationTarget {
-                        applyTarget = acc
-                    }
-                    applyTarget?.animationSet(track.propName, lastKf.rawValue)
+                    (self._target as? AnimationTarget)?.animationSet(track.propName, lastKf.rawValue)
                 }
                 track.setFinished()
             }
@@ -1086,13 +1104,15 @@ public final class Animator<T> {
                     for i in 0..<tracks.count {
                         // NOTE: don't cache target outside.
                         // Because target may be changed.
-                        tracks[i].step(self._target, percent)
+                        guard let target = self._target else { return }
+                        tracks[i].step(target, percent)
                     }
 
                     let onframeList = self._onframeCbs
                     if let onframeList = onframeList {
                         for i in 0..<onframeList.count {
-                            onframeList[i](self._target, percent)
+                            guard let target = self._target else { return }
+                            onframeList[i](target, percent)
                         }
                     }
                 },
@@ -1104,6 +1124,9 @@ public final class Animator<T> {
 
             if let animation = self.animation {
                 animation.addClip(clip)
+                if self.__ownedByClip {
+                    clip.__owner = self
+                }
             }
 
             if let easing = easing {
@@ -1198,7 +1221,7 @@ public final class Animator<T> {
             let track = tracks[propNames[i]]
             if let track = track, !track.isFinished() {
                 if forwardToLast ?? false {
-                    track.step(self._target, 1)
+                    if let target = self._target { track.step(target, 1) }
                 }
                 // If the track has not been run for at least one frame.
                 // The property may be stayed at the final state. when setToFinal is set true.
@@ -1206,7 +1229,7 @@ public final class Animator<T> {
                 // Animate x from 0 to 100, then animate to 150 immediately.
                 // We want the x is translated from 0 to 150, not 100 to 150.
                 else if self._started == 1 {
-                    track.step(self._target, 0)
+                    if let target = self._target { track.step(target, 0) }
                 }
                 // Set track to finished
                 track.setFinished()
@@ -1252,10 +1275,12 @@ public final class Animator<T> {
                 continue
             }
             let kfs = track!.keyframes
-            let kf = kfs[(firstOrLast ?? false) ? 0 : kfs.count - 1]
-            // TODO CLONE?
-            // Use raw value without parse.
-            (target as? AnimationTarget)?.animationSet(propName, cloneValue(kf.rawValue))
+            let kf = (firstOrLast ?? false) ? kfs.first : kfs.last
+            if let kf = kf {
+                // TODO CLONE?
+                // Use raw value without parse.
+                (target as? AnimationTarget)?.animationSet(propName, cloneValue(kf.rawValue))
+            }
         }
     }
 
@@ -1316,7 +1341,7 @@ fileprivate func safeIndex<E>(_ array: [E], _ index: Int) -> E? {
 
 /// `value as number` — Double passthrough; a string-number coerces like JS unary `+`.
 fileprivate func asNumber(_ v: Any?) -> Double {
-    if let d = v as? Double {
+    if let d = util.numberValue(v) {
         return d
     }
     if let s = v as? String {
@@ -1328,13 +1353,7 @@ fileprivate func asNumber(_ v: Any?) -> Double {
 
 /// `value as NumberArray` — [Double] passthrough, else best-effort element coercion.
 fileprivate func asArray1D(_ v: Any?) -> [Double] {
-    if let a = v as? [Double] {
-        return a
-    }
-    if let a = v as? [Any] {
-        return a.map { ($0 as? Double) ?? Double.nan }
-    }
-    return []
+    return util.numberArrayValue(v) ?? []
 }
 
 /// `value as NumberArray[]` — [[Double]] passthrough, else best-effort element coercion.
@@ -1348,11 +1367,7 @@ fileprivate func asArray2D(_ v: Any?) -> [[Double]] {
     return []
 }
 
-// svg/helper.ts not ported — upstream `isLinearGradient`/`isRadialGradient` test
-//   `gradient.type === 'linear'` / `=== 'radial'`; replicated as local `.type` checks.
+// svg/helper.ts: `gradient.type === 'linear'` / `=== 'radial'`.
 fileprivate func isLinearGradient(_ g: GradientObject) -> Bool {
     return g.type == "linear"
-}
-fileprivate func isRadialGradient(_ g: GradientObject) -> Bool {
-    return g.type == "radial"
 }

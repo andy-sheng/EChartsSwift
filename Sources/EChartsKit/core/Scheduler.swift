@@ -24,20 +24,20 @@ import ZRenderKit
 // upstream imports:
 //   import {each, map, isFunction, createHashMap, noop, HashMap, assert} from 'zrender/src/core/util';
 //       -> `util.each` / `util.map` / `util.isFunction` / `util.assert` / `util.noop` (ZRenderKit).
-//          `HashMap` / `createHashMap` -> the shim in util/model.swift (same module).
+//          `HashMap` / `createHashMap` -> the shim in util/modelUtil.swift (same module).
 //   import { createTask, Task, TaskContext, TaskProgressCallback, TaskProgressParams,
 //            TaskPlanCallbackReturn, PerformArgs } from './task';   -> sibling core/task.swift.
-//   import {getUID} from '../util/component';                       -> `component.getUID` (util/component.swift).
+//   import {getUID} from '../util/component';                       -> `component.getUID` (util/componentUtil.swift).
 //   import GlobalModel from '../model/Global';                      -> GlobalModel (model/Global.swift).
 //   import ExtensionAPI from './ExtensionAPI';                      -> ExtensionAPI (core/ExtensionAPI.swift).
 //   import {normalizeToArray, preparePipelineContext} from '../util/model';
-//       -> `model.normalizeToArray` / `model.preparePipelineContext` (util/model.swift).
+//       -> `model.normalizeToArray` / `model.preparePipelineContext` (util/modelUtil.swift).
 //   import { StageHandlerInternal, StageHandlerOverallReset, StageHandler, Payload, StageHandlerReset,
 //            StageHandlerPlan, StageHandlerProgressExecutor, SeriesLargeOptionMixin, SeriesOption }
 //       from '../util/types';                                       -> util/types.swift.
-//   import { EChartsType } from './echarts';                        -> EChartsType (stub in core/ExtensionAPI.swift; Phase 6b).
+//   import { EChartsType } from './echarts';                        -> EChartsType (core/ExtensionAPI.swift).
 //   import SeriesModel from '../model/Series';                      -> SeriesModel (model/Series.swift).
-//   import ChartView from '../view/Chart';                          -> ChartView (stub in util/types.swift; Phase 6b).
+//   import ChartView from '../view/Chart';                          -> ChartView (view/Chart.swift).
 //   import SeriesData from '../data/SeriesData';                    -> SeriesData (data/SeriesData.swift).
 //   import { ZRenderType } from 'zrender/src/zrender';              -> ZRenderType (ZRenderKit).
 
@@ -100,10 +100,7 @@ public final class Pipeline {
 }
 
 // upstream: export type PipelineContext = { progressiveRender, modDataCount, large }
-//   `PipelineContext` is hosted in util/model.swift (it is the return type of
-//   `model.preparePipelineContext`, ported before this file); referenced here to avoid a
-//   redeclaration. note: relocate `PipelineContext` here once util/model.swift no longer needs
-//   the forward reference.
+//   -> util/modelUtil.swift (the return type of `model.preparePipelineContext`).
 
 // upstream: type TaskRecord = { seriesTaskMap?: HashMap<SeriesTask>, overallTask?: OverallTask }
 //   Mutated in place inside `_pipelineMap`/`_stageTaskMap` values, so it is a `final class`.
@@ -282,15 +279,8 @@ public final class Scheduler {
     // upstream: updateStreamModes(seriesModel: SeriesModel<SeriesOption & SeriesLargeOptionMixin>, view)
     //   The generic `Opt` is dropped (CONVENTIONS §2).
     public func updateStreamModes(_ seriesModel: SeriesModel, _ view: ChartView) {
-        // upstream never reaches updateStreamModes without a pipeline — `_pipe` creates one
-        //   for every series during `prepareStageTasks`, run on EVERY update. This port instead drives
-        //   updateStreamModes from a separate pass keyed on chartView existence (ECharts.update), and
-        //   `restorePipelines` is NOT re-run after a toolbox magic-type swap (line↔bar) mints a new
-        //   series uid — so `_pipelineMap.get(uid)` is nil for the swapped series and the old force-unwrap
-        //   crashed (testMagicTypeSwapsLineToBar). A series with no restored pipeline has no
-        //   progressive/large context to compute, so the faithful behavior is to leave it in normal mode.
-        //   The deeper fix (re-run restorePipelines after a series-list mutation, matching upstream's
-        //   `_prepare`) is a Scheduler-lifecycle change tracked separately.
+        // upstream always has a pipeline here. An app action that replaces a series but is registered
+        //   with `update: 'update'` instead of 'prepareAndUpdate' reaches this without one: normal mode.
         guard let pipeline = self._pipelineMap.get(seriesModel.uid) else { return }
 
         // `progressiveRender` means that can render progressively in each
@@ -316,16 +306,16 @@ public final class Scheduler {
         seriesModel.pipelineContext = context
     }
 
-    // `zr` is optional in this port: the host-independent `ECharts` driver owns no ZRender instance
-    //   (the live `zr` lives on the host, e.g. EChartsView). Its only use here is `zr.painter.type ==
-    //   "canvas"` to gate progressive rendering; the native painter reports `"native"`, so progressive
-    //   is disabled either way in C1. C2 (when the live host drives the pipeline) can pass a real zr.
+    // TODO: progressive rendering is not ported: `ECharts.prepare` passes `zr: nil`, so `progressiveEnabled` is
+    //   always false.
     public func restorePipelines(_ zr: ZRenderType?, _ ecModel: GlobalModel) {
         let scheduler = self
         let pipelineMap: HashMap<Pipeline> = createHashMap()
         scheduler._pipelineMap = pipelineMap
 
-        ecModel.eachSeries { seriesModel, _ in
+        // upstream uses `eachSeries`, and throws in `_pipe` when a custom action with
+        //   `update: 'prepareAndUpdate'` gets here while a series is filtered out.
+        ecModel.eachRawSeries { seriesModel, _ in
             // upstream: const progressive = zr.painter.type === 'canvas' && seriesModel.getProgressive();
             let progressive: Any? = (zr?.painter.type == "canvas") ? seriesModel.getProgressive() : false
             let pipelineId = seriesModel.uid
@@ -334,7 +324,7 @@ public final class Scheduler {
             // `number.numericToNumber` is the single canonical Int/Double/String coercion path (it also
             //   guards the Int-vs-Double option-read trap where literals like `progressive: 500` box as
             //   `Int`); it returns NaN for a non-numeric value, hence the explicit `?? 700`-style guard.
-            let progressiveNum = jsTruthy(progressive) ? number.numericToNumber(progressive) : Double.nan
+            let progressiveNum = number.jsTruthy(progressive) ? number.numericToNumber(progressive) : Double.nan
             let stepValue = floor((progressiveNum.isNaN ? 700 : progressiveNum) + 0.5)
 
             pipelineMap.set(pipelineId, Pipeline(
@@ -347,7 +337,7 @@ public final class Scheduler {
                 //   base `SeriesModel.preventIncremental` returns `false` (the "absent" branch), and
                 //   concrete series override it (e.g. LinesSeries returns true when `effect.show`), so
                 //   the unconditional dynamic call below matches upstream.
-                progressiveEnabled: jsTruthy(progressive) && !seriesModel.preventIncremental(),
+                progressiveEnabled: number.jsTruthy(progressive) && !seriesModel.preventIncremental(),
                 blockIndex: -1,
                 step: stepValue,
                 count: 0
@@ -386,12 +376,8 @@ public final class Scheduler {
         //   context.api = api;
         //   renderTask.__block = !view.incrementalPrepareRender;
         //   this._pipe(model, renderTask);
-        // TODO: ChartView now has `renderTask` and `incrementalPrepareRender`
-        //   (view/Chart.swift), so the faithful body above is portable, but nothing performs the piped
-        //   render task yet — the render/progressive pipeline consumer (sub-project C2) is not wired.
-        //   Piping the render task here would have no effect and could perturb pipeline iteration, so
-        //   this stays a no-op until C2 lands. (Also `!view.incrementalPrepareRender` is not
-        //   feature-detectable in Swift; see the ChartView note.)
+        // TODO: not ported: nothing performs `renderTask` (`ECharts` calls `ChartView.render` directly).
+        //   `!view.incrementalPrepareRender` also needs another form, Swift cannot detect a missing method.
         _ = (view, model, ecModel, api)
     }
 
@@ -476,7 +462,7 @@ public final class Scheduler {
         }
 
         func needSetDirty(_ opt: PerformStageTaskOpt, _ task: any AnyTask) -> Bool {
-            return (opt.setDirty ?? false) && (opt.dirtyMap == nil || jsTruthy(opt.dirtyMap!.get(task.__pipeline!.id)))
+            return (opt.setDirty ?? false) && (opt.dirtyMap == nil || number.jsTruthy(opt.dirtyMap!.get(task.__pipeline!.id)))
         }
         self.unfinished = unfinished || self.unfinished
     }
@@ -568,12 +554,7 @@ public final class Scheduler {
             ecModel.eachRawSeriesByType(seriesType) { seriesModel, _ in create(seriesModel) }
         }
         else if let getTargetSeries = getTargetSeries {
-            // POTENTIAL-BUG: upstream `getTargetSeries(...).each(create)` iterates a `HashMap<SeriesModel>`
-            //   in insertion order; the ported return type is `[String: SeriesModel]`, and Swift
-            //   Dictionary iteration order is unspecified (varies across runs), so the series-task
-            //   creation order here is non-deterministic. Change `getTargetSeries` to return an ordered
-            //   collection (e.g. HashMap/[SeriesModel]) to make pipeline order deterministic.
-            for (_, seriesModel) in getTargetSeries(ecModel, api) { create(seriesModel) }
+            eachTargetSeries(getTargetSeries(ecModel, api), ecModel, create)
         }
     }
 
@@ -644,10 +625,7 @@ public final class Scheduler {
             ecModel.eachRawSeriesByType(seriesType) { seriesModel, _ in createStub(seriesModel) }
         }
         else if let getTargetSeries = getTargetSeries {
-            // POTENTIAL-BUG: see note in `_createSeriesStageTask` — Swift `[String: SeriesModel]`
-            //   iteration order is unspecified vs upstream's insertion-ordered HashMap, making the
-            //   stub-creation (and thus pipeline) order non-deterministic.
-            for (_, seriesModel) in getTargetSeries(ecModel, api) { createStub(seriesModel) }
+            eachTargetSeries(getTargetSeries(ecModel, api), ecModel, createStub)
         }
         else {
             util.each(ecModel.getSeries()) { seriesModel, _ in createStub(seriesModel) }
@@ -655,6 +633,16 @@ public final class Scheduler {
 
         if shouldOverallTaskDirty {
             overallTask.dirty()
+        }
+    }
+
+    // upstream iterates the `HashMap` returned by `getTargetSeries` in insertion order. The ported
+    //   return type is a Dictionary keyed by series uid, whose order changes per launch; go by series order.
+    private func eachTargetSeries(
+        _ targetSeries: [String: SeriesModel], _ ecModel: GlobalModel, _ cb: (SeriesModel) -> Void
+    ) {
+        ecModel.eachRawSeries { seriesModel, _ in
+            if targetSeries[seriesModel.uid] != nil { cb(seriesModel) }
         }
     }
 
@@ -688,9 +676,7 @@ public final class Scheduler {
 
         // upstream: (stageHandler as StageHandlerInternal).uid = getUID('stageHandler');
         //           visualType && ((stageHandler as StageHandlerInternal).visualType = visualType);
-        // `__prio` is assigned by the registry (echarts.ts registerVisual/registerLayout);
-        //   defaulted to 0 here. Harmless: the ported `_performStageTasks` iterates registration/array
-        //   order, not `__prio`, so the value is currently unused by execution ordering.
+        // `__prio` stays 0: handlers run in the order of the array.
         var internalHandler = StageHandlerInternal(
             uid: component.getUID("stageHandler"),
             visualType: nil,
@@ -759,11 +745,8 @@ let singleSeriesTaskProgress = makeSeriesTaskProgress(0)
 func makeSeriesTaskProgress(_ resetDefineIdx: Double) -> TaskProgressCallback<SeriesTaskContext> {
     return { (this: SeriesTask, params: TaskProgressParams, context: SeriesTaskContext) in
         // upstream guards `if (resetDefine && resetDefine.dataEach)` — `resetDefines[idx]` is `undefined`
-        //   when the handler's `reset` returned nothing (e.g. dataSample with no `sampling`:
-        //   normalizeToArray(undefined) == [] so singleSeriesTaskProgress reads resetDefines[0] ==
-        //   undefined). JS no-ops via the `resetDefine &&` truthy check; the Swift port must guard the
-        //   index + optionals instead of force-unwrapping (dropping the guard trapped on every plain
-        //   bar/line series once the Scheduler drives the pipeline live). Faithful to upstream.
+        //   when the handler's `reset` returned nothing (e.g. dataSample with no `sampling`), so guard the
+        //   index too.
         let idx = Int(resetDefineIdx)
         guard let resetDefines = context.resetDefines, idx < resetDefines.count else { return }
         let resetDefine = resetDefines[idx]
@@ -801,7 +784,7 @@ func seriesTaskCount(_ this: SeriesTask, _ context: SeriesTaskContext) -> Double
 //   `eachRawSeriesByType`/`eachComponent` argument. Swift cannot iterate a type's method table nor
 //   construct empty mock instances of these non-optional-initializer classes, so detection is
 //   skipped (returns nil). The block-range narrowing is a perf optimization only; correctness is
-//   unaffected. Restore with a Swift-appropriate mechanism when legacy pure-function handlers land.
+//   unaffected.
 func detectSeriseType(_ legacyFunc: StageHandlerOverallReset) -> String? {
     return nil
 }
@@ -819,15 +802,3 @@ func detectSeriseType(_ legacyFunc: StageHandlerOverallReset) -> String? {
 //   function mockMethods(target, Clz) { for (let name in Clz.prototype) { target[name] = noop; } }
 
 // export default Scheduler;  -> `public final class Scheduler` above.
-
-// JS truthiness shim for dynamic option values (nil/false/0/NaN/"" are falsy). Not an upstream
-// symbol — replaces inline `if (x)` / `x || y` / `x && y` truthiness on `Any?` (e.g. `progressive`).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}

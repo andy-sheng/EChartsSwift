@@ -7,19 +7,20 @@ import XCTest
 // _renderHandle) was never called, so the Handler's Draggable ran the default in-place translate
 // and no dataZoom action was ever dispatched.
 final class SliderZoomDragTests: XCTestCase {
-    private func makeView() -> EChartsView {
+    private func makeView(_ slider: [String: Any] = [:]) -> EChartsView {
         let v = EChartsView(width: 480, height: 360)
+        let dataZoom = ["type": "slider", "start": 10.0, "end": 70.0].merging(slider) { $1 }
         v.setOption(["animation": false,
                      "xAxis": ["type": "category",
                                "data": (0..<20).map { "c\($0)" }] as [String: Any],
                      "yAxis": ["type": "value"],
-                     "dataZoom": [["type": "slider", "start": 10.0, "end": 70.0] as [String: Any]],
+                     "dataZoom": [dataZoom],
                      "series": [["type": "bar", "data": (0..<20).map { Double($0 * 5) }] as [String: Any]]])
         _ = v.zr.storage.getDisplayList(true)
         return v
     }
 
-    private func globalCenter(_ el: Path) -> (Double, Double) {
+    private func globalCenter(_ el: Displayable) -> (Double, Double) {
         let rect = el.getBoundingRect()!
         let g = el.transformCoordToGlobal(rect.x + rect.width / 2, rect.y + rect.height / 2)
         return (g[0], g[1])
@@ -46,6 +47,28 @@ final class SliderZoomDragTests: XCTestCase {
         XCTAssertGreaterThan(range[1], 70, "dragging the move strip right must move the window end")
         XCTAssertEqual(range[1] - range[0], 60, accuracy: 1.0,
                        "panning keeps the window span (~60%)")
+    }
+
+    /// Without realtime the window changes once, when the pointer is released.
+    func testTheEndOfAPanDispatchesOneAction() throws {
+        for brushSelect in [true, false] {
+            let v = makeView(["realtime": false, "brushSelect": brushSelect])
+            defer { v.dispose() }
+            let zoomView = try XCTUnwrap(v.ec._componentsViews.compactMap { $0 as? SliderZoomView }.first)
+            let displayables = zoomView._displayables
+            let (cx, cy) = globalCenter(try XCTUnwrap(brushSelect ? displayables.moveZone : displayables.filler))
+            var count = 0
+            v.on("datazoom") { _ in count += 1 }
+
+            v._injectPointerForTest(type: "mousedown", zrX: cx, zrY: cy)
+            v._injectPointerForTest(type: "mousemove", zrX: cx + 30, zrY: cy)
+            v._injectPointerForTest(type: "mousemove", zrX: cx + 60, zrY: cy)
+            XCTAssertEqual(count, 0, "brushSelect \(brushSelect)")
+            v._injectPointerForTest(type: "mouseup", zrX: cx + 60, zrY: cy)
+
+            XCTAssertEqual(count, 1, "brushSelect \(brushSelect)")
+            XCTAssertGreaterThan(zoomView.dataZoomModel.getPercentRange()?[0] ?? 0, 10, "brushSelect \(brushSelect)")
+        }
     }
 
     func testDraggingHandleResizesTheWindow() {
@@ -167,6 +190,7 @@ final class SliderZoomDragTests: XCTestCase {
         var dispatchCount = 0
         v.on("dataZoom") { _ in dispatchCount += 1 }
 
+        let start = Date()
         v._injectPointerForTest(type: "mousedown", zrX: center.0, zrY: center.1)
         for step in 1...60 {
             v._injectPointerForTest(
@@ -177,7 +201,9 @@ final class SliderZoomDragTests: XCTestCase {
         }
         v._injectPointerForTest(type: "mouseup", zrX: center.0 + 30, zrY: center.1)
 
-        XCTAssertLessThanOrEqual(dispatchCount, 2,
+        // One more for every 100 ms that the burst itself takes on a busy machine.
+        let elapsedPeriods = Int(Date().timeIntervalSince(start) / 0.1)
+        XCTAssertLessThanOrEqual(dispatchCount, 2 + elapsedPeriods,
                                  "upstream fixRate throttle must coalesce a synchronous drag burst instead of rendering 60 updates")
     }
 }

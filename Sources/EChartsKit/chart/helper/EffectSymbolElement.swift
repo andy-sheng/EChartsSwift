@@ -169,7 +169,7 @@ open class EffectSymbol: Symbol {
     // upstream: fadeOut(cb) { cb && cb(); } — EffectSymbol (extends Group upstream) has no base symbol
     //   fade tween, so it just fires the callback immediately. This override replaces Symbol's animated
     //   fadeOut (the call site in SymbolDraw uses this 3-arg signature) so effect symbols remove at once.
-    public override func fadeOut(_ cb: (() -> Void)? = nil, _ seriesModel: SeriesModel?,
+    public override func fadeOut(_ cb: (() -> Void)? = nil, _ seriesModel: Model?,
                                  _ opt: SymbolFadeOutOpt? = nil) {
         cb?()
     }
@@ -211,24 +211,25 @@ open class EffectSymbol: Symbol {
 
         // upstream: const symbolRotate = data.getItemVisual(idx, 'symbolRotate');
         //   rippleGroup.rotation = (symbolRotate || 0) * Math.PI / 180 || 0; — rings rotate with the symbol.
-        let symbolRotate = symbolAsDouble(data.getItemVisual(idx, "symbolRotate")) ?? 0
+        let symbolRotate = number.optionNumber(data.getItemVisual(idx, "symbolRotate")) ?? 0
         rippleGroup.rotation = symbolRotate * Double.pi / 180
 
         let rippleEffectModel = itemModel.getModel("rippleEffect")
         // NOTE (int-vs-double option-read trap): rippleEffect numbers may box as Int OR Double — route
-        //   through symbolAsDouble so an integer-literal user override (e.g. number: 5) is not dropped.
+        //   through number.optionNumber so an integer-literal user override (e.g. number: 5) is not dropped.
         let effectCfg = EffectSymbolCfg(
             showEffectOn: (seriesModel?.get("showEffectOn") as? String) ?? "render",
-            rippleScale: symbolAsDouble(rippleEffectModel.get("scale")) ?? 2.5,
+            rippleScale: number.optionNumber(rippleEffectModel.get("scale")) ?? 2.5,
             brushType: (rippleEffectModel.get("brushType") as? String) ?? "fill",
-            period: (symbolAsDouble(rippleEffectModel.get("period")) ?? 4) * 1000,   // seconds → ms
+            period: (number.optionNumber(rippleEffectModel.get("period")) ?? 4) * 1000,   // seconds → ms
             effectOffset: Double(idx) / Double(Swift.max(1, data.count())),
-            z: symbolAsDouble(seriesModel?.getShallow("z")) ?? 0,
-            zlevel: symbolAsDouble(seriesModel?.getShallow("zlevel")) ?? 0,
+            z: number.optionNumber(seriesModel?.getShallow("z")) ?? 0,
+            zlevel: number.optionNumber(seriesModel?.getShallow("zlevel")) ?? 0,
             symbolType: symbolType,
             color: color,
             rippleEffectColor: rippleEffectModel.get("color") as? String,
-            rippleNumber: Int(symbolAsDouble(rippleEffectModel.get("number")) ?? 3)
+            // not limited upstream.
+            rippleNumber: Swift.min(Swift.max(number.optionInt(rippleEffectModel.get("number") ?? 3.0) ?? 0, 0), 100)
         )
 
         if effectCfg.showEffectOn == "render" {

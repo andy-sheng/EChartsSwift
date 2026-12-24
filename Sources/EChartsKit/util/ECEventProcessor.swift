@@ -229,10 +229,10 @@ public final class ECEventProcessor {
 func jsLooseEquals(_ a: Any?, _ b: Any?) -> Bool {
     if a == nil && b == nil { return true }
     guard let a = a, let b = b else { return false }
-    if let na = ecEventNumber(a), let nb = ecEventNumber(b) { return na == nb }
+    if let na = number.optionNumber(a), let nb = number.optionNumber(b) { return na == nb }
     if let sa = a as? String, let sb = b as? String { return sa == sb }
     if let ba = a as? Bool, let bb = b as? Bool { return ba == bb }
-    if let sa = a as? SeriesDataType, let sb = b as? SeriesDataType { return sa == sb }
+    if a is SeriesDataType || b is SeriesDataType, let sa = SeriesDataType(value: a) { return sa == SeriesDataType(value: b) }
     // Reference identity, as JS `===` does for objects.
     let oa = a as AnyObject, ob = b as AnyObject
     return oa === ob

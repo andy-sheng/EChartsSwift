@@ -31,15 +31,10 @@ import ZRenderKit
 //   sampler coerces its elements to `Double` via `dataSampleNum` (JS reads them as plain numbers).
 public typealias DataSampler = (_ frame: [ParsedValue]) -> ParsedValueNumeric
 
-// JS numeric coercion of a store value (ParsedValue = Any). nil/non-numeric → NaN, matching how
-// the typed-array-backed `dimStore` holds numbers upstream.
+// A store value (ParsedValue = Any) as a number. nil/non-numeric → NaN, matching how the
+// typed-array-backed `dimStore` holds numbers upstream.
 private func dataSampleNum(_ v: ParsedValue?) -> Double {
-    guard let v = v else { return .nan }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? .nan }
-    return .nan
+    return number.optionNumber(v) ?? .nan
 }
 
 // const samplers: Dictionary<Sampler> = { ... }

@@ -23,25 +23,17 @@ import ZRenderKit
 
 // import Point from 'zrender/src/core/Point';                              -> Point (ZRenderKit)
 // import type { MatrixCellLayoutInfo, MatrixDimensionCell, MatrixDimPair,
-//   MatrixXYLocator, MatrixXYLocatorRange } from './MatrixDim';            -> MatrixDim.swift (SIBLING)
+//   MatrixXYLocator, MatrixXYLocatorRange } from './MatrixDim';            -> MatrixDim.swift
 // import type { NullUndefined } from '../../util/types';                   -> modeled as Swift Optional
 // import { eqNaN, isArray, isNumber } from 'zrender/src/core/util';        -> util.* (ZRenderKit) / .isNaN
 // import { WH, XY } from '../../util/graphic';                             -> dim-index helpers below (0=x/width, 1=y/height)
 // import type { MatrixCoordRangeOption, MatrixCoordValueOption }
-//   from './MatrixModel';                                                  -> declared here (see note); dynamic (Any)
+//   from './MatrixModel';                                                  -> declared here; dynamic (Any)
 // import type { RectLike } from 'zrender/src/core/BoundingRect';           -> RectLike (ZRenderKit)
 // import { mathMax, mathMin } from '../../util/number';                    -> number.mathMax / number.mathMin
 //
-// Cross-file types (declared by the siblings ported in this phase):
-//   MatrixDim / MatrixDimPair / MatrixDimensionCell / MatrixCellLayoutInfo / MatrixXYLocator /
-//   MatrixXYLocatorRange           -> MatrixDim.swift
-//   `MatrixXYLocatorRange` there is `typealias [[MatrixXYLocator]]` (== `[[Double]]`), a VALUE type; the
-//   functions below therefore take it `inout` where upstream mutates the array reference in place.
-//
-// NOTE (declaration ownership): upstream declares `MatrixCoordValueOption` / `MatrixCoordRangeOption` in
-//   MatrixModel.ts, but MatrixModel.swift deferred them (note) and MatrixDim.swift references
-//   `MatrixCoordValueOption` in `getCell`. They are the coord-parser's currency, so they are declared here
-//   (one module-wide home, no redeclaration). Both are dynamic option values.
+// `MatrixXYLocatorRange` is a VALUE type (`[[Double]]`); the functions below therefore take it `inout`
+//   where upstream mutates the array reference in place.
 public typealias MatrixCoordValueOption = Any        // OrdinalRawValue | OrdinalNumber | MatrixXYLocator
 public typealias MatrixCoordRangeOption = Any         // MatrixCoordValueOption | MatrixCoordValueOption[] | null
 
@@ -65,17 +57,6 @@ public typealias MatrixCoordRangeOption = Any         // MatrixCoordValueOption 
 }
 @inline(__always) private func rectSetWH(_ r: RectLike, _ dim: Int, _ v: Double) {
     if dim == 0 { r.width = v } else { r.height = v }   // r[WH[dim]] = v
-}
-
-// JS `isNumber(x) ? x : NaN` coercion. Returns the numeric value only for genuine number boxes
-// (Int/Double); strings and everything else -> nil (matches upstream `isNumber`, which is false for
-// strings). Guards the INT-vs-DOUBLE trap: Int-boxed defaults must not drop to nil.
-@inline(__always) private func matrixCoordNumber(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return nil
-    }
 }
 
 // upstream: export const MatrixCellLayoutInfoType = { level: 1, leaf: 2, nonLeaf: 3 } as const;
@@ -125,7 +106,7 @@ public func coordDataToAllCellLevelLayout(
     // Find in body. (JS `getCell(undefined)` -> scale.parse -> NaN -> undefined; guard nil here.)
     var result: MatrixCellLayoutInfo? = coordValue == nil ? nil : dimOf(dims, thisDimIdx).getCell(coordValue!)
     // Find in corner or dimension area.
-    if result == nil, let n = matrixCoordNumber(coordValue), n < 0 {
+    if result == nil, let n = number.optionNumber(coordValue), n < 0 {
         result = dimOf(dims, 1 - thisDimIdx).getUnitLayoutInfo(thisDimIdx, number.mathRound(n))
     }
     return result

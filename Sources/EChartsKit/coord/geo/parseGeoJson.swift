@@ -29,40 +29,16 @@ import ZRenderKit
 //   import * as zrUtil from 'zrender/src/core/util';                                     -> `util.*` (ZRenderKit).
 //   import { GeoJSONLineStringGeometry, GeoJSONPolygonGeometry, GeoJSONRegion } from './Region';
 //                                                                                        -> Region.swift (sibling).
-//   import { GeoJSONCompressed, GeoJSON } from './geoTypes';                             -> geoTypes not ported;
-//     GeoJSON / GeoJSONCompressed are dynamic JSON bags -> [String: Any] (CONVENTIONS: dynamic option bag).
+//   import { GeoJSONCompressed, GeoJSON } from './geoTypes';                             -> dynamic JSON bags
+//     [String: Any] (CONVENTIONS: dynamic option bag).
 
 // MARK: - dynamic JSON coercion helpers
-// geoTypes is ported, but GeoJSON structures are dynamic JSON bags and arrive as parsed JSON
+// GeoJSON structures are dynamic JSON bags and arrive as parsed JSON
 // ([String: Any] / nested [Any] with NSNumber leaves). These helpers coerce that dynamic bag into the
 // typed numeric arrays / VectorArray rings the ported logic below consumes. INT-vs-DOUBLE trap:
 // go through NSNumber.doubleValue so Int-boxed JSON numbers do not drop to nil.
 private func asDouble(_ v: Any) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let f = v as? Float { return Double(f) }
-    return 0 // non-numeric leaf
-}
-
-private func asDoubleOrNil(_ v: Any?) -> Double? {
-    guard let v = v else { return nil }
-    if v is [Any] || v is String { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let f = v as? Float { return Double(f) }
-    return nil
-}
-
-// Replicates JS truthiness for the checks upstream performs (`if (!json.UTF8Encoding)`,
-// `if (!encodeOffsets)`). CONVENTIONS §6: replicate truthiness explicitly.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = asDoubleOrNil(v) { return d != 0 && !d.isNaN }
-    if let s = v as? String { return !s.isEmpty }
-    return true // arrays / objects are truthy
+    return number.optionNumber(v) ?? 0 // non-numeric leaf
 }
 
 private func doubleArray1(_ v: Any?) -> [Double] {
@@ -93,11 +69,11 @@ private func toRings(_ v: Any?) -> [[[Double]]] {
 // MARK: - decode
 
 private func decode(_ json: [String: Any]) -> [String: Any] {
-    if !jsTruthy(json["UTF8Encoding"]) {
+    if !number.jsTruthy(json["UTF8Encoding"]) {
         return json
     }
     var jsonCompressed = json
-    var encodeScale = asDoubleOrNil(jsonCompressed["UTF8Scale"])
+    var encodeScale = number.optionNumber(jsonCompressed["UTF8Scale"])
     if encodeScale == nil {
         encodeScale = 1024
     }
@@ -115,7 +91,7 @@ private func decode(_ json: [String: Any]) -> [String: Any] {
 
         // Geometry may be appeded manually in the script after json loaded.
         // In this case this geometry is usually not encoded.
-        if !jsTruthy(encodeOffsets) {
+        if !number.jsTruthy(encodeOffsets) {
             continue
         }
 
@@ -245,7 +221,7 @@ public func parseGeoJSON(_ geoJson: [String: Any], _ nameProperty: String?) -> [
         }
 
         // properties[nameProperty || 'name']
-        let nameKey = jsTruthy(nameProperty) ? nameProperty! : "name"
+        let nameKey = number.jsTruthy(nameProperty) ? nameProperty! : "name"
         let name = (properties[nameKey] as? String) ?? ""
         // properties.cp
         let cpAny = properties["cp"]

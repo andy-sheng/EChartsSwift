@@ -20,7 +20,7 @@ public typealias VectorArray = SIMD2<Double>
 // return the non-NaN operand. The vector min/max below are bbox/bounds accumulators, so a
 // NaN coordinate must taint the result exactly as upstream. These faithful helpers restore
 // NaN propagation (CONVENTIONS §5 normally maps Math.min→Swift.min; this is the documented
-// single-policy exception, see PORT_STATUS §3 item 2).
+// single-policy exception).
 @inline(__always) private func mathMin(_ a: Double, _ b: Double) -> Double {
     return (a.isNaN || b.isNaN) ? Double.nan : Swift.min(a, b)
 }

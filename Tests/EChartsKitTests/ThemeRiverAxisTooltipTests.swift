@@ -13,13 +13,6 @@ import ZRenderKit
 
 final class ThemeRiverAxisTooltipTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(ThemeRiverSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
-
     func testThemeRiverAxisHoverShowsCombinedTooltip() {
         let view = EChartsView(width: 520, height: 380)
         view.setOption([
@@ -47,7 +40,7 @@ final class ThemeRiverAxisTooltipTests: XCTestCase {
         let py = rect.y + rect.height / 2
 
         _ = view.zr.storage.getDisplayList(true)
-        XCTAssertNil(view.tooltipView, "no tooltip view should exist before any hover")
+        XCTAssertEqual(view.tooltipView?.isShown(), false, "no tooltip before any hover")
 
         view._injectPointerForTest(type: "mousemove", zrX: px, zrY: py)
 

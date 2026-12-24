@@ -6,7 +6,7 @@
 //
 // The chain verified here:
 //   EChartsView.setOption → ECharts render (collapsed sector + initProps animator)
-//     → _syncRoot (zr.add(root) → Group.addSelfToZr registers the animator with the LIVE zr.animation)
+//     → `EChartsView.init` (zr.add(root) → Group.addSelfToZr registers the animator with the LIVE zr.animation)
 //     → zr.animation.update() steps the clip → ShapeAnimationAccessor writes endAngle + dirtyShape
 //     → (in the app: stage.update → _flush → painter.refresh repaints).
 import XCTest
@@ -28,13 +28,13 @@ final class LiveAnimationTickTests: XCTestCase {
             "series": [["type": "pie", "radius": "60%",
                         "data": [["value": 40.0, "name": "a"], ["value": 60.0, "name": "b"]]]]
         ]
-        let view = EChartsView(width: 400, height: 400)   // a REAL zr + _syncRoot, unlike the zr-less ECharts
+        let view = EChartsView(width: 400, height: 400)   // a REAL zr, unlike the zr-less ECharts
         view.setOption(opt)
         let sec = firstSector(view.ec.getRoot())!
         return (view, sec)
     }
 
-    /// The pie sector's expansion animator must be registered with the live zr.animation (via _syncRoot's
+    /// The pie sector's expansion animator must be registered with the live zr.animation (via the
     /// zr.add → addSelfToZr), else the app's AnimationLoop would tick an empty clock and nothing animates.
     func test_pie_animator_is_registered_with_live_zr() {
         let (view, sec) = pieView()

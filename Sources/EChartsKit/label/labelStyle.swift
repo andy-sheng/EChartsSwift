@@ -2,11 +2,9 @@
 //
 // SHARED LABEL CORE. This is the foundational module every chart's label rendering routes through
 // (`setLabelStyle` creates/updates the ZRText attached to a data element; `getLabelStatesModels`
-// reads the normal/emphasis/blur/select `label` sub-models off an item model). Most chart views
-// (Pie/Bar/Line/... ) now route through this API; a few chart views (e.g. RadarView/ChordPiece) still
-// have documented label-wiring gaps, tracked at their own sites in `chart/*/*.swift`.
+// reads the normal/emphasis/blur/select `label` sub-models off an item model).
 //
-// upstream imports (resolved to the ported modules):
+// upstream imports:
 //   import ZRText, { TextProps, TextStyleProps } from 'zrender/src/graphic/Text';   -> ZRenderKit.ZRText / TextStyleProps
 //   import { Dictionary } from 'zrender/src/core/types';                            -> [String: T]
 //   import Element, { ElementTextConfig } from 'zrender/src/Element';               -> ZRenderKit.Element / ElementTextConfig
@@ -19,35 +17,20 @@
 //   import { deprecateReplaceLog } from '../util/log';                              -> EChartsKit.log
 //   import { makeInner, interpolateRawValues } from '../util/model';                -> EChartsKit.model
 //   import SeriesData from '../data/SeriesData';                                    -> EChartsKit.SeriesData
-//   import { initProps, updateProps } from '../util/graphic';                       -> EChartsKit.graphic (DEFERRED path only)
+//   import { initProps, updateProps } from '../util/graphic';                       -> animation/basicTransition.swift
 //
 // PORT (module -> namespace, CONVENTIONS §2): the whole file is a free-function module upstream, so —
 //   exactly like `states`/`model`/`layout` — it becomes a caseless `public enum labelStyle` namespace;
 //   call sites read `labelStyle.setLabelStyle(...)`, `labelStyle.getLabelStatesModels(...)`, etc.
 //
 // PORT (generics dropped, CONVENTIONS §2): upstream's `SetLabelStyleOpt<TLabelDataIndex>` /
-//   `getLabelStatesModels<LabelName>` generics are dropped because the Swift codebase already
-//   committed to concrete types at the seam this file plugs into:
-//     - `DataFormatMixin.getFormattedLabel` (model/mixin/dataFormat.swift:137) already takes a
+//   `getLabelStatesModels<LabelName>` generics are dropped, the types are concrete here:
+//     - `DataFormatMixin.getFormattedLabel` (model/mixin/dataFormat.swift) takes a
 //       concrete `Double` `dataIndex` (not the TS union `number | string` used by MapDraw's region
 //       names) — so `SetLabelStyleOpt.labelDataIndex` is modeled as `Double?` here, not generic.
 //     - `getLabelStatesModels`'s `LabelName` generic (default `'label'`) narrows nothing at the
 //       Swift call site (Model is untyped `ModelOption`), so it collapses to a plain `String`
 //       parameter defaulting to `"label"`.
-//
-// GAP CLOSED: `label.style.__marginType` (upstream `LabelExtendedTextStyle`, L825-830) now has a home —
-//   `TextStyleProps.__marginType` (ZRenderKit/Graphic/Text.swift), typed `Int?` holding this file's
-//   `LabelMarginType` raw value (module layering: ZRenderKit cannot see EChartsKit's enum). Both the
-//   margin VALUE and the tag are stamped in `setTextStyleCommon` below, and the tag is consumed by
-//   `labelLayoutHelper.computeLabelGeometry` / `computeLabelGlobalRect`.
-//
-// PORTED (L1a follow-up): `setLabelValueAnimation` (L739) and `animateLabelValue` (L763) — the
-//   "number roll-up" label value animation — are now implemented below (near `labelInner`). They use
-//   the ported `initProps`/`updateProps` (animation/basicTransition.swift) + `model.interpolateRawValues`
-//   (util/modelUtil.swift). `labelInner`'s store carries the fields they need (`prevValue`/`value`/
-//   `interpolatedValue`/`valueAnimation`/`precision`/`statesModels`/`defaultInterpolatedText`).
-//   See the two functions' notes for the synthetic-`percent` prop handling and the STATIC-oracle
-//   deviation (settles to the final value; the live host renders intermediate frames).
 
 import Foundation
 import ZRenderKit
@@ -60,7 +43,8 @@ import ZRenderKit
 public struct TextCommonParams {
     public var disableBox: Bool?
     /// Specify a color when color is 'inherit'. If inheritColor specified, it is used as default textFill.
-    public var inheritColor: ColorString?
+    /// `ColorString` upstream, but the charts pass the `fill` of an item, which may be a gradient or a pattern.
+    public var inheritColor: Any?
     public var defaultOpacity: Double?
     /// upstream `LabelOption['position']` — a `BuiltinTextPosition` string or a `[number|string; 2]`
     ///   array; kept dynamic (`Any?`) like `ElementTextConfig.position`.
@@ -74,7 +58,7 @@ public struct TextCommonParams {
 
     public init(
         disableBox: Bool? = nil,
-        inheritColor: ColorString? = nil,
+        inheritColor: Any? = nil,
         defaultOpacity: Double? = nil,
         defaultOutsidePosition: Any? = nil,
         textStyle: [String: Any]? = nil,
@@ -106,14 +90,12 @@ public struct TextCommonParams {
 // SCOPE CAVEAT (geo component): upstream's map/geo `labelFetcher` is generic over
 //   `TLabelDataIndex = string` (the region NAME), whereas this requirement — and
 //   `SetLabelStyleOpt.labelDataIndex` — are hard-typed `Double`. So only the map-SERIES branch
-//   (MapView's idx -> fullIndex remap, a numeric index) is expressible via `LabelFetcherFn`; the
-//   geo-component name-keyed query still needs the `labelQuery` widening described in
-//   component/helper/MapDraw.swift (see its TODO), and still resolves eagerly into
-//   `defaultText` for the normal state only.
+//   (MapView's idx -> fullIndex remap, a numeric index) is expressible. For the geo component MapDraw
+//   passes a `LabelFetcherFn` that holds the region name.
 // WITNESS TRAP: the requirement's parameter list is byte-identical to
 //   `DataFormatMixin.getFormattedLabel` — do NOT narrow/relax any parameter, or conformers would
-//   silently fail to witness it (see CONVENTIONS / MEMORY: Swift protocol-witness trap).
-public protocol LabelFetcher {
+//   silently fail to witness it (see PORTING §4).
+public protocol LabelFetcher: AnyObject {
     func getFormattedLabel(
         _ labelDataIndex: Double,
         _ status: DisplayState?,
@@ -131,8 +113,7 @@ public protocol LabelFetcher {
 /// - Warning: LIFETIME (no upstream analogue — JS has GC, and the upstream literal closes over the
 ///   MODEL only, never the view). A `SetLabelStyleOpt.labelFetcher` handed to
 ///   `labelStyle.animateLabelValue` is captured by the animator's `during` callback, giving the
-///   retain chain `textEl -> Animator -> during closure -> LabelFetcherFn -> captured values`. That
-///   chain did not exist while the field held a model reference (models outlive elements anyway).
+///   retain chain `textEl -> Animator -> during closure -> LabelFetcherFn -> captured values`.
 ///   Callers MUST therefore capture only the model, and capture any `ChartView`/`self` weakly
 ///   (`[weak self]` / `[unowned view]`), or the view will be kept alive by its own elements.
 public final class LabelFetcherFn: LabelFetcher {
@@ -171,7 +152,7 @@ public final class LabelFetcherFn: LabelFetcher {
 public struct SetLabelStyleOpt {
     // ---- TextCommonParams fields ----
     public var disableBox: Bool?
-    public var inheritColor: ColorString?
+    public var inheritColor: Any?
     public var defaultOpacity: Double?
     public var defaultOutsidePosition: Any?
     public var textStyle: [String: Any]?
@@ -192,14 +173,12 @@ public struct SetLabelStyleOpt {
     public var labelFetcher: LabelFetcher?
     public var labelDataIndex: Double?
     public var labelDimIndex: Double?
-    /// Inject a setter of text for the text animation case. (Consumed only by the DEFERRED
-    ///   value-animation path — see file header — but still threaded through so a caller can set it
-    ///   without a compile error; `setLabelStyle` stores the closure on `labelInner` either way.)
+    /// Inject a setter of text for the text animation case.
     public var enableTextSetter: Bool?
 
     public init(
         disableBox: Bool? = nil,
-        inheritColor: ColorString? = nil,
+        inheritColor: Any? = nil,
         defaultOpacity: Double? = nil,
         defaultOutsidePosition: Any? = nil,
         textStyle: [String: Any]? = nil,
@@ -275,7 +254,7 @@ public enum labelStyle {
     // ───────────────────────────── setLabelText (labelStyle.ts:130) ─────────────────────────────
 
     /// Set normal/emphasis/blur/select text on an ALREADY-ATTACHED `ZRText` (used directly by callers
-    /// that manage their own text content, and by the DEFERRED value-animation `during` callback).
+    /// that manage their own text content, and by the value-animation `during` callback).
     public static func setLabelText(_ label: ZRText, _ labelTexts: [DisplayState: String]) {
         for stateName in states.SPECIAL_STATES {
             guard let stateEnum = DisplayState(rawValue: stateName) else { continue }
@@ -292,14 +271,9 @@ public enum labelStyle {
         let oldStates = label.currentStates  // upstream `.slice()` — Array is already value-type, this copies.
         label.clearStates(true)
         // upstream: `label.setStyle({ text: labelTexts.normal })` — a MERGE-set of just the `text`
-        //   field. `ZRText` has no `TextStyleProps`-merge `setStyle` counterpart to `Displayable
-        //   .setStyle(CommonStyleProps)` (its style lives in the separate `textStyle` property — see
-        //   ZRText's STYLE DECISION note), so the single-field merge is reproduced by hand: read the
-        //   current style, mutate just `.text`, then `useStyle` (full replace) — behaviorally
-        //   equivalent since every other field is carried over unchanged.
-        var normalStyle = label.textStyle ?? TextStyleProps()
-        normalStyle.text = labelTexts[.normal]
-        label.useStyle(normalStyle)
+        //   field. The style stays the same object, so an animation of it goes on.
+        label.textStyle.text = labelTexts[.normal]
+        label.dirtyStyle()
         label.useStates(oldStates, true)
     }
 
@@ -381,7 +355,7 @@ public enum labelStyle {
         var needsCreateText = false
         for stateName in states.DISPLAY_STATES {
             guard let stateEnum = DisplayState(rawValue: stateName) else { continue }
-            if let stateModel = labelStatesModels[stateEnum], (stateModel.getShallow("show") as? Bool) == true {
+            if let stateModel = labelStatesModels[stateEnum], number.jsTruthy(stateModel.getShallow("show")) {
                 needsCreateText = true
                 break
             }
@@ -397,24 +371,32 @@ public enum labelStyle {
                     textContent = created
                 }
                 // Use same state proxy.
-                if let proxy = targetEl.stateProxy {
-                    textContent!.stateProxy = proxy
+                // Not the closure of `targetEl`: that one returns the states of `targetEl`.
+                if targetEl.stateProxy != nil {
+                    states.setDefaultStateProxy(textContent!)
                 }
             }
             guard let textContent = textContent else { return }
+
+            func textConfig(_ model: Model, _ isNotNormal: Bool) -> ElementTextConfig {
+                var textConfig = createTextConfig(model, opt.textCommonParams, isNotNormal)
+                // upstream passes `null` here, which overwrites the earlier value and then means 'auto'.
+                textConfig.outsideFill = textConfig.outsideFill ?? "auto"
+                return textConfig
+            }
 
             let labelStatesTexts = getLabelText(opt, labelStatesModels)
 
             // upstream assumes `labelStatesModels.normal` is non-optional (the TS intersection type
             //   guarantees it); Swift's plain dictionary cannot express that, so this guards instead.
             guard let normalModel = labelStatesModels[.normal] else { return }
-            let showNormal = (normalModel.getShallow("show") as? Bool) ?? false
+            let showNormal = number.jsTruthy(normalModel.getShallow("show"))
             var normalStyle = createTextStyle(
                 normalModel, stateSpecified?[.normal], opt.textCommonParams, false, !isSetOnText
             )
             normalStyle.text = labelStatesTexts[.normal]
             if !isSetOnText {
-                targetEl.setTextConfig(createTextConfig(normalModel, opt.textCommonParams, false))
+                targetEl.setTextConfig(textConfig(normalModel, false))
             }
 
             for stateName in states.SPECIAL_STATES {
@@ -422,7 +404,7 @@ public enum labelStyle {
                 guard let stateModel = labelStatesModels[stateEnum] else { continue }
 
                 let stateObj = textContent.ensureState(stateName)
-                let stateShow = (stateModel.getShallow("show") as? Bool) ?? showNormal
+                let stateShow = number.jsTruthy(util.retrieve2(stateModel.getShallow("show"), showNormal as Any?))
                 if stateShow != showNormal {
                     stateObj.ignore = !stateShow
                 }
@@ -431,16 +413,18 @@ public enum labelStyle {
                 )
                 stObjStyle.text = labelStatesTexts[stateEnum]
                 stateObj.textStyle = stObjStyle
+                // upstream replaces `stateObj.style` as a whole. `textStyle` is that style, nothing must be left here.
+                stateObj.style = nil
 
                 if !isSetOnText {
                     let targetElEmphasisState = targetEl.ensureState(stateName)
-                    targetElEmphasisState.textConfig = createTextConfig(stateModel, opt.textCommonParams, true)
+                    targetElEmphasisState.textConfig = textConfig(stateModel, true)
                 }
             }
 
             // PENDING: if there is many requirements that emphasis position need to be different from
             // normal position, we might consider auto silent in those cases.
-            textContent.silent = (normalModel.getShallow("silent") as? Bool) ?? false
+            textContent.silent = number.jsTruthy(normalModel.getShallow("silent"))
             // Keep x and y.
             if textContent.textStyle.x != nil { normalStyle.x = textContent.textStyle.x }
             if textContent.textStyle.y != nil { normalStyle.y = textContent.textStyle.y }
@@ -450,11 +434,16 @@ public enum labelStyle {
             textContent.dirty()
 
             if opt.enableTextSetter ?? false {
-                let capturedOpt = opt
+                // note (ownership, PORTING §17): the label stores this closure, and `labelFetcher` is the series.
+                var optWithoutFetcher = opt
+                optWithoutFetcher.labelFetcher = nil
                 let capturedModels = labelStatesModels
-                labelInner(textContent).setLabelText = { [weak textContent] interpolatedValue in
+                labelInner(textContent).setLabelText = {
+                    [weak textContent, weak labelFetcher = opt.labelFetcher, optWithoutFetcher] interpolatedValue in
                     guard let textContent = textContent else { return }
-                    let texts = getLabelText(capturedOpt, capturedModels, interpolatedValue)
+                    var opt = optWithoutFetcher
+                    opt.labelFetcher = labelFetcher
+                    let texts = getLabelText(opt, capturedModels, interpolatedValue)
                     setLabelText(textContent, texts)
                 }
             }
@@ -510,9 +499,9 @@ public enum labelStyle {
     ) -> ElementTextConfig {
         let opt = opt ?? TextCommonParams()
         var textConfig = ElementTextConfig()
-        var labelRotate = _num(textStyleModel.getShallow("rotate"))
+        var labelRotate = number.optionNumber(textStyleModel.getShallow("rotate"))
         let labelDistanceFallback: Double? = (isNotNormal ?? false) ? nil : 5
-        let labelDistance = _num(textStyleModel.getShallow("distance")) ?? labelDistanceFallback
+        let labelDistance = number.optionNumber(textStyleModel.getShallow("distance")) ?? labelDistanceFallback
         let labelOffset = _doubleArray(textStyleModel.getShallow("offset"))
         let rawLabelPosition = textStyleModel.getShallow("position")
         // The dynamic option tree represents an explicit JS null as NSNull. Upstream's default label
@@ -554,7 +543,7 @@ public enum labelStyle {
         }
         // fill and auto is determined by the color of path fill if it's not specified by developers.
         let colorOpt = textStyleModel.get("color") as? String
-        textConfig.outsideFill = (colorOpt == "inherit") ? opt.inheritColor : "auto"
+        textConfig.outsideFill = (colorOpt == "inherit") ? textColorOf(opt.inheritColor) : "auto"
         if let autoOverflowArea = opt.autoOverflowArea {
             textConfig.autoOverflowArea = autoOverflowArea
         }
@@ -618,8 +607,8 @@ public enum labelStyle {
             // `minMargin` only supports a number value.
             // Int-vs-Double option-read trap: `util.isNumber` is `value is Double`, so an Int-boxed
             //   option (`"minMargin": 5`) would fail it and silently collapse to 0. JS `isNumber` is
-            //   true for any numeric, so use the `_num` coercion helper as the numeric test.
-            let mm: Double = (_num(minMarginRaw) ?? 0) / 2
+            //   true for any numeric, so use the `number.optionNumber` coercion helper as the numeric test.
+            let mm: Double = (number.optionNumber(minMarginRaw) ?? 0) / 2
             textStyle.margin = .array([mm, mm, mm, mm])
             // upstream: labelTextStyle.__marginType = LabelMarginType.minMargin;
             //   `TextStyleProps.__marginType` (ZRenderKit) stores the RAW VALUE, because the enum lives
@@ -692,7 +681,7 @@ public enum labelStyle {
             &textStyle, textStyleModel, globalTextStyle, plainTextModel, richInheritPlainLabel,
             opt, isNotNormal, isAttached, isBlock, inRich
         )
-        if let v = _num(textStyleModel.getShallow("width")) { textStyle.width = v }
+        if let v = number.optionNumber(textStyleModel.getShallow("width")) { textStyle.width = v }
         if let v = textStyleModel.getShallow("ellipsis") as? String { textStyle.ellipsis = v }
     }
 
@@ -731,10 +720,10 @@ public enum labelStyle {
     ) {
         // In merge mode, default values should not be given.
         let globalTextStyle: [String: Any] = (!(isNotNormal ?? false)) ? globalTextStyleIn : [:]
-        let inheritColor = opt?.inheritColor
+        let inheritColor = textColorOf(opt?.inheritColor)
         var fillColor = textStyleModel.getShallow("color") as? String
         var strokeColor = textStyleModel.getShallow("textBorderColor") as? String
-        var opacity = _num(textStyleModel.getShallow("opacity")) ?? _num(globalTextStyle["opacity"])
+        var opacity = number.optionNumber(textStyleModel.getShallow("opacity")) ?? number.optionNumber(globalTextStyle["opacity"])
 
         if fillColor == "inherit" || fillColor == "auto" {
             if fillColor == "auto" { log.deprecateReplaceLog("color: 'auto'", "color: 'inherit'") }
@@ -757,14 +746,14 @@ public enum labelStyle {
         }
         if let strokeColor = strokeColor { textStyle.stroke = strokeColor }
 
-        let textBorderWidth = _num(textStyleModel.getShallow("textBorderWidth")) ?? _num(globalTextStyle["textBorderWidth"])
+        let textBorderWidth = number.optionNumber(textStyleModel.getShallow("textBorderWidth")) ?? number.optionNumber(globalTextStyle["textBorderWidth"])
         if let textBorderWidth = textBorderWidth { textStyle.lineWidth = textBorderWidth }
 
         let textBorderTypeRaw = textStyleModel.getShallow("textBorderType") ?? globalTextStyle["textBorderType"]
         if let ld = _coerceLineDash(textBorderTypeRaw) { textStyle.lineDash = ld }
 
-        let textBorderDashOffset = _num(textStyleModel.getShallow("textBorderDashOffset"))
-            ?? _num(globalTextStyle["textBorderDashOffset"])
+        let textBorderDashOffset = number.optionNumber(textStyleModel.getShallow("textBorderDashOffset"))
+            ?? number.optionNumber(globalTextStyle["textBorderDashOffset"])
         if let textBorderDashOffset = textBorderDashOffset { textStyle.lineDashOffset = textBorderDashOffset }
 
         if !(isNotNormal ?? false) && opacity == nil && !(inRich ?? false) {
@@ -775,7 +764,7 @@ public enum labelStyle {
         // TODO
         if !(isNotNormal ?? false) && !(isAttached ?? false) {
             // Set default finally.
-            if textStyle.fill == nil, let inheritColor = opt?.inheritColor {
+            if textStyle.fill == nil, let inheritColor = inheritColor {
                 textStyle.fill = inheritColor
             }
         }
@@ -803,13 +792,13 @@ public enum labelStyle {
         if let v = _retrieveGlobalProp("textShadowColor", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel) as? String {
             textStyle.textShadowColor = v
         }
-        if let v = _num(_retrieveGlobalProp("textShadowBlur", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
+        if let v = number.optionNumber(_retrieveGlobalProp("textShadowBlur", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
             textStyle.textShadowBlur = v
         }
-        if let v = _num(_retrieveGlobalProp("textShadowOffsetX", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
+        if let v = number.optionNumber(_retrieveGlobalProp("textShadowOffsetX", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
             textStyle.textShadowOffsetX = v
         }
-        if let v = _num(_retrieveGlobalProp("textShadowOffsetY", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
+        if let v = number.optionNumber(_retrieveGlobalProp("textShadowOffsetY", textStyleModel, plainTextModel, globalTextStyle, richInheritPlainLabel)) {
             textStyle.textShadowOffsetY = v
         }
 
@@ -817,8 +806,8 @@ public enum labelStyle {
         //   'ellipsis'] — 'width'/'ellipsis' are handled by the two public overloads above (they
         //   differ per-type / are TextStyleProps-only, respectively).
         if let v = _coerceTextAlign(textStyleModel.getShallow("align")) { textStyle.align = v }
-        if let v = _num(textStyleModel.getShallow("lineHeight")) { textStyle.lineHeight = v }
-        if let v = _num(textStyleModel.getShallow("height")) { textStyle.height = v }
+        if let v = number.optionNumber(textStyleModel.getShallow("lineHeight")) { textStyle.lineHeight = v }
+        if let v = number.optionNumber(textStyleModel.getShallow("height")) { textStyle.height = v }
         if let v = textStyleModel.getShallow("tag") as? String { textStyle.tag = v }
         if let v = _coerceVerticalAlign(textStyleModel.getShallow("verticalAlign")) { textStyle.verticalAlign = v }
 
@@ -832,28 +821,38 @@ public enum labelStyle {
             // upstream TEXT_PROPS_BOX = ['padding','borderWidth','borderRadius','borderDashOffset',
             //   'backgroundColor','borderColor','shadowColor','shadowBlur','shadowOffsetX','shadowOffsetY']
             if let v = _coerceNumberOrNumberArray(textStyleModel.getShallow("padding")) { textStyle.padding = v }
-            if let v = _num(textStyleModel.getShallow("borderWidth")) { textStyle.borderWidth = v }
+            if let v = number.optionNumber(textStyleModel.getShallow("borderWidth")) { textStyle.borderWidth = v }
             if let v = _coerceNumberOrNumberArray(textStyleModel.getShallow("borderRadius")) { textStyle.borderRadius = v }
-            if let v = _num(textStyleModel.getShallow("borderDashOffset")) { textStyle.borderDashOffset = v }
+            if let v = number.optionNumber(textStyleModel.getShallow("borderDashOffset")) { textStyle.borderDashOffset = v }
             if let v = _coerceTextBackgroundColor(textStyleModel.getShallow("backgroundColor")) { textStyle.backgroundColor = v }
             if let v = textStyleModel.getShallow("borderColor") as? String { textStyle.borderColor = v }
             if let v = textStyleModel.getShallow("shadowColor") as? String { textStyle.shadowColor = v }
-            if let v = _num(textStyleModel.getShallow("shadowBlur")) { textStyle.shadowBlur = v }
-            if let v = _num(textStyleModel.getShallow("shadowOffsetX")) { textStyle.shadowOffsetX = v }
-            if let v = _num(textStyleModel.getShallow("shadowOffsetY")) { textStyle.shadowOffsetY = v }
+            if let v = number.optionNumber(textStyleModel.getShallow("shadowBlur")) { textStyle.shadowBlur = v }
+            if let v = number.optionNumber(textStyleModel.getShallow("shadowOffsetX")) { textStyle.shadowOffsetX = v }
+            if let v = number.optionNumber(textStyleModel.getShallow("shadowOffsetY")) { textStyle.shadowOffsetY = v }
 
             if let borderType = _coerceLineDash(textStyleModel.getShallow("borderType")) {
                 textStyle.borderDash = borderType
             }
 
-            if case .string(let bg)? = textStyle.backgroundColor, (bg == "auto" || bg == "inherit"), let inheritColor = inheritColor {
+            if case .string(let bg)? = textStyle.backgroundColor, (bg == "auto" || bg == "inherit"), let inheritColor = _coerceTextBackgroundColor(opt?.inheritColor) {
                 if bg == "auto" { log.deprecateReplaceLog("backgroundColor: 'auto'", "backgroundColor: 'inherit'") }
-                textStyle.backgroundColor = .string(inheritColor)
+                textStyle.backgroundColor = inheritColor
             }
+            // TODO: `borderColor` is a string in Swift, so 'inherit' with a gradient gives a black border.
             if let bc = textStyle.borderColor, (bc == "auto" || bc == "inherit"), let inheritColor = inheritColor {
                 if bc == "auto" { log.deprecateReplaceLog("borderColor: 'auto'", "borderColor: 'inherit'") }
                 textStyle.borderColor = inheritColor
             }
+        }
+    }
+
+    /// The colour that a text gets from the paint of an item: zrender draws a text with a gradient or a pattern black.
+    static func textColorOf(_ inheritColor: Any?) -> ColorString? {
+        switch zrPaintFromStyleValue(inheritColor) {
+        case nil: return nil
+        case .string(let color): return color.isEmpty ? nil : color
+        default: return "#000"
         }
     }
 
@@ -888,18 +887,13 @@ public enum labelStyle {
     }
 
     /// Create a font string from fontStyle, fontWeight, fontSize, fontFamily.
-    // `model/mixin/textStyle.swift`'s `TextStyleMixin.getFont()` currently reproduces this
-    //   exact body inline (`_labelStyleGetFont`, with an explicit note to call this once it
-    //   landed) because it was ported OUT OF PHASE, before `label/labelStyle.swift` existed. Left
-    //   as-is here (not retrofitted) to keep this phase's diff scoped to the two files it was asked to
-    //   create; a follow-up can delete `_labelStyleGetFont` and forward to `labelStyle.getFont` instead.
     public static func getFont(_ opt: GetFontOpt, _ ecModel: GlobalModel?) -> String {
         let gTextStyleModel = ecModel?.getModel("textStyle")
         // FIXME in node-canvas fontWeight is before fontStyle
         let parts = [
             _jsTruthyString(opt.fontStyle, gTextStyleModel?.getShallow("fontStyle"), ""),
             _jsTruthyString(opt.fontWeight, gTextStyleModel?.getShallow("fontWeight"), ""),
-            _jsNumberToString(_jsTruthyNumber(opt.fontSize, gTextStyleModel?.getShallow("fontSize"), 12)) + "px",
+            _jsTruthyString(opt.fontSize, gTextStyleModel?.getShallow("fontSize"), "12") + "px",
             _jsTruthyString(opt.fontFamily, gTextStyleModel?.getShallow("fontFamily"), "sans-serif")
         ]
         return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -930,7 +924,7 @@ public enum labelStyle {
         //   the port's plain dictionary can't, so guard — no normal model ⇒ nothing to animate.
         guard let normalLabelModel = labelStatesModels[.normal] else { return }
 
-        obj.valueAnimation = normalLabelModel.get("valueAnimation") as? Bool
+        obj.valueAnimation = number.jsTruthy(normalLabelModel.get("valueAnimation"))
 
         if obj.valueAnimation == true {
             obj.precision = normalLabelModel.get("precision")
@@ -942,18 +936,17 @@ public enum labelStyle {
     // ───────────────────────────── animateLabelValue (labelStyle.ts:763) ─────────────────────────────
     //
     // Drive the label's displayed text from the previous value to the target value: each animation frame
-    // interpolates the raw value (via the ported `interpolateRawValues`) and re-formats the label text.
+    // interpolates the raw value (via `interpolateRawValues`) and re-formats the label text.
     //
-    // note (`percent` prop): upstream animates a SYNTHETIC `percent` prop on the ZRText purely to
-    //   keep the animator alive (#15916); the port has no dynamic per-element property, so `percent` is
-    //   an unknown key — `initProps`/`updateProps` still create a forced animator (because a `during`
-    //   callback is supplied, `animateOrSetProps` sets `force`), so the per-frame `during` fires exactly
-    //   as upstream. When animation is DISABLED, `animateOrSetProps` synchronously calls `during(1)`, so
-    //   the label settles to the final formatted value in one shot.
+    // note (`percent` prop): upstream animates a synthetic `percent` prop of the ZRText. It gives the
+    //   animator a track, and an animator without a track is aborted by the next animation of the same
+    //   element (#15916). `ZRText.percent` stands for that prop. When animation is DISABLED,
+    //   `animateOrSetProps` synchronously calls `during(1)`, so the label settles to the final formatted
+    //   value in one shot.
     //
     // STATIC PNG ORACLE DEVIATION: the headless oracle advances animators to completion (percent→1), so
     //   the label settles to the FINAL formatted number rather than showing a mid-roll intermediate — the
-    //   live host renders the intermediate frames. (See MEMORY live-animation-host / advanceAnimations.)
+    //   live host renders the intermediate frames.
     public static func animateLabelValue(
         _ textEl: ZRText,
         _ dataIndex: Double?,
@@ -978,9 +971,14 @@ public enum labelStyle {
         let dataIndexInt: Int? = dataIndex.map { Int($0) }
         let statesModels = labelInnerStore.statesModels ?? [:]
 
-        let during: (Double) -> Void = { percent in
+        let ordinalDimensions = model.ordinalDimensions(data, targetValue)
+        // note (ownership, PORTING §17): weak. The label owns the animator that stores this callback, and the model may
+        //   own the label (as part of the graphic element of an item). `data` is not captured at all: the next
+        //   update replaces it while the animation goes on.
+        let during: (Double) -> Void = { [weak textEl, weak labelFetcher] percent in
+            guard let textEl = textEl else { return }
             let interpolated = model.interpolateRawValues(
-                data,
+                ordinalDimensions,
                 labelInnerStore.precision,
                 currValue,
                 targetValue,
@@ -1001,9 +999,7 @@ public enum labelStyle {
             setLabelText(textEl, labelText)
         }
 
-        // upstream: `(textEl as ZRText & {percent?}).percent = 0` — a synthetic animatable prop (see
-        //   note above). Setting it here is a no-op in the port (unknown key), but harmless.
-        _ = textEl.attr("percent", 0.0)
+        textEl.percent = 0
         let props: [String: Any] = ["percent": 1.0]
         if labelInnerStore.prevValue == nil {
             initProps(textEl, props, animatableModel, dataIndexInt, nil, during)
@@ -1016,10 +1012,7 @@ public enum labelStyle {
     // upstream `interpolated + ''` — JS coercion of an `InterpolatableValue` to a string.
     private static func _interpolatedValueToString(_ v: InterpolatableValue?) -> String {
         guard let v = v else { return "" }   // JS `null + ''` → 'null'/'undefined'; empty is safer here.
-        if let d = v as? Double { return _jsNumberToString(d) }
-        if let i = v as? Int { return String(i) }
-        if let s = v as? String { return s }
-        return "\(v)"
+        return number.jsString(v)
     }
 
     // ───────────────────────────── LabelMarginType (labelStyle.ts:819) ─────────────────────────────
@@ -1038,26 +1031,16 @@ public enum labelStyle {
 // Swift coercion helpers (dynamic `ModelOption` (Any?) -> typed TextStyleProps/TextStylePropsPart
 // fields). Mirrors the private helper convention already established in
 // `model/mixin/textStyle.swift` (`_coerceFontStyle`/`_coerceFontWeight`/`_coerceNumberOrString`/
-// `_coerceNumberOrNumberArray`/`_coerceVerticalAlign`) — duplicated here (file-private) rather than
-// shared, matching this codebase's existing convention of per-file `numOpt`/`asDouble`-style helpers
-// (see e.g. coord/parallel/*.swift, chart/pie/pieLayout.swift, component/tooltip/TooltipView.swift).
+// `_coerceNumberOrNumberArray`/`_coerceVerticalAlign`). They are private because each of them returns the
+// type of one text style field. Plain numbers go through `number.optionNumber`.
 // ============================================================================
-
-// Int-vs-Double option-read trap: `defaultOptions` box integral option values as `Int`, so a plain
-// `as? Double` silently drops them. Bridges Double/Int/NSNumber uniformly.
-private func _num(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
 
 private func _doubleArray(_ v: Any?) -> [Double]? {
     if let a = v as? [Double] { return a }
     if let a = v as? [Any] {
         var out: [Double] = []
         for e in a {
-            guard let d = _num(e) else { return nil }
+            guard let d = number.optionNumber(e) else { return nil }
             out.append(d)
         }
         return out
@@ -1066,7 +1049,7 @@ private func _doubleArray(_ v: Any?) -> [Double]? {
 }
 
 private func _normalizeCssArrayAny(_ v: Any) -> [Double]? {
-    if let d = _num(v) { return util.normalizeCssArray(d) }
+    if let d = number.optionNumber(v) { return util.normalizeCssArray(d) }
     if let arr = _doubleArray(v) { return util.normalizeCssArray(arr) }
     return nil
 }
@@ -1079,7 +1062,7 @@ private func _coerceFontStyle(_ v: Any?) -> FontStyle? {
 
 private func _coerceFontWeight(_ v: Any?) -> FontWeight? {
     if let f = v as? FontWeight { return f }
-    if let n = _num(v) { return .number(n) }
+    if let n = number.optionNumber(v) { return .number(n) }
     if let s = v as? String {
         switch s {
         case "normal": return .normal
@@ -1094,14 +1077,14 @@ private func _coerceFontWeight(_ v: Any?) -> FontWeight? {
 
 private func _coerceNumberOrString(_ v: Any?) -> NumberOrString? {
     if let x = v as? NumberOrString { return x }
-    if let n = _num(v) { return .number(n) }
+    if let n = number.optionNumber(v) { return .number(n) }
     if let s = v as? String { return .string(s) }
     return nil
 }
 
 private func _coerceNumberOrNumberArray(_ v: Any?) -> NumberOrNumberArray? {
     if let x = v as? NumberOrNumberArray { return x }
-    if let n = _num(v) { return .number(n) }
+    if let n = number.optionNumber(v) { return .number(n) }
     if let a = _doubleArray(v) { return .array(a) }
     return nil
 }
@@ -1128,7 +1111,12 @@ private func _coerceTextBackgroundColor(_ v: Any?) -> TextBackgroundColor? {
         if let source = image as? ImageSource { return .image(source) }
         if let url = image as? String { return .image(.url(url)) }
     }
-    return nil
+    switch zrPaintFromStyleValue(v) {
+    case .string(let color): return .string(color)
+    case .pattern(let pattern): return .image(pattern.image)
+    case .some(let gradient): return .gradient(gradient)
+    case nil: return nil
+    }
 }
 
 // upstream `false | number[] | 'solid' | 'dashed' | 'dotted'`.
@@ -1147,8 +1135,7 @@ private func _coerceLineDash(_ v: Any?) -> LineDash? {
     return nil
 }
 
-// ---- `getFont`'s JS `||`-chain helpers (mirrors `model/mixin/textStyle.swift`'s private
-//   `_labelStyleGetFont` support functions — duplicated per this file's own note above) ----
+// ---- `getFont`'s JS `||`-chain helpers ----
 
 private func _jsTruthyString(_ a: Any?, _ b: Any?, _ fallback: String) -> String {
     if let s = _jsStringOrNil(a) { return s }
@@ -1158,24 +1145,8 @@ private func _jsTruthyString(_ a: Any?, _ b: Any?, _ fallback: String) -> String
 
 private func _jsStringOrNil(_ v: Any?) -> String? {
     if let s = v as? String { return s.isEmpty ? nil : s }
-    if let n = _num(v) { return (n == 0 || n.isNaN) ? nil : _jsNumberToString(n) }
+    if let n = number.optionNumber(v) { return (n == 0 || n.isNaN) ? nil : number.jsNumberString(n) }
     return nil
-}
-
-private func _jsTruthyNumber(_ a: Any?, _ b: Any?, _ fallback: Double) -> Double {
-    if let n = _jsNumberOrNil(a) { return n }
-    if let n = _jsNumberOrNil(b) { return n }
-    return fallback
-}
-
-private func _jsNumberOrNil(_ v: Any?) -> Double? {
-    if let n = _num(v) { return (n == 0 || n.isNaN) ? nil : n }
-    return nil
-}
-
-private func _jsNumberToString(_ n: Double) -> String {
-    if n == n.rounded() && abs(n) < 1e15 { return String(Int(n)) }
-    return String(n)
 }
 
 // upstream `labelInnerStore.prevValue === labelInnerStore.value` — a strict-equality change-detection.
@@ -1190,7 +1161,7 @@ private func _valuesStrictEqual(_ a: InterpolatableValue?, _ b: InterpolatableVa
     case (nil, _), (_, nil): return false
     default: break
     }
-    if let da = _num(a), let db = _num(b) { return da == db }
+    if let da = number.optionNumber(a), let db = number.optionNumber(b) { return da == db }
     if let sa = a as? String, let sb = b as? String { return sa == sb }
     return false
 }

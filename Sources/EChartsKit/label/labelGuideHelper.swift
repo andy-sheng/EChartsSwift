@@ -21,20 +21,12 @@
 import Foundation
 import ZRenderKit
 
-// upstream imports (only the subset the pie label layout needs is ported here):
+// upstream imports:
 //   import { Point } from '../../util/graphic';            -> ZRenderKit.Point.
 //   import * as vector from 'zrender/src/core/vector';     -> VectorArray (SIMD2<Double>).
 //
-// PORT SCOPE: the geometry + candidate-anchor guide-line generation:
-//   `limitTurnAngle` / `limitSurfaceAngle` (the leader-line angle limiters the pie label layout
-//   calls) + the module-local projection helpers (`projectPointToLine` / `projectPointToArc` /
-//   `projectPointToRect` / `nearestPointOnRect` / `nearestPointOnPath` / `getCandidateAnchor`) +
-//   the `updateLabelLinePoints` entry point + `getLabelLineStatesModels`.
-//   PORTED (leader-line *style/state* creation): `setLabelLineStyle`, `setLabelLineState`,
-//   `buildLabelLinePath`. Upstream's per-instance `labelLine.buildPath = buildLabelLinePath` override
-//   is routed through the ZRenderKit `Polyline.setBuildPathOverride` seam (backed by the existing
-//   `__morphBuildPath` build-hook), added for this port. Pie/funnel may still draw their own
-//   leader-line style inline until they wire this helper.
+// Upstream's per-instance `labelLine.buildPath = buildLabelLinePath` override goes through
+//   `Polyline.setBuildPathOverride` (ZRenderKit).
 
 /// Namespace for the ported labelGuideHelper functions (caseless enum, mirrors `labelStyle`).
 public enum labelGuideHelper {
@@ -44,14 +36,6 @@ public enum labelGuideHelper {
 
     // upstream: const DEFAULT_SEARCH_SPACE = ['top', 'right', 'bottom', 'left'] as const;
     private static let DEFAULT_SEARCH_SPACE = ["top", "right", "bottom", "left"]
-
-    /// Local numeric coercion (defaultOptions box numbers as Int OR Double — see the
-    /// Int-vs-Double option-read trap).
-    private static func asDouble(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
 
     /// Local truthiness coercion mirroring JS `!!v` for option reads that upstream treats as
     /// booleans (`show`, `showAbove`). A bare `as? Bool` returns nil for an Int-boxed `show: 1`
@@ -386,7 +370,7 @@ public enum labelGuideHelper {
         let anchorPoint = labelGuideConfig.anchor
         let targetTransform = target.getComputedTransform()
         let targetInversedTransform = targetTransform.flatMap { matrix.invert($0) }
-        let len = asDouble(labelLineModel.get("length2")) ?? 0
+        let len = number.optionNumber(labelLineModel.get("length2")) ?? 0
 
         let pt0 = Point()
         let pt1 = Point()
@@ -432,7 +416,7 @@ public enum labelGuideHelper {
             }
         }
 
-        limitTurnAngle(&points, asDouble(labelLineModel.get("minTurnAngle")) ?? 0)
+        limitTurnAngle(&points, number.optionNumber(labelLineModel.get("minTurnAngle")) ?? 0)
 
         labelLine.setShape("points", points)
     }
@@ -604,7 +588,7 @@ public enum labelGuideHelper {
             // `true` → 0.3; `false` → `+false` = 0.
             smooth = b ? 0.3 : 0
         }
-        else if let n = asDouble(smoothRaw) {
+        else if let n = number.optionNumber(smoothRaw) {
             // Math.max(+smooth, 0) || 0 : NaN (`|| 0`) → 0, negatives clamped to 0.
             smooth = n.isNaN ? 0 : Swift.max(n, 0)
         }
@@ -631,14 +615,7 @@ public enum labelGuideHelper {
             stateObj.shape = shapeBag
             // upstream: stateObj.style = styleObj; — the untyped per-state style bag ([String: Any]),
             //   stored RAW exactly as upstream does (upstream has no bridge to do).
-            // its consumer is `PathStyleProps.animationSet` (via useState → _transitionState
-            //   → animateToShallow → animObjSet), which used to read `value as? Double` / `as? [Double]`
-            //   and so silently DROPPED an Int-boxed `lineStyle.width: 2` (→ "lineWidth") and the String
-            //   presets of `lineStyle.type` (→ "lineDash": "dashed"/"dotted"/"solid") on
-            //   emphasis/blur/select. Fixed at that seam (Int/NSNumber → Double + LineDash coercion in
-            //   `PathStyleProps.animationSet`, Path.swift) rather than normalized here, so every state
-            //   bag benefits — including the identical ECLine.swift gap — and the bag keeps the untyped
-            //   shape upstream expects.
+            // `PathStyleProps.animationSet` (Path.swift) converts the values.
             stateObj.style = styleObj
         }
     }
@@ -774,12 +751,11 @@ public enum labelGuideHelper {
                     setLabelLineState(newLine, true, "normal", normalModel)
                 }
 
-                // Bind the default proxy to the newly-created guide line itself. The host proxy may
-                // not have been installed yet at this render phase, so conditionally copying it (as
-                // the dynamic JavaScript implementation does) can leave the guide without any proxy.
-                // The element-bound proxy supplies the default 0.1 blur opacity and lets non-focused
-                // leader lines fade together with their labels.
-                states.setDefaultStateProxy(newLine)
+                // Use same state proxy.
+                // note: a proxy is bound to its element here, so the line gets its own one.
+                if targetEl.stateProxy != nil {
+                    states.setDefaultStateProxy(newLine)
+                }
             }
 
             // `labelLine` is non-nil here (either pre-existing or just created above); bind it so the
@@ -790,18 +766,11 @@ public enum labelGuideHelper {
         }
 
         if let labelLine = labelLine {
-            // LabelManager may pre-create the guide before this helper runs, bypassing the creation
-            // branch above. Ensure those guides also receive their own default-state proxy.
-            if labelLine.stateProxy == nil {
-                states.setDefaultStateProxy(labelLine)
-            }
             // upstream: defaults(labelLine.style, defaultStyle);
             // (`pathStyle` is an IUO always populated by `Path.init` via useStyle/createStyle. The `??`
             //  fallback keeps the mandatory `fill = nil` below on the UNCONDITIONAL path — upstream has
             //  no guard here, and silently skipping it would render the leader line as a black-filled
-            //  closed shape. `createStyle()` is the right fallback: its result already has
-            //  `zrStyleMagic == true`, whereas a bare `PathStyleProps()` would make `useStyle` re-run
-            //  `createStyle`, and `extendPathStyle` skips nil sources — resurrecting `fill = '#000'`.)
+            //  closed shape.)
             var style = labelLine.pathStyle ?? labelLine.createStyle()
             if let defaultStyle = defaultStyle {
                 applyStyleDefaults(&style, defaultStyle)
@@ -809,23 +778,15 @@ public enum labelGuideHelper {
             // Not fill. (upstream: labelLine.style.fill = null — the createStyle/useStyle merge
             //   would otherwise keep the '#000' default.)
             style.fill = nil
-            // assign through `useStyle`, NOT `labelLine.pathStyle = style`. A direct store
-            //   skips `dirtyStyle()` — required here, since clearing `fill` must invalidate the cached
-            //   paint — and bypasses the Swift-only `_syncCommonStyle()` mirror (private, Path.swift)
-            //   that copies opacity/shadow*/blend from `pathStyle` into the inherited
-            //   `Displayable.style` read by `shouldBePainted`/`getPaintRect`.
             //   Scope of `applyStyleDefaults`: like upstream's `defaults()` — which reads `target[key]`
             //   through the `createObject(DEFAULT_PATH_STYLE, ...)` prototype — it only fills slots that
             //   are nil, and every CommonStyleProps field (opacity / shadowBlur / shadowOffset* /
             //   shadowColor / blend) already has a non-nil DEFAULT_PATH_STYLE value. So `defaultStyle`
             //   can only ever land the keys left nil in DEFAULT_PATH_STYLE (`stroke`, `decal`,
-            //   `lineDash`, `lineJoin`), and `_syncCommonStyle()` is provably a no-op at this call
-            //   site — it runs for hygiene, not because a live opacity path exists.
-            //   `zrStyleMagic` is pinned true so `useStyle` takes the pure assign + sync + dirty path:
-            //   were it ever false, `createStyle`/`extendPathStyle` would re-merge DEFAULT_PATH_STYLE
-            //   and — skipping the nil source — restore `fill = '#000'`.
-            style.zrStyleMagic = true
-            labelLine.useStyle(style)
+            //   `lineDash`, `lineJoin`).
+            // The style object stays the same one, so this is not a `useStyle`.
+            labelLine.pathStyle = style
+            labelLine.dirtyStyle()
 
             let showAbove = asBool(normalModel.get("showAbove"))
 

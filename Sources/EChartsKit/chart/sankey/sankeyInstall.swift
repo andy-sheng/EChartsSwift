@@ -22,28 +22,24 @@ import Foundation
 import ZRenderKit
 
 // upstream imports:
-//   import { EChartsExtensionInstallRegisters } from '../../extension';       -> registrar surface owned by
-//       the Orchestrate/Integrate driver (same convention as chart/sunburst/sunburstInstall.swift).
+//   import { EChartsExtensionInstallRegisters } from '../../extension';       -> ECharts.installOnce.
 //   import SankeyView from './SankeyView';
-//       -> note: chart/sankey/SankeyView.swift is a sibling port (the render layer:
-//          node Rects + ribbon Path + labels). Registered via ECharts.installOnce.
-//   import SankeySeriesModel, { SERIES_TYPE_SANKEY } from './SankeySeries';   -> sibling SankeySeries.swift (ported).
+//       -> sibling SankeyView.swift.
+//   import SankeySeriesModel, { SERIES_TYPE_SANKEY } from './SankeySeries';   -> sibling SankeySeries.swift.
 //   import { COMPONENT_MAIN_TYPE_SERIES, Payload } from '../../util/types';   -> util/types.swift.
 //   import GlobalModel from '../../model/Global';                             -> GlobalModel (model/Global.swift).
 //   import { registerRoamActionSimply } from '../../component/helper/roamHelper';
-//       -> note: ported as registerSankeyRoamAction() (component/helper/roamHelperViewGroup.swift).
+//       -> component/helper/roamHelper.swift, called by `installSankeyAction` (sankeyAction.swift).
 //   import { sankeyLayoutStageHandler } from './sankeyLayout';
-//       -> note: chart/sankey/sankeyLayout.swift is a sibling port (box layout stage).
-//   import { sankeyVisualStageHandler } from './sankeyVisual';                -> sibling sankeyVisual.swift (ported).
+//       -> sibling sankeyLayout.swift.
+//   import { sankeyVisualStageHandler } from './sankeyVisual';                -> sibling sankeyVisual.swift.
 
 // interface SankeyDragNodePayload extends Payload { localX: number; localY: number }
 //   type-only payload shape for the `dragNode` action (implemented in sankeyAction.swift installSankeyAction).
 
 // export function install(registers: EChartsExtensionInstallRegisters) { ... }
-// registration boilerplate belongs to the Orchestrate/Integrate driver, not this
-//   render-layer file (same convention as chart/sunburst/sunburstInstall.swift). The `dragNode` action +
-//   `registerRoamActionSimply` (drag/roam) are wired in ECharts.installOnce (installSankeyAction). `SankeyView`
-//   and `sankeyLayoutStageHandler` are likewise registered there. Preserved as commented source for the diffable surface:
+// The registrations are in ECharts.installOnce; the `dragNode` action and `registerRoamActionSimply` are in
+//   `installSankeyAction` (sankeyAction.swift). Preserved as commented source for the diffable surface:
 //
 //     export function install(registers) {
 //         registers.registerChartView(SankeyView);                // -> SankeyView (SankeyView.swift)
@@ -67,11 +63,5 @@ import ZRenderKit
 //             });
 //         });
 //
-//         registerRoamActionSimply(registers, COMPONENT_MAIN_TYPE_SERIES, SERIES_TYPE_SANKEY);  // roam DEFERRED
+//         registerRoamActionSimply(registers, COMPONENT_MAIN_TYPE_SERIES, SERIES_TYPE_SANKEY);
 //     }
-//
-// INTEGRATION SURFACE (for the driver, once SankeyView + sankeyLayout land):
-//   - registerSeriesModel: `SankeySeriesModel`     (chart/sankey/SankeySeries.swift)
-//   - registerChartView:   `SankeyView`            (chart/sankey/SankeyView.swift — later phase)
-//   - registerLayout:      `sankeyLayoutStageHandler` (chart/sankey/sankeyLayout.swift — later phase)
-//   - registerVisual:      `sankeyVisualStageHandler` (chart/sankey/sankeyVisual.swift — ported here)

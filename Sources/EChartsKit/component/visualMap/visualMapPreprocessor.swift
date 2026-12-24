@@ -48,13 +48,13 @@ public func visualMapPreprocessor(_ option: inout ECUnitOption) {
         visualMapArr = arr
     }
     else {
-        visualMapArr = jsTruthy(visualMap) ? [visualMap!] : []
+        visualMapArr = number.jsTruthy(visualMap) ? [visualMap!] : []
     }
 
     // each(visualMap, function (opt) { ... });
     for i in 0..<visualMapArr.count {
         // if (!opt) { return; }
-        guard jsTruthy(visualMapArr[i]), var opt = visualMapArr[i] as? [String: Any] else {
+        guard number.jsTruthy(visualMapArr[i]), var opt = visualMapArr[i] as? [String: Any] else {
             continue
         }
 
@@ -113,16 +113,3 @@ public func visualMapPreprocessor(_ option: inout ECUnitOption) {
 //   -> inlined above as `dict["name"] != nil` (CONVENTIONS §8).
 
 // MARK: - Local JS-coercion helper (replicate JS truthiness, not Swift `??`).
-
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let n = v as? NSNumber { return n.doubleValue != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { _ = a; return true }   // arrays (even empty) are truthy in JS
-    if let d = v as? [String: Any] { _ = d; return true }
-    return true
-}

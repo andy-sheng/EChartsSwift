@@ -25,37 +25,29 @@ import ZRenderKit
 //   import { assert, noop } from 'zrender/src/core/util';        -> ZRenderKit `util` (`util.assert`, `util.noop`).
 //   import { ensureValidSplitNumber, getIntervalPrecision, intervalScaleEnsureValidExtent,
 //            isIntervalScale, isLogScale, isTimeScale } from '../scale/helper';
-//       -> sibling helper.swift caseless enum `helper` (`helper.ensureValidSplitNumber`, etc.).
+//       -> scale/helper.swift caseless enum `helper` (`helper.ensureValidSplitNumber`, etc.).
 //   import IntervalScale, { IntervalScaleConfig } from '../scale/Interval';
-//       -> sibling Interval.swift (`IntervalScale`, `IntervalScaleConfig`).
+//       -> scale/Interval.swift (`IntervalScale`, `IntervalScaleConfig`).
 //   import { mathCeil, mathFloor, mathMax, nice, quantity, round } from '../util/number';
-//       -> sibling number.swift caseless enum `number` (`number.mathCeil`, `number.nice`, etc.).
-//   import type { AxisBaseModel } from './AxisBaseModel';         -> sibling AxisBaseModel.swift (`AxisBaseModel`).
+//       -> util/number.swift caseless enum `number` (`number.mathCeil`, `number.nice`, etc.).
+//   import type { AxisBaseModel } from './AxisBaseModel';         -> `AxisBaseModel`.
 //   import type { AxisScaleType, NumericAxisBaseOptionCommon } from './axisCommonTypes';
-//       -> sibling axisCommonTypes.swift (`AxisScaleType` = String alias). note: `NumericAxisBaseOptionCommon`
-//          (the generic option bag) is dropped per CONVENTIONS §2 — the option tree is the dynamic
-//          `Any` bag on Model, read via `model.get(...)`.
+//       -> axisCommonTypes.swift (`AxisScaleType` = String alias). The generic option bag
+//          `NumericAxisBaseOptionCommon` is dropped per CONVENTIONS §2: options are read via `model.get(...)`.
 //   import { updateIntervalOrLogScaleForNiceOrAligned } from './axisHelper';
-//       -> sibling axisHelper.swift (same tier, other agent this phase). note: referenced as a
-//          caseless enum namespace `axisHelper` per CONVENTIONS §2 (pure free-function module); if the
-//          sibling exposes it as a bare free function instead, drop the `axisHelper.` qualifier.
-//   import { calcNiceForTimeScale } from '../scale/Time';         -> sibling TimeScale.swift, exposed as a
-//          bare free function `calcNiceForTimeScale(_:_:)`.
-//   import type LogScale from '../scale/Log';                     -> sibling LogScale.swift (`LogScale`).
-//   import Scale from '../scale/Scale';                           -> sibling Scale.swift (`Scale`).
+//       -> axisHelper.swift (`axisHelper`).
+//   import { calcNiceForTimeScale } from '../scale/Time';         -> scale/TimeScale.swift, a bare free function.
+//   import type LogScale from '../scale/Log';                     -> scale/LogScale.swift.
+//   import Scale from '../scale/Scale';                           -> scale/Scale.swift.
 //   import { adoptScaleExtentKindMapping, adoptScaleRawExtentInfoAndPrepare, ScaleExtentFixMinMax,
 //            ScaleRawExtentResultFinal } from './scaleRawExtentInfo';
-//       -> sibling scaleRawExtentInfo.swift (same tier, other agent this phase). note: the `adopt*`
-//          functions are referenced as bare free functions (scaleRawExtentInfo is not a pure
-//          free-function module — it carries the ScaleRawExtentInfo class — so it mirrors the
-//          scaleMapper/break free-function deviation). `ScaleExtentFixMinMax` / `ScaleRawExtentResultFinal`
-//          are the types that module owns.
+//       -> scaleRawExtentInfo.swift; the `adopt*` functions are bare free functions.
 //   import { getScaleLinearSpanEffective } from '../scale/scaleMapper';
-//       -> sibling scaleMapper.swift, exposed as a bare free function `getScaleLinearSpanEffective(_:)`.
+//       -> scale/scaleMapper.swift, a bare free function.
 //   import { NullUndefined } from '../util/types';                -> collapses to Optional (CONVENTIONS §6).
-//   import type GlobalModel from '../model/Global';               -> sibling Global.swift (`GlobalModel`).
-//   import type Axis from './Axis';                               -> coord/Axis.swift (ported; `scaleCalcNice`'s
-//          `axisLike` uses the narrow ScaleCalcNiceAxisLike struct below rather than the full Axis).
+//   import type GlobalModel from '../model/Global';               -> `GlobalModel`.
+//   import type Axis from './Axis';                               -> `Axis` (`scaleCalcNice`'s `axisLike` uses
+//          the narrow ScaleCalcNiceAxisLike struct below).
 
 
 // ------ START: LinearIntervalScaleStub Nice ------
@@ -142,8 +134,10 @@ func intervalScaleCalcNiceTicks(
     // Use the span in the innermost linear space to calculate nice ticks.
     let span = getScaleLinearSpanEffective(scale)
 
-    if __DEV__ {
-        util.assert(span.isFinite && span > 0) // It should have been ensured by `intervalScaleEnsureValidExtent`.
+    // Upstream asserts `isFinite(span) && span > 0` here in its development build. The option can cause it, with
+    //   breaks that cover the whole extent, so it is no assertion here.
+    if !(span.isFinite && span > 0) {
+        log.warn("The extent of an axis is empty, see its min, max and breaks.")
     }
 
     let minInterval = opt.minInterval
@@ -302,25 +296,14 @@ public func scaleCalcNice2(
     _ externalDataExtent: [Double]?
 ) {
 
-    // `adoptScaleRawExtentInfoAndPrepare` — bare free function in sibling scaleRawExtentInfo.swift.
     let rawExtentResult = adoptScaleRawExtentInfoAndPrepare(scale, model, ecModel, axis, externalDataExtent)
 
     let isIntervalOrTime = helper.isIntervalScale(scale) || helper.isTimeScale(scale)
-    // Int/Double coercion is LOAD-BEARING on all four reads (the [[int-vs-double-option-read-trap]]).
-    // A bare `as? Double` returns nil for an Int-boxed value — and the TIME axis' default
-    // `splitNumber` is the Int literal 6 (axisDefault.swift), so the cast silently dropped it and
-    // calcNice fell back to 10. span/10 bisects the time scaleIntervals one level finer than
-    // upstream's span/6, which let the tick loop descend into the HOUR level: a dataZoom'd time axis
-    // grew 06:00/12:00/18:00 labels + tick lines that real echarts does not draw (wind-barb,
-    // line-tooltip-touch, gantt-flight). Masked on the unzoomed extent by coincidence — the day level
-    // already passed the tick-count break there. Value/log axes never showed it only because the
-    // interval-path fallback (5) happens to equal the value-axis default 5; a USER-supplied Int for
-    // any of the four options was dropped just the same.
     scaleCalcNiceDirectly(scale, ScaleCalcNiceMethodOpt(
-        splitNumber: niceTicksNumOpt(model.get("splitNumber")), // Backward compat - not get('xxx', true).
-        minInterval: isIntervalOrTime ? niceTicksNumOpt(model.get("minInterval")) : nil,
-        maxInterval: isIntervalOrTime ? niceTicksNumOpt(model.get("maxInterval")) : nil,
-        userInterval: niceTicksNumOpt(model.get("interval")), // Backward compat - not get('xxx', true).
+        splitNumber: number.optionNumber(model.get("splitNumber")), // Backward compat - not get('xxx', true).
+        minInterval: isIntervalOrTime ? number.optionNumber(model.get("minInterval")) : nil,
+        maxInterval: isIntervalOrTime ? number.optionNumber(model.get("maxInterval")) : nil,
+        userInterval: number.optionNumber(model.get("interval")), // Backward compat - not get('xxx', true).
         fixMinMax: rawExtentResult.fixMM,
         rawExtentResult: rawExtentResult
     ))
@@ -334,22 +317,15 @@ public func scaleCalcNice2(
     }
 }
 
-/// Numeric option coercion for the four calcNice reads (splitNumber/minInterval/maxInterval/interval):
-/// defaultOptions box number literals as Int, so `as? Double` alone drops them.
-private func niceTicksNumOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? CGFloat { return Double(f) }
-    if let n = v as? NSNumber, !(v is Bool) { return n.doubleValue }
-    return nil
-}
-
 public func scaleCalcNiceDirectly(
     _ scale: Scale,
     _ opt: ScaleCalcNiceMethodOpt
 ) {
-    // upstream indexes a total `Record<AxisScaleType, ...>`; the Swift dictionary lookup is forced.
-    scaleCalcNiceMethods[scale.type]!(scale, opt)
+    guard let calcNice = scaleCalcNiceMethods[scale.type] else {
+        log.error("Unknown scale type: \(scale.type)")
+        return
+    }
+    calcNice(scale, opt)
 }
 
 let scaleCalcNiceMethods: [AxisScaleType: ScaleCalcNiceMethod] = [

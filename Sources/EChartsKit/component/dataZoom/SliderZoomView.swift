@@ -23,11 +23,11 @@ import ZRenderKit
 
 // upstream imports mapping:
 //   import * as graphic from '../../util/graphic';           -> ZRenderKit `Rect` / `Group` / `Text`(ZRText) used directly;
-//        the `graphic.getTransform` / `graphic.applyTransform` / `graphic.transformDirection` helpers are
-//        reproduced file-privately at the bottom (mirrors ContinuousView.swift), until util/graphic lands them.
-//   import DataZoomView from './DataZoomView';               -> NOT PORTED. `DataZoomView` is a thin base whose
-//        `render` only caches `this.dataZoomModel / ecModel / api`. Those three fields + that caching are inlined
-//        here (see `super`-equivalent at the top of `render`). `SliderZoomView` extends `ComponentView` directly.
+//        the transform helpers are file-private copies at the bottom.
+//   import DataZoomView from './DataZoomView';               -> `DataZoomView` is a thin base whose `render` only
+//        caches `this.dataZoomModel / ecModel / api`. This class has a typed `dataZoomModel` of its own, so those
+//        three fields + that caching are inlined here (see `super`-equivalent at the top of `render`) and
+//        `SliderZoomView` extends `ComponentView` directly.
 //   import { linearMap, asc, parsePercent, round } from '../../util/number';  -> `number.*`
 //   import * as layout from '../../util/layout';             -> `layout.*` (util/layout.swift; getLayoutRect/getBoxLayoutParams/createBoxLayoutReference)
 //   import { createSymbol, symbolBuildProxies } from '../../util/symbol';     -> `symbol.createSymbol` / `symbol.symbolBuildProxies`
@@ -36,8 +36,8 @@ import ZRenderKit
 //   import tokens from '../../visual/tokens';                                 -> `tokens`
 //   import { isOrdinalScale, isTimeScale } from '../../scale/helper';         -> `helper.isOrdinalScale` / `helper.isTimeScale`
 //   import { getAxisMainType, collectReferCoordSysModelInfo, getAlignTo } from './helper'; -> dataZoomHelper.swift
-//   import * as throttle from '../../util/throttle';         -> DEFERRED (TASK 2 — dispatch throttling)
-//   import sliderMove from '../helper/sliderMove';           -> `sliderMove` (component/helper/sliderMove.swift) — used by TASK 2 drag
+//   import * as throttle from '../../util/throttle';         -> `throttleUtil` (util/throttle.swift)
+//   import sliderMove from '../helper/sliderMove';           -> `sliderMove` (component/helper/sliderMove.swift)
 
 // Constants
 private let DEFAULT_FRAME_BORDER_WIDTH: Double = 1
@@ -46,21 +46,21 @@ private let DEFAULT_MOVE_HANDLE_SIZE: Double = 7
 private let HORIZONTAL = "horizontal"
 private let VERTICAL = "vertical"
 private let LABEL_GAP: Double = 5
-// private let SHOW_DATA_SHADOW_SERIES_TYPE = ['line', 'bar', 'candlestick', 'scatter'];  // DEFERRED (data shadow)
+// const SHOW_DATA_SHADOW_SERIES_TYPE = ['line', 'bar', 'candlestick', 'scatter'];  -> see `_prepareDataShadowInfo`
 
 // upstream: interface Displayables { sliderGroup; handles; handleLabels; dataShadowSegs; filler;
 //   brushRect; moveHandle; moveHandleIcon; moveZone; }
-//   Modeled as a `final class` (reference bag) of optionals so `render` can populate incrementally and
-//   TASK 2's drag/brush can reach them. `dataShadowSegs` / `brushRect` are DEFERRED (data shadow / brush).
+//   Modeled as a `final class` (reference bag) of optionals so `render` can populate incrementally.
 public final class SliderZoomDisplayables {
     public var sliderGroup: Group?
     // [coord of the first handle, coord of the second handle]
-    public var handles: [Path?] = [nil, nil]
+    // A `Path`, or a `ZRImage` for an `image://` icon.
+    public var handles: [Displayable?] = [nil, nil]
     public var handleLabels: [ZRText?] = [nil, nil]
     public var filler: Rect?
     public var panel: Rect?               // upstream: the transparent `clickPanel` (over shadow, below handles).
     public var moveHandle: Rect?
-    public var moveHandleIcon: Path?
+    public var moveHandleIcon: Displayable?
     public var moveZone: Rect?
     public var brushRect: Rect?          // brush-select rubber band (upstream Displayables.brushRect).
     // The 3 shadow segment groups (unselected-left / selected / unselected-right); each clipped in _updateView.
@@ -77,9 +77,9 @@ open class SliderZoomView: ComponentView {
     func _showDataInfo(_ isEmphasis: Bool) {
         // const handleLabel = this.dataZoomModel.get('handleLabel') || {};
         let handleLabel = (self.dataZoomModel.get("handleLabel") as? [String: Any]) ?? [:]
-        let normalShow = jsTruthy(handleLabel["show"])
+        let normalShow = number.jsTruthy(handleLabel["show"])
         let emphasisHandleLabel = self.dataZoomModel.getModel(["emphasis", "handleLabel"])
-        let emphasisShow = jsTruthy(emphasisHandleLabel.get("show"))
+        let emphasisShow = number.jsTruthy(emphasisHandleLabel.get("show"))
         // Dragging is considered as emphasis, unless emphasisShow is false.
         let toShow = (isEmphasis || self._dragging) ? emphasisShow : normalShow
         let displayables = self._displayables
@@ -110,22 +110,18 @@ open class SliderZoomView: ComponentView {
     public static let type = "dataZoom.slider"
     open var type: String { return SliderZoomView.type }
 
-    // ---- inlined from DataZoomView (the un-ported thin base) ----
+    // ---- inlined from DataZoomView ----
     // upstream DataZoomView declares: dataZoomModel; ecModel; api; and its `render` caches all three.
     public var dataZoomModel: SliderZoomModel!
     public var ecModel: GlobalModel!
     public var api: ExtensionAPI!
 
-    // Exposed so TASK 2's drag (and headless tests) can reach the handle/filler/panel elements.
     public internal(set) var _displayables = SliderZoomDisplayables()
 
     // upstream throttles the realtime drag dispatch via `throttle.createOrUpdate(this,
     //   '_dispatchZoomAction', model.get('throttle'), 'fixRate')`. Swift can't swap a method on a live
-    //   instance, so the throttled wrapper of `_dispatchZoomAction(true)` lives in this slot (mirrors
-    //   BaseAxisPointer._doDispatchThrottled). Wired in `render`, called from `_onDragMove` (the drag
-    //   fires a mousemove per frame; unthrottled that re-runs the WHOLE update()/re-render per event and
-    //   saturates the main thread). `internal` (not `private`) because `_onDragMove` lives in the
-    //   SliderZoomViewDrag extension (separate file).
+    //   instance, so the throttled wrapper of `_dispatchZoomAction(true)` lives in this slot. Set in
+    //   `render`, called from `_onDragMove` (SliderZoomViewDrag.swift).
     var _dispatchZoomActionThrottled: ThrottledFunction?
 
     var _orient: String = HORIZONTAL
@@ -139,10 +135,12 @@ open class SliderZoomView: ComponentView {
     var _size: [Double] = [0, 0]
 
     // Brush-select state (upstream `_brushing` / `_brushStart` / `_brushStartTime`; consumed by the
-    // brush handlers in SliderZoomViewDrag.swift — the HOST forwards zr mousemove/mouseup while brushing).
+    // brush handlers in SliderZoomViewDrag.swift).
     var _brushing = false
     var _brushStart: (x: Double, y: Double)?
     var _brushStartTime: Double = 0
+    // `_onBrush` and `_onBrushEnd` on the zr.
+    private var _brushListeners = ZrListeners()
 
     // Drag state (consumed by the drag slice in SliderZoomViewDrag.swift).
     var _dragging: Bool = false
@@ -166,8 +164,7 @@ open class SliderZoomView: ComponentView {
     }
     private var _dataShadowInfo: DataShadowInfo?
 
-    // upstream init(ecModel, api) only caches `api` + binds `_onBrush`/`_onBrushEnd` (brush handlers,
-    //   DEFERRED). ComponentView.init() already builds `group`/`uid`; nothing else needed at TASK 1.
+    // upstream init(ecModel, api) only caches `api` + binds `_onBrush`/`_onBrushEnd`, see `_brushListeners`.
 
     // render(dataZoomModel, ecModel, api, payload)
     open override func render(
@@ -183,12 +180,10 @@ open class SliderZoomView: ComponentView {
         self.api = api
 
         // throttle.createOrUpdate(this, '_dispatchZoomAction', dataZoomModel.get('throttle'), 'fixRate');
-        //   The realtime (drag) dispatch is throttled here — `_onDragMove` calls this wrapper so a fast
-        //   drag coalesces to one re-render per `throttle` ms (default 100) instead of one per mousemove.
         self._dispatchZoomActionThrottled = throttleUtil.createOrUpdate(
             existing: self._dispatchZoomActionThrottled,
             origin: { [weak self] in self?._dispatchZoomAction(true) },
-            rate: dzNum(dataZoomModel.get("throttle")) ?? 100,
+            rate: number.optionNumber(dataZoomModel.get("throttle")) ?? 100,
             throttleType: .fixRate
         )
 
@@ -202,7 +197,7 @@ open class SliderZoomView: ComponentView {
 
         // if (dataZoomModel.noTarget()) { this._clear(); this.group.removeAll(); return; }
         if dataZoomModel.noTarget() {
-            // this._clear();  — brush/zr listeners teardown (DEFERRED with brush).
+            self._clear()
             _ = self.group.removeAll()
             return
         }
@@ -215,6 +210,17 @@ open class SliderZoomView: ComponentView {
         }
 
         self._updateView()
+    }
+
+    open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        self._clear()
+        super.dispose(ecModel, api)
+    }
+
+    private func _clear() {
+        self._dispatchZoomActionThrottled = throttleUtil.clear(self._dispatchZoomActionThrottled)
+
+        self._brushListeners.off(self.api?.getZr())
     }
 
     private func _buildView() {
@@ -246,7 +252,7 @@ open class SliderZoomView: ComponentView {
     private func _resetLocation() {
         let dataZoomModel = self.dataZoomModel!
         let api = self.api!
-        let showMoveHandle = jsTruthy(dataZoomModel.get("brushSelect"))
+        let showMoveHandle = number.jsTruthy(dataZoomModel.get("brushSelect"))
         let moveHandleSize = showMoveHandle ? DEFAULT_MOVE_HANDLE_SIZE : 0
 
         // const refContainer = layout.createBoxLayoutReference(dataZoomModel, api).refContainer;
@@ -255,7 +261,7 @@ open class SliderZoomView: ComponentView {
         // If some of x/y/width/height are not specified, auto-adapt according to target grid.
         let coordRect = self._findCoordRect()
         // const edgeGap = dataZoomModel.get('defaultLocationEdgeGap', true) || 0;
-        let edgeGap = dzNum(dataZoomModel.get("defaultLocationEdgeGap", true)) ?? 0
+        let edgeGap = number.optionNumber(dataZoomModel.get("defaultLocationEdgeGap", true)) ?? 0
 
         // Default align by coordinate system rect. Keyed placeholder values ('ph').
         var positionInfo: [String: Double] = [:]
@@ -302,7 +308,7 @@ open class SliderZoomView: ComponentView {
 
         // Just use the first axis to determine mapping.
         let targetAxisModel = self.dataZoomModel.getFirstTargetAxisModel()
-        let inverse = jsTruthy(targetAxisModel?.get("inverse"))
+        let inverse = number.jsTruthy(targetAxisModel?.get("inverse"))
 
         let sliderGroup = self._displayables.sliderGroup!
         // (this._dataShadowInfo || {}).otherAxisInverse
@@ -354,7 +360,7 @@ open class SliderZoomView: ComponentView {
         bgShape.height = size[1]
         let bg = Rect(["shape": bgShape as PathShape])
         bg.silent = true
-        bg.pathStyle.fill = dzColor(dataZoomModel.get("backgroundColor"))
+        bg.pathStyle.fill = zrPaintFromStyleValue(dataZoomModel.get("backgroundColor"))
         bg.z2 = -40
         _ = barGroup.add(bg)
 
@@ -368,9 +374,7 @@ open class SliderZoomView: ComponentView {
         clickPanel.pathStyle.fill = .string("transparent")
         clickPanel.z2 = 0
         // upstream: onclick: bind(this._onClickPanel, this) — click recenters the window; and when
-        //   brushSelect, `clickPanel.on('mousedown', this._onBrushStart)` + crosshair cursor starts a
-        //   brush (the zr-level mousemove/mouseup legs are forwarded by the HOST — EChartsView, which
-        //   owns the live zr; SliderZoomView.ts:346-355 binds them directly upstream).
+        //   brushSelect, `clickPanel.on('mousedown', this._onBrushStart)` + crosshair cursor starts a brush.
         _ = clickPanel.on("click", { [weak self] _, args in
             guard let self = self, let e = args.first as? ZRenderKit.ElementEvent,
                   let local = self._displayables.sliderGroup?.transformCoordToLocal(e.offsetX, e.offsetY)
@@ -378,13 +382,21 @@ open class SliderZoomView: ComponentView {
             self._onClickPanel(local[0], local[1])
             return nil
         })
-        if jsTruthy(self.dataZoomModel.get("brushSelect")) {
+        if number.jsTruthy(self.dataZoomModel.get("brushSelect")) {
             clickPanel.cursor = "crosshair"
             _ = clickPanel.on("mousedown", { [weak self] _, args in
                 guard let self = self, let e = args.first as? ZRenderKit.ElementEvent else { return nil }
                 self._onBrushStart(e.offsetX, e.offsetY)
                 return nil
             })
+            if self._brushListeners.isEmpty {
+                let zr = self.api.getZr()
+                self._brushListeners.on(zr, "mousemove") { [weak self] e in self?._onBrush(e) }
+                self._brushListeners.on(zr, "mouseup") { [weak self] _ in self?._onBrushEnd() }
+            }
+        }
+        else {
+            self._brushListeners.off(self.api.getZr())
         }
         self._displayables.panel = clickPanel
         _ = barGroup.add(clickPanel)
@@ -399,19 +411,17 @@ open class SliderZoomView: ComponentView {
         let size = self._size
         let dataZoomModel = self.dataZoomModel!
 
-        let borderRadius = dzNum(dataZoomModel.get("borderRadius")) ?? 0
+        let borderRadius = number.optionNumber(dataZoomModel.get("borderRadius")) ?? 0
 
-        let brushSelect = jsTruthy(dataZoomModel.get("brushSelect"))
+        let brushSelect = number.jsTruthy(dataZoomModel.get("brushSelect"))
 
         // The `filler` selected-window band.
         let filler = Rect()
         filler.silent = brushSelect
-        filler.pathStyle.fill = dzColor(dataZoomModel.get("fillerColor"))
+        filler.pathStyle.fill = zrPaintFromStyleValue(dataZoomModel.get("fillerColor"))
         var fillerTextConfig = ElementTextConfig()
         fillerTextConfig.position = "inside"
         filler.textConfig = fillerTextConfig
-        // Exposed + draggable for TASK 2 (the primary move target when brushSelect is false).
-        filler.draggable = .true
         displayables.filler = filler
         _ = sliderGroup.add(filler)
 
@@ -427,7 +437,7 @@ open class SliderZoomView: ComponentView {
         frame.subPixelOptimize = true
         // stroke: get('dataBackgroundColor') || get('borderColor') (deprecated alias first)
         let strokeColor = dataZoomModel.get("dataBackgroundColor") ?? dataZoomModel.get("borderColor")
-        frame.pathStyle.stroke = dzColor(strokeColor)
+        frame.pathStyle.stroke = zrPaintFromStyleValue(strokeColor)
         frame.pathStyle.lineWidth = DEFAULT_FRAME_BORDER_WIDTH
         frame.pathStyle.fill = .string(tokens.color.transparent)
         _ = sliderGroup.add(frame)
@@ -441,8 +451,7 @@ open class SliderZoomView: ComponentView {
                 && !iconStr.contains("image://") {
                 iconStr = "path://" + iconStr
             }
-            // createSymbol returns the `ECSymbol` protocol; the concrete type is a `Path` (SymbolPath).
-            let path = symbol.createSymbol(iconStr, -1, 0, 2, 2, nil, true) as! Path
+            guard let path = symbol.createSymbol(iconStr, -1, 0, 2, 2, nil, true) as? Displayable else { continue }
             path.cursor = getCursor(self._orient)
             // upstream: handle.attr({ draggable: true, drift: bind(this._onDragMove, this, handleIndex),
             //   ondragend: bind(this._onDragEnd, this), ... }) — the resize-drag wiring.
@@ -459,8 +468,14 @@ open class SliderZoomView: ComponentView {
             self._handleHeight = number.parsePercent(handleSize, self._size[1])
             self._handleWidth = bRect.width / bRect.height * self._handleHeight
 
-            path.useStyle(barStyleFromDict(dataZoomModel.getModel("handleStyle").getItemStyle()))
-            path.pathStyle.strokeNoScale = true
+            let handleStyle = dataZoomModel.getModel("handleStyle").getItemStyle()
+            if let path = path as? Path {
+                path.setStyle(barStyleFromDict(handleStyle))
+                path.pathStyle.strokeNoScale = true
+            }
+            else {
+                _ = path.attr("style", handleStyle)
+            }
             path.rectHover = true
 
             path.ensureState("emphasis").style =
@@ -468,8 +483,8 @@ open class SliderZoomView: ComponentView {
             states.enableHoverEmphasis(path)
 
             // const handleColor = dataZoomModel.get('handleColor'); // deprecated — nil by default.
-            if let handleColor = dataZoomModel.get("handleColor") {
-                path.pathStyle.fill = dzColor(handleColor)
+            if let path = path as? Path, let handleColor = zrPaintFromStyleValue(dataZoomModel.get("handleColor")) {
+                path.pathStyle.fill = handleColor
             }
 
             displayables.handles[handleIndex] = path
@@ -478,7 +493,7 @@ open class SliderZoomView: ComponentView {
             // Handle label (start/end value text), invisible unless handleLabel.show.
             let textStyleModel = dataZoomModel.getModel("textStyle")
             let handleLabel = (dataZoomModel.get("handleLabel") as? [String: Any]) ?? [:]
-            let handleLabelShow = jsTruthy(handleLabel["show"])
+            let handleLabelShow = number.jsTruthy(handleLabel["show"])
 
             var labelStyle = createTextStyle(
                 textStyleModel,
@@ -515,9 +530,9 @@ open class SliderZoomView: ComponentView {
                 -iconSize / 2, -iconSize / 2, iconSize, iconSize,
                 .string(tokens.color.neutral00),
                 true
-            ) as! Path
-            moveHandleIcon.silent = true
-            moveHandleIcon.y = size[1] + moveHandleHeight / 2 - 0.5
+            ) as? Displayable
+            moveHandleIcon?.silent = true
+            moveHandleIcon?.y = size[1] + moveHandleHeight / 2 - 0.5
             displayables.moveHandleIcon = moveHandleIcon
 
             moveHandle.ensureState("emphasis").style =
@@ -539,8 +554,6 @@ open class SliderZoomView: ComponentView {
                 guard let self = self, let mh = self._displayables.moveHandle else { return nil }
                 self.api.leaveEmphasis(mh); return nil
             })
-            moveZone.draggable = .true
-            moveZone.cursor = "grab"
             displayables.moveZone = moveZone
 
             _ = sliderGroup.add(moveHandle)
@@ -548,14 +561,11 @@ open class SliderZoomView: ComponentView {
             _ = sliderGroup.add(moveZone)
         }
 
-        // upstream: actualMoveZone.attr({ draggable: true, cursor, drift: bind(this._onDragMove, this,
-        //   'all'), ondragend: bind(this._onDragEnd, this), ... }) — the pan-drag ('all') wiring on the
-        //   moveZone when brushSelect, else on the filler. `draggable`/`cursor` set above.
-        //   ondragstart→_showDataInfo(true) is handled inside the drag slice; onmouseover/out toggle the
-        //   handle-label data-info here (upstream: bind(this._onOverDataInfoTriggerArea, this, true/false)).
-        if let actualMoveZone: Element = brushSelect ? displayables.moveZone : displayables.filler {
+        // actualMoveZone.attr({ draggable, cursor: 'grab', drift, ondragstart, ondragend, onmouseover, onmouseout });
+        //   `_wireDrift` sets `draggable` and the three drag handlers.
+        if let actualMoveZone: Displayable = brushSelect ? displayables.moveZone : displayables.filler {
+            actualMoveZone.cursor = "grab"
             self._wireDrift(actualMoveZone, .all)
-            _ = actualMoveZone.on("dragend", { [weak self] _, _ in self?._onDragEnd(); return nil })
             _ = actualMoveZone.on("mouseover", { [weak self] _, _ in self?._onOverDataInfoTriggerArea(true); return nil })
             _ = actualMoveZone.on("mouseout", { [weak self] _, _ in self?._onOverDataInfoTriggerArea(false); return nil })
         }
@@ -645,26 +655,27 @@ open class SliderZoomView: ComponentView {
         var thisCoord = -step
 
         // Optimize for large data shadow: subsample so the emitted vertex count stays ~size[0].
-        let stride = Int((Double(count) / size[0]).rounded())
+        // Infinity for a host without a width: then only the first item is left.
+        let stride = (Double(count) / size[0]).rounded()
         var lastIsEmpty = false
         var hasLast = false
 
         data.each([info.thisDim, otherDim]) { args in
             let index = Int((args.last as? Double) ?? 0)
-            if stride > 0 && (index % stride != 0) {
+            if stride > 0 && Double(index).truncatingRemainder(dividingBy: stride) != 0 {
                 if !isTimeAxis {
                     thisCoord += step
                 }
                 return
             }
 
-            let thisValue = shadowNumber(args.count > 0 ? args[0] : nil)
+            let thisValue = number.numberCoerce(args.count > 0 ? args[0] : nil)
             thisCoord = isTimeAxis
                 ? (thisValue - thisDataExtent[0]) * normalizationConstant
                 : thisCoord + step
 
             let rawOther = args.count > 1 ? args[1] : nil
-            let otherNum = shadowNumber(rawOther)
+            let otherNum = number.numberCoerce(rawOther)
             let isEmpty = rawOther == nil || (rawOther is NSNull)
                 || otherNum.isNaN || (rawOther as? String) == ""
             // See #4235.
@@ -698,27 +709,24 @@ open class SliderZoomView: ComponentView {
         func createDataShadowGroup(_ isSelectedArea: Bool) -> Group {
             let model = dataZoomModel.getModel(isSelectedArea ? "selectedDataBackground" : "dataBackground")
             let group = Group()
-            // Area polygon (areaStyle — read color/opacity directly so the fill is never the spurious
-            //   black DEFAULT_PATH_STYLE default).
-            let areaStyleModel = model.getModel("areaStyle")
             var areaShape = PolygonShape()
             areaShape.points = areaPoints
-            let polygon = Polygon(["shape": areaShape as PathShape])
-            polygon.silent = true
-            polygon.pathStyle.fill = dzColor(areaStyleModel.get("color"))
-            polygon.pathStyle.opacity = dzNum(areaStyleModel.get("opacity"))
-            polygon.pathStyle.stroke = nil
-            polygon.z2 = -20
-            // Line polyline (lineStyle).
-            let lineStyleModel = model.getModel("lineStyle")
+            let polygon = Polygon([
+                "shape": areaShape as PathShape,
+                "style": barStyleFromDict(model.getModel("areaStyle").getAreaStyle()),
+                "silent": true,
+                "z2": -20.0
+            ])
+            polygon.segmentIgnoreThreshold = 1
             var lineShape = PolylineShape()
             lineShape.points = linePoints
-            let polyline = Polyline(["shape": lineShape as PathShape])
-            polyline.silent = true
-            polyline.pathStyle.stroke = dzColor(lineStyleModel.get("color"))
-            polyline.pathStyle.lineWidth = dzNum(lineStyleModel.get("width")) ?? 0.5
-            polyline.pathStyle.fill = nil
-            polyline.z2 = -19
+            let polyline = Polyline([
+                "shape": lineShape as PathShape,
+                "style": barStyleFromDict(model.getModel("lineStyle").getLineStyle()),
+                "silent": true,
+                "z2": -19.0
+            ])
+            polyline.segmentIgnoreThreshold = 1
             _ = group.add(polygon)
             _ = group.add(polyline)
             return group
@@ -743,10 +751,7 @@ open class SliderZoomView: ComponentView {
         ]
     }
 
-    // `nonRealtime` (upstream _updateView(nonRealtime?)) only affects the animated-tween path, which is
-    //   DEFERRED — the driver repositions synchronously, so it is ignored here.
     func _updateView(_ nonRealtime: Bool = false) {
-        _ = nonRealtime
         let displayables = self._displayables
         let handleEnds = self._handleEnds
         let handleInterval = number.asc(Array(handleEnds))
@@ -799,24 +804,36 @@ open class SliderZoomView: ComponentView {
             _ = clipRect.setShape("height", size[1])
         }
 
-        self._updateDataInfo()
+        self._updateDataInfo(nonRealtime)
     }
 
-    private func _updateDataInfo() {
+    private func _updateDataInfo(_ nonRealtime: Bool) {
         let dataZoomModel = self.dataZoomModel!
         let displayables = self._displayables
         let handleLabels = displayables.handleLabels
         let orient = self._orient
         var labelTexts = ["", ""]
 
-        if jsTruthy(dataZoomModel.get("showDetail")) {
+        if number.jsTruthy(dataZoomModel.get("showDetail")) {
             let axisProxy = dataZoomModel.findRepresentativeAxisProxy()
             if let axisProxy = axisProxy, let axis = axisProxy.getAxisModel().axis as? Axis {
                 let scale = axis.scale
-                // Realtime path only: `window = axisProxy.getWindow()`.
-                //   The non-realtime branch (`calculateDataWindow` + `getAlignTo`) fires only during a
-                //   drag with `realtime: false` — DEFERRED to TASK 2.
-                let window = axisProxy.getWindow()
+                let range = self._range
+
+                let window: AxisProxyWindow
+                if nonRealtime {
+                    // See #4434, data and axis are not processed and reset yet in non-realtime mode.
+                    var calcWinInput = DataZoomWindowInput(start: range[0], end: range[1])
+                    if let alignTo = getAlignTo(dataZoomModel, axisProxy) {
+                        let alignToWindow = alignTo.calculateDataWindow(calcWinInput).percentInverted
+                        calcWinInput = DataZoomWindowInput(start: alignToWindow[0], end: alignToWindow[1])
+                    }
+                    window = axisProxy.calculateDataWindow(calcWinInput)
+                }
+                else {
+                    window = axisProxy.getWindow()
+                }
+
                 labelTexts = [
                     formatLabel(dataZoomModel, 0, window, scale),
                     formatLabel(dataZoomModel, 1, window, scale)
@@ -857,6 +874,7 @@ open class SliderZoomView: ComponentView {
 
     // upstream: private _findCoordRect(): RectLike
     private func _findCoordRect() -> RectLike {
+        // Find the grid corresponding to the first axis referred by dataZoom.
         var rect: RectLike?
 
         let coordSysInfoList = collectReferCoordSysModelInfo(self.dataZoomModel).infoList
@@ -867,30 +885,6 @@ open class SliderZoomView: ComponentView {
                 // rect = coordSys.getRect && coordSys.getRect();
                 rect = hostModel.coordinateSystem?.getRect()
             }
-        }
-
-        // Cartesian axis models in the current port do not yet retain the model-level `grid`
-        // referring link, so `collectReferCoordSysModelInfo` can be empty even though the live Axis2D
-        // already has its Grid back-pointer. Resolve through the representative AxisProxy (the same
-        // fallback used by inside-dataZoom interaction) before falling back to the generic 60% rect.
-        let axisModel = self.dataZoomModel.getFirstTargetAxisModel()
-            ?? self.dataZoomModel.findRepresentativeAxisProxy()?.getAxisModel()
-        if let axis = axisModel?.axis as? Axis2D, let grid = axis.grid {
-            // Slider views are rendered before the port's final Grid.resize pass. At this point
-            // `grid.getRect()` can still be the provisional 60%-viewport rect. Resolve the target
-            // grid's box option directly so the slider does not permanently snapshot that stale size.
-            let gridModel = grid.gridModel
-            let layoutRef = layout.createBoxLayoutReference(gridModel, self.api)
-            rect = layout.getLayoutRect(gridModel.getBoxLayoutParams(), layoutRef.refContainer)
-        }
-
-        // During the first component render the target-axis map can still be unavailable. A slider
-        // without an explicit size conventionally aligns to the first cartesian grid, which is also
-        // strictly more accurate than the legacy viewport-centered 60% fallback.
-        if rect == nil,
-           let gridModel = self.ecModel.getComponent("grid", 0) as? GridModel {
-            let layoutRef = layout.createBoxLayoutReference(gridModel, self.api)
-            rect = layout.getLayoutRect(gridModel.getBoxLayoutParams(), layoutRef.refContainer)
         }
 
         if rect == nil {
@@ -920,7 +914,7 @@ private func formatLabel(
         labelPrecision = window.valuePrecision
     }
     else {
-        labelPrecision = dzNum(rawPrecision) ?? window.valuePrecision
+        labelPrecision = number.optionNumber(rawPrecision) ?? window.valuePrecision
     }
 
     // const value = window.value[extentIdx];
@@ -937,7 +931,7 @@ private func formatLabel(
         valueStr = number.roundStr(value, labelPrecision)
     }
     else {
-        valueStr = jsNumToString(value)
+        valueStr = number.jsNumberString(value)
     }
 
     // isFunction(labelFormatter) ? labelFormatter(value, valueStr)
@@ -964,55 +958,13 @@ private func getCursor(_ orient: String) -> String {
 
 // ---- port-local helpers (not in upstream) ----
 
-// JS truthiness of an option-bag value.
-private func jsTruthy(_ value: Any?) -> Bool {
-    guard let value = value, !(value is NSNull) else { return false }
-    if let b = value as? Bool { return b }
-    if let n = value as? Double { return n != 0 && !n.isNaN }
-    if let i = value as? Int { return i != 0 }
-    if let s = value as? String { return !s.isEmpty }
-    return true
-}
-
-// Int-vs-Double coercion for numeric option reads (defaultOptions box numbers as Int) — see MEMORY trap.
-private func dzNum(_ value: Any?) -> Double? {
-    if let d = value as? Double { return d }
-    if let i = value as? Int { return Double(i) }
-    if let f = value as? Float { return Double(f) }
-    return nil
-}
-
-// Coerce a data-store cell to a Double (NaN for null / non-numeric) for the data-shadow preview.
-private func shadowNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
 // `layout.getLayoutParams` placeholder value is the string 'ph' (see SliderZoomModel.defaultOption).
 private func isPh(_ value: Any?) -> Bool {
     return (value as? String) == "ph"
 }
 
-// Bridge an option color value (String, or EChartsKit.ZRColor) to the ZRenderKit `ZRColor.string`.
-//   (Solid colors only; gradient/pattern fill on the slider is out of scope.)
-private func dzColor(_ value: Any?) -> ZRenderKit.ZRColor? {
-    if let s = value as? String { return .string(s) }
-    if let zr = value as? EChartsKit.ZRColor, case let .color(str) = zr { return .string(str) }
-    return nil
-}
-
-// JS numeric stringify (`value + ''`): drop the trailing `.0` for integral values.
-private func jsNumToString(_ d: Double) -> String {
-    guard d.isFinite else { return "\(d)" }
-    return d == d.rounded() ? String(Int(d)) : String(d)
-}
-
 // ============================================================================
-// PORT helpers reproducing `util/graphic` transform utilities (mirrors ContinuousView.swift). Delete
-// each when its real sibling lands and call the sibling directly.
+// Copies of the transform helpers of `util/graphic`.
 // ============================================================================
 
 /// upstream `util/graphic.getTransform(target, ancestor)` — matrix from `target` up to (excluding) `ancestor`.

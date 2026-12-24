@@ -266,7 +266,7 @@ private enum SVGPaintServer {
 // *image* (the `string`/data-URI arm — see Graphic/Pattern.swift); the native renderer likewise
 // tiles a decoded `CGImage` (CGRenderer.tilePattern), it cannot tile an arbitrary element tree.
 //
-// ZRenderKit has no pixel backend (the split keeps pixel-pushing in NativePainter), so rasterizing
+// ZRenderKit has no pixel backend (the split keeps pixel-pushing in ApplePainterSupport), so rasterizing
 // the pattern's content group to an image tile is delegated across the renderer seam: a backend
 // installs `svgPatternRasterizer`, which rasterizes a `Group` of `width`×`height` points to a PNG
 // `data:` URI. When no backend is installed the `<pattern>` resolves to `nil` (the shape gets no
@@ -318,8 +318,8 @@ private final class SVGParser {
         let viewBox = svg.getAttribute("viewBox") ?? ""
 
         // If width/height not specified, means "100%" of `opt.width/height`.
-        let width = svgParseFloat(svg.getAttribute("width") ?? (opt.width.map { numToStr($0) }))
-        let height = svgParseFloat(svg.getAttribute("height") ?? (opt.height.map { numToStr($0) }))
+        let width = svgParseFloat(svg.getAttribute("width") ?? (opt.width.map { util.numberToString($0) }))
+        let height = svgParseFloat(svg.getAttribute("height") ?? (opt.height.map { util.numberToString($0) }))
         // If width/height not specified, set as nil for output.
         let widthOpt: Double? = width.isNaN ? nil : width
         let heightOpt: Double? = height.isNaN ? nil : height
@@ -501,7 +501,7 @@ private final class SVGParser {
             let fw = fontWeightToString(textStyle.fontWeight)
             let px = (textStyle.fontSize ?? 12)
             let fam = textStyle.fontFamily ?? "sans-serif"
-            textStyle.font = [fs, fw, numToStr(px) + "px", fam]
+            textStyle.font = [fs, fw, util.numberToString(px) + "px", fam]
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
         }
@@ -655,19 +655,19 @@ private final class SVGParser {
     // -------------------------------------------------------------------------------------------------
     private lazy var paintServerParsers: [String: (SVGParser, ZRXMLNode) -> SVGPaintServer?] = [
         "lineargradient": { _, xmlNode in
-            let x1 = Double(parseIntJS(xmlNode.getAttribute("x1") ?? "0"))
-            let y1 = Double(parseIntJS(xmlNode.getAttribute("y1") ?? "0"))
-            let x2 = Double(parseIntJS(xmlNode.getAttribute("x2") ?? "10"))
-            let y2 = Double(parseIntJS(xmlNode.getAttribute("y2") ?? "0"))
+            let x1 = parseIntJS(xmlNode.getAttribute("x1") ?? "0")
+            let y1 = parseIntJS(xmlNode.getAttribute("y1") ?? "0")
+            let x2 = parseIntJS(xmlNode.getAttribute("x2") ?? "10")
+            let y2 = parseIntJS(xmlNode.getAttribute("y2") ?? "0")
             let gradient = LinearGradient(x1, y1, x2, y2)
             parsePaintServerUnit(xmlNode, gradient)
             parseGradientColorStops(xmlNode, gradient)
             return .gradient(gradient)
         },
         "radialgradient": { _, xmlNode in
-            let cx = Double(parseIntJS(xmlNode.getAttribute("cx") ?? "0"))
-            let cy = Double(parseIntJS(xmlNode.getAttribute("cy") ?? "0"))
-            let r = Double(parseIntJS(xmlNode.getAttribute("r") ?? "0"))
+            let cx = parseIntJS(xmlNode.getAttribute("cx") ?? "0")
+            let cy = parseIntJS(xmlNode.getAttribute("cy") ?? "0")
+            let r = parseIntJS(xmlNode.getAttribute("r") ?? "0")
             let gradient = RadialGradient(cx, cy, r)
             parsePaintServerUnit(xmlNode, gradient)
             parseGradientColorStops(xmlNode, gradient)
@@ -1171,16 +1171,9 @@ func svgParseFloat(_ s: String?) -> Double {
 }
 
 // JS parseInt (base 10): leading integer prefix; 0 if none (used with the '||' defaults upstream).
-private func parseIntJS(_ s: String) -> Int {
+private func parseIntJS(_ s: String) -> Double {
     let v = svgParseFloat(s)
-    return v.isNaN ? 0 : Int(v)
-}
-
-private func numToStr(_ v: Double) -> String {
-    if v == v.rounded() && abs(v) < 1e15 {
-        return String(Int(v))
-    }
-    return String(v)
+    return v.isNaN ? 0 : v.rounded(.towardZero)
 }
 
 private func trimString(_ s: String) -> String {
@@ -1194,7 +1187,7 @@ private func fontWeightToString(_ w: FontWeight?) -> String {
     case .bold: return "bold"
     case .bolder: return "bolder"
     case .lighter: return "lighter"
-    case .number(let n): return numToStr(n)
+    case .number(let n): return util.numberToString(n)
     }
 }
 

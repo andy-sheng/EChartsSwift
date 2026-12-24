@@ -24,14 +24,6 @@ final class ZZHoverBreadth3Tests: XCTestCase {
         return found
     }
 
-    override func setUp() {
-        super.setUp()
-        // Series model classes are auto-registered by ECharts; re-registering is idempotent/harmless.
-        ComponentModel.registerClass(GraphSeriesModel.self)
-        ComponentModel.registerClass(TreeSeriesModel.self)
-        ComponentModel.registerClass(SankeySeriesModel.self)
-    }
-
     // Node elements sit under a series group that is translated to the layout origin (graph: origin;
     // tree/sankey: layoutInfo.x/y). The element's world `transform` (composed after getDisplayList(true))
     // maps its local bounding-rect center to the GLOBAL pixel the Handler hit-tests against.

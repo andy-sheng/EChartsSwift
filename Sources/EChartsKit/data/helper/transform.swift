@@ -235,7 +235,7 @@ public final class ExternalSource {
 private func createExternalSource(_ internalSource: Source, _ externalTransform: ExternalDataTransform) throws -> ExternalSource {
     let extSource = ExternalSource()
 
-    let data = internalSource.data
+    let data = bridgeRawData(internalSource.data, internalSource.sourceFormat)
     extSource.sourceFormat = internalSource.sourceFormat
     let sourceFormat = extSource.sourceFormat
     let sourceHeaderCount = internalSource.startIndex
@@ -336,7 +336,7 @@ private func createExternalSource(_ internalSource: Source, _ externalTransform:
     // upstream: `retrieveValueFromItem` is assigned first, then closed over by `retrieveValue`.
     let retrieveValueFromItem: (_ dataItem: DataTransformDataItem, _ dimIndex: DimensionIndex) -> OptionDataValue = { dataItem, dimIndex in
         // upstream: if (dataItem == null) { return; }
-        if isNullish(dataItem) {
+        if util.isNull(dataItem) {
             return nil
         }
         let di = Int(dimIndex)
@@ -431,12 +431,14 @@ private func getDimensionInfo(
     }
     // Keep the same logic as `List::getDimension` did.
     // upstream: isNumber(dim) || (!isNaN(dim) && !hasOwn(dimsByName, dim))
-    if util.isNumber(dim)
+    if number.optionNumber(dim) != nil
         // If being a number-like string but not being defined a dimension name.
-        || (!jsIsNaN(dim) && !dimsByName.hasKey(dim))
+        || (!number.numberCoerce(dim).isNaN && !dimsByName.hasKey(dim))
     {
         // upstream: return dimensions[dim as DimensionIndex];
-        if let idx = toDimIndex(dim), idx >= 0, idx < dimensions.count {
+        //   A property lookup, so a string has to be the index as JS prints it: neither "01" nor "" is one.
+        if let idx = Int(exactly: number.numberCoerce(dim)), idx >= 0, idx < dimensions.count,
+           number.optionNumber(dim) != nil || (dim as? String) == String(idx) {
             return dimensions[idx]
         }
         return nil
@@ -536,7 +538,6 @@ public func applyDataTransform(
             // upstream: sourceList.length = Math.max(sourceList.length, 1);
             //   Only grows an empty list by one (undefined) slot; a Swift `[Source]` cannot hold
             //   nil, and a transform always yields at least one result, so this is a no-op here.
-            // note (transform.ts:385): an empty `sourceList` would need a placeholder Source.
             if sourceList.isEmpty {
                 // intentionally left as no-op (see note above)
             }
@@ -597,9 +598,9 @@ private func applySingleDataTransform(
             // upstream: map(resultList, extSource => [...].join('\n')).join('\n')
             //   (the closure var `extSource` is actually a result item — it has `.data`/`.dimensions`.)
             let printStrArr = resultList.map { result -> String in
-                let pipeIndexStr = pipeIndex != nil ? " === pipe index: " + jsNumberString(pipeIndex!) : ""
+                let pipeIndexStr = pipeIndex != nil ? " === pipe index: " + number.jsNumberString(pipeIndex!) : ""
                 return [
-                    "=== dataset index: " + jsNumberString(infoForPrint.datasetIndex) + pipeIndexStr + " ===",
+                    "=== dataset index: " + number.jsNumberString(infoForPrint.datasetIndex) + pipeIndexStr + " ===",
                     "- transform result data:",
                     log.makePrintable(result.data),
                     "- transform result dimensions:",
@@ -622,7 +623,7 @@ private func applySingleDataTransform(
         //   as a comment.
 
         // upstream: if (!result.data) { ... }
-        if isNullish(result.data) {
+        if util.isNull(result.data) {
             if __DEV__ {
                 errMsg = "Transform result data should be not be null or undefined"
             }
@@ -692,7 +693,7 @@ private func applySingleDataTransform(
         else {
             resultMetaRawOption = SourceMetaRawOption(
                 seriesLayoutBy: SERIES_LAYOUT_BY_COLUMN,
-                sourceHeader: Double(0),   // Double (not Int) so downstream `isNumber` recognizes it — Int-vs-Double trap.
+                sourceHeader: Double(0),
                 dimensions: result.dimensions
             )
         }
@@ -730,7 +731,7 @@ private func toDataTransformOption(_ item: Any) -> DataTransformOption? {
         // guard in `applySingleDataTransform` fires (matching upstream's undefined-type lookup miss).
         let type = (dict["type"] as? String) ?? ""
         let config = dict["config"]                 // `transOption.config` (unknown -> Any?)
-        let print = dict["print"] as? Bool          // `transOption.print`
+        let print = number.jsTruthy(dict["print"])         // `transOption.print`
         return DataTransformOption(type: type, config: config, print: print)
     }
     return nil
@@ -750,46 +751,4 @@ private func isSupportedSourceFormat(_ sourceFormat: SourceFormat) -> Bool {
 private func orZero(_ v: Double?) -> Double {
     guard let v = v, !v.isNaN else { return 0 }
     return v
-}
-
-// JS `x == null` (null or undefined). NSNull models an explicit JS `null`.
-private func isNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
-// JS `isNaN(dim)` — coerces `dim` via `Number(dim)` and reports whether the result is NaN.
-// Used by `getDimensionInfo` to detect number-like dimension references.
-private func jsIsNaN(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return true                        // Number(null|undefined) handled by caller; treated as NaN-safe here
-    case let d as Double: return d.isNaN
-    case let i as Int: _ = i; return false
-    case let b as Bool: _ = b; return false      // Number(true)=1, Number(false)=0 -> not NaN
-    case let s as String:
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return false }            // Number('') === 0 -> not NaN
-        return Double(t) == nil
-    default: return true
-    }
-}
-
-// Coerce a number/number-like-string dimension reference to an `Int` index (JS `dimensions[dim]`).
-private func toDimIndex(_ v: Any?) -> Int? {
-    switch v {
-    case let d as Double: return d.isFinite ? Int(d) : nil
-    case let i as Int: return i
-    case let s as String:
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let d = Double(t), d.isFinite { return Int(d) }
-        return nil
-    default: return nil
-    }
-}
-
-// JS `'' + number` for a Double (integral values print without a fraction). Used for print output.
-private func jsNumberString(_ x: Double) -> String {
-    if x == x.rounded() && Swift.abs(x) < 1e15 {
-        return String(Int(x))
-    }
-    return String(x)
 }

@@ -2,6 +2,12 @@ import XCTest
 import EChartsDemoCore
 
 final class InteractionTimerHarnessTests: XCTestCase {
+    /// The page contains echarts.js, which a fresh clone does not have yet.
+    override func setUpWithError() throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: Upstream.echartsDistJS.path),
+                          "no upstream/echarts: run scripts/sync-upstream.sh")
+    }
+
     func testSnapshotCanCaptureDemoIntervalsForExplicitLogicalTicks() throws {
         let demo = try XCTUnwrap(EChartsDemoRegistry.byName("official-scatter-symbol-morph"))
         let page = try XCTUnwrap(

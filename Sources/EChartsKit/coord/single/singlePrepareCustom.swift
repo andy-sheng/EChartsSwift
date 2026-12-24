@@ -41,9 +41,9 @@ private func dataToCoordSize(_ coordSys: Single, _ dataSize: Any, _ dataItem: An
     // const axis = this.getAxis();
     let axis: Axis = coordSys.getAxis()
     // const val = dataItem instanceof Array ? dataItem[0] : dataItem;
-    let val: Double = (numOpt((dataItem as? [Any])?.first) ?? numOpt(dataItem)) ?? 0
+    let val: Double = (number.optionNumber((dataItem as? [Any])?.first) ?? number.optionNumber(dataItem)) ?? 0
     // const halfSize = (dataSize instanceof Array ? dataSize[0] : dataSize) / 2;
-    let halfSize: Double = ((numOpt((dataSize as? [Any])?.first) ?? numOpt(dataSize)) ?? 0) / 2
+    let halfSize: Double = ((number.optionNumber((dataSize as? [Any])?.first) ?? number.optionNumber(dataSize)) ?? 0) / 2
     // return axis.type === 'category'
     //     ? calcBandWidth(axis).w
     //     : Math.abs(axis.dataToCoord(val - halfSize) - axis.dataToCoord(val + halfSize));
@@ -83,14 +83,4 @@ public func singlePrepareCustom(_ coordSys: Single) -> [String: Any] {
             } as (Any, Any) -> Double
         ] as [String: Any]
     ]
-}
-
-// Coerce a dynamic value to Double, tolerating Int boxing (`number | number[]` custom-series inputs are
-// boxed as Int or Double in `Any`). A bare `as? Double` returns nil on an Int, silently dropping the
-// value — the recurring Int-vs-Double read trap (CONVENTIONS trap 1).
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }

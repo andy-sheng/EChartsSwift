@@ -31,7 +31,7 @@ import ZRenderKit
 //       -> GeoModel + RegionOption (sibling, GeoModel.swift). `GeoCommonOptionMixin`/`GeoOption` are
 //          type-only; dynamic option reads go through `model.get(...)`.
 //   import MapSeries, { buildAllMapSeriesGroups, mapSeriesGroupHasOwnGeo, MapSeriesOption, SERIES_TYPE_MAP }
-//       from '../../chart/map/MapSeries';                          -> MapSeries + helpers (ported, chart/map/MapSeries.swift).
+//       from '../../chart/map/MapSeries';                          -> MapSeries + helpers (chart/map/MapSeries.swift).
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI (core/ExtensionAPI.swift).
 //   import { CoordinateSystemCreator } from '../CoordinateSystem'; -> CoordinateSystemCreator (coord/CoordinateSystem.swift).
 //   import { NameMap } from './geoTypes';                          -> NameMap (geoTypes.swift; = [String: String]).
@@ -41,7 +41,7 @@ import ZRenderKit
 //       -> `injectCoordSysByOption` + `InjectCoordSysByOptionOpt` (core/CoordinateSystemManager.swift).
 //   import { SINGLE_REFERRING } from '../../util/model';           -> `model.SINGLE_REFERRING` (util/modelUtil.swift).
 //   import type { GeoJSONRegion } from './Region';                -> GeoJSONRegion (sibling, Region.swift).
-//   import { RoamOptionMixin } from '../../util/types';            -> type-only; roam is DEFERRED.
+//   import { RoamOptionMixin } from '../../util/types';            -> type-only.
 //   import { viewCoordSysSetBoundingRect, viewCoordSysSetRoamOptionFromModel, viewCoordSysSetViewRect }
 //       from '../View';                                            -> View helpers (coord/View.swift).
 
@@ -165,7 +165,7 @@ func resizeGeo(_ geo: Geo, _ geoModel: MapOrGeoModel, _ api: ExtensionAPI) {
     // if (centerOption && sizeOption) { ... }
     //   JS `&&`: a falsy layoutSize (nil / 0 / "") means "absent" → fall through to left/top/width/height
     //   layout (not a size-0 viewRect). `??`/`!= nil` would wrongly treat a boxed 0 as present.
-    if let centerOption = centerOption, geoOptTruthy(sizeOption) {
+    if let centerOption = centerOption, number.jsTruthy(sizeOption) {
         // center = [parsePercent(centerOption[0], refContainer.width) + refContainer.x,
         //           parsePercent(centerOption[1], refContainer.height) + refContainer.y];
         center = [
@@ -234,12 +234,7 @@ func resizeGeo(_ geo: Geo, _ geoModel: MapOrGeoModel, _ api: ExtensionAPI) {
 
     // viewCoordSysSetViewRect(viewCoordSys, viewRect.x, viewRect.y, viewRect.width, viewRect.height);
     viewCoordSysSetViewRect(viewCoordSys, viewRect.x, viewRect.y, viewRect.width, viewRect.height)
-    // viewCoordSysSetRoamOptionFromModel(viewCoordSys, geoModel);
-    //   Port: roam (pan/zoom) state lives in a per-host-model inner store (seeded from the host
-    //   center/zoom/scaleLimit option on first build, written by the `geoRoam` action thereafter). This
-    //   seeds the freshly-built View with that state — the equivalent of `viewCoordSysSetRoamOptionFromModel`.
-    //   See roamHelperGeo.swift.
-    geoRoamApplyStateToView(geoModel, viewCoordSys)
+    viewCoordSysSetRoamOptionFromModel(viewCoordSys, geoModel)
 }
 
 // Back compat for ECharts2, where the coord map is set on map series:
@@ -256,6 +251,14 @@ private func setGeoCoords(_ geo: Geo, _ model: MapSeriesModel) {
     }
 }
 
+// not in upstream, where `new Geo` throws for a map that is not registered. Without a coordinate
+//   system the geo component and the series on it are left out, and the rest of the chart is drawn.
+private func isMapRegistered(_ mapName: String) -> Bool {
+    if geoSourceManager.getGeoResource(mapName) != nil { return true }
+    log.error("Map \"\(mapName)\" does not exist. It must be registered with `registerMap` before.", true)
+    return false
+}
+
 // class GeoCreator implements CoordinateSystemCreator
 public final class GeoCreator: CoordinateSystemCreator {
 
@@ -268,9 +271,6 @@ public final class GeoCreator: CoordinateSystemCreator {
     // create(ecModel: GlobalModel, api: ExtensionAPI): Geo[]
     // upstream returns `Geo[]`; the `CoordinateSystemCreator` protocol requires `[CoordinateSystemMaster]`
     //   (Geo conforms upstream), so the `[Geo]` list is upcast on return (same idiom as Grid/Polar creators).
-    // `Geo` now conforms to `CoordinateSystemMaster` (coord/geo/Geo.swift), so the `[Geo]` list
-    //   upcasts to `[CoordinateSystemMaster]` on return and the `geoModel.coordinateSystem = geo`
-    //   assignment below type-checks.
     public func create(_ ecModel: GlobalModel, _ api: ExtensionAPI) -> [CoordinateSystemMaster] {
         // const geoList = [] as Geo[];
         var geoList: [Geo] = []
@@ -289,11 +289,11 @@ public final class GeoCreator: CoordinateSystemCreator {
                 // nameProperty: model.get('nameProperty'),
                 nameProperty: model.get("nameProperty") as? String,
                 // aspectScale: model.get('aspectScale'),
-                aspectScale: asNumberOpt(model.get("aspectScale")),
+                aspectScale: number.optionNumber(model.get("aspectScale")),
                 api: api,
                 ecModel: ecModel,
                 // clip: model.getShallow('clip', true),
-                clip: model.getShallow("clip", true) as? Bool
+                clip: number.jsTruthy(model.getShallow("clip", true))
             )
         }
 
@@ -303,6 +303,10 @@ public final class GeoCreator: CoordinateSystemCreator {
             guard let geoModel = geoModelComp as? GeoModel else { return }
             // const mapName = geoModel.get('map');
             let mapName = (geoModel.get("map") as? String) ?? ""
+
+            // The model can still have the coordinate system of the previous map.
+            geoModel.coordinateSystem = nil
+            guard isMapRegistered(mapName) else { return }
 
             // const geo = new Geo(mapName + idx, mapName, zrUtil.extend({
             //     nameMap: geoModel.get('nameMap'), api, ecModel,
@@ -384,6 +388,7 @@ public final class GeoCreator: CoordinateSystemCreator {
 
             // const mapType = groupKey.slice(1);
             let mapType = String(groupKey.dropFirst())
+            guard isMapRegistered(mapType) else { continue }
             // const geo = new Geo(mapType, mapType, zrUtil.extend({
             //     nameMap: zrUtil.mergeAll(nameMapList), api, ecModel,
             // }, getCommonGeoProperties(firstDeclaredMapSeries)));
@@ -392,7 +397,7 @@ public final class GeoCreator: CoordinateSystemCreator {
             for nm in nameMapList { for (k, v) in nm where mergedNameMap[k] == nil { mergedNameMap[k] = v } }
             let geo = Geo(mapType, mapType, buildGeoConstructorOption(firstDeclaredMapSeries, mergedNameMap))
 
-            // let scaleLimit: RoamOptionMixin['scaleLimit'];  (roam DEFERRED; computed but not applied here)
+            // let scaleLimit: RoamOptionMixin['scaleLimit'];  (computed and not used, as upstream)
             var scaleLimit: Any? = nil
             util.each(mapSeriesGroup.r) { mapSeries, _ in
                 scaleLimit = util.retrieve2(scaleLimit, mapSeries.get("scaleLimit"))
@@ -507,29 +512,8 @@ private func asCoordPair(_ v: Any?) -> [Double]? {
     }
     var out: [Double] = []
     for item in arr {
-        if let d = asNumberOpt(item) { out.append(d) }
+        if let d = number.optionNumber(item) { out.append(d) }
         else { return nil }
     }
     return out
-}
-
-// Int|Double coercion for dynamic option numerics (see the polar/calendar creators' `asNumberOpt`).
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-// JS truthiness for a dynamic option value (nil / NSNull / false / 0 / NaN / "" are falsy).
-// Used for the `centerOption && sizeOption` layout guard.
-private func geoOptTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil, is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
 }

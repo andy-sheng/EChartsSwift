@@ -55,6 +55,14 @@ extension CornerRadius {
         case .array: return true
         }
     }
+
+    // upstream's plain `number | number[]`, the form that the animator can tween.
+    var animValue: Any {
+        switch self {
+        case .number(let n): return n
+        case .array(let arr): return arr
+        }
+    }
 }
 
 public enum roundSector {   // upstream module: graphic/helper/roundSector

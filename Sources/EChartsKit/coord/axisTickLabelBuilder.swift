@@ -9,30 +9,21 @@ import ZRenderKit
 //   import {makeInner, removeDuplicates, removeDuplicatesGetKeyFromItemItself} from '../util/model';
 //       -> `model.makeInner` / `model.removeDuplicates` / `model.removeDuplicatesGetKeyFromItemItself`.
 //   import {makeLabelFormatter, getOptionCategoryInterval} from './axisHelper';
-//       -> `axisHelper.*` (sibling coord/axisHelper.swift, this phase — referenced by conventional API).
-//   import type Axis from './Axis';                           -> `Axis` (sibling coord/Axis.ts, this phase).
+//       -> `axisHelper.*` (coord/axisHelper.swift).
+//   import type Axis from './Axis';                           -> `Axis` (coord/Axis.swift).
 //   import Model from '../model/Model';                       -> `Model` (model/Model.swift; TS generic dropped).
 //   import {AxisBaseOption, AxisTickLabelCustomValuesOption, CategoryAxisBaseOption,
 //           CategoryTickLabelSplitBuildingOption, CategoryTickLabelSplitIntervalCb} from './axisCommonTypes';
-//       -> `axisCommonTypes.swift` (sibling; only `AxisScaleType` landed so far — the option/cb types are
-//          filled in by the coord-option phase). Referenced by conventional API here.
+//       -> declared below; coord/axisCommonTypes.swift only has `AxisScaleType`.
 //   import OrdinalScale from '../scale/Ordinal';              -> `OrdinalScale` (scale/Ordinal.swift).
 //   import {AxisBaseModel} from './AxisBaseModel';            -> `AxisBaseModel` (coord/AxisBaseModel.swift).
-//   import type Axis2D from './cartesian/Axis2D';             -> `Axis2D` (sibling coord/cartesian/Axis2D.ts, this phase).
+//   import type Axis2D from './cartesian/Axis2D';             -> `Axis2D` (coord/cartesian/Axis2D.swift).
 //   import {NullUndefined, ScaleTick} from '../util/types';   -> NullUndefined collapses to Optional (§6); `ScaleTick` (types.swift).
 //   import Scale, {ScaleGetTicksOpt} from '../scale/Scale';   -> `Scale` / `ScaleGetTicksOpt` (scale/Scale.swift).
 //   import {asc} from '../util/number';                       -> `number.asc` (value-returning, §3).
 //   import {ordinalScaleCreateTicks} from '../scale/helper';  -> `helper.ordinalScaleCreateTicks`.
-//
-// `Axis`, `Axis2D`, `AxisBaseModel` and the `axisHelper.*` free functions are ported
-//   siblings; this file uses their public API directly. The `axisCommonTypes` option/callback types
-//   are still placeholders (declared below). `makeLabelFormatter(axis)` is assumed to return
-//   `(ScaleTick, Double?) -> String` (the optional 2nd arg mirrors upstream `idx?`).
 
-// TODO: these two types belong to `coord/axisCommonTypes.ts`, whose Swift port
-//   (coord/axisCommonTypes.swift) currently only exports `AxisScaleType`. Declared here as placeholders
-//   for this phase; remove them once axisCommonTypes.swift lands the real declarations (owned by the
-//   coord-option phase).
+// upstream: the next two types are in `coord/axisCommonTypes.ts`.
 public typealias AxisTickLabelCustomValuesOption = [Any] // upstream: (number | string | Date)[]
 public typealias CategoryTickLabelSplitIntervalCb = (
     _ linearTickValue: Double, // tick value before sorted. "sort" means `OrdinalScale['setSortInfo']`.
@@ -98,6 +89,15 @@ final class AxisInnerStore {
 }
 private let axisInner: (Axis) -> AxisInnerStore = model.makeInner { AxisInnerStore() }
 
+/// Upstream does not need this, an axis there never outlives a change of its category order: the action
+/// `changeAxisOrder` runs a full update. Here it runs `updateLayout`, which keeps the axes.
+func clearAxisTickLabelCache(_ axis: Axis) {
+    let store = axisInner(axis)
+    store.axisTick = nil
+    store.axisLabel = nil
+    store.autoInterval = nil
+}
+
 // upstream: export const AxisTickLabelComputingKind = { estimate: 1, determine: 2 } as const;
 //           export type AxisTickLabelComputingKind = (typeof AxisTickLabelComputingKind)[keyof ...]; // = 1 | 2
 // the value-object doubles as a type upstream (via `typeof`). In Swift the value side is a
@@ -151,11 +151,10 @@ public struct AxisLabelsResult {
  * CAUTION: Do not modify the result.
  */
 public func createAxisLabels(_ axis: Axis, _ ctx: AxisLabelsComputingContext) -> AxisLabelsResult {
-    let custom = axis.getLabelModel().get("customValues")
-    if jsTruthy(custom) {
+    if let custom = getCustomValues(axis.getLabelModel()) {
         let scale = axis.scale
         return AxisLabelsResult(
-            labels: util.map(parseTickLabelCustomValues(custom as! AxisTickLabelCustomValuesOption, scale)) { tick, index in
+            labels: util.map(parseTickLabelCustomValues(custom, scale)) { tick, index in
                 return AxisLabelInfoDetermined(
                     formattedLabel: axisHelper.makeLabelFormatter(axis)(tick, Double(index)),
                     rawLabel: scale.getLabel(tick),
@@ -183,16 +182,22 @@ public func createAxisTicks(
     _ opt: ScaleGetTicksOpt? = nil
 ) -> AxisTicksCreated {
     let scale = axis.scale
-    let custom = axis.getTickModel().get("customValues")
-    if jsTruthy(custom) {
+    if let custom = getCustomValues(axis.getTickModel()) {
         return AxisCategoryTicksCreated(
-            ticks: parseTickLabelCustomValues(custom as! AxisTickLabelCustomValuesOption, scale)
+            ticks: parseTickLabelCustomValues(custom, scale)
         )
     }
     // Only ordinal scale support tick interval
     return axis.type == "category"
         ? makeCategoryTicks(axis, tickModel)
         : AxisCategoryTicksCreated(ticks: scale.getTicks(opt))
+}
+
+// upstream only checks that `customValues` is truthy and passes it to `each`, which does nothing for
+//   a value that is no array. So such a value means "no ticks", and only a falsy one means "not specified".
+private func getCustomValues(_ tickOrLabelModel: Model) -> AxisTickLabelCustomValuesOption? {
+    let custom = tickOrLabelModel.get("customValues")
+    return number.jsTruthy(custom) ? (custom as? AxisTickLabelCustomValuesOption) ?? [] : nil
 }
 
 private func parseTickLabelCustomValues(
@@ -221,7 +226,7 @@ private func makeCategoryLabels(_ axis: Axis, _ ctx: AxisLabelsComputingContext)
     let labelModel = axis.getLabelModel()
     let result = makeCategoryLabelsActually(axis, labelModel, ctx)
 
-    return (!jsTruthy(labelModel.get("show")) || axis.scale.isBlank())
+    return (!number.jsTruthy(labelModel.get("show")) || axis.scale.isBlank())
         ? AxisLabelsResult(labels: [])
         : AxisLabelsResult(labels: result.labels)
 }
@@ -290,7 +295,7 @@ private func makeCategoryTicks(
 
     // Optimize for the case that large category data and no label displayed,
     // we should not return all ticks.
-    if !jsTruthy(tickModel.get("show")) || axis.scale.isBlank() {
+    if !number.jsTruthy(tickModel.get("show")) || axis.scale.isBlank() {
         ticks = []
     }
 
@@ -400,7 +405,9 @@ private func makeAutoCategoryInterval(_ axis: Axis, _ ctx: AxisLabelsComputingCo
         // Currently axisTick is not involved in estimate kind, and the result likely varies during a
         // single pass of ec main process, due to the change of axisExtent. Therefore no cache is used.
         let result = axis.calculateCategoryInterval(ctx)
-        ctx.out.noPxChangeTryDetermine.append {
+        // note (ownership, PORTING §17): `ctx` is kept by the axis builder that the axis owns, hence `[weak axis]`.
+        ctx.out.noPxChangeTryDetermine.append { [weak axis] in
+            guard let axis = axis else { return true }
             axisInner(axis).autoInterval = result
             return true
         }
@@ -487,7 +494,9 @@ public func calculateCategoryInterval(_ axis: Axis, _ ctx: AxisLabelsComputingCo
     if kind == AxisTickLabelComputingKind.estimate {
         // In estimate kind, the inteval likely varies, thus do not erase the cache.
         // zrUtil.bind(calculateCategoryIntervalTryDetermine, null, axis, interval, tickCount) → closure.
-        ctx.out.noPxChangeTryDetermine.append {
+        // note (ownership, PORTING §17): `[weak axis]`, see `makeAutoCategoryInterval`.
+        ctx.out.noPxChangeTryDetermine.append { [weak axis] in
+            guard let axis = axis else { return true }
             return calculateCategoryIntervalTryDetermine(axis, interval, tickCount)
         }
         return interval
@@ -556,8 +565,14 @@ private func fetchAutoCategoryIntervalCalculationParams(_ axis: Axis) -> AutoCat
         axisRotate = getRotate()
     }
     // JS checks for any `axis.isHorizontal` method. Swift has no shared protocol for that structural
-    // method, so cover both concrete axis families that use this builder.
+    // method, so name the axes that have it.
     else if let axis2D = axis as? Axis2D, !axis2D.isHorizontal() {
+        axisRotate = 90
+    }
+    else if let singleAxis = axis as? SingleAxis, !singleAxis.isHorizontal() {
+        axisRotate = 90
+    }
+    else if let parallelAxis = axis as? ParallelAxis, !parallelAxis.isHorizontal() {
         axisRotate = 90
     }
     else if let timelineAxis = axis as? TimelineAxis, !timelineAxis.isHorizontal() {
@@ -620,17 +635,4 @@ private func makeTicksLabelsByCategoryIntervalNumOrCb(
     )
 
     return result
-}
-
-// JS truthiness shim for the dynamic option bag (nil/false/0/NaN/"" are falsy). Not an upstream
-// symbol — replaces inline `if (x)` / `!x` truthiness on `Any?` option values (e.g. `get('show')`,
-// `get('customValues')`).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

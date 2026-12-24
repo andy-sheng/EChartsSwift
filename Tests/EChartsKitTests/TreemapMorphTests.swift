@@ -148,6 +148,28 @@ final class TreemapMorphTests: XCTestCase {
         XCTAssertGreaterThan(transitionRects.count, 0, "the surviving node still renders")
     }
 
+    // The view compares the new tree with the one that it has rendered last, however long ago that was.
+    func testNewDataOfAHiddenSeriesIsRenderedWhenItIsShownAgain() {
+        let ec = ECharts(width: 400, height: 400)
+        func option(_ names: [String]) -> [String: Any] {
+            return ["legend": [String: Any](), "series": [
+                ["type": "treemap", "name": "s", "data": names.map { ["name": $0, "value": 10.0] as [String: Any] }] as [String: Any]
+            ]]
+        }
+        func dispatch(_ type: String) {
+            var payload = Payload(type: type)
+            payload.other["name"] = "s"
+            ec.dispatchAction(payload)
+        }
+        ec.setOption(option(["a", "b"]))
+        let count = allRects(ec).count
+        dispatch("legendUnSelect")
+        XCTAssertEqual(allRects(ec).count, 0)
+        for _ in 0..<2 { ec.setOption(option(["a", "b", "c"])) }
+        dispatch("legendSelect")
+        XCTAssertGreaterThan(allRects(ec).count, count)
+    }
+
     func testRootToNodeMorphsRetainedTilesWhenVisibleNodeCountChanges() throws {
         let ec = ECharts(width: 400, height: 400)
         ec.setOption(series([
@@ -184,8 +206,9 @@ final class TreemapMorphTests: XCTestCase {
         }), "a geometrically changed retained tile must carry a live treemap transition clip")
         let oldGeometry = try XCTUnwrap(beforeGeometry[ObjectIdentifier(morphing)])
 
-        XCTAssertEqual(rectGeometry(morphing), oldGeometry,
-                       "dispatch must leave the first visible frame at the old tile geometry")
+        let finalGeometry = rectGeometry(morphing)
+        XCTAssertNotEqual(finalGeometry, oldGeometry,
+                          "a tile has its final geometry until the first frame (`setToFinal`)")
         sampleAnimations(ec, at: 0)
         XCTAssertEqual(rectGeometry(morphing), oldGeometry,
                        "the first drill-down frame must start at the old tile geometry")
@@ -194,7 +217,8 @@ final class TreemapMorphTests: XCTestCase {
         XCTAssertNotEqual(midpointGeometry, oldGeometry,
                           "the midpoint must leave the old tile geometry")
         sampleAnimations(ec, at: 900)
-        XCTAssertNotEqual(rectGeometry(morphing), midpointGeometry,
+        XCTAssertNotEqual(finalGeometry, midpointGeometry,
                           "the final drill-down frame must continue from the midpoint to its target")
+        XCTAssertEqual(rectGeometry(morphing), finalGeometry)
     }
 }

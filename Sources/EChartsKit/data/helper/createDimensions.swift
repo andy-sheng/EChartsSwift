@@ -44,18 +44,6 @@ import ZRenderKit
 // import {
 //     createDimNameMap, ensureSourceDimNameMap, SeriesDataSchema, shouldOmitUnusedDimensions
 // } from './SeriesDataSchema';
-//
-// this file references several sibling data-engine symbols that are now ported.
-//   It uses their conventional public API:
-//     - data/Source:                 `Source` (class) with `dimensionsDefine: [DimensionDefinition]?`
-//                                     and `dimensionsDetectedCount: Double`;
-//                                     free funcs `isSourceInstance`, `createSourceFromSeriesDataOption`.
-//     - data/DataStore:              `CtorInt32Array` (here modeled directly as ContiguousArray<Int32>).
-//     - data/helper/sourceHelper:    `BE_ORDINAL` (.Must/.Might/.Not) + `guessOrdinal(source, dimIndex)`.
-//     - data/helper/SeriesDataSchema:`SeriesDataSchema` (class) + `createDimNameMap`,
-//                                     `ensureSourceDimNameMap`, `shouldOmitUnusedDimensions`.
-//   The real `Source` class (data/Source.swift, `SourceImpl`) exposes the members accessed below
-//   (it was formerly only an empty forward-ref protocol in util/types.swift).
 
 // upstream: CoordDimensionDefinition extends DimensionDefinition
 public struct CoordDimensionDefinition {
@@ -215,16 +203,17 @@ public enum createDimensions {
         // createHashMap<DimensionIndex[] | false, DimensionName>(encodeDef as any)
         // the EChartsKit `createHashMap` shim has no init-from-object overload, so we
         //   populate it manually. Values are either `[DimensionIndex?]` or `false` (or raw
-        //   OptionEncodeValue before normalization below). Language diff: `[String: Any]` iteration
-        //   loses JS insertion order (a HashMap source preserves it).
+        //   OptionEncodeValue before normalization below). Language diff: a `[String: Any]` has no
+        //   insertion order (a HashMap source preserves it) and iterates differently in every process.
+        //   The order matters when two coord dims share a column, so use a fixed one.
         let encodeDefMap = HashMap<Any>()
         if let encodeDef = encodeDef {
             if let h = encodeDef as? HashMap<Any> {
                 h.each { v, k in encodeDefMap.set(k, v) }
             }
             else if let d = encodeDef as? [String: Any] {
-                for (k, v) in d {
-                    encodeDefMap.set(k, v)
+                for k in jsPropertyKeyOrder(Array(d.keys)) {
+                    encodeDefMap.set(k, d[k]!)
                 }
             }
             // unknown encode shape -> ignored (only HashMap / [String: Any] sources are
@@ -313,7 +302,7 @@ public enum createDimensions {
             // Note: It is allowed that `dataDims.length` is `0`, e.g., options is
             // `{encode: {x: -1, y: 1}}`. Should not filter anything in
             // this case.
-            if dataDims.count == 1, !util.isString(dataDims[0]), let d0 = dataDims[0] as? Double, d0 < 0 {
+            if dataDims.count == 1, let d0 = number.optionNumber(dataDims[0]), d0 < 0 {
                 encodeDefMap.set(coordDim, false)
                 return
             }
@@ -324,8 +313,11 @@ public enum createDimensions {
                 // The input resultDimIdx can be dim name or index.
                 let resultDimIdx: DimensionIndex? = util.isString(resultDimIdxOrName)
                     ? dataDimNameMap.get(resultDimIdxOrName as! String)
-                    : (resultDimIdxOrName as? DimensionIndex)
-                if let resultDimIdx = resultDimIdx, resultDimIdx < dimCount {
+                    : number.optionNumber(resultDimIdxOrName)
+                // upstream only checks the upper bound and then fails on `resultList[undefined]`
+                //   for an index like -1 or 0.5. Such an entry is skipped here.
+                if let resultDimIdx = resultDimIdx, resultDimIdx < dimCount,
+                   resultDimIdx >= 0, resultDimIdx == resultDimIdx.rounded() {
                     while validDataDims.count <= idx { validDataDims.append(nil) }
                     validDataDims[idx] = resultDimIdx
                     applyDim(getResultItem(resultDimIdx), coordDim, Double(idx))
@@ -351,7 +343,16 @@ public enum createDimensions {
                 // extend({}, sysDimItem): with value semantics the assignment below already makes
                 // an independent copy; the upstream ordinalMeta null/restore dance (to keep
                 // `extend` shallow) is preserved structurally but no longer mutates the input.
-                sysDimItem = sysDimItemRaw as! CoordDimensionDefinition
+                if let def = sysDimItemRaw as? CoordDimensionDefinition {
+                    sysDimItem = def
+                }
+                else {
+                    // `getDimensionsInfo` of a coordinate system returns plain objects.
+                    let dict = sysDimItemRaw as? [String: Any]
+                    sysDimItem = CoordDimensionDefinition()
+                    sysDimItem.name = dict?["name"] as? DimensionName
+                    sysDimItem.type = (dict?["type"] as? String).flatMap { DataStoreDimensionType(rawValue: $0) }
+                }
                 coordDim = sysDimItem.name
                 let ordinalMeta = sysDimItem.ordinalMeta
                 sysDimItem.ordinalMeta = nil

@@ -26,7 +26,7 @@ import ZRenderKit
 //   import * as layout from '../../util/layout';                           -> `layout.*` (util/layout.swift).
 //   import * as numberUtil from '../../util/number';                       -> `number.*` (util/number.swift).
 //   import BoundingRect, {RectLike} from 'zrender/src/core/BoundingRect';  -> BoundingRect / RectLike (ZRenderKit).
-//   import CalendarModel from './CalendarModel';                           -> CalendarModel (sibling — see note below).
+//   import CalendarModel from './CalendarModel';                           -> CalendarModel (sibling).
 //   import GlobalModel from '../../model/Global';                          -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                    -> ExtensionAPI (core/ExtensionAPI.swift).
 //   import { LayoutOrient, ScaleDataValue, OptionDataValueDate, CoordinateSystemDataLayout }
@@ -34,18 +34,10 @@ import ZRenderKit
 //   import { ParsedModelFinder, ParsedModelFinderKnown } from '../../util/model';
 //       -> ParsedModelFinder / ParsedModelFinderKnown (`[String: Any]`, util/modelUtil.swift).
 //   import { CoordinateSystem, CoordinateSystemMaster } from '../CoordinateSystem';
-//       -> coord/CoordinateSystem.swift. See the CoordinateSystem-drop note on the class below.
+//       -> coord/CoordinateSystem.swift.
 //   import { expandOrShrinkRect } from '../../util/graphic';               -> `expandOrShrinkRect` (util/graphic.swift).
 //   import { injectCoordSysByOption, simpleCoordSysInjectionProvider } from '../../core/CoordinateSystem';
 //       -> injectCoordSysByOption / simpleCoordSysInjectionProvider (core/CoordinateSystemManager.swift).
-//
-// the sibling `coord/calendar/CalendarModel.ts` is ported as `CalendarModel.swift`
-//   (`public final class CalendarModel: ComponentModel, CoordinateSystemHostModel`) exposing:
-//     - `getModel(_:)` / `get(_:)` (Model API, already on ComponentModel),
-//     - `getCellSize() -> [Any]` (the `cellSize` option normalized to a 2-length `(number | 'auto')[]`),
-//     - `getBoxLayoutParams() -> BoxLayoutOptionMixin` (already on ComponentModel),
-//     - `var coordinateSystem: CoordinateSystemMaster?` (assigned in `create`).
-//   Reconcile the exact API once CalendarModel.swift lands.
 
 // (24*60*60*1000)
 // upstream: const PROXIMATE_ONE_DAY = 86400000;
@@ -106,22 +98,11 @@ public struct CalendarCellRect {
 }
 
 // upstream: class Calendar implements CoordinateSystem, CoordinateSystemMaster { ... }
-//   Reference type → `public final class`. Conforms to `CoordinateSystemMaster` only (dropping the
-//   `CoordinateSystem` conformance) for the same reason as Single/Polar/Radar: Calendar's
-//   `dataToPoint(data, clamp?, out?)` / `pointToData(point)` / `dataToLayout(data, clamp?, out?)`
-//   carry calendar-specific signatures that do NOT match the `CoordinateSystem` protocol requirements
-//   (`dataToPoint(data, opt?)`, `pointToData(point, opt?)`, `dataToLayout(data, opt?)`). Those
-//   converters are therefore plain concrete methods; `CoordinateSystemMaster` is what the coord-sys
-//   registry / convert* pipeline need.
+//   `dataToPoint` and `dataToLayout` take a date here and do not match the requirements of the
+//   `CoordinateSystem` protocol; the two witnesses below bridge them. The conformance is needed because
+//   `simpleCoordSysInjectionProvider` casts to `CoordinateSystem`: without it a `coordinateSystem: 'calendar'`
+//   series gets no coordinate system.
 public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
-    // upstream `class Calendar implements CoordinateSystem, CoordinateSystemMaster`. The port had dropped
-    //   the `CoordinateSystem` conformance, but the coord-injection provider casts a model's
-    //   `coordinateSystem` to `CoordinateSystem` (`simpleCoordSysInjectionProvider`) — so WITHOUT it a
-    //   `coordinateSystem:'calendar'` series never gets its coord injected (calendar heatmap/scatter drew
-    //   nothing). Most CoordinateSystem requirements resolve to the protocol-extension nil defaults; only
-    //   the generic `dataToPoint(_:_:)` witness (below) needs bridging to the concrete date method. `type`
-    //   / `dimensions` are already present.
-
     // upstream: static readonly dimensions = ['time', 'value'];
     public static let dimensions: [DimensionName] = ["time", "value"]
     // upstream: static getDimensionsInfo() { return [{name:'time', type:'time'}, 'value']; }
@@ -164,7 +145,7 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
     }
 
     // Concrete implementations for the members BOTH CoordinateSystemMaster and CoordinateSystem declare
-    //   with a protocol-extension default — needed to disambiguate the two defaults now that Calendar
+    //   with a protocol-extension default — needed to disambiguate the two defaults, as Calendar
     //   conforms to both (Calendar has no axes; it exposes its CalendarModel as `model`).
     public var model: ComponentModel? {
         get { self._model }
@@ -173,7 +154,8 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
     public func getAxes() -> [Axis]? { nil }
 
     // upstream: private _model: CalendarModel;
-    private var _model: CalendarModel!
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _model: CalendarModel!
 
     // upstream: private _rect: BoundingRect;  (assigned in `_update`, before any `getRect`) -> IUO.
     //   `LayoutRect` (= BoundingRect) is what `getLayoutRect` returns.
@@ -221,13 +203,16 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
     }
 
     // upstream: getRect() { return this._rect; }
-    //   POTENTIAL-BUG (protocol-witness gap): upstream returns the concrete `BoundingRect`; the optional
-    //   protocol requirement `CoordinateSystemMaster.getRect(): RectLike?` may resolve to its nil default
-    //   when Calendar is held as the protocol (mirroring Single/Grid/Parallel/Matrix.getRect — a systemic
-    //   pattern). Concrete-typed holders get the real rect. Fix must be applied uniformly across the coord
-    //   family, so it is deferred here rather than patched in one file.
     public func getRect() -> LayoutRect {
         return self._rect
+    }
+
+    // `CoordinateSystemMaster.getRect` for a caller that does not know the class. Swift does not accept
+    //   the method above for it, because the type of its result is not optional.
+    @_disfavoredOverload
+    public func getRect() -> RectLike? {
+        let rect: LayoutRect = self.getRect()
+        return rect
     }
 
     // upstream: getCellWidth() { return this._sw; }
@@ -321,7 +306,7 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
     private func _update(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
 
         // this._firstDayOfWeek = +this._model.getModel('dayLabel').get('firstDay');
-        let firstDayOfWeek = calendarPlus(self._model.getModel("dayLabel").get("firstDay"))
+        let firstDayOfWeek = number.numberCoerce(self._model.getModel("dayLabel").get("firstDay"))
         // `+get('firstDay')` is NaN when `dayLabel` is not an object (`dayLabel: false`) or `firstDay`
         //   is not a number, and so is every weekday index derived from it, which the layout uses as
         //   an array index. Fall back to the default first day (Sunday).
@@ -366,7 +351,7 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         // });
         for idx in 0..<2 {
             if cellSizeSpecified(cellSize, idx) {
-                setWH(idx, (calendarAsNumber(cellSize[idx]) ?? 0) * cellNumbers[idx])
+                setWH(idx, (number.optionNumber(cellSize[idx]) ?? 0) * cellNumbers[idx])
             }
         }
 
@@ -389,9 +374,9 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
 
         // Has been calculated out number.
         // this._sw = cellSize[0] as number;
-        self._sw = calendarAsNumber(cellSize[0]) ?? 0
+        self._sw = number.optionNumber(cellSize[0]) ?? 0
         // this._sh = cellSize[1] as number;
-        self._sh = calendarAsNumber(cellSize[1]) ?? 0
+        self._sh = number.optionNumber(cellSize[1]) ?? 0
     }
 
     /**
@@ -496,7 +481,7 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         // BoundingRect.copy(contentRect, rect);
         _ = BoundingRect.copy(contentRect, rect)
         // expandOrShrinkRect(contentRect, this._lineWidth / 2, true, true);
-        //   Shrinks `contentRect` inward by lineWidth/2 (now landed in util/graphic.swift).
+        //   Shrinks `contentRect` inward by lineWidth/2.
         expandOrShrinkRect(contentRect, self._lineWidth / 2, true, true)
 
         return out
@@ -606,6 +591,18 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         return false
     }
 
+    /// Whether `_initRangeOption` gets two dates out of the option.
+    private static func isValidRange(_ range: Any?) -> Bool {
+        var dates = (range as? [Any]) ?? [range as Any]
+        if dates.count == 1 {
+            let text = calendarToString(dates[0])
+            // One year, one month or one day.
+            guard calendarRegexTest("^\\d{4}([\\/|-]\\d{1,2}){0,2}$", text) else { return false }
+            dates = [text]
+        }
+        return !dates.isEmpty && dates.prefix(2).allSatisfy { !number.timestamp(number.parseDate($0)).isNaN }
+    }
+
     /**
      * initRange
      * Normalize to an [start, end] array
@@ -688,8 +685,8 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
     public func _getRangeInfo(_ range: [OptionDataValueDate]) -> CalendarParsedDateRangeInfo {
         // const parsedRange = [ this.getDateInfo(range[0]), this.getDateInfo(range[1]) ];
         var parsedRange: [CalendarParsedDateInfo] = [
-            self.getDateInfo(range[0]),
-            self.getDateInfo(range[1])
+            self.getDateInfo(range.first),
+            self.getDateInfo(range.count > 1 ? range[1] : nil)
         ]
 
         // let reversed;
@@ -718,6 +715,13 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         // will get wrong result because of DST. So we should fix it.
         // const date = new Date(parsedRange[0].time);
         let date = JSDate(time: parsedRange[0].time)
+        guard allDay.isFinite else {
+            // `getRangeInfo` was called with something that is not a range of dates.
+            return CalendarParsedDateRangeInfo(
+                range: [parsedRange[0].formatedDate, parsedRange[1].formatedDate], start: parsedRange[0],
+                end: parsedRange[1], allDay: allDay, weeks: .nan, nthWeek: .nan, fweek: .nan, lweek: .nan
+            )
+        }
         // const startDateNum = date.getDate();
         let startDateNum = date.getDate()
         // const endDateNum = parsedRange[1].date.getDate();
@@ -800,7 +804,7 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         // const date = new Date(rangeInfo.start.time);
         let date = JSDate(time: rangeInfo.start.time)
         // date.setDate(+rangeInfo.start.d + nthDay);
-        date.setDate(Int(calendarPlus(rangeInfo.start.d) + nthDay))
+        date.setDate(Int(number.numberCoerce(rangeInfo.start.d) + nthDay))
 
         // return this.getDateInfo(date);
         return self.getDateInfo(date.date)
@@ -814,6 +818,12 @@ public final class Calendar: CoordinateSystemMaster, CoordinateSystem {
         // ecModel.eachComponent('calendar', function (calendarModel: CalendarModel) { ... });
         ecModel.eachComponent("calendar") { (calendarModelComp: ComponentModel, _: Double) in
             guard let calendarModel = calendarModelComp as? CalendarModel else { return }
+            // Upstream throws a TypeError for a range that it can not parse. Here the calendar and its series
+            // are left out.
+            guard Calendar.isValidRange(calendarModel.get("range")) else {
+                log.error("Invalid date range.")
+                return
+            }
             // const calendar = new Calendar(calendarModel, ecModel, api);
             let calendar = Calendar(calendarModel, ecModel, api)
             // calendarList.push(calendar);
@@ -922,30 +932,10 @@ public final class JSDate {
     }
 }
 
-// JS unary `+x`: coerce a dynamic value to Double (number stays, numeric string parses, else NaN).
-// Kept explicit (not a bare `as? Double`) to tolerate the Int / NSNumber boxing used by `[String: Any]`
-// option bags — the recurring Int-vs-Double numeric-read trap.
-private func calendarPlus(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
-}
-
-// Coerce a dynamic option value to Double when present (nil if absent / non-numeric). Tolerates the Int
-// boxing that default-option literals use, per the Int-vs-Double option-read trap.
-private func calendarAsNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
 // upstream: `this._model.getModel('itemStyle').getItemStyle().lineWidth || 0`. JS `x || 0` returns 0 for
 // any falsy `x` (undefined / 0 / NaN); replicate with the truthiness check.
 private func calendarLineWidthOr0(_ v: Any?) -> Double {
-    guard let n = calendarAsNumber(v) else { return 0 }
+    guard let n = number.optionNumber(v) else { return 0 }
     return jsTruthyNum(n) ? n : 0
 }
 
@@ -956,11 +946,7 @@ private func jsTruthyNum(_ x: Double) -> Bool {
 
 // JS `String(x)` / `x.toString()` for the `range` option (number | string).
 private func calendarToString(_ v: Any?) -> String {
-    if let s = v as? String { return s }
-    if let d = v as? Double { return number.jsNumberString(d) }
-    if let i = v as? Int { return String(i) }
-    if let n = v as? NSNumber { return number.jsNumberString(n.doubleValue) }
-    return v.map { "\($0)" } ?? ""
+    return v == nil ? "" : number.jsString(v)
 }
 
 // JS `/regex/.test(str)` — an anchored search using the JS-style pattern (already `^...$`).

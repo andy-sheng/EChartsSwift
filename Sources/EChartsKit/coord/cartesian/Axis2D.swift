@@ -26,19 +26,12 @@ import ZRenderKit
 // import Scale from '../../scale/Scale';                                 -> Scale (scale/Scale.swift)
 // import CartesianAxisModel, { CartesianAxisPosition } from './AxisModel';
 //                                                                        -> CartesianAxisModel / CartesianAxisPosition (coord/cartesian/AxisModel.swift)
-//   coord/cartesian/AxisModel.swift is a sibling landing this phase; conventional API:
-//     - `CartesianAxisModel` (open class : AxisBaseModel)
-//     - `public typealias CartesianAxisPosition = String`  (upstream: 'top' | 'bottom' | 'left' | 'right')
 // import Grid from './Grid';                                             -> Grid (coord/cartesian/Grid.swift)
-//   coord/cartesian/Grid.swift is a sibling landing this phase; referenced here only as a
-//     back-pointer type (`grid` field). Grid also injects the function-typed fields
+//   Grid injects the function-typed fields
 //     `getAxesOnZeroOf` / `toGlobalCoord` / `toLocalCoord` on each Axis2D instance.
 // import { OptionAxisType } from '../axisCommonTypes';                   -> OptionAxisType (String alias; coord/axisHelper.swift / axisCommonTypes.swift)
 // import OrdinalScale from '../../scale/Ordinal';                        -> OrdinalScale (scale/Ordinal.swift)
-// import type AxisBuilder from '../../component/axis/AxisBuilder';       -> AxisBuilder (component/axis/AxisBuilder — Phase 6b)
-//   `AxisBuilder` (component/axis/AxisBuilder.swift) is ported; it is a *type-only* reference
-//     here (used solely to type the `axisBuilder` field). The former type-only placeholder at the bottom
-//     of this file has been removed now that the real AxisBuilder has landed.
+// import type AxisBuilder from '../../component/axis/AxisBuilder';       -> AxisBuilder (component/axis/AxisBuilder.swift)
 
 
 // upstream: `interface Axis2D { toLocalCoord(...); toGlobalCoord(...); }` merged with the class below.
@@ -93,7 +86,8 @@ public final class Axis2D: Axis {
      * Injected outside.
      */
     // upstream: grid: Grid;
-    public var grid: Grid!
+    // note (ownership, PORTING §17): weak. The grid owns its axes.
+    public weak var grid: Grid!
 
     /**
      * Injected outside.
@@ -169,6 +163,7 @@ public final class Axis2D: Axis {
             self.model.option = option
         }
         (self.scale as! OrdinalScale).setSortInfo(info)
+        clearAxisTickLabelCache(self)
         // upstream: no explicit return here (implicitly returns `undefined`, which is falsy).
         //   Swift requires an explicit return, so mirror the falsy `undefined` with `false`.
         return false
@@ -177,6 +172,3 @@ public final class Axis2D: Axis {
 }
 
 // upstream: export default Axis2D;  -> `public final class Axis2D` above.
-
-// NOTE: the former type-only placeholder `final class AxisBuilder { let group }` was removed;
-//   the real `AxisBuilder` now lives in component/axis/AxisBuilder.swift.

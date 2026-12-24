@@ -9,7 +9,7 @@
  *
  * It's not available for SVG rendering.
  */
-// upstream imports (resolved to the ported modules):
+// upstream imports:
 // import Displayble from './Displayable';
 // import BoundingRect from '../core/BoundingRect';
 // import { MatrixArray } from '../core/matrix';
@@ -28,9 +28,8 @@ public final class IncrementalDisplayable: Displayable {
     //   The native painter renders it into its own RETAINED device-pixel bitmap — each flush draws only
     //   the *pending* displayables (`eachPendingDisplayable` / cursor) into that bitmap and composites it
     //   into the frame, so old dots are never redrawn (the upstream incremental-layer perf model). See
-    //   `CALayerPainter.drawIncrementalRetained`. (An earlier attempt exposed all displayables via
-    //   `childrenRef` so they flattened into the normal list — render-correct but O(total)/frame, which
-    //   defeated the whole point; the retained bitmap is O(pending)/frame instead.)
+    //   `CALayerPainter.drawIncrementalRetained`. (Flattening all displayables into the normal list via
+    //   `childrenRef` would be O(total)/frame; the retained bitmap is O(pending)/frame.)
 
     // upstream re-declares `notClear: boolean = true` / `incremental = …` as own fields;
     //   Swift can't redeclare inherited stored properties (both live on `Displayable`), so they are

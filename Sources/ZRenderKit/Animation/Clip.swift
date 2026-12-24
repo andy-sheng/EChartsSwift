@@ -91,6 +91,10 @@ public final class Clip {
     public var next: Clip?
     public var prev: Clip?
 
+    // the animator of `Animation.animate`, kept alive while this clip is in the list of an
+    //   Animation. Upstream's `onframe` closure does that; here it holds the animator weakly.
+    var __owner: AnyObject?
+
     public var onframe: ClipOnframeCallback
     public var ondestroy: ondestroyCallback
     public var onrestart: onrestartCallback

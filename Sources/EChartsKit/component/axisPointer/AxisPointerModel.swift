@@ -25,9 +25,7 @@ import ZRenderKit
 // import {
 //     ComponentOption, ScaleDataValue, CommonAxisPointerOption
 // } from '../../util/types';                            -> util/types.swift (same module). The option
-//   tree is the dynamic `[String: Any]` bag (CONVENTIONS §2); the TS `AxisPointerOption` interface
-//   already exists as a stub typealias in tooltip/TooltipModel.swift (`= [String: Any]`) — NOT
-//   redeclared here to avoid a duplicate symbol.
+//   tree is the dynamic `[String: Any]` bag (CONVENTIONS §2).
 // import tokens from '../../visual/tokens';             -> `tokens` (visual/tokens.swift)
 
 // interface MapperParamAxisInfo / AxisPointerLink / AxisPointerOption:

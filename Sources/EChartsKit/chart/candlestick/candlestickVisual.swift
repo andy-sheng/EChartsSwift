@@ -114,7 +114,7 @@ public let candlestickVisual: StageHandler = {
                 style["fill"] = getColor(sign, itemModel)
                 // style.stroke = getBorderColor(sign, itemModel) || style.fill;
                 let borderColor = getBorderColor(sign, itemModel)
-                style["stroke"] = candlestickVisualJsTruthy(borderColor) ? borderColor : style["fill"]
+                style["stroke"] = number.jsTruthy(borderColor) ? borderColor : style["fill"]
 
                 // const existsStyle = data.ensureUniqueItemVisual(dataIndex, 'style');
                 // extend(existsStyle, style);
@@ -131,16 +131,3 @@ public let candlestickVisual: StageHandler = {
 
     return handler
 }()
-
-// JS truthiness for the `getBorderColor(...) || style.fill` OR (a color string is truthy; nil/''/false
-// are falsy). Not an upstream symbol.
-private func candlestickVisualJsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let s as String: return !s.isEmpty
-    case let d as Double: return d != 0 && !d.isNaN
-    default: return true
-    }
-}

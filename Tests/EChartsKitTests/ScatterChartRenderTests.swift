@@ -7,7 +7,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ScatterChartRenderTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(ScatterSeriesModel.self) }
 
     func testScatterRendersOneSymbolPerDatum() {
         let ec = ECharts(width: 400, height: 300)

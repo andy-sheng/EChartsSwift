@@ -18,11 +18,6 @@ import ZRenderKit
 
 final class ZZTreeNodeEmphasisTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(TreeSeriesModel.self)
-    }
-
     // root → A(→A1,A2), B(→B1). focus set by the caller via the series `emphasis.focus`.
     private func makeTree(focus: String) -> EChartsView {
         let view = EChartsView(width: 420, height: 340)
@@ -79,7 +74,7 @@ final class ZZTreeNodeEmphasisTests: XCTestCase {
     }
     private func symbolPath(_ view: EChartsView, _ i: Int) -> ZRenderKit.Path? {
         let data = view.ec.getModel()!.getSeriesByIndex(0)!.getData()
-        return (data.getItemGraphicEl(i) as? Symbol)?.getSymbolPath()
+        return (data.getItemGraphicEl(i) as? Symbol)?.getSymbolPath() as? ZRenderKit.Path
     }
 
     // MARK: self-emphasis + label restyle — highlighting a node enters emphasis on the node symbol AND

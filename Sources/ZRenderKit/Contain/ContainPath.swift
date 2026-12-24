@@ -269,8 +269,9 @@ public enum path {
                 // 则 previous point 同绘制命令的第一个 point
                 //
                 // 第一个命令为 Arc 的情况下会在后面特殊处理
-                xi = data[i]
-                yi = data[i + 1]
+                // a path that is only a `Z` has no such point. upstream reads `undefined` there.
+                xi = i < len ? data[i] : 0
+                yi = i + 1 < len ? data[i + 1] : 0
 
                 x0 = xi
                 y0 = yi

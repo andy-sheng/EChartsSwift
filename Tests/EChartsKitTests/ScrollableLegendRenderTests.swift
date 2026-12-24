@@ -11,34 +11,7 @@ import XCTest
 import ZRenderKit
 @testable import EChartsKit
 
-// A bar series whose data is supplied via an empty DataStore, bypassing the SourceManager source
-// layer (same double idiom as EChartsSmokeTests). It lets the full ECharts update cycle run
-// so the legend view renders one item per named series.
-private final class LegendScrollBarSeriesModel: BarSeriesModel {
-    override class var type: ComponentFullType { return "series.bar" }
-    override func getInitialData(_ option: ModelOption?, _ ecModel: GlobalModel?) -> SeriesData? {
-        let d = SeriesData(["x", "y"], self)
-        d.initData(DataStore())
-        return d
-    }
-}
-
 final class ScrollableLegendRenderTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(LegendScrollBarSeriesModel.self)
-        ComponentModel.registerClass(ScrollableLegendModel.self)
-    }
-
-    // `LegendScrollBarSeriesModel` registers itself as "series.bar" with an EMPTY DataStore. Component
-    // registration is process-global and one-time (ECharts does NOT re-register on each init), so
-    // without restoring the real model here, EVERY later bar chart in the suite resolves to this empty
-    // double and renders 0 bars (polluted ReRenderResetTests). Restore the real BarSeriesModel.
-    override func tearDown() {
-        ComponentModel.registerClass(BarSeriesModel.self)
-        super.tearDown()
-    }
 
     private let itemNames: [String] = (0..<12).map { "Legend Item \($0)" }
 

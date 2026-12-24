@@ -121,7 +121,7 @@ final class SankeyNodeDragTests: XCTestCase {
               let v = view.ec.api.getViewOfSeriesModel(sm) as? SankeyView else {
             return XCTFail("sankey view must exist")
         }
-        let g = v._mainGroupForTest
+        let g = v.group.childAt(0) as! Group
         let cx = g.x + beforeShape.x + beforeShape.width / 2
         let cy = g.y + beforeShape.y + beforeShape.height / 2
         let dx = 25.0, dy = 35.0
@@ -145,5 +145,20 @@ final class SankeyNodeDragTests: XCTestCase {
         guard let rect = nodeRect(view, 0) else { return XCTFail("node 0 rect must exist") }
         XCTAssertEqual(rect.draggable, .false, "draggable:false node must not be draggable")
         XCTAssertNil(rect.driftHandler, "draggable:false node must have no drift handler")
+    }
+
+    func testDraggableSwitchedOffAndOnOverUpdates() throws {
+        let view = makeSankeyView()
+        let node = try XCTUnwrap(nodeRect(view, 0))
+        view.setOption(["series": [["type": "sankey", "draggable": false] as [String: Any]]])
+        XCTAssertTrue(nodeRect(view, 0) === node)
+        XCTAssertEqual(node.draggable, .false)
+        XCTAssertNil(node.driftHandler)
+        XCTAssertEqual(node.cursor, "pointer")
+
+        view.setOption(["series": [["type": "sankey", "draggable": true] as [String: Any]]])
+        XCTAssertEqual(node.draggable, .true)
+        XCTAssertNotNil(node.driftHandler)
+        XCTAssertEqual(node.cursor, "move")
     }
 }

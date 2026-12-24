@@ -125,4 +125,61 @@ final class LabelValueAnimationTests: XCTestCase {
 
         XCTAssertEqual(label.textStyle.text, "seed", "unchanged value ⇒ no re-format, text left as-is")
     }
+
+    /// An update that has nothing to do with the value does not end a running animation of it.
+    func testUpdateOfAnotherComponentKeepsTheAnimation() throws {
+        let gauge: (Double) -> [String: Any] = {
+            ["type": "gauge", "data": [$0], "detail": ["valueAnimation": true, "precision": 0] as [String: Any]]
+        }
+        let bar: (Double) -> [String: Any] = {
+            ["type": "bar", "data": [$0], "label": ["show": true, "valueAnimation": true, "precision": 0] as [String: Any]]
+        }
+        let axes: [String: Any] = ["xAxis": ["data": ["a"]] as [String: Any], "yAxis": ["max": 1000] as [String: Any]]
+        for (name, series, base) in [("gauge", gauge, [:]), ("bar", bar, axes)] {
+            func option(_ value: Double) -> [String: Any] {
+                var option = base
+                option["animationDuration"] = 0
+                // Long enough for a machine that is busy with other tests.
+                option["animationDurationUpdate"] = 4000
+                option["series"] = [series(value)]
+                return option
+            }
+            func texts(_ el: Element) -> [ZRText] {
+                var result = (el as? ZRText).map { [$0] } ?? []
+                if let text = el.getTextContent() { result.append(text) }
+                for child in (el as? Group)?.children() ?? [] { result += texts(child) }
+                return result
+            }
+            let view = EChartsView(width: 400, height: 300)
+            view.setOption(option(0))
+            view.zr.animation.update()
+            Thread.sleep(forTimeInterval: 0.01)
+            view.zr.animation.update()
+            view.setOption(option(1000))
+            func value() throws -> Double {
+                let root = try XCTUnwrap(view.ec.getRoot() as Element?)
+                let label = try XCTUnwrap(texts(root).first { labelStyle.labelInner($0).valueAnimation == true }, name)
+                return Double((label.textStyle.text ?? "").replacingOccurrences(of: ",", with: "")) ?? .nan
+            }
+            view.zr.animation.update()
+            Thread.sleep(forTimeInterval: 0.2)
+            view.zr.animation.update()
+            let before = try value()
+            XCTAssertGreaterThan(before, 0, name)
+            XCTAssertLessThan(before, 1000, name)
+
+            view.setOption(["title": ["text": "t"]])
+            view.zr.animation.update()
+            XCTAssertLessThan(try value(), 1000, "\(name) jumps")
+            Thread.sleep(forTimeInterval: 0.1)
+            view.zr.animation.update()
+            XCTAssertGreaterThan(try value(), before, "\(name) stands still")
+            let deadline = Date().addingTimeInterval(30)
+            while try value() != 1000, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.05)
+                view.zr.animation.update()
+            }
+            XCTAssertEqual(try value(), 1000, name)
+        }
+    }
 }

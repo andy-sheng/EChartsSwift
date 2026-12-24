@@ -6,14 +6,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class RealDataPipelineTests: XCTestCase {
-    // `ComponentModel.registerClass` is a GLOBAL registry; other suites (EChartsSmokeTests,
-    // CartesianCoordTests) register empty-data `series.bar` doubles that persist across tests. Since
-    // this suite deliberately exercises the REAL models, re-register them so the test is order-independent.
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-    }
 
     func testRealBarNoDouble() {
         let ec = ECharts(width: 400, height: 300)   // registers the REAL BarSeriesModel via installOnce

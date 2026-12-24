@@ -27,8 +27,6 @@
 //     native still-frame render instead runs the simulation synchronously to completion
 //     (`graphForceLayout`, 1500-iteration cap) and draws the SETTLED graph. Same seed, same topology,
 //     different point on the same trajectory.
-//   - `roam: true` is carried by both panes but is inert natively — GraphView.swift does not wire a
-//     RoamController (documented deferral; the infra is ported).
 //   - `label: { position: 'right' }` is carried by both panes; graph `label.show` defaults false, so no
 //     node labels are drawn on either. `tooltip: {}` likewise only shows on hover.
 import Foundation

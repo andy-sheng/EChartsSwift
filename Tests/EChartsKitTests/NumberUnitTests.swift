@@ -718,4 +718,105 @@ final class NumberUnitTests: XCTestCase {
             XCTAssertTrue(pxDiff2.isNaN)
         }
     }
+
+    // MARK: - the emulation of JS numbers (no upstream spec)
+
+    private func json(_ text: String) -> Any {
+        return try! JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed)
+    }
+
+    func test_optionNumber() {
+        let numbers: [Any] = [3.0, 3, Int8(3), Int64(3), UInt(3), Float(3), CGFloat(3), Decimal(3), NSNumber(value: 3), json("3")]
+        for value in numbers {
+            XCTAssertEqual(number.optionNumber(value), 3, "\(type(of: value))")
+        }
+        XCTAssertEqual(number.optionNumber(json("0")), 0)
+        XCTAssertEqual(number.optionNumber(json("1")), 1)
+        // `as? Double` is nil for an NSNumber that a Double can not hold exactly.
+        XCTAssertEqual(number.optionNumber(NSNumber(value: Int64.max)), 9223372036854775807)
+        for value in [nil, "3", true, json("true"), NSNull(), [3], Date()] as [Any?] {
+            XCTAssertNil(number.optionNumber(value), "\(String(describing: value))")
+        }
+    }
+
+    func test_optionInt() {
+        XCTAssertEqual(number.optionInt(3.9), 3)
+        XCTAssertEqual(number.optionInt(-3.9), -3)
+        XCTAssertEqual(number.optionInt(7), 7)
+        for value in [Double.nan, Double.infinity, 1e30, "3", nil] as [Any?] {
+            XCTAssertNil(number.optionInt(value))
+        }
+    }
+
+    func test_isJSBoolean() {
+        for value in [true, false, json("true"), json("false")] {
+            XCTAssertTrue(number.isJSBoolean(value))
+        }
+        for value in [json("0"), json("1"), 0, 1, 0.0, "true", nil, NSNull()] as [Any?] {
+            XCTAssertFalse(number.isJSBoolean(value), "\(String(describing: value))")
+        }
+    }
+
+    func test_typeofAndTruthyOfJSONValues() {
+        XCTAssertEqual(["0", "1", "true", "\"\"", "null"].map { number.jsTypeof(json($0)) },
+                       ["number", "number", "boolean", "string", "object"])
+        XCTAssertEqual(["0", "1", "true", "false", "\"\"", "\"0\"", "null", "[]"].map { number.jsTruthy(json($0)) },
+                       [false, true, true, false, false, true, false, true])
+    }
+
+    /// The expected strings are what `'' + x` prints in JavaScript.
+    func test_jsNumberString() {
+        let cases: [(Double, String)] = [
+            (0, "0"), (-0.0, "0"), (5, "5"), (-5, "-5"), (0.1, "0.1"), (1.5, "1.5"), (100, "100"), (123456789012, "123456789012"),
+            (9007199254740991, "9007199254740991"), (9007199254740993, "9007199254740992"), (1e18, "1000000000000000000"),
+            (1e19, "10000000000000000000"), (1.2e19, "12000000000000000000"), (1e20, "100000000000000000000"),
+            (123456789012345680000, "123456789012345680000"), (1e21, "1e+21"), (1.5e21, "1.5e+21"), (-1e22, "-1e+22"),
+            (1e300, "1e+300"), (0.000001, "0.000001"), (0.0000015, "0.0000015"), (1e-7, "1e-7"), (1.5e-10, "1.5e-10"),
+            (Double.greatestFiniteMagnitude, "1.7976931348623157e+308"), (5e-324, "5e-324"),
+            (Double.nan, "NaN"), (Double.infinity, "Infinity"), (-Double.infinity, "-Infinity")
+        ]
+        for (value, expected) in cases {
+            XCTAssertEqual(number.jsNumberString(value), expected)
+        }
+    }
+
+    func test_jsString() {
+        XCTAssertEqual([1, 1.0, 1.5, "a", true, json("1"), json("true"), NSNull()].map { number.jsString($0) },
+                       ["1", "1", "1.5", "a", "true", "1", "true", "null"])
+        // A long id keeps the digits a Double would lose.
+        XCTAssertEqual(number.jsString(9007199254740993), "9007199254740993")
+        XCTAssertEqual(number.jsToString(nil), "undefined")
+    }
+
+    func test_numberCoerce() {
+        for value in [Float(3), CGFloat(3), Int64(3), Decimal(3), "3", " 3 ", "0x3", "3e0"] as [Any] {
+            XCTAssertEqual(number.numberCoerce(value), 3, "\(value)")
+        }
+        XCTAssertEqual(number.numberCoerce(""), 0)
+        XCTAssertEqual(number.numberCoerce(true), 1)
+        XCTAssertEqual(number.numberCoerce("Infinity"), Double.infinity)
+        // Swift parses these, JavaScript does not.
+        for value in ["inf", "nan", "0x1p3", "3px", "1_000"] {
+            XCTAssertTrue(number.numberCoerce(value).isNaN, value)
+        }
+    }
+
+    func test_largeValues() {
+        XCTAssertEqual(number.mathRound(4503599627370497), 4503599627370497)   // 2^52 + 1
+        XCTAssertEqual(number.mathRound(0.49999999999999994), 0)
+        XCTAssertEqual(number.mathRound(-2.5), -2)
+        XCTAssertEqual(number.mathRound(1e300), 1e300)
+        XCTAssertEqual(number.round(1.2e19, 2), 1.2e19)
+        XCTAssertEqual(format.addCommas(1.2e19), "12,000,000,000,000,000,000")
+    }
+
+    func test_parseDate_invalid() {
+        for value in ["", "abc", "2020-13-45T99:99", Double.nan, Double.infinity, 1e300, nil, NSNull()] as [Any?] {
+            _ = number.parseDate(value)   // must not trap
+        }
+        for value in ["", "abc", Double.nan, 1e300, nil] as [Any?] {
+            XCTAssertTrue(number.timestamp(number.parseDate(value)).isNaN, "\(String(describing: value))")
+        }
+        XCTAssertEqual(number.timestamp(number.parseDate(1577836800007)), 1577836800007)
+    }
 }

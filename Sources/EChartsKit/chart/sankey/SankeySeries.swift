@@ -24,8 +24,7 @@ import ZRenderKit
 // upstream imports:
 //   import SeriesModel from '../../model/Series';                     -> SeriesModel (model/Series.swift).
 //   import createGraphFromNodeEdge from '../helper/createGraphFromNodeEdge';
-//       -> the sibling free function `createGraphFromNodeEdge` (chart/helper/createGraphFromNodeEdge.swift) —
-//          ALREADY PORTED; reused exactly like GraphSeries.getInitialData does.
+//       -> `createGraphFromNodeEdge` (chart/helper/createGraphFromNodeEdge.swift).
 //   import Model from '../../model/Model';                            -> Model (model/Model.swift).
 //   import { ... } from '../../util/types';                           -> type-only; the dynamic option tree is
 //       the `[String: Any]` bag per CONVENTIONS §2. The interface/type declarations (SankeyNodeStateOption,
@@ -35,20 +34,19 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                     -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';                   -> SeriesData (data/SeriesData.swift).
 //   import { LayoutRect } from '../../util/layout';                   -> `LayoutRect` (== BoundingRect alias,
-//       coord/cartesian/cartesianAxisHelper.swift; real util/layout.swift LayoutRect deferred).
+//       coord/cartesian/cartesianAxisHelper.swift).
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
 //       -> createTooltipMarkup (component/tooltip/tooltipMarkup.swift); used by formatTooltip below.
-//   import type View from '../../coord/View';                         -> TODO: requires coord/View.ts
-//       (the box `View` coordinate system + roam are not ported); `coordinateSystem` uses the inherited `Any?`.
+//   import type View from '../../coord/View';                         -> `View` (coord/View.swift).
 //   import tokens from '../../visual/tokens';
-//       -> note: visual/tokens.swift IS ported, but the consumed values are inlined verbatim in
+//       -> visual/tokens.swift; the values are inlined verbatim in
 //          `defaultOption` (tokens.color.neutral50 = '#86878c', tokens.color.primary = neutral80 = '#3c3c41').
 
 // export const SERIES_TYPE_SANKEY = 'sankey';
 public let SERIES_TYPE_SANKEY = "sankey"
 
 // upstream: class SankeySeriesModel extends SeriesModel<SankeySeriesOption> implements RoamHostModel
-open class SankeySeriesModel: SeriesModel {
+open class SankeySeriesModel: SeriesModel, RoamHostModel {
 
     // static readonly type = 'series.' + SERIES_TYPE_SANKEY;
     // readonly type = SankeySeriesModel.type;
@@ -59,8 +57,7 @@ open class SankeySeriesModel: SeriesModel {
     open override class var layoutMode: Any? { return "box" }
 
     // coordinateSystem: View;
-    //   TODO: upstream types `coordinateSystem: View`; requires coord/View.ts (not ported),
-    //   so the inherited `open var coordinateSystem: Any?` slot (model/Series.swift) is used unchanged.
+    //   The inherited `open var coordinateSystem: Any?` slot (model/Series.swift) holds the `View`.
 
     // levelModels: Model<SankeyLevelOption>[];
     //   upstream is a SPARSE array indexed by node depth (`levelModels[levels[i].depth] = …`,
@@ -94,11 +91,12 @@ open class SankeySeriesModel: SeriesModel {
         // for (let i = 0; i < levels.length; i++) {
         for i in 0..<levels.count {
             let levelItem = levels[i] as? [String: Any]
-            let depth = sankeyNum(levelItem?["depth"])
+            let depth = number.optionNumber(levelItem?["depth"])
             // if (levels[i].depth != null && levels[i].depth >= 0) {
             if depth != nil && depth! >= 0 {
                 // levelModels[levels[i].depth] = new Model(levels[i], this, ecModel);
-                self.levelModels[Int(depth!)] = Model(levelItem, self, ecModel)
+                // note (ownership, PORTING §17): `holdParentWeakly`, because `self` keeps the model.
+                self.levelModels[Int(depth!)] = Model(levelItem, self, ecModel).holdParentWeakly()
             }
             else {
                 // if (__DEV__) { throw new Error('levels[i].depth is mandatory and should be natural number'); }
@@ -109,7 +107,7 @@ open class SankeySeriesModel: SeriesModel {
         // const graph = createGraphFromNodeEdge(nodes, links, this, true, beforeLink);
         let graph = createGraphFromNodeEdge(nodes, links, self, true, self.beforeLink)
         // return graph.data;
-        return graph.data
+        return graph.takeData()
     }
 
     // function beforeLink(nodeData: SeriesData, edgeData: SeriesData) { ... }
@@ -125,7 +123,7 @@ open class SankeySeriesModel: SeriesModel {
         //     }
         //     return model;
         // });
-        //   SeriesData.getItemModel now fires these injections with `[model, idx]` and threads the returned
+        //   SeriesData.getItemModel fires these injections with `[model, idx]` and threads the returned
         //   Model, so reparenting a node's item model onto its per-depth `levelModels[depth]` entry takes
         //   effect (a node inherits its level's `itemStyle`). `idx` arrives as a Double (arg 1).
         nodeData.wrapMethod("getItemModel") { [weak self] args in
@@ -133,7 +131,7 @@ open class SankeySeriesModel: SeriesModel {
             let idx = Int((args.count > 1 ? (args[1] as? Double) : nil) ?? 0)
             // const layout = seriesModel.getData().getItemLayout(idx);
             if let layout = self.getData().getItemLayout(idx) as? [String: Any],
-               let nodeDepth = sankeyNum(layout["depth"]) {
+               let nodeDepth = number.optionNumber(layout["depth"]) {
                 // const levelModel = seriesModel.levelModels[nodeDepth];
                 if let levelModel = self.levelModels[Int(nodeDepth)] {
                     model.parentModel = levelModel
@@ -162,7 +160,7 @@ open class SankeySeriesModel: SeriesModel {
             let edge = self.getGraph().getEdgeByIndex(idx)
             // const layout = edge.node1.getLayout();
             if let layout = edge?.node1.getLayout() as? [String: Any],
-               let depth = sankeyNum(layout["depth"]) {
+               let depth = number.optionNumber(layout["depth"]) {
                 if let levelModel = self.levelModels[Int(depth)] {
                     model.parentModel = levelModel
                 }
@@ -207,9 +205,7 @@ open class SankeySeriesModel: SeriesModel {
      */
     // getGraph() { return this.getData().graph; }
     open func getGraph() -> Graph {
-        // SeriesData.graph is typed `AnyObject?` (see data/SeriesData.swift); force-unwrap to
-        //   the ported Graph — faithful to upstream's non-optional `this.getData().graph` return. The
-        //   invariant holds: createGraphFromNodeEdge (getInitialData) always sets graph for sankey.
+        // createGraphFromNodeEdge (getInitialData) always sets graph for sankey.
         return self.getData().graph!
     }
 
@@ -223,7 +219,7 @@ open class SankeySeriesModel: SeriesModel {
         return self.getGraph().edgeData
     }
 
-    // Phase 45: route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`), so the
+    // Route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`), so the
     //   states engine's object-focus branch resolves edge dispatchers against the EDGE data.
     open override func getData(_ dataType: SeriesDataType? = nil) -> SeriesData {
         if dataType == .edge { return getEdgeData() }
@@ -248,8 +244,7 @@ open class SankeySeriesModel: SeriesModel {
         // JS `'' + x` string coercion for the edge name-walk (source/target are names).
         func str(_ v: Any?) -> String {
             guard let v = v, !(v is NSNull) else { return "" }
-            if let s = v as? String { return s }
-            return "\(v)"
+            return number.jsString(v)
         }
         // dataType === 'node' or empty do not show tooltip by default
         if dataType == .edge {
@@ -298,8 +293,8 @@ open class SankeySeriesModel: SeriesModel {
     }
 
     // __ownRoamView() { return this.coordinateSystem; }
-    open func __ownRoamView() -> Any? {
-        return self.coordinateSystem
+    open func __ownRoamView() -> View? {
+        return self.coordinateSystem as? View
     }
 
     // static defaultOption: SankeySeriesOption = { ... }
@@ -380,17 +375,3 @@ open class SankeySeriesModel: SeriesModel {
 }
 
 // export default SankeySeriesModel;  -> `open class SankeySeriesModel` above.
-
-// Reads a numeric option that the `[String: Any]` bag may store as Int / Double / NSNumber and returns
-//   a `Double?` — a bare `as? Double` returns nil on an Int literal and SILENTLY DROPS it (CONVENTIONS
-//   INT-vs-DOUBLE trap). Used for `levels[i].depth`. Returns nil for missing / NSNull. File-private.
-private func sankeyNum(_ v: Any?) -> Double? {
-    switch v {
-    case nil: return nil
-    case is NSNull: return nil
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
-}

@@ -22,7 +22,7 @@
 
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import { EChartsExtensionInstallRegisters } from '../../extension';
-//     -> `EChartsExtensionInstallRegisters` (registrar stub in coord/axisStatistics.swift, Phase 6b).
+//     -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift).
 //   import { filterTransform } from './filterTransform';   -> `filterTransform` (component/transform/filterTransform.swift).
 //   import { sortTransform } from './sortTransform';       -> `sortTransform` (component/transform/sortTransform.swift).
 
@@ -35,13 +35,8 @@ import ZRenderKit
 //       registers.registerTransform(sortTransform);
 //   }
 //
-// PORT: the Phase-6b `EChartsExtensionInstallRegisters` stub does not yet expose `registerTransform`.
-//   In this port the transform registry lives in data/helper/transform.swift and the public registrar
-//   is `registerExternalTransform(_:)` — the same function `registers.registerTransform` proxies to
-//   upstream (`extension.ts` -> `registerExternalTransform`). Register the two built-ins directly
-//   against it, mirroring how `datasetInstall` registers directly against the reachable registry while
-//   still threading `registers` through to keep the upstream call shape. Swap the two bodies to
-//   `registers.registerTransform(...)` once that registrar surface lands.
+// PORT: `EChartsExtensionInstallRegisters` has no `registerTransform`, so the transforms are registered with
+//   `registerExternalTransform(_:)` (data/helper/transform.swift), as upstream's `registerTransform` does.
 //
 //   `registerExternalTransform` is `throws` (it validates the `ns:name` type on registration); both
 //   built-ins carry valid namespaced types ("echarts:filter" / "echarts:sort"), so registration never

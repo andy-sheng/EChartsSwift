@@ -37,7 +37,7 @@
 import Foundation
 
 // upstream imports:
-//   import { TreeNode } from '../../data/Tree';  -> TreeNode (data/Tree.swift, sibling track).
+//   import { TreeNode } from '../../data/Tree';  -> TreeNode (data/Tree.swift).
 
 // interface HierNode { defaultAncestor; ancestor; prelim; modifier; change; shift; i; thread }
 // PORT: upstream `hierNode` is a plain JS object attached to each node and mutated in place.

@@ -1,0 +1,1544 @@
+{
+  "maps": {
+    "sq": {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "r0"}, "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}}, {"type": "Feature", "properties": {"name": "r1"}, "geometry": {"type": "Polygon", "coordinates": [[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]}}, {"type": "Feature", "properties": {"name": "r2"}, "geometry": {"type": "Polygon", "coordinates": [[[20, 0], [30, 0], [30, 10], [20, 10], [20, 0]]]}}]}
+  },
+  "scenarios": [
+    {
+      "name": "bar: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "label": {"show": true, "color": "#111111"}, "itemStyle": {"color": "#ff0000", "borderColor": "#ff0000", "borderWidth": 1}, "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "shadowBlur": 10}, "label": {"fontSize": 20}}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "label": {"show": true, "color": "#eeeeee"}, "itemStyle": {"color": "#0000ff", "borderColor": "#0000ff", "borderWidth": 1}, "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "shadowBlur": 10}, "label": {"fontSize": 20}}}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "line: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "symbolSize": 10, "areaStyle": {}, "data": [1, 2, 3], "label": {"show": true}, "lineStyle": {"color": "#ff0000", "width": 2}, "itemStyle": {"color": "#ff0000"}, "emphasis": {"focus": "series", "lineStyle": {"width": 8}}}, {"type": "line", "data": [3, 2, 1]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "symbolSize": 10, "areaStyle": {}, "data": [1, 2, 3], "label": {"show": true}, "lineStyle": {"color": "#0000ff", "width": 2}, "itemStyle": {"color": "#0000ff"}, "emphasis": {"focus": "series", "lineStyle": {"width": 8}}}, {"type": "line", "data": [3, 2, 1]}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "scatter: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "symbolSize": 20, "data": [[1, 1], [2, 2], [3, 3]], "label": {"show": true, "color": "#ff0000"}, "itemStyle": {"color": "#ff0000"}, "emphasis": {"focus": "self"}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "symbolSize": 20, "data": [[1, 1], [2, 2], [3, 3]], "label": {"show": true, "color": "#0000ff"}, "itemStyle": {"color": "#0000ff"}, "emphasis": {"focus": "self"}}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "treemap: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "itemStyle": {"color": "#ff0000"}, "data": [{"name": "A", "value": 3}, {"name": "B", "value": 2}], "emphasis": {"focus": "self"}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "itemStyle": {"color": "#0000ff"}, "data": [{"name": "A", "value": 3}, {"name": "B", "value": 2}], "emphasis": {"focus": "self"}}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "funnel: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "funnel", "itemStyle": {"color": "#ff0000"}, "emphasis": {"focus": "self"}, "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "funnel", "itemStyle": {"color": "#0000ff"}, "emphasis": {"focus": "self"}, "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}]}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "candlestick: update while highlighted, without animation",
+      "steps": [
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "candlestick", "itemStyle": {"color": "#ff0000", "borderColor": "#ff0000", "color0": "#ff0000", "borderColor0": "#ff0000"}, "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4}}, "data": [[1, 2, 0, 3], [2, 1, 0, 3]]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "candlestick", "itemStyle": {"color": "#0000ff", "borderColor": "#0000ff", "color0": "#0000ff", "borderColor0": "#0000ff"}, "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4}}, "data": [[1, 2, 0, 3], [2, 1, 0, 3]]}]}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "lines: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "lines", "coordinateSystem": "cartesian2d", "label": {"show": true}, "data": [{"coords": [[1, 1], [2, 3]]}, {"coords": [[2, 1], [3, 4]]}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "lines", "coordinateSystem": "cartesian2d", "label": {"show": true}, "data": [{"coords": [[1, 1], [1, 3]]}, {"coords": [[2, 1], [2, 4]]}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "tree: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "data": [{"name": "r", "children": [{"name": "x"}, {"name": "y", "children": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}]}]}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "data": [{"name": "r", "children": [{"name": "x"}, {"name": "y", "children": [{"name": "n0", "value": 3}, {"name": "n1", "value": 1}, {"name": "n2", "value": 2}, {"name": "n3", "value": 4}]}]}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "parallel: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "parallelAxis": [{"dim": 0}, {"dim": 1}, {"dim": 2}], "series": [{"type": "parallel", "data": [[1, 2, 3], [1, 1, 1], [2, 1, 2]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "parallelAxis": [{"dim": 0}, {"dim": 1}, {"dim": 2}], "series": [{"type": "parallel", "data": [[3, 1, 2], [1, 1, 1], [2, 1, 2]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "radar: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "radar": {"indicator": [{"name": "x", "max": 5}, {"name": "y", "max": 5}, {"name": "z", "max": 5}]}, "series": [{"type": "radar", "areaStyle": {}, "label": {"show": true}, "data": [[1, 2, 3], [1, 1, 1], [2, 1, 3]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "radar": {"indicator": [{"name": "x", "max": 5}, {"name": "y", "max": 5}, {"name": "z", "max": 5}]}, "series": [{"type": "radar", "areaStyle": {}, "label": {"show": true}, "data": [[3, 1, 2], [1, 1, 1], [2, 1, 3]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "map: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "map", "map": "sq", "label": {"show": true}, "data": [{"name": "r0", "value": 1}, {"name": "r1", "value": 2}, {"name": "r2", "value": 3}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "map", "map": "sq", "label": {"show": true}, "data": [{"name": "r0", "value": 3}, {"name": "r1", "value": 1}, {"name": "r2", "value": 2}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "themeRiver: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "singleAxis": {"type": "time"}, "series": [{"type": "themeRiver", "data": [["2015/11/08", 1, "DQ"], ["2015/11/09", 2, "DQ"], ["2015/11/10", 3, "DQ"], ["2015/11/08", 2, "TY"], ["2015/11/09", 3, "TY"], ["2015/11/10", 1, "TY"]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "singleAxis": {"type": "time"}, "series": [{"type": "themeRiver", "data": [["2015/11/08", 3, "DQ"], ["2015/11/09", 1, "DQ"], ["2015/11/10", 2, "DQ"], ["2015/11/08", 2, "TY"], ["2015/11/09", 3, "TY"], ["2015/11/10", 1, "TY"]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "boxplot: highlight kept over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 4, 5, 6, 7], [2, 3, 4, 5, 6]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[3, 4, 5, 6, 7], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [4, 5, 6, 7, 8]], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "n1"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "n1"}}
+      ]
+    },
+    {
+      "name": "tree: focus on the relatives",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "data": [{"name": "r", "children": [{"name": "x"}, {"name": "y", "children": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}]}]}], "emphasis": {"focus": "relative", "label": {"fontSize": 20}, "lineStyle": {"width": 8}}, "blur": {"itemStyle": {"opacity": 0.3}, "lineStyle": {"opacity": 0.02}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 3}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "data": [{"name": "r", "children": [{"name": "x"}, {"name": "y", "children": [{"name": "n0", "value": 3}, {"name": "n1", "value": 1}, {"name": "n2", "value": 2}, {"name": "n3", "value": 4}]}]}], "emphasis": {"focus": "relative", "label": {"fontSize": 20}, "lineStyle": {"width": 8}}, "blur": {"itemStyle": {"opacity": 0.3}, "lineStyle": {"opacity": 0.02}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 3}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 3}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 3}}
+      ]
+    },
+    {
+      "name": "pie: resize while highlighted and selected",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 2}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [700, 500]},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 2}}
+      ]
+    },
+    {
+      "name": "pie: updates with notMerge",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 1}, {"name": "n2", "value": 2}, {"name": "n3", "value": 4}], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 2}, {"name": "n1", "value": 3}, {"name": "n2", "value": 1}, {"name": "n3", "value": 1}], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}, "notMerge": true},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 2}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}]}], "stateAnimation": {"duration": 20}}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "radar: decals and area styles",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "radar": {"indicator": [{"name": "x", "max": 5}, {"name": "y", "max": 5}, {"name": "z", "max": 5}]}, "series": [{"type": "radar", "areaStyle": {}, "label": {"show": true}, "data": [[1, 2, 3], [1, 1, 1], [2, 1, 3]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "aria": {"enabled": true, "decal": {"show": true}}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "radar": {"indicator": [{"name": "x", "max": 5}, {"name": "y", "max": 5}, {"name": "z", "max": 5}]}, "series": [{"type": "radar", "areaStyle": {}, "label": {"show": true}, "data": [[3, 1, 2], [1, 1, 1], [2, 1, 3]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "aria": {"enabled": true, "decal": {"show": true}}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "radar": {"indicator": [{"name": "x", "max": 5}, {"name": "y", "max": 5}, {"name": "z", "max": 5}]}, "series": [{"type": "radar", "areaStyle": {}, "label": {"show": true}, "data": [[2, 3, 1], [1, 1, 1], [2, 1, 3]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "aria": {"enabled": false}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "bar: emphasis colour 'inherit'",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "emphasis": {"itemStyle": {"color": "inherit"}}, "selectedMode": "multiple"}, {"type": "bar", "data": [{"name": "n0", "value": 4}, {"name": "n1", "value": 6}, {"name": "n2", "value": 2}, {"name": "n3", "value": 5}], "label": {"show": true}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "polar bar: emphasis colour 'inherit'",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [3, 5, 1, 4], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "inherit"}}, "selectedMode": "multiple"}, {"type": "bar", "coordinateSystem": "polar", "data": [3, 5, 1, 4]}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "pie: z2 of selected sectors over many hovers",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "selectedMode": "series", "emphasis": {"focus": "self"}, "select": {"itemStyle": {"borderWidth": 2, "borderColor": "#ff00ff"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"mouse": ["mousemove", 350, 120]},
+        {"mouse": ["mousemove", 380, 250]},
+        {"mouse": ["mousemove", 250, 280]},
+        {"mouse": ["mousemove", 230, 130]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "treemap: z2 of selected tiles over many hovers",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animation": false, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "selectedMode": "series", "emphasis": {"focus": "self"}, "select": {"itemStyle": {"borderWidth": 2, "borderColor": "#ff00ff"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"mouse": ["mousemove", 100, 100]},
+        {"mouse": ["mousemove", 400, 100]},
+        {"mouse": ["mousemove", 100, 300]},
+        {"mouse": ["mousemove", 400, 300]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "sunburst: z2 of selected pieces over many hovers",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "nodeClick": false, "data": [{"name": "A", "children": [{"name": "A1", "value": 3, "children": [{"name": "A11", "value": 3}]}, {"name": "A2", "value": 5}]}, {"name": "B", "value": 1}], "selectedMode": "series", "emphasis": {"focus": "self"}, "select": {"itemStyle": {"borderWidth": 2, "borderColor": "#ff00ff"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"mouse": ["mousemove", 350, 120]},
+        {"mouse": ["mousemove", 380, 250]},
+        {"mouse": ["mousemove", 250, 280]},
+        {"mouse": ["mousemove", 230, 130]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "map: z2 of selected regions over many hovers",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "map", "map": "sq", "label": {"show": true}, "data": [{"name": "r0", "value": 3}, {"name": "r1", "value": 5}, {"name": "r2", "value": 1}], "selectedMode": "series", "emphasis": {"focus": "self"}, "select": {"itemStyle": {"borderWidth": 2, "borderColor": "#ff00ff"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"mouse": ["mousemove", 140, 200]},
+        {"mouse": ["mousemove", 300, 200]},
+        {"mouse": ["mousemove", 460, 200]},
+        {"mouse": ["mousemove", 140, 200]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "bar: z2 of selected bars over many hovers",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "selectedMode": "series", "emphasis": {"focus": "self"}, "select": {"itemStyle": {"borderWidth": 2, "borderColor": "#ff00ff"}}}, {"type": "bar", "data": [{"name": "n0", "value": 4}, {"name": "n1", "value": 6}, {"name": "n2", "value": 2}, {"name": "n3", "value": 5}], "label": {"show": true}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"mouse": ["mousemove", 140, 300]},
+        {"mouse": ["mousemove", 255, 300]},
+        {"mouse": ["mousemove", 365, 310]},
+        {"mouse": ["mousemove", 480, 300]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "funnel: selection with emphasis.disabled",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "funnel", "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "emphasis": {"disabled": true}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "pie: selection with emphasis.disabled",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}], "emphasis": {"disabled": true}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "sunburst: label formatter of a state",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "nodeClick": false, "data": [{"name": "A", "children": [{"name": "A1", "value": 3, "children": [{"name": "A11", "value": 3}]}, {"name": "A2", "value": 5}]}, {"name": "B", "value": 1}], "selectedMode": "multiple", "emphasis": {"focus": "self"}, "select": {"label": {"formatter": "S{c}"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 3}},
+        {"action": {"type": "downplay", "seriesIndex": 0}}
+      ]
+    },
+    {
+      "name": "chord: label formatters",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 5}, {"source": "c", "target": "a", "value": 1}], "emphasis": {"label": {"formatter": "S{c}"}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true, "formatter": "{b}: {c}"}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 5}, {"source": "c", "target": "a", "value": 1}]}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "chord: borderRadius",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 5}, {"source": "c", "target": "a", "value": 1}]}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 5}, {"source": "c", "target": "a", "value": 1}], "itemStyle": {"borderRadius": 8}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "chord: opacity of the ribbons",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 5}, {"source": "c", "target": "a", "value": 1}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 4}, {"source": "c", "target": "a", "value": 1}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "pie: sectors added and removed",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}, {"name": "n4", "value": 2}, {"name": "n5", "value": 3}]}], "stateAnimation": {"duration": 20}}, "notMerge": true},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "pictorialBar: elements added and removed with notMerge",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "pictorialBar", "symbol": "diamond", "symbolSize": [20, "100%"], "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}, {"type": "pictorialBar", "symbol": "rect", "data": [3, 5, 1, 4]}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "pictorialBar", "symbol": "diamond", "symbolSize": [20, "100%"], "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}, {"name": "n4", "value": 2}, {"name": "n5", "value": 3}]}, {"type": "pictorialBar", "symbol": "rect", "data": [3, 5, 1, 4, 2, 3]}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "pictorialBar", "symbol": "diamond", "symbolSize": [20, "100%"], "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}, {"type": "pictorialBar", "symbol": "rect", "data": [3, 5, 1, 4]}], "stateAnimation": {"duration": 20}}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "bar: elements added and removed",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}, {"type": "bar", "data": [{"name": "n0", "value": 4}, {"name": "n1", "value": 6}, {"name": "n2", "value": 2}, {"name": "n3", "value": 5}], "label": {"show": true}}], "stateAnimation": {"duration": 20}}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}, {"name": "n4", "value": 2}, {"name": "n5", "value": 3}]}, {"type": "bar", "data": [{"name": "n0", "value": 4}, {"name": "n1", "value": 6}, {"name": "n2", "value": 2}, {"name": "n3", "value": 5}, {"name": "n4", "value": 3}, {"name": "n5", "value": 4}], "label": {"show": true}}], "stateAnimation": {"duration": 20}}, "notMerge": true},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true}, "data": [{"name": "n0", "value": 3}, {"name": "n1", "value": 5}, {"name": "n2", "value": 1}, {"name": "n3", "value": 4}]}, {"type": "bar", "data": [{"name": "n0", "value": 4}, {"name": "n1", "value": 6}, {"name": "n2", "value": 2}, {"name": "n3", "value": 5}], "label": {"show": true}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "themeRiver: update while highlighted and selected",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "singleAxis": {"type": "time"}, "series": [{"type": "themeRiver", "data": [["2015/11/08", 3, "DQ"], ["2015/11/09", 5, "DQ"], ["2015/11/10", 1, "DQ"], ["2015/11/08", 2, "TY"], ["2015/11/09", 3, "TY"], ["2015/11/10", 1, "TY"]], "emphasis": {"focus": "self"}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "singleAxis": {"type": "time"}, "series": [{"type": "themeRiver", "data": [["2015/11/08", 3, "DQ"], ["2015/11/09", 5, "DQ"], ["2015/11/10", 1, "DQ"], ["2015/11/08", 2, "TY"], ["2015/11/09", 3, "TY"], ["2015/11/10", 1, "TY"]]}], "stateAnimation": {"duration": 20}}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "bar: labelLayout in percent",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true, "position": "top"}, "data": [{"name": "name0", "value": 4}, {"name": "name1", "value": 11}, {"name": "name2", "value": 7}, {"name": "name3", "value": 3}, {"name": "name4", "value": 10}, {"name": "name5", "value": 6}, {"name": "name6", "value": 2}, {"name": "name7", "value": 9}, {"name": "name8", "value": 5}, {"name": "name9", "value": 1}, {"name": "name10", "value": 8}, {"name": "name11", "value": 4}, {"name": "name12", "value": 11}, {"name": "name13", "value": 7}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true, "position": "top"}, "data": [{"name": "name0", "value": 7}, {"name": "name1", "value": 3}, {"name": "name2", "value": 10}, {"name": "name3", "value": 6}, {"name": "name4", "value": 2}, {"name": "name5", "value": 9}, {"name": "name6", "value": 5}, {"name": "name7", "value": 1}, {"name": "name8", "value": 8}, {"name": "name9", "value": 4}, {"name": "name10", "value": 11}, {"name": "name11", "value": 7}, {"name": "name12", "value": 3}, {"name": "name13", "value": 10}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10"]}, "yAxis": {}, "series": [{"type": "bar", "label": {"show": true, "position": "top"}, "data": [{"name": "name0", "value": 10}, {"name": "name1", "value": 6}, {"name": "name2", "value": 2}, {"name": "name3", "value": 9}, {"name": "name4", "value": 5}, {"name": "name5", "value": 1}, {"name": "name6", "value": 8}, {"name": "name7", "value": 4}, {"name": "name8", "value": 11}, {"name": "name9", "value": 7}, {"name": "name10", "value": 3}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "pie: labelLayout in percent, labels inside",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": "50%", "label": {"position": "inside"}, "data": [{"name": "name0", "value": 4}, {"name": "name1", "value": 11}, {"name": "name2", "value": 7}, {"name": "name3", "value": 3}, {"name": "name4", "value": 10}, {"name": "name5", "value": 6}, {"name": "name6", "value": 2}, {"name": "name7", "value": 9}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": "50%", "label": {"position": "inside"}, "data": [{"name": "name0", "value": 7}, {"name": "name1", "value": 3}, {"name": "name2", "value": 10}, {"name": "name3", "value": 6}, {"name": "name4", "value": 2}, {"name": "name5", "value": 9}, {"name": "name6", "value": 5}, {"name": "name7", "value": 1}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": "50%", "label": {"position": "inside"}, "data": [{"name": "name0", "value": 10}, {"name": "name1", "value": 6}, {"name": "name2", "value": 2}, {"name": "name3", "value": 9}, {"name": "name4", "value": 5}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "treemap: labelLayout in percent",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animation": false, "data": [{"name": "name0", "value": 4}, {"name": "name1", "value": 11}, {"name": "name2", "value": 7}, {"name": "name3", "value": 3}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animation": false, "data": [{"name": "name0", "value": 7}, {"name": "name1", "value": 3}, {"name": "name2", "value": 10}, {"name": "name3", "value": 6}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animation": false, "data": [{"name": "name0", "value": 10}, {"name": "name1", "value": 6}, {"name": "name2", "value": 2}, {"name": "name3", "value": 9}], "labelLayout": {"x": "90%", "y": "10%", "verticalAlign": "bottom"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "sunburst: labelLayout with x and align",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "nodeClick": false, "data": [{"name": "A", "children": [{"name": "name0", "value": 4}, {"name": "name1", "value": 11}, {"name": "name2", "value": 7}, {"name": "name3", "value": 3}]}, {"name": "B", "value": 10}], "labelLayout": {"x": 500, "align": "right"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "nodeClick": false, "data": [{"name": "A", "children": [{"name": "name0", "value": 7}, {"name": "name1", "value": 3}, {"name": "name2", "value": 10}, {"name": "name3", "value": 6}]}, {"name": "B", "value": 2}], "labelLayout": {"x": 500, "align": "right"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "nodeClick": false, "data": [{"name": "A", "children": [{"name": "name0", "value": 10}, {"name": "name1", "value": 6}, {"name": "name2", "value": 2}, {"name": "name3", "value": 9}]}, {"name": "B", "value": 5}], "labelLayout": {"x": 500, "align": "right"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "scatter: labelLayout with hideOverlap and moveOverlap",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "symbolSize": 12, "label": {"show": true, "position": "right", "formatter": "{b}"}, "data": [{"name": "name0", "value": [0, 4]}, {"name": "name1", "value": [1, 11]}, {"name": "name2", "value": [2, 7]}, {"name": "name3", "value": [3, 3]}, {"name": "name4", "value": [0, 10]}, {"name": "name5", "value": [1, 6]}, {"name": "name6", "value": [2, 2]}, {"name": "name7", "value": [3, 9]}, {"name": "name8", "value": [0, 5]}, {"name": "name9", "value": [1, 1]}, {"name": "name10", "value": [2, 8]}, {"name": "name11", "value": [3, 4]}, {"name": "name12", "value": [0, 11]}, {"name": "name13", "value": [1, 7]}], "labelLayout": {"hideOverlap": true, "moveOverlap": "shiftY"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "symbolSize": 12, "label": {"show": true, "position": "right", "formatter": "{b}"}, "data": [{"name": "name0", "value": [0, 7]}, {"name": "name1", "value": [1, 3]}, {"name": "name2", "value": [2, 10]}, {"name": "name3", "value": [3, 6]}, {"name": "name4", "value": [0, 2]}, {"name": "name5", "value": [1, 9]}, {"name": "name6", "value": [2, 5]}, {"name": "name7", "value": [3, 1]}, {"name": "name8", "value": [0, 8]}, {"name": "name9", "value": [1, 4]}, {"name": "name10", "value": [2, 11]}, {"name": "name11", "value": [3, 7]}, {"name": "name12", "value": [0, 3]}, {"name": "name13", "value": [1, 10]}], "labelLayout": {"hideOverlap": true, "moveOverlap": "shiftY"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"resize": [450, 300]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "symbolSize": 12, "label": {"show": true, "position": "right", "formatter": "{b}"}, "data": [{"name": "name0", "value": [0, 10]}, {"name": "name1", "value": [1, 6]}, {"name": "name2", "value": [2, 2]}, {"name": "name3", "value": [3, 9]}, {"name": "name4", "value": [0, 5]}, {"name": "name5", "value": [1, 1]}, {"name": "name6", "value": [2, 8]}, {"name": "name7", "value": [3, 4]}, {"name": "name8", "value": [0, 11]}, {"name": "name9", "value": [1, 7]}, {"name": "name10", "value": [2, 3]}], "labelLayout": {"hideOverlap": true, "moveOverlap": "shiftY"}, "labelLine": {"show": true, "length2": 10}, "emphasis": {"focus": "self", "label": {"fontSize": 18}}}], "stateAnimation": {"duration": 20}}}
+      ]
+    },
+    {
+      "name": "visualMap: hover on the bar and the sectors",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "visualMap": {"top": 0, "right": 0, "type": "continuous", "min": 0, "max": 5, "calculable": true, "inRange": {"color": ["#0000ff", "#ff0000"], "symbolSize": [10, 40], "opacity": [0.4, 1]}, "outOfRange": {"color": "#cccccc"}}, "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 590, 20]},
+        {"mouse": ["mousemove", 588, 40]},
+        {"mouse": ["mousemove", 300, 200]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "visualMap: colour, opacity and symbol size",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 4, 5, 6, 7], [2, 3, 4, 5, 6]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "visualMap": {"top": 0, "right": 0, "type": "continuous", "min": 0, "max": 5, "calculable": true, "inRange": {"color": ["#0000ff", "#ff0000"], "symbolSize": [10, 40], "opacity": [0.4, 1]}, "outOfRange": {"color": "#cccccc"}}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "selectDataRange", "selected": [1.5, 5]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "selectDataRange", "selected": [0, 2.2]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[3, 4, 5, 6, 7], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [4, 5, 6, 7, 8]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "visualMap": {"top": 0, "right": 0, "type": "continuous", "min": 0, "max": 5, "calculable": true, "inRange": {"color": ["#0000ff", "#ff0000"], "symbolSize": [10, 40], "opacity": [0.4, 1]}, "outOfRange": {"color": "#cccccc"}}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "selectDataRange", "selected": [0, 5]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 2}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[2, 3, 4, 5, 6], [3, 4, 5, 6, 7], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5]], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "visualMap": {"top": 0, "right": 0, "type": "continuous", "min": 0, "max": 5, "calculable": true, "inRange": {"color": ["#0000ff", "#ff0000"], "symbolSize": [10, 40], "opacity": [0.4, 1]}, "outOfRange": {"color": "#cccccc"}}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 2}}
+      ]
+    },
+    {
+      "name": "markers: added and removed under the pointer",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3, 2], "markPoint": {"data": [{"type": "max", "name": "m"}, {"type": "min", "name": "n"}, {"coord": [2, 2]}], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markLine": {"data": [{"type": "average"}, {"yAxis": 2}, [{"coord": [0, 1]}, {"coord": [3, 2]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markArea": {"label": {"show": true}, "data": [[{"name": "A", "xAxis": 0}, {"xAxis": 1}], [{"yAxis": 1, "itemStyle": {"color": "#ffeeaa"}}, {"yAxis": 2}]], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 90, 60]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 1, 2, 4], "markPoint": {"data": []}, "markLine": {"data": []}, "markArea": {"data": []}}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 300, 180]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [2, 3, 1, 1], "markPoint": {"data": [{"type": "max", "name": "m"}, {"type": "min", "name": "n"}, {"coord": [3, 2]}, {"x": 100, "y": 60, "value": 9, "symbolSize": 20}], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markLine": {"data": [{"type": "average"}, {"yAxis": 3}, [{"coord": [0, 1]}, {"coord": [3, 3]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markArea": {"label": {"show": true}, "data": [[{"name": "A", "xAxis": 0}, {"xAxis": 1}], [{"yAxis": 1, "itemStyle": {"color": "#ffeeaa"}}, {"yAxis": 3}], [{"coord": [2, 1]}, {"coord": [3, 2]}]], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "markers: update without animation",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "animation": false, "series": [{"type": "bar", "data": [1, 2, 3, 2], "markPoint": {"data": [{"type": "max", "name": "m"}, {"type": "min", "name": "n"}, {"coord": [2, 2]}], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markLine": {"data": [{"type": "average"}, {"yAxis": 2}, [{"coord": [0, 1]}, {"coord": [3, 2]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markArea": {"label": {"show": true}, "data": [[{"name": "A", "xAxis": 0}, {"xAxis": 1}], [{"yAxis": 1, "itemStyle": {"color": "#ffeeaa"}}, {"yAxis": 2}]], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}}]}},
+        {"mouse": ["mousemove", 90, 60]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "animation": false, "series": [{"type": "bar", "data": [3, 1, 2, 4], "markPoint": {"data": [{"type": "max", "name": "m"}, {"type": "min", "name": "n"}, {"coord": [3, 2]}, {"x": 100, "y": 60, "value": 9, "symbolSize": 20}], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markLine": {"data": [{"type": "average"}, {"yAxis": 3}, [{"coord": [0, 1]}, {"coord": [3, 3]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "markArea": {"label": {"show": true}, "data": [[{"name": "A", "xAxis": 0}, {"xAxis": 1}], [{"yAxis": 1, "itemStyle": {"color": "#ffeeaa"}}, {"yAxis": 3}], [{"coord": [2, 1]}, {"coord": [3, 2]}]], "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}}]}},
+        {"mouse": ["mousemove", 300, 180]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "markLine: highlight and selection of the series",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3, 2], "markLine": {"data": [{"type": "average"}, {"yAxis": 2}, [{"coord": [0, 1]}, {"coord": [3, 2]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 1, 2, 4], "markLine": {"data": [{"type": "average"}, {"yAxis": 3}, [{"coord": [0, 1]}, {"coord": [3, 3]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 2}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [2, 3, 1, 1], "markLine": {"data": [{"type": "average"}, {"yAxis": 1}, [{"coord": [0, 1]}, {"coord": [3, 1]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3, 2], "markLine": {"data": [{"type": "average"}, {"yAxis": 3}, [{"coord": [0, 1]}, {"coord": [3, 3]}], [{"type": "min"}, {"type": "max"}]], "label": {"show": true}, "emphasis": {"itemStyle": {"color": "#ff00ff", "borderWidth": 3}, "label": {"fontSize": 20, "show": true}, "lineStyle": {"width": 8, "color": "#ff0000"}}, "blur": {"itemStyle": {"opacity": 0.2}, "lineStyle": {"opacity": 0.15}, "label": {"opacity": 0.3}}}, "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "downplay", "seriesIndex": 0}}
+      ]
+    },
+    {
+      "name": "axisPointer: cross that follows the pointer over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "tooltip": {"showContent": false, "trigger": "axis", "axisPointer": {"type": "cross"}}, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "series": [{"type": "line", "data": [4, 9, 5, 1, 6, 2, 7, 3, 8, 4, 9, 5], "emphasis": {"focus": "self"}}, {"type": "line", "data": [7, 3, 8, 4, 9, 5, 1, 6, 2, 7, 3, 8]}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 200, 150]},
+        {"mouse": ["mousemove", 300, 150]},
+        {"mouse": ["mousemove", 301, 250]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "tooltip": {"showContent": false, "trigger": "axis", "axisPointer": {"type": "cross"}}, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "series": [{"type": "line", "data": [7, 3, 8, 4, 9, 5, 1, 6, 2, 7, 3, 8], "emphasis": {"focus": "self"}}, {"type": "line", "data": [1, 6, 2, 7, 3, 8, 4, 9, 5, 1, 6, 2]}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 420, 100]},
+        {"mouse": ["mousemove", 20, 390]},
+        {"mouse": ["mousemove", 200, 300]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "axisPointer: shadow on a time axis",
+      "steps": [
+        {"option": {"useUTC": true, "animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "time"}, "yAxis": {"type": "log"}, "series": [{"type": "line", "data": [[1600000000000, 4], [1600086400000, 9], [1600172800000, 5], [1600259200000, 1], [1600345600000, 6], [1600432000000, 2], [1600518400000, 7], [1600604800000, 3], [1600691200000, 8], [1600777600000, 4], [1600864000000, 9], [1600950400000, 5]]}], "tooltip": {"showContent": false, "trigger": "axis", "axisPointer": {"type": "shadow"}}, "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 200, 150]},
+        {"mouse": ["mousemove", 300, 150]},
+        {"mouse": ["mousemove", 320, 280]},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 2}},
+        {"mouse": ["mousemove", 420, 100]},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 2}},
+        {"mouse": ["mousemove", 5, 5]},
+        {"action": {"type": "updateAxisPointer", "x": 250, "y": 200, "currTrigger": "mousemove"}},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "axisPointer: polar",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "polar": {}, "angleAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [4, 9, 5, 1, 6, 2, 7, 3, 8, 4, 9, 5]}], "tooltip": {"showContent": false, "trigger": "axis", "axisPointer": {"type": "line"}}, "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 200, 150]},
+        {"mouse": ["mousemove", 300, 150]},
+        {"mouse": ["mousemove", 320, 280]},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 2}},
+        {"mouse": ["mousemove", 420, 100]},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 2}},
+        {"mouse": ["mousemove", 5, 5]},
+        {"action": {"type": "updateAxisPointer", "x": 250, "y": 200, "currTrigger": "mousemove"}},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "dataZoom: hover on the slider",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "showDetail": true, "emphasis": {"handleStyle": {"color": "#ff0000"}, "moveHandleStyle": {"color": "#00ff00"}, "handleLabel": {"show": true}}, "handleLabel": {"show": true}}, "series": [{"type": "bar", "data": [4, 9, 5, 1, 6, 2, 7, 3, 8, 4, 9, 5]}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 150, 348]},
+        {"mouse": ["mousemove", 250, 348]},
+        {"mouse": ["mousemove", 300, 348]},
+        {"mouse": ["mousemove", 430, 348]},
+        {"mouse": ["mousemove", 300, 150]},
+        {"mouse": ["mousemove", 300, 348]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "legend: scrolling and toggling",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 2}]}], "legend": {"type": "scroll", "width": 120, "data": ["n0", "n1", "n2", "n3"], "animationDurationUpdate": 20}, "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "legendScroll", "scrollDataIndex": 2, "legendIndex": 0}},
+        {"mouse": ["mousemove", 300, 380]},
+        {"action": {"type": "legendScroll", "scrollDataIndex": 0, "legendIndex": 0}},
+        {"mouse": ["mousemove", 330, 380]},
+        {"action": {"type": "legendToggleSelect", "name": "n1"}}
+      ]
+    },
+    {
+      "name": "chord: hover over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 1}, {"source": "b", "target": "c", "value": 2}, {"source": "c", "target": "a", "value": 3}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 300, 150]},
+        {"mouse": ["mousemove", 200, 200]},
+        {"mouse": ["mousemove", 320, 220]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 1}, {"source": "c", "target": "a", "value": 2}], "emphasis": {"focus": "self"}}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 250, 170]},
+        {"mouse": ["mousemove", 400, 150]},
+        {"mouse": ["mousemove", 150, 250]},
+        {"mouse": ["click", 300, 150]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "chord", "label": {"show": true}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 2}, {"source": "b", "target": "c", "value": 3}, {"source": "c", "target": "a", "value": 1}]}], "stateAnimation": {"duration": 20}}},
+        {"mouse": ["mousemove", 240, 250]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "dataZoom: zoom while highlighted",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19"]}, "yAxis": {}, "dataZoom": [{"type": "inside", "start": 20, "end": 60, "filterMode": "filter"}], "series": [{"type": "line", "showAllSymbol": true, "symbolSize": 8, "label": {"show": true}, "data": [4, 11, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 11, 7, 3, 10, 6, 2, 9, 5], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "dataZoom", "dataZoomIndex": 0, "start": 30, "end": 70}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 8}},
+        {"action": {"type": "dataZoom", "dataZoomIndex": 0, "start": 10, "end": 50}},
+        {"action": {"type": "dataZoom", "dataZoomIndex": 0, "start": 50, "end": 90}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 8}},
+        {"action": {"type": "dataZoom", "dataZoomIndex": 0, "start": 10, "end": 60}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19"]}, "yAxis": {}, "dataZoom": [{"type": "inside", "start": 20, "end": 60, "filterMode": "filter"}], "series": [{"type": "line", "showAllSymbol": true, "symbolSize": 8, "label": {"show": true}, "data": [7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 11, 7, 3, 10, 6, 2, 9, 5, 1, 8], "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 4, "borderColor": "#ff00ff"}, "label": {"fontSize": 20}, "lineStyle": {"width": 7}}, "blur": {"itemStyle": {"opacity": 0.3}, "label": {"opacity": 0.2}, "lineStyle": {"opacity": 0.25}}, "select": {"itemStyle": {"borderWidth": 6, "borderColor": "#00ffff"}}, "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 5}},
+        {"action": {"type": "dataZoom", "dataZoomIndex": 0, "start": 0, "end": 100}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 5}}
+      ]
+    },
+    {
+      "name": "label layout of a funnel over updates",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "funnel", "data": [{"value": 1, "name": "a"}, {"value": 2, "name": "b"}], "labelLayout": {"rotate": 20}}], "stateAnimation": {"duration": 20}}},
+        {"option": {"series": [{"label": {"color": "#00f"}}]}},
+        {"option": {"series": [{"label": {"color": "inherit"}, "labelLayout": {"dy": 5, "rotate": -10}}]}},
+        {"resize": [500, 350]}
+      ]
+    },
+    {
+      "name": "label layout and label options that are taken back",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "xAxis": {}, "yAxis": {}, "series": [{"type": "scatter", "data": [[1, 2], [3, 4]], "label": {"show": true, "rotate": 30, "offset": [4, 6]}, "labelLayout": {"dx": 10}}, {"type": "pie", "radius": 60, "center": [450, 120], "data": [1, 2, 3], "labelLayout": {"dx": 5}}, {"type": "line", "data": [[1, 1], [3, 2]], "endLabel": {"show": true}, "labelLayout": {"dx": 5}}], "stateAnimation": {"duration": 20}}},
+        {"option": {"series": [{"symbolSize": 14}, {"startAngle": 80}, {"lineStyle": {"width": 3}}]}},
+        {"option": {"series": [{"label": {"rotate": null, "offset": null}, "labelLayout": null}, {"labelLayout": null}, {}]}}
+      ]
+    },
+    {
+      "name": "sunburst: labels outside in the colour of a state",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "sunburst", "radius": ["15%", "60%"], "label": {"color": "inherit", "position": "outside"}, "data": [{"name": "A", "value": 3, "children": [{"name": "A1", "value": 1}]}, {"name": "B", "value": 2, "emphasis": {"itemStyle": {"color": "#f00"}, "label": {"color": "inherit"}}}], "selectedMode": "multiple"}], "stateAnimation": {"duration": 20}}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "A"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "A"}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "B"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "B"}},
+        {"option": {"series": [{"data": [{"name": "A", "value": 3, "children": [{"name": "A1", "value": 1}]}, {"name": "B", "value": 2, "emphasis": {"itemStyle": {"color": "#00f"}, "label": {"color": "inherit"}}}]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "B"}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "name": "B"}},
+        {"action": {"type": "select", "seriesIndex": 0, "name": "A"}}
+      ]
+    },
+    {
+      "name": "edge labels in the colour of the edge",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "graph", "layout": "none", "edgeLabel": {"show": true, "color": "inherit", "formatter": "e", "distance": 0}, "label": {"show": true}, "lineStyle": {"color": "#c0f"}, "data": [{"name": "a", "x": 0, "y": 0}, {"name": "b", "x": 100, "y": 50}], "links": [{"source": "a", "target": "b"}]}], "stateAnimation": {"duration": 20}}},
+        {"option": {"series": [{"lineStyle": {"color": "#0a0"}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataType": "edge", "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "visualMap: symbols and missing data",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "visualMap": {"min": 0, "max": 10, "inRange": {"symbol": ["circle", "rect", "diamond"]}}, "series": [{"type": "scatter", "data": [[1, 2], [3, null], [2, "-"], [4, 9]]}]}},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "visualMap": {"type": "piecewise", "splitNumber": 3, "precision": null, "min": 0, "max": 10, "inRange": {"symbol": "rect", "color": ["#f00", "#00f"]}}, "series": [{"type": "scatter", "data": [[1, 2], [3, null], [2, "-"], [4, 9]]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "visualMap: line without a mapped colour",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "visualMap": {"min": 0, "max": 10, "inRange": {"symbolSize": [5, 20]}}, "series": [{"type": "line", "data": [1, 2, 7]}]}}
+      ]
+    },
+    {
+      "name": "palette: gradients",
+      "steps": [
+        {"option": {"animation": false, "color": ["green", {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, {"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#ff0"}, {"offset": 1, "color": "#0a0"}]}], "legend": {}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 2, 3]}, {"type": "bar", "name": "B", "data": [2, 3, 1]}, {"type": "line", "name": "C", "data": [3, 1, 2]}]}},
+        {"option": {"animation": false, "color": [{"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#ff0"}, {"offset": 1, "color": "#0a0"}]}, "blue", {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}], "legend": {}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "name": "A", "color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "data": [1, 2, 3]}, {"type": "scatter", "name": "B", "data": [2, 3, 1]}, {"type": "pie", "radius": 50, "data": [{"name": "p", "value": 1}, {"name": "q", "value": 2}, {"name": "r", "value": 3}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "line: symbols and legend with a gradient",
+      "steps": [
+        {"option": {"animation": false, "legend": {}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "name": "A", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}, "data": [1, 2, 3]}, {"type": "scatter", "name": "B", "symbol": "emptyRect", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}, "data": [2, 3, 1]}, {"type": "line", "name": "C", "symbol": "rect", "symbolRotate": 45, "lineStyle": {"width": 5, "type": "dashed", "color": "red"}, "itemStyle": {"borderColor": "blue", "borderWidth": 3}, "data": [2, 2, 1]}, {"type": "line", "name": "D", "symbol": "none", "lineStyle": {"width": 0}, "areaStyle": {}, "data": [1, 1, 1]}]}},
+        {"action": {"type": "legendUnSelect", "name": "A"}},
+        {"action": {"type": "legendUnSelect", "name": "C"}}
+      ]
+    },
+    {
+      "name": "markLine: images at the ends, precision as a string",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "data": [1.234, 2, 3], "markLine": {"precision": "1", "symbol": ["image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "circle"], "data": [{"type": "average"}]}}]}}
+      ]
+    },
+    {
+      "name": "markArea: open and unknown ends",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 2, 3], "markArea": {"data": [[{"yAxis": 1}, {"yAxis": null}]]}}]}}
+      ]
+    },
+    {
+      "name": "visualMap: numeric categories, more categories than colors, splitNumber null",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category"}, "yAxis": {"type": "category"}, "visualMap": {"type": "piecewise", "categories": [0, 1, 2], "inRange": {"color": ["#f00", "#0f0"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 0], [0, 1, 1], [1, 0, 2]]}]}},
+        {"option": {"animation": false, "xAxis": {"type": "category"}, "yAxis": {"type": "category"}, "visualMap": {"type": "piecewise", "min": 0, "max": 10, "splitNumber": null}, "series": [{"type": "heatmap", "data": [[0, 0, 0], [0, 1, 1], [1, 0, 2]]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "markLine: lists with less than two entries",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbol": ["none"]}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbol": ["circle"]}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbol": []}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbolSize": [8]}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbolRotate": [90]}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "line", "data": [1, 5, 3], "markLine": {"data": [{"yAxis": 2}], "symbolOffset": [0]}}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "lines: label",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "lines", "coordinateSystem": "cartesian2d", "label": {"show": true}, "data": [{"coords": [[1, 1], [5, 5]], "name": "nm", "value": null}]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "lines", "coordinateSystem": "cartesian2d", "label": {"show": true, "distance": 5}, "data": [{"coords": [[1, 1], [5, 5]], "name": "nm", "value": null}]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {}, "yAxis": {}, "series": [{"type": "lines", "coordinateSystem": "cartesian2d", "label": {"show": true, "position": "middle"}, "data": [{"coords": [[1, 1], [5, 5]], "name": "nm", "value": null}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "graphic: fields of textConfig that become null",
+      "steps": [
+        {"option": {"animation": false, "graphic": {"elements": [{"type": "rect", "id": "a", "shape": {"x": 100, "y": 100, "width": 80, "height": 40}, "style": {"fill": "#5470c6"}, "textContent": {"type": "text", "style": {"text": "label"}}, "textConfig": {"position": "bottom", "rotation": 0.5, "distance": 10, "insideFill": "#f00", "offset": [3, 4]}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "a", "textConfig": {"position": "inside", "distance": null, "offset": null}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "a", "textConfig": {"insideFill": null, "rotation": null}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "a", "textConfig": {"position": null}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "a", "textConfig": {"position": "nowhere"}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "a", "textConfig": {"position": ["25%", 7]}}]}}}
+      ]
+    },
+    {
+      "name": "graphic: arc, text with a gradient, font and align that are taken back",
+      "steps": [
+        {"option": {"animation": false, "graphic": {"elements": [{"type": "arc", "id": "arc", "shape": {"cx": 100, "cy": 100, "r": 40, "startAngle": 0, "endAngle": 2}, "style": {"stroke": "#ee6666", "lineWidth": 3}}, {"type": "text", "id": "t", "x": 200, "y": 100, "style": {"text": "gradient", "font": "20px serif", "align": "right", "verticalAlign": "bottom", "fill": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "red"}, {"offset": 1, "color": "blue"}]}}}]}}},
+        {"option": {"graphic": {"elements": [{"id": "arc", "shape": {"endAngle": 4}}, {"id": "t", "style": {"text": "plain", "fill": "#333"}}]}}}
+      ]
+    },
+    {
+      "name": "bar: names of positions that do not exist",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c", "d", "e"]}, "yAxis": {}, "series": [{"type": "bar", "data": [{"value": 10, "label": {"show": true, "position": "center"}}, {"value": 11, "label": {"show": true, "position": "outer"}}, {"value": 12, "label": {"show": true, "position": "middle"}}, {"value": 13, "label": {"show": true, "position": "insideTopLeft"}}, {"value": 14, "label": {"show": true, "position": [5, "50%"]}}]}]}}
+      ]
+    },
+    {
+      "name": "polar bar: label positions, categories on the angle axis",
+      "steps": [
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c", "d", "e"]}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [{"value": 10, "label": {"show": true, "position": "middle"}}, {"value": 11, "label": {"show": true, "position": "outside"}}, {"value": 12, "label": {"show": true, "position": "insideEnd"}}, {"value": 13, "label": {"show": true, "position": "center"}}, {"value": 14, "label": {"show": true, "position": [5, "50%"]}}]}]}}
+      ]
+    },
+    {
+      "name": "polar bar: label positions, categories on the radius axis",
+      "steps": [
+        {"option": {"animation": false, "polar": {}, "radiusAxis": {"type": "category", "data": ["a", "b", "c", "d", "e"]}, "angleAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [{"value": 10, "label": {"show": true, "position": "middle"}}, {"value": 11, "label": {"show": true, "position": "outside"}}, {"value": 12, "label": {"show": true, "position": "insideEnd"}}, {"value": 13, "label": {"show": true, "position": "center"}}, {"value": 14, "label": {"show": true, "position": [5, "50%"]}}]}]}}
+      ]
+    },
+    {
+      "name": "emphasis.scale as a number",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"], "left": 300}, "yAxis": {}, "grid": {"left": 320}, "series": [{"type": "pie", "center": [150, 200], "radius": 80, "emphasis": {"scale": 1, "scaleSize": 12}, "data": [{"value": 1, "name": "a"}, {"value": 2, "name": "b"}]}, {"type": "pictorialBar", "symbol": "circle", "emphasis": {"scale": 1}, "data": [3, 5]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 1, "dataIndex": 1}},
+        {"option": {"series": [{"emphasis": {"scale": 0}}, {"emphasis": {"scale": 0}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "click selects the item under the pointer when others are filtered",
+      "steps": [
+        {"option": {"animation": false, "legend": {"data": ["a", "b", "c"], "selected": {"a": false}}, "series": [{"type": "pie", "selectedMode": "multiple", "center": [300, 200], "radius": 100, "data": [{"value": 1, "name": "a"}, {"value": 2, "name": "b"}, {"value": 2, "name": "c"}]}]}},
+        {"mouse": ["mousemove", 350, 200]},
+        {"mouse": ["mousedown", 350, 200]},
+        {"mouse": ["mouseup", 350, 200]},
+        {"mouse": ["click", 350, 200]},
+        {"mouse": ["mousemove", 250, 200]},
+        {"mouse": ["mousedown", 250, 200]},
+        {"mouse": ["mouseup", 250, 200]},
+        {"mouse": ["click", 250, 200]},
+        {"mouse": ["mousemove", 350, 200]},
+        {"mouse": ["mousedown", 350, 200]},
+        {"mouse": ["mouseup", 350, 200]},
+        {"mouse": ["click", 350, 200]},
+        {"action": {"type": "legendSelect", "name": "a"}}
+      ]
+    },
+    {
+      "name": "click selects the edge of a graph",
+      "steps": [
+        {"option": {"animation": false, "series": [{"type": "graph", "layout": "none", "left": 100, "top": 100, "width": 400, "height": 200, "symbolSize": 30, "selectedMode": "single", "select": {"lineStyle": {"color": "#f00", "width": 4}, "itemStyle": {"color": "#0f0"}}, "lineStyle": {"width": 10}, "data": [{"name": "p", "x": 0, "y": 0}, {"name": "q", "x": 400, "y": 0}, {"name": "r", "x": 400, "y": 200}], "links": [{"source": "p", "target": "q"}, {"source": "q", "target": "r"}]}]}},
+        {"mouse": ["mousemove", 500, 200]},
+        {"mouse": ["mousedown", 500, 200]},
+        {"mouse": ["mouseup", 500, 200]},
+        {"mouse": ["click", 500, 200]},
+        {"mouse": ["mousemove", 300, 100]},
+        {"mouse": ["mousedown", 300, 100]},
+        {"mouse": ["mouseup", 300, 100]},
+        {"mouse": ["click", 300, 100]},
+        {"mouse": ["mousemove", 100, 100]},
+        {"mouse": ["mousedown", 100, 100]},
+        {"mouse": ["mouseup", 100, 100]},
+        {"mouse": ["click", 100, 100]}
+      ]
+    },
+    {
+      "name": "series.silent",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "silent": true, "selectedMode": "single", "data": [3, 5]}]}},
+        {"mouse": ["mousemove", 180, 300]},
+        {"mouse": ["mousedown", 180, 300]},
+        {"mouse": ["mouseup", 180, 300]},
+        {"mouse": ["click", 180, 300]},
+        {"option": {"series": [{"silent": false}]}},
+        {"mouse": ["mousemove", 180, 300]},
+        {"mouse": ["mousedown", 180, 300]},
+        {"mouse": ["mouseup", 180, 300]},
+        {"mouse": ["click", 180, 300]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: a bar becomes a line and keeps its options",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "z": 2, "label": {"show": true}}]}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: a line becomes a bar and gets its area back",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "xAxis": {"data": ["a", "b", "c"], "boundaryGap": false}, "yAxis": {}, "series": [{"type": "line", "name": "s", "data": [1, 2, 3], "areaStyle": {}, "markPoint": {"data": [{"type": "max"}]}, "markLine": {"data": [{"type": "average"}]}}]}},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: every series stays in its grid",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "grid": [{"left": 40, "top": 60, "width": 200, "height": 250}, {"left": 300, "top": 60, "width": 200, "height": 250}], "xAxis": [{"data": ["a", "b"], "gridIndex": 0}, {"data": ["c", "d", "e"], "gridIndex": 1}], "yAxis": [{"gridIndex": 0}, {"gridIndex": 1}], "series": [{"type": "bar", "data": [1, 2]}, {"type": "bar", "data": [3, 4, 5], "xAxisIndex": 1, "yAxisIndex": 1}]}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: horizontal bars",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "xAxis": {}, "yAxis": {"type": "category", "data": ["a", "b", "c"]}, "series": [{"type": "bar", "data": [1, 2, 3]}]}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: seriesIndex and option",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar", "stack"], "seriesIndex": {"line": [0], "bar": 1}, "option": {"line": {"lineStyle": {"width": 7}, "label": {"show": true}}, "bar": {"itemStyle": {"color": "#0a0"}}, "stack": {"label": {"show": true}}}}}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "label": {"fontSize": 20}}, {"type": "bar", "data": [3, 2, 1]}, {"type": "line", "data": [2, 2, 2]}]}},
+        {"mouse": ["mousemove", 516, 25]},
+        {"mouse": ["mousedown", 516, 25]},
+        {"mouse": ["click", 516, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 545, 25]},
+        {"mouse": ["mousedown", 545, 25]},
+        {"mouse": ["click", 545, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: stack and tiled",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar", "stack"]}}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3]}, {"type": "bar", "data": [3, 2, 1]}]}},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"option": {"yAxis": {"max": 10}}}
+      ]
+    },
+    {
+      "name": "toolbox magicType: a series with its own stack",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "stack"]}}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "stack": "s"}, {"type": "bar", "data": [3, 2, 1], "stack": "s"}, {"type": "bar", "data": [1, 1, 1]}]}},
+        {"mouse": ["mousemove", 545, 25]},
+        {"mouse": ["mousedown", 545, 25]},
+        {"mouse": ["click", 545, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: polar bars do not get an xAxis",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"]}, "radiusAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3], "coordinateSystem": "polar"}]}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 575, 25]},
+        {"mouse": ["mousedown", 575, 25]},
+        {"mouse": ["click", 575, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox magicType: a series that the legend hides",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"]}}}, "legend": {}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 2, 3]}, {"type": "bar", "name": "B", "data": [3, 2, 1]}]}},
+        {"action": {"type": "legendUnSelect", "name": "B"}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"action": {"type": "legendSelect", "name": "B"}}
+      ]
+    },
+    {
+      "name": "toolbox magicType: seriesIndex of a series in the second grid",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"feature": {"magicType": {"type": ["line", "bar"], "seriesIndex": {"line": 1}}}}, "grid": [{"left": 40, "top": 60, "width": 200, "height": 250}, {"left": 300, "top": 60, "width": 200, "height": 250}], "xAxis": [{"data": ["a", "b"], "gridIndex": 0}, {"data": ["c", "d", "e"], "gridIndex": 1}], "yAxis": [{"gridIndex": 0}, {"gridIndex": 1}], "series": [{"type": "bar", "data": [1, 2]}, {"type": "bar", "data": [3, 4, 5], "xAxisIndex": 1, "yAxisIndex": 1}]}},
+        {"mouse": ["mousemove", 546, 25]},
+        {"mouse": ["mousedown", 546, 25]},
+        {"mouse": ["click", 546, 25]},
+        {"mouse": ["mousemove", 300, 390]}
+      ]
+    },
+    {
+      "name": "toolbox: textPosition of the title",
+      "steps": [
+        {"option": {"animation": false, "toolbox": {"left": 100, "top": 100, "feature": {"magicType": {"type": ["line", "bar"], "emphasis": {"iconStyle": {"textPosition": [5, 30]}}}, "restore": {"emphasis": {"iconStyle": {"textPosition": "top"}}}, "saveAsImage": {"emphasis": {"iconStyle": {"textPosition": ["50%", "100%"], "textFill": "#f00", "textBackgroundColor": "#ff0", "textPadding": 5}}}}}}},
+        {"mouse": ["mousemove", 125, 125]},
+        {"mouse": ["mousemove", 184, 125]},
+        {"mouse": ["mousemove", 213, 125]}
+      ]
+    },
+    {
+      "name": "treemap: hideOverlap over an animated update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "labelLayout": {"hideOverlap": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "nA", "children": [{"name": "nA1", "value": 1}, {"name": "nA2", "value": 1}]}, {"name": "nB", "children": [{"name": "nB1", "value": 3}, {"name": "nB2", "value": 5}]}], "labelLayout": {"hideOverlap": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "nA", "children": [{"name": "nA1", "value": 5}, {"name": "nA2", "value": 3}]}, {"name": "nB", "children": [{"name": "nB1", "value": 1}, {"name": "nB2", "value": 1}]}], "labelLayout": {"hideOverlap": true}}]}}
+      ]
+    },
+    {
+      "name": "treemap: breadcrumb over an animated update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "nA", "children": [{"name": "nA1", "value": 1}, {"name": "nA2", "value": 1}]}, {"name": "nB", "children": [{"name": "nB1", "value": 3}, {"name": "nB2", "value": 5}]}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "nA", "children": [{"name": "nA1", "value": 5}, {"name": "nA2", "value": 3}]}, {"name": "nB", "children": [{"name": "nB1", "value": 1}, {"name": "nB2", "value": 1}]}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "nA", "children": [{"name": "nA1", "value": 1}, {"name": "nA2", "value": 1}]}, {"name": "nB", "children": [{"name": "nB1", "value": 3}, {"name": "nB2", "value": 5}]}]}]}}
+      ]
+    },
+    {
+      "name": "treemap: labelLayout with y only over an animated update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "labelLayout": {"y": "50%"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 1}, {"name": "A2", "value": 1}]}, {"name": "B", "children": [{"name": "B1", "value": 3}, {"name": "B2", "value": 5}]}], "labelLayout": {"y": "50%"}}]}}
+      ]
+    },
+    {
+      "name": "treemap: drill down and back up with hideOverlap",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": "zoomToNode", "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "leafDepth": 1, "labelLayout": {"hideOverlap": true}}]}},
+        {"mouse": ["mousemove", 200, 150]},
+        {"mouse": ["mousedown", 200, 150]},
+        {"mouse": ["mouseup", 200, 150]},
+        {"mouse": ["click", 200, 150]},
+        {"mouse": ["mousemove", 280, 374]},
+        {"mouse": ["mousedown", 280, 374]},
+        {"mouse": ["mouseup", 280, 374]},
+        {"mouse": ["click", 280, 374]},
+        {"action": {"type": "highlight", "seriesIndex": 0, "name": "A"}}
+      ]
+    },
+    {
+      "name": "treemap: a colour of a deeper level only",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "animation": false, "levels": [{}, {}, {"color": ["#ff0000", "#00ff00"]}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "animation": false, "levels": [{}, {"color": ["#ff0000", "#00ff00"]}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "animation": false, "levels": [{}, {"itemStyle": {"color": "#0000ff"}}]}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "treemap", "roam": false, "nodeClick": false, "animationDurationUpdate": 20, "data": [{"name": "A", "children": [{"name": "A1", "value": 5}, {"name": "A2", "value": 3}]}, {"name": "B", "children": [{"name": "B1", "value": 1}, {"name": "B2", "value": 1}]}], "animation": false, "levels": [{"color": ["#ff0000", "#00ff00"]}, {"colorSaturation": [0.2, 0.8], "itemStyle": {"borderColorSaturation": 0.5}}]}]}}
+      ]
+    },
+    {
+      "name": "heatmap: label of a state switched on and off over updates",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"label": {"show": false}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"label": {"show": true}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"label": {"show": false}}, "select": {"label": {"show": true}}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"label": {"show": false}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": false}, "emphasis": {"label": {"show": true}}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "heatmap: labelLayout that is taken back",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "labelLayout": {"rotate": 30, "dx": 10}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}}]}, "notMerge": true},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "labelLayout": {"rotate": -30, "y": "20%"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "heatmap: update while highlighted and selected",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 4], [1, 0, 2], [2, 0, 7]], "label": {"show": true}}]}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "sankey: label of a state switched on and off over updates",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"label": {"show": false}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"label": {"show": true}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"label": {"show": false}}, "select": {"label": {"show": true}}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"label": {"show": false}}, "select": {"label": {"show": false}}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"label": {"show": true}}, "label": {"show": false}, "selectedMode": "single"}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "sankey: labelLayout that is taken back",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "labelLayout": {"rotate": 30, "dx": 10}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}]}]}, "notMerge": true},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "labelLayout": {"rotate": -30, "y": "20%"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "sankey: update while highlighted and selected",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 2}, {"source": "a", "target": "c", "value": 3}]}]}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "heatmap: hover and click over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "selectedMode": "single", "select": {"itemStyle": {"borderColor": "#00ff00", "borderWidth": 3}}}]}},
+        {"mouse": ["mousemove", 300, 200]},
+        {"mouse": ["mousedown", 300, 200]},
+        {"mouse": ["mouseup", 300, 200]},
+        {"mouse": ["click", 300, 200]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 2], [1, 0, 6], [2, 0, 9]], "label": {"show": true}}]}},
+        {"mouse": ["mousemove", 302, 202]},
+        {"mouse": ["mousemove", 100, 200]},
+        {"mouse": ["mousemove", 300, 200]},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "heatmap: highlight, update and hover",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"focus": "self"}}]}},
+        {"mouse": ["mousemove", 300, 200]},
+        {"mouse": ["mousemove", 100, 200]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}}]}},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "heatmap: highlight and select after the emphasis is switched off",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "selectedMode": "single", "emphasis": {"focus": "self", "itemStyle": {"borderWidth": 2}}, "select": {"itemStyle": {"borderColor": "#00ff00"}}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"disabled": true}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "unselect", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 5], [2, 0, 9]], "label": {"show": true}, "emphasis": {"disabled": false}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "heatmap: a gradient as the colour of a cell over updates",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], {"value": [1, 0, 5], "visualMap": false, "itemStyle": {"color": "#00ff00"}}, [2, 0, 9]], "label": {"show": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], {"value": [1, 0, 5], "visualMap": false, "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, [2, 0, 9]], "label": {"show": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], {"value": [1, 0, 5], "visualMap": false, "itemStyle": {"color": {"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#000000"}]}}}, [2, 0, 9]], "label": {"show": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], {"value": [1, 0, 5], "visualMap": false, "itemStyle": {"color": "#00ff00"}}, [2, 0, 9]], "label": {"show": true}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {"type": "category", "data": ["d"]}, "visualMap": {"min": 0, "max": 10, "show": false, "inRange": {"color": ["#ff0000", "#0000ff"]}}, "series": [{"type": "heatmap", "data": [[0, 0, 1], {"value": [1, 0, 5], "visualMap": false, "itemStyle": {"color": "none"}}, [2, 0, 9]], "label": {"show": true}}]}}
+      ]
+    },
+    {
+      "name": "sankey: hover over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "emphasis": {"focus": "adjacency"}, "edgeLabel": {"show": true}}]}},
+        {"mouse": ["mousemove", 35, 200]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 2}, {"source": "a", "target": "c", "value": 3}]}]}},
+        {"mouse": ["mousemove", 36, 201]},
+        {"mouse": ["mousemove", 300, 390]},
+        {"mouse": ["mousemove", 36, 201]},
+        {"mouse": ["mousemove", 300, 100]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}]}]}},
+        {"mouse": ["globalout", 0, 0]}
+      ]
+    },
+    {
+      "name": "sankey: label.color 'inherit'",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "label": {"color": "inherit"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "label": {"color": "inherit", "position": "inside"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "label": {"color": "inherit"}, "emphasis": {"label": {"color": "inherit"}}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "sankey: borderRadius over an update",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "itemStyle": {"borderRadius": 5}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "itemStyle": {"borderRadius": 0}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "sankey", "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "a", "target": "c", "value": 2}], "itemStyle": {"borderRadius": [1, 2, 3, 4]}}]}}
+      ]
+    },
+    {
+      "name": "gauge: update while highlighted",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "gauge", "progress": {"show": true}, "data": [{"value": 30, "name": "g"}], "axisLabel": {"show": false}, "axisTick": {"show": false}, "splitLine": {"show": false}, "selectedMode": "single"}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "gauge", "progress": {"show": true}, "data": [{"value": 30, "name": "g"}], "axisLabel": {"show": false}, "axisTick": {"show": false}, "splitLine": {"show": false}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "gauge", "progress": {"show": true}, "data": [{"value": 60, "name": "g"}], "axisLabel": {"show": false}, "axisTick": {"show": false}, "splitLine": {"show": false}}]}},
+        {"mouse": ["mousemove", 300, 190]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "gauge", "progress": {"show": true}, "data": [{"value": 60, "name": "g"}], "axisLabel": {"show": false}, "axisTick": {"show": false}, "splitLine": {"show": false}, "emphasis": {"itemStyle": {"color": "#ff0000"}}}]}},
+        {"mouse": ["mousemove", 301, 190]},
+        {"mouse": ["mousemove", 20, 20]},
+        {"mouse": ["mousemove", 300, 190]},
+        {"action": {"type": "select", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "gauge", "progress": {"show": true}, "data": [{"value": 30, "name": "g"}], "axisLabel": {"show": false}, "axisTick": {"show": false}, "splitLine": {"show": false}}]}}
+      ]
+    },
+    {
+      "name": "chord: ribbons in the gradient of their node",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "chord", "data": [{"name": "a", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, {"name": "b", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#000000"}]}}}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 2}, {"source": "c", "target": "a", "value": 1}], "lineStyle": {"color": "source"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "chord", "data": [{"name": "a", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, {"name": "b", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#000000"}]}}}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 2}, {"source": "c", "target": "a", "value": 1}], "lineStyle": {"color": "target"}}]}},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "stateAnimation": {"duration": 20}, "series": [{"type": "chord", "data": [{"name": "a", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, {"name": "b", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#000000"}]}}}, {"name": "c"}], "links": [{"source": "a", "target": "b", "value": 3}, {"source": "b", "target": "c", "value": 2}, {"source": "c", "target": "a", "value": 1}], "lineStyle": {"color": "gradient"}}]}}
+      ]
+    },
+    {
+      "name": "boxplot: markers in the colour of the series",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "boxplot", "data": [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [3, 4, 5, 6, 7]], "markLine": {"data": [{"type": "average", "valueDim": "Q3"}, [{"coord": ["a", 1]}, {"coord": ["c", 6]}]]}, "markPoint": {"data": [{"coord": ["b", 5]}]}, "markArea": {"data": [[{"xAxis": "a"}, {"xAxis": "b"}]]}}]}}
+      ]
+    },
+    {
+      "name": "visualMap: images as handles, indicator and symbols, a gradient as colour of a piece",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "top": 0, "right": 0, "handleIcon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "indicatorIcon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "indicatorStyle": {"opacity": 0.5}, "inRange": {"color": ["#0000ff", "#ff0000"]}}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}},
+        {"mouse": ["mousemove", 590, 40]},
+        {"mouse": ["mousemove", 585, 80]},
+        {"mouse": ["mousemove", 300, 200]},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "piecewise", "min": 0, "max": 5, "splitNumber": 2, "top": 0, "right": 0, "selectedMode": true, "inRange": {"symbol": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "color": ["#0000ff", "#ff0000"]}}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true},
+        {"mouse": ["mousemove", 590, 20]},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "piecewise", "top": 0, "right": 0, "pieces": [{"min": 0, "max": 2, "color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, {"min": 2, "max": 6, "color": "#00ff00", "symbol": "diamond"}]}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "visualMap: side of the labels near the middle of the chart",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "left": 265, "top": 10, "padding": 20}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "left": 235, "top": 10, "padding": 20}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "left": 265, "top": 10, "padding": [5, 5, 5, 20]}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "left": 10, "top": 165, "padding": 20, "orient": "horizontal"}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "visualMap": {"type": "continuous", "min": 0, "max": 5, "calculable": true, "left": 10, "top": 145, "padding": 20, "orient": "horizontal"}, "series": [{"type": "scatter", "symbolSize": 20, "data": [1, 3, 5]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "dataZoom: images, gradients and patterns on the slider",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "handleIcon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "moveHandleIcon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "handleStyle": {"opacity": 0.5}, "fillerColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}, "backgroundColor": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}, "borderColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#0000ff"}]}, "dataBackground": {"areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#00ff00"}]}, "opacity": 0.4, "shadowBlur": 3}, "lineStyle": {"color": "#123456", "width": 2, "type": "dashed", "opacity": 0.7}}, "selectedDataBackground": {"areaStyle": {"color": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}}, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#00ff00"}]}}}}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "brushSelect": false, "handleIcon": "circle", "handleStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}, "borderColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}, "borderWidth": 3, "borderType": "dashed"}, "moveHandleStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#00ff00"}]}}, "showDataShadow": false}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "handleColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}, "handleSize": 40, "dataBackgroundColor": "#ff0000", "borderColor": "#00ff00"}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "orient": "vertical", "handleIcon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "left": 10, "width": 30, "moveHandleStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#00ff00"}]}}}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "dataZoom: labels of a slider without realtime",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "realtime": false, "handleLabel": {"show": true}}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}},
+        {"mouse": ["mousemove", 184, 370]},
+        {"mouse": ["mousedown", 184, 370]},
+        {"mouse": ["mousemove", 240, 370]},
+        {"mouse": ["mousemove", 270, 370]},
+        {"mouse": ["mouseup", 270, 370]},
+        {"mouse": ["mousemove", 330, 350]},
+        {"mouse": ["mousedown", 330, 350]},
+        {"mouse": ["mousemove", 300, 350]},
+        {"mouse": ["mousemove", 270, 350]},
+        {"mouse": ["mouseup", 270, 350]}
+      ]
+    },
+    {
+      "name": "dataZoom: slider without realtime and brushSelect",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11"]}, "yAxis": {}, "dataZoom": {"type": "slider", "start": 20, "end": 70, "realtime": false, "brushSelect": false, "handleLabel": {"show": true}}, "series": [{"type": "line", "data": [4, 9, 5, 1, null, 2, 7, 3, 8, 4, 9, 5]}]}},
+        {"mouse": ["mousemove", 300, 370]},
+        {"mouse": ["mousedown", 300, 370]},
+        {"mouse": ["mousemove", 330, 370]},
+        {"mouse": ["mousemove", 360, 370]},
+        {"mouse": ["mouseup", 360, 370]}
+      ]
+    },
+    {
+      "name": "dataZoom: slider without realtime on an axis with alignTicks",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": [{"alignTicks": true}, {}], "dataZoom": {"type": "slider", "orient": "vertical", "yAxisIndex": [0, 1], "realtime": false, "start": 10, "end": 80, "handleLabel": {"show": true}}, "series": [{"type": "line", "data": [4, 9.3, 5]}, {"type": "line", "yAxisIndex": 1, "data": [120, 337, 411]}]}},
+        {"mouse": ["mousemove", 570, 119]},
+        {"mouse": ["mousedown", 570, 119]},
+        {"mouse": ["mousemove", 570, 160]},
+        {"mouse": ["mousemove", 570, 205]},
+        {"mouse": ["mouseup", 570, 205]}
+      ]
+    },
+    {
+      "name": "timeline: styles of the line and the symbols",
+      "steps": [
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 1, "checkpointStyle": {"animationDuration": 20, "color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "lineStyle": {"cap": "butt", "width": 5}, "progress": {"lineStyle": {"width": 9}}, "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"action": {"type": "timelineChange", "currentIndex": 3}},
+        {"action": {"type": "timelineChange", "currentIndex": 0}},
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 2, "checkpointStyle": {"animationDuration": 20, "color": "#00ff00", "symbolSize": 20, "symbolRotate": 45, "symbol": "rect"}, "symbol": "emptyRect", "symbolSize": [10, 20], "symbolRotate": 30}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"action": {"type": "timelineChange", "currentIndex": 1}}
+      ]
+    },
+    {
+      "name": "timeline: images as symbols",
+      "steps": [
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 1, "symbol": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "checkpointStyle": {"symbol": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "animationDuration": 20, "opacity": 0.5}, "itemStyle": {"opacity": 0.4}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"action": {"type": "timelineChange", "currentIndex": 3}},
+        {"mouse": ["mousemove", 300, 358]}
+      ]
+    },
+    {
+      "name": "timeline: empty and path symbols",
+      "steps": [
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 1, "symbol": "emptyCircle", "checkpointStyle": {"symbol": "emptyDiamond", "animation": false}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"action": {"type": "timelineChange", "currentIndex": 3}},
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 0, "symbol": "path://M0 0L10 0L5 10Z", "checkpointStyle": {"symbol": "path://M0 0L10 0L5 10Z", "animation": false}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "timeline: symbolOffset",
+      "steps": [
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 1, "checkpointStyle": {"animationDuration": 20, "symbolOffset": [7, 3]}, "symbolOffset": ["50%", 4]}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"action": {"type": "timelineChange", "currentIndex": 3}},
+        {"action": {"type": "timelineChange", "currentIndex": 2}}
+      ]
+    },
+    {
+      "name": "timeline: dragging the pointer",
+      "steps": [
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 0, "checkpointStyle": {"animationDuration": 20}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"mouse": ["mousemove", 207, 357]},
+        {"mouse": ["mousedown", 207, 357]},
+        {"mouse": ["mousemove", 240, 357]},
+        {"mouse": ["mousemove", 330, 360]},
+        {"mouse": ["mousemove", 380, 360]},
+        {"mouse": ["mouseup", 380, 360]},
+        {"option": {"options": [{"series": [{"data": [0, 2, 3]}]}, {"series": [{"data": [1, 3, 3]}]}, {"series": [{"data": [2, 4, 3]}]}, {"series": [{"data": [3, 5, 3]}]}], "baseOption": {"animation": false, "timeline": {"axisType": "category", "data": ["2001", "2002", "2003", "2004"], "currentIndex": 1, "realtime": false, "checkpointStyle": {"animationDuration": 20}}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar"}]}}},
+        {"mouse": ["mousemove", 281, 357]},
+        {"mouse": ["mousedown", 281, 357]},
+        {"mouse": ["mousemove", 400, 357]},
+        {"mouse": ["mouseup", 400, 357]}
+      ]
+    },
+    {
+      "name": "legend: colour 'inherit' and fonts of the text",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "legend": {"textStyle": {"color": "#ff0000", "backgroundColor": "inherit", "padding": 3, "textBorderColor": "inherit", "textBorderWidth": 2, "borderColor": "inherit", "borderWidth": 1}}}},
+        {"action": {"type": "legendUnSelect", "name": "A"}},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "legend": {"formatter": "{a|{name}} {b|x}", "textStyle": {"color": "#00aa00", "fontSize": 15, "fontWeight": "bold", "rich": {"a": {"color": "inherit"}, "b": {"backgroundColor": "inherit", "color": "#ffffff", "padding": 2}}}}}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "legend": {"textStyle": {"fontSize": 16, "fontStyle": "italic", "fontFamily": "serif", "lineHeight": 30}}}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "legend: images as page icons",
+      "steps": [
+        {"option": {"animation": false, "series": [{"type": "pie", "radius": ["20%", "60%"], "data": [{"name": "n0", "value": 1}, {"name": "n1", "value": 2}, {"name": "n2", "value": 3}, {"name": "n3", "value": 4}]}], "legend": {"type": "scroll", "width": 120, "pageIcons": {"horizontal": ["image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="]}}}},
+        {"action": {"type": "legendScroll", "scrollDataIndex": 2, "legendIndex": 0}}
+      ]
+    },
+    {
+      "name": "axisPointer: gradient, pattern and image as handle",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisPointer": {"value": "b", "handle": {"show": true, "color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}, "borderColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#00ff00"}, {"offset": 1, "color": "#0000ff"}]}, "borderWidth": 2, "size": 40}}}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "tooltip": {}}},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisPointer": {"value": "b", "handle": {"show": true, "color": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}, "opacity": 0.5}}}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "tooltip": {}}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisPointer": {"value": "b", "handle": {"show": true, "icon": "image://data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "opacity": 0.5}}}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "tooltip": {}}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisPointer": {"value": "b", "handle": {"show": true, "color": "#ff0000"}}}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "tooltip": {}}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisPointer": {"value": "b", "handle": {"show": true, "borderColor": "#00ff00", "borderWidth": 3}}}, "yAxis": {}, "series": [{"type": "bar", "name": "A", "data": [1, 3, 5]}, {"type": "line", "name": "B", "data": [2, 3, 1]}], "tooltip": {}}}
+      ]
+    },
+    {
+      "name": "axes: gradients and patterns as colours of the lines and areas",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c", "d"], "axisLine": {"lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "width": 3}}, "axisTick": {"show": true}, "splitLine": {"show": true, "lineStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, "#0a0"], "type": "dashed"}}, "splitArea": {"show": true, "areaStyle": {"color": [{"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#0ff"}, {"offset": 1, "color": "#f0f"}]}, "rgba(0,0,0,0.1)"], "opacity": 0.5}}}, "yAxis": {"splitLine": {"lineStyle": {"color": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}, "type": [4, 2]}}, "minorTick": {"show": true, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}}, "axisTick": {"show": true, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}}}, "minorSplitLine": {"show": true, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, "type": "dotted"}}}, "series": [{"type": "line", "data": [1, 2, 3, 4]}]}, "notMerge": true},
+        {"option": {"animation": false, "singleAxis": {"min": 0, "max": 10, "top": 50, "height": 200, "axisLine": {"lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}}, "splitLine": {"lineStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}], "width": 2}}, "splitArea": {"show": true, "areaStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, {"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#0ff"}, {"offset": 1, "color": "#f0f"}]}]}}}, "series": [{"type": "scatter", "coordinateSystem": "singleAxis", "data": [1, 5, 8]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "radiusAxis": {"splitLine": {"lineStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "#0a0"], "type": [4, 2]}}, "minorTick": {"show": true}, "minorSplitLine": {"show": true, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}}}, "splitArea": {"show": true, "areaStyle": {"color": [{"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#0ff"}, {"offset": 1, "color": "#f0f"}]}, {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}]}}}, "angleAxis": {"min": 0, "max": 360, "axisLine": {"lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "type": "dashed"}}, "splitLine": {"show": true, "lineStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, "#00a"], "type": "dotted"}}, "minorTick": {"show": true}, "minorSplitLine": {"show": true, "lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}}, "splitArea": {"show": true, "areaStyle": {"color": [{"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}, {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}]}}}, "series": [{"type": "scatter", "coordinateSystem": "polar", "data": [[1, 30], [3, 200]]}]}, "notMerge": true},
+        {"option": {"animation": false, "radar": {"indicator": [{"name": "a", "max": 10}, {"name": "b", "max": 10}, {"name": "c", "max": 10}], "axisLine": {"lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}}}, "splitLine": {"lineStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "repeat": "repeat"}], "type": [5, 3]}}, "splitArea": {"areaStyle": {"color": [{"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, {"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#0ff"}, {"offset": 1, "color": "#f0f"}]}]}}}, "series": [{"type": "radar", "data": [[1, 5, 8]]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "axis: break area",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b"]}, "yAxis": {"axisLine": {"show": false}, "breakArea": {"zigzagMinSpan": 20, "zigzagMaxSpan": 20, "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "borderColor": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}, "borderWidth": 2}}, "breaks": [{"start": 20, "end": 90, "gap": "5%"}]}, "series": [{"type": "bar", "data": [10, 100]}]}, "notMerge": true},
+        {"option": {"animation": false, "yAxis": {"type": "category", "data": ["a", "b"]}, "xAxis": {"axisLine": {"show": false}, "breakArea": {"zigzagMinSpan": 20, "zigzagMaxSpan": 20, "zigzagAmplitude": 0}, "breaks": [{"start": 20, "end": 90, "gap": 0}]}, "series": [{"type": "bar", "data": [10, 100]}]}, "notMerge": true},
+        {"option": {"animation": false, "singleAxis": {"min": 0, "max": 100, "top": 50, "height": 200, "axisLine": {"show": false}, "breakArea": {"zigzagMinSpan": 20, "zigzagMaxSpan": 20}, "breaks": [{"start": 20, "end": 60, "gap": 10}]}, "series": [{"type": "scatter", "coordinateSystem": "singleAxis", "data": [1, 75, 98]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "matrix: dashed borders and text that is larger than its cell",
+      "steps": [
+        {"option": {"animation": false, "matrix": {"x": {"data": ["A long column name", "B"], "dividerLineStyle": {"type": "dashed", "width": 2}, "itemStyle": {"borderType": "dotted", "borderWidth": 1}}, "y": {"data": ["U", "V"], "dividerLineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "type": [6, 3], "width": 2}}, "backgroundStyle": {"borderType": [5, 2], "borderWidth": 2}, "body": {"itemStyle": {"borderType": "dashed", "borderWidth": 3, "color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#0f0"}, {"offset": 1, "color": "#ff0"}]}}, "data": [{"coord": [0, 0], "value": "text that does not fit into the cell of this matrix", "label": {"rotate": 20}}, {"coord": [1, 1], "value": 7, "label": {"overflow": "none"}}, {"coord": [1, 0], "value": 8, "label": {"position": "insideTopLeft"}, "itemStyle": {"borderWidth": 0}}]}, "width": 160, "height": 60}}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "axis and graph: 1 instead of true",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"], "axisTick": {"show": 1, "alignWithLabel": 1}, "splitLine": {"show": 1}}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "graph", "layout": "circular", "circular": {"rotateLabel": 1}, "label": {"show": true}, "symbolSize": 10, "data": [{"name": "n1"}, {"name": "n2"}, {"name": "n3"}, {"name": "n4"}], "links": [{"source": "n1", "target": "n2"}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "radar: symbols in a gradient",
+      "steps": [
+        {"option": {"animation": false, "color": [{"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, {"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#ff0"}, {"offset": 1, "color": "#0a0"}]}], "radar": {"indicator": [{"name": "a", "max": 10}, {"name": "b", "max": 10}, {"name": "c", "max": 10}]}, "series": [{"type": "radar", "symbolSize": 12, "areaStyle": {}, "data": [{"value": [4, 3, 5]}, {"value": [8, 9, 7], "symbol": "circle", "label": {"show": true}}, {"value": [2, 9, 3], "symbol": "emptyRect", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "#f00"}, {"offset": 1, "color": "#00f"}]}, "opacity": 0.5}}]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "downplay", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "color": [{"type": "radial", "x": 0.5, "y": 0.5, "r": 0.5, "colorStops": [{"offset": 0, "color": "#ff0"}, {"offset": 1, "color": "#0a0"}]}, "red"], "series": [{"data": [{"value": [4, 3, 5], "symbol": "triangle"}, {"value": [8, 9, 7], "symbol": "circle"}]}]}}
+      ]
+    },
+    {
+      "name": "radar: image symbols",
+      "steps": [
+        {"option": {"animation": false, "radar": {"indicator": [{"name": "a", "max": 10}, {"name": "b", "max": 10}, {"name": "c", "max": 10}]}, "series": [{"type": "radar", "symbol": "image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "symbolSize": 20, "label": {"show": true}, "data": [{"value": [4, 3, 5]}, {"value": [8, 9, 7], "itemStyle": {"opacity": 0.5}}]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "geo: label formatter of the states",
+      "steps": [
+        {"option": {"animation": false, "stateAnimation": {"duration": 0}, "geo": {"map": "sq", "selectedMode": "multiple", "label": {"show": true, "formatter": "n {a}"}, "emphasis": {"label": {"show": true, "formatter": "e {a}"}}, "select": {"label": {"show": true, "formatter": "s {a}"}}, "blur": {"label": {"show": true, "formatter": "b {a}"}}, "regions": [{"name": "r2", "label": {"formatter": "own"}, "emphasis": {"label": {"formatter": "own e"}}}]}}},
+        {"action": {"type": "highlight", "geoIndex": 0, "name": "r0"}},
+        {"action": {"type": "geoSelect", "geoIndex": 0, "name": "r1"}},
+        {"action": {"type": "downplay", "geoIndex": 0, "name": "r0"}},
+        {"action": {"type": "highlight", "geoIndex": 0, "name": "r2"}},
+        {"option": {"animation": false, "geo": {"label": {"formatter": "N {a}"}, "emphasis": {"focus": "self", "label": {"formatter": null}}}}},
+        {"action": {"type": "highlight", "geoIndex": 0, "name": "r1"}}
+      ]
+    },
+    {
+      "name": "image symbols: labels of a line, a circular graph and a radial tree",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "symbol": "image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "symbolSize": 20, "endLabel": {"show": true}, "data": [1, {"value": 3, "label": {"show": true}}, 2], "emphasis": {"label": {"show": true, "color": "red"}}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "series": [{"type": "graph", "layout": "circular", "circular": {"rotateLabel": true}, "symbol": "image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "symbolSize": 20, "label": {"show": true, "position": "right"}, "data": [{"name": "a"}, {"name": "b"}, {"name": "c"}, {"name": "d"}, {"name": "e"}], "links": [{"source": "a", "target": "c"}]}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "tree", "layout": "radial", "symbol": "image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "symbolSize": 20, "label": {"position": null}, "data": [{"name": "r", "children": [{"name": "a", "children": [{"name": "a1"}, {"name": "a2"}]}, {"name": "b"}, {"name": "c"}, {"name": "d"}]}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "labels in the inherited colour of a gradient, cartesian",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "inside", "color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "scatter", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "line", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "pictorialBar", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}}
+      ]
+    },
+    {
+      "name": "labels in the inherited colour of a gradient, other series",
+      "steps": [
+        {"option": {"animation": false, "series": [{"type": "pie", "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"color": "inherit"}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"animation": false, "series": [{"type": "funnel", "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "right", "color": "inherit"}}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "funnel", "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "inside", "color": "inherit"}}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "treemap", "data": [{"name": "a", "value": 1, "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}, {"name": "b", "value": 2}], "label": {"color": "inherit"}}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "sunburst", "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"color": "inherit"}}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "sunburst", "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"color": "inherit", "position": "outside"}}]}, "notMerge": true},
+        {"option": {"animation": false, "radar": {"indicator": [{"name": "x", "max": 6}, {"name": "y", "max": 6}, {"name": "z", "max": 6}]}, "series": [{"type": "radar", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "symbolSize": 10, "label": {"show": true, "position": "top", "color": "inherit"}, "data": [{"value": [3, 4, 5]}]}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "graph", "layout": "none", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "right", "color": "inherit"}, "data": [{"name": "p", "x": 0, "y": 0}, {"name": "q", "x": 100, "y": 50}]}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "tree", "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "right", "color": "inherit"}, "data": [{"name": "r", "children": [{"name": "c1"}, {"name": "c2"}]}]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "labels with background and border in the inherited colour",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "itemStyle": {"color": "#abcdef"}, "label": {"show": true, "position": "top", "color": "inherit", "backgroundColor": "inherit", "borderColor": "inherit", "borderWidth": 1}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit", "backgroundColor": "inherit"}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "scatter", "data": [3, 5], "itemStyle": {"color": "#abcdef"}, "label": {"show": true, "position": "top", "color": "inherit", "backgroundColor": "inherit", "borderColor": "inherit", "borderWidth": 1}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "scatter", "data": [3, 5], "itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}, "label": {"show": true, "position": "top", "color": "inherit", "backgroundColor": "inherit"}}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "flags as numbers",
+      "steps": [
+        {"option": {"animation": false, "legend": {"show": 1}, "timeline": null, "xAxis": {"data": ["a", "b"], "show": 1, "axisTick": {"inside": 1}}, "yAxis": {"inverse": 1, "axisLabel": {"inside": 1}}, "series": [{"type": "bar", "data": [3, 5], "name": "s", "showBackground": 1, "label": {"show": 1}, "emphasis": {"disabled": 1}}, {"type": "line", "name": "l", "data": [2, null, 1], "connectNulls": 1, "label": {"show": 0}, "emphasis": {"label": {"show": 1}}}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"action": {"type": "highlight", "seriesIndex": 1, "dataIndex": 0}},
+        {"option": {"animation": false, "legend": {"show": 0}, "series": [{"type": "pie", "clockwise": 0, "avoidLabelOverlap": 0, "label": {"show": 1}, "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "emphasis": {"label": {"show": 0}}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}},
+        {"option": {"animation": false, "series": [{"type": "sunburst", "clockwise": 0, "data": [{"name": "a", "value": 1}, {"name": "b", "value": 2}], "label": {"show": 1}, "emphasis": {"label": {"show": 0}}}]}, "notMerge": true},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 1}}
+      ]
+    },
+    {
+      "name": "heatmap: a cell that gets its value in an update",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"data": ["y"]}, "visualMap": {"min": 0, "max": 5, "show": false}, "series": [{"type": "heatmap", "data": [[0, 0, "-"], [1, 0, 2], [2, 0, 3]], "label": {"show": true}}]}},
+        {"option": {"series": [{"data": [[0, 0, 1], [1, 0, 2], [2, 0, 3]]}]}}
+      ]
+    },
+    {
+      "name": "toolbox: textFill that is empty",
+      "steps": [
+        {"option": {"toolbox": {"feature": {"restore": {}}, "emphasis": {"iconStyle": {"textFill": "", "borderColor": "#ff0000"}}, "left": 100, "top": 100}}},
+        {"mouse": ["mousemove", 125, 125]}
+      ]
+    },
+    {
+      "name": "tree: expandAndCollapse is compared strictly",
+      "steps": [
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "left": 50, "right": 50, "initialTreeDepth": -1, "data": [{"name": "r", "children": [{"name": "c1", "children": [{"name": "d"}]}, {"name": "c2"}]}], "expandAndCollapse": 1}]}},
+        {"mouse": ["mousedown", 300, 124]},
+        {"mouse": ["mouseup", 300, 124]},
+        {"mouse": ["click", 300, 124]},
+        {"option": {"animationDuration": 20, "animationDurationUpdate": 20, "series": [{"type": "tree", "left": 50, "right": 50, "initialTreeDepth": -1, "data": [{"name": "r", "children": [{"name": "c1", "children": [{"name": "d"}]}, {"name": "c2"}]}], "expandAndCollapse": true}]}, "notMerge": true},
+        {"mouse": ["mousedown", 300, 124]},
+        {"mouse": ["mouseup", 300, 124]},
+        {"mouse": ["click", 300, 124]}
+      ]
+    },
+    {
+      "name": "polar: clockwise and inverse of the angle axis are compared strictly",
+      "steps": [
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": 1, "inverse": true}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": 0, "inverse": false}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": true, "inverse": 1}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": true, "inverse": true}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": false, "inverse": false}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true},
+        {"option": {"animation": false, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c"], "clockwise": 1, "inverse": 1}, "radiusAxis": {}, "series": [{"type": "bar", "coordinateSystem": "polar", "data": [1, 2, 3]}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "heatmap: cells that go and come back",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"data": ["y"]}, "visualMap": {"min": 0, "max": 5, "show": false}, "series": [{"type": "heatmap", "data": [[0, 0, 1], [1, 0, 2], [2, 0, 3]], "label": {"show": true}}]}},
+        {"option": {"series": [{"data": [[0, 0, 1], [1, 0, "-"], [2, 0, "-"]]}]}},
+        {"action": {"type": "highlight", "seriesIndex": 0, "dataIndex": 0}},
+        {"option": {"series": [{"data": [[0, 0, "-"], [1, 0, 4], [2, 0, 5]]}]}}
+      ]
+    },
+    {
+      "name": "labels: a pattern as background",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "itemStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}, "label": {"show": true, "position": "top", "backgroundColor": "inherit", "padding": 5}}]}},
+        {"option": {"animation": false, "color": [{"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}], "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [3, 5], "label": {"show": true, "position": "top", "backgroundColor": "inherit", "padding": 5}}]}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "a pattern that becomes a gradient by merging, and back",
+      "steps": [
+        {"option": {"animation": false, "radar": {"indicator": [{"name": "a", "max": 9}, {"name": "b", "max": 9}, {"name": "c", "max": 9}], "splitArea": {"areaStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}}, "xAxis": {"data": ["a"]}, "yAxis": {"splitLine": {"lineStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}}, "series": [{"type": "bar", "data": [3], "itemStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}]}},
+        {"option": {"radar": {"splitArea": {"areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}}, "yAxis": {"splitLine": {"lineStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}}, "series": [{"itemStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 1, "y2": 0, "colorStops": [{"offset": 0, "color": "#ff0000"}, {"offset": 1, "color": "#0000ff"}]}}}]}},
+        {"option": {"radar": {"splitArea": {"areaStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}}, "yAxis": {"splitLine": {"lineStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}}, "series": [{"itemStyle": {"color": {"image": "data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=", "repeat": "repeat"}}}]}}
+      ]
+    },
+    {
+      "name": "axis and grid flags as numbers",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"scale": 1}, "series": [{"type": "line", "data": [510, 600, 570]}]}},
+        {"option": {"animation": false, "grid": {"containLabel": 1, "left": 0}, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "data": [510, 600, 570]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "value", "containShape": 0}, "yAxis": {}, "series": [{"type": "bar", "data": [[1, 5], [2, 6], [3, 7]]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"type": "value", "containShape": 1}, "yAxis": {}, "series": [{"type": "bar", "data": [[1, 5], [2, 6], [3, 7]]}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"breaks": [{"start": 20, "end": 40, "gap": "5%", "isExpanded": 1}]}, "series": [{"type": "bar", "data": [10, 50, 60]}]}, "notMerge": true},
+        {"option": {"animation": false, "legacyMinMaxDontInverseAxis": 0, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"min": 10, "max": 0}, "series": [{"type": "bar", "data": [1, 5, 6]}]}, "notMerge": true},
+        {"option": {"animation": false, "legacyMinMaxDontInverseAxis": 1, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {"min": 10, "max": 0}, "series": [{"type": "bar", "data": [1, 5, 6]}]}, "notMerge": true},
+        {"option": {"animation": false, "geo": {"map": "sq", "clip": 1, "zoom": 3}, "series": []}, "notMerge": true}
+      ]
+    },
+    {
+      "name": "series flags as numbers",
+      "steps": [
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 3, 2], "step": 1, "areaStyle": {}}]}},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 2, 2], "step": 1, "areaStyle": {}}]}},
+        {"option": {"animation": false, "series": [{"type": "gauge", "data": [{"value": 30}], "pointer": {"icon": "path://M0 0L40 0L40 10L0 10Z", "width": 30, "length": "70%", "keepAspect": 1}, "anchor": {"show": true, "icon": "path://M0 0L40 0L40 10L0 10Z", "size": 30, "keepAspect": 1}}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b", "c"]}, "yAxis": {}, "series": [{"type": "scatter", "data": [1, 3, 2], "symbol": "path://M0 0L40 0L40 10L0 10Z", "symbolSize": 30, "symbolKeepAspect": 1}]}, "notMerge": true},
+        {"option": {"animation": false, "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 3], "label": {"show": true}, "labelLayout": {"hideOverlap": 1}, "symbolSize": 4}, {"type": "line", "data": [1.01, 3.01], "label": {"show": true}, "labelLayout": {"hideOverlap": 1}}]}, "notMerge": true},
+        {"option": {"animation": false, "series": [{"type": "treemap", "nodeClick": 0, "data": [{"name": "a", "value": 1, "children": [{"name": "b", "value": 1}]}, {"name": "c", "value": 2}]}]}, "notMerge": true},
+        {"mouse": ["mousedown", 150, 200]},
+        {"mouse": ["mouseup", 150, 200]},
+        {"mouse": ["click", 150, 200]}
+      ]
+    },
+    {
+      "name": "tree: the symbol and size of a node win over visualMap",
+      "steps": [
+        {"option": {"animation": false, "visualMap": {"type": "continuous", "min": 0, "max": 10, "dimension": 0, "show": false, "inRange": {"symbolSize": [10, 50], "symbol": ["triangle", "diamond"]}}, "series": [{"type": "tree", "data": [{"name": "a", "value": 0, "symbolSize": 40, "symbol": "rect", "children": [{"name": "b", "value": 5, "symbolSize": 3}, {"name": "c", "value": 10}]}]}]}}
+      ]
+    },
+    {
+      "name": "line: symbols without a clip, with animation",
+      "steps": [
+        {"option": {"animationDuration": 20, "xAxis": {"data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 3, 4, 2], "clip": false}]}},
+        {"option": {"animationDuration": 20, "xAxis": {"data": ["a", "b", "c", "d"]}, "yAxis": {}, "series": [{"type": "line", "data": [1, 3, 4, 2], "clip": 0}]}, "notMerge": true},
+        {"option": {"animationDuration": 20, "polar": {}, "angleAxis": {"type": "category", "data": ["a", "b", "c", "d"]}, "radiusAxis": {}, "series": [{"type": "line", "coordinateSystem": "polar", "data": [1, 3, 4, 2], "clip": false}]}, "notMerge": true}
+      ]
+    }
+  ]
+}

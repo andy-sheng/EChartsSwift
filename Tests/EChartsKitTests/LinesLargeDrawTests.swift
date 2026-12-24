@@ -108,6 +108,25 @@ final class LinesLargeDrawTests: XCTestCase {
                        "each completed progressive path keeps its global datum offset for hover")
     }
 
+    /// The painters build a path again whenever it changes. Each build gives all lines of it.
+    func testProgressiveBatchCanBeBuiltAgain() throws {
+        for polyline in [false, true] {
+            let ec = ECharts(width: 400, height: 300)
+            var opt = option(twoPointData(6), large: true, polyline: polyline)
+            var series = (opt["series"] as? [[String: Any]]) ?? []
+            series[0]["progressive"] = 4.0
+            series[0]["progressiveThreshold"] = 2.0
+            opt["series"] = series
+            ec.setOption(opt)
+
+            let path = try XCTUnwrap(largePaths(ec).first)
+            XCTAssertNotEqual(path.incremental, 0)
+            XCTAssertEqual(path.getUpdatedPathProxy().len(), 36, "a moveTo and a lineTo for each of the 6 lines")
+            path.dirtyShape()
+            XCTAssertEqual(path.getUpdatedPathProxy().len(), 36)
+        }
+    }
+
     func testCompletedProgressiveLargePolylineKeepsBatchPaths() {
         let ec = ECharts(width: 400, height: 300)
         let data: [[String: Any]] = (0..<5_003).map { i in

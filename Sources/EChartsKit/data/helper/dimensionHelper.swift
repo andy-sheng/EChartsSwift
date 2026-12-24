@@ -23,11 +23,11 @@ import Foundation
 import ZRenderKit
 
 // import {each, createHashMap, assert, map} from 'zrender/src/core/util';   -> ZRenderKit.util.{each, assert, map}
-//   (createHashMap/HashMap are NOT yet ported in ZRenderKit — see ZRenderKit/Core/util.swift note.)
-// import SeriesData from '../SeriesData';                                    -> sibling data/SeriesData (this phase)
+//   (createHashMap/HashMap: the EChartsKit shim in util/modelUtil.swift)
+// import SeriesData from '../SeriesData';                                    -> sibling data/SeriesData
 // import { DimensionName, VISUAL_DIMENSIONS, DimensionType, DimensionIndex } from '../../util/types';
 // import { DataStoreDimensionType } from '../DataStore';                     -> util/types.DataStoreDimensionType
-// import { SeriesDataSchema } from './SeriesDataSchema';                     -> sibling data/helper/SeriesDataSchema (this phase)
+// import { SeriesDataSchema } from './SeriesDataSchema';                     -> sibling data/helper/SeriesDataSchema
 
 // upstream:
 //   export type DimensionSummaryEncode = {
@@ -105,10 +105,6 @@ public final class DimensionUserOuput {
     }
 }
 
-
-// The real `SeriesData` (`final class`, ported in data/SeriesData.swift) provides
-// `dimensions` / `getDimensionInfo` / `getDimensionIndex`; the temporary placeholder
-// extension that stubbed those accessors was removed now that SeriesData is ported.
 
 public func summarizeDimensions(
     _ data: SeriesData,

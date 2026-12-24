@@ -154,12 +154,31 @@ public final class HoveredResult: DraggableTargetInfo {
     //   conform to `DraggableTargetInfo` (Draggable reads `.target` as `Element`). Every real hover
     //   target IS a `Displayable` (findHover only ever stores display-list items), so Displayable
     //   members (e.g. `cursor`) are read back via `as? Displayable`.
-    public var target: Element?
+    public var target: Element? {
+        didSet { self._targetAncestors = eventAncestors(self.target) }
+    }
     public var topTarget: Element?
+    private var _targetAncestors: [Element] = []
     public init(_ x: Double? = nil, _ y: Double? = nil) {
         self.x = x
         self.y = y
     }
+}
+
+/// The elements an event of `el` bubbles through.
+///
+/// upstream's elements reference their parent, so when an element was removed while it is
+///   hovered or dragged, its last events still reach the old ancestors (the 'mouseout' of a legend item
+///   that was rebuilt by a click, for example). `parent` and `__hostTarget` are weak here, so whoever
+///   keeps such an element for later has to keep these too.
+func eventAncestors(_ el: Element?) -> [Element] {
+    var ancestors: [Element] = []
+    var cur = el
+    while let el = cur {
+        cur = el.__hostTarget ?? (el.parent as? Element)
+        if let next = cur { ancestors.append(next) }
+    }
+    return ancestors
 }
 
 private let handlerNames = [
@@ -220,6 +239,7 @@ public final class Handler: DraggableHandler {
         _ pointerSize: Double?
     ) {
         // super();   (Eventful composed via `_eventful`)
+        self._eventful._owner = self
 
         self.storage = storage
 
@@ -348,6 +368,14 @@ public final class Handler: DraggableHandler {
         self.storage = nil
         self.proxy = nil
         self.painter = nil
+
+        // note (ownership): upstream leaves the rest to the GC. Release the listener closures and the
+        //   elements referenced by the pointer state, which would otherwise live as long as the Handler.
+        self._eventful.off(nil, nil)
+        self._hovered = HoveredResult(0, 0)
+        self._downEl = nil
+        self._upEl = nil
+        self._gestureMgr = nil
     }
 
     /**
@@ -378,12 +406,9 @@ public final class Handler: DraggableHandler {
             return
         }
         // const eventKey = ('on' + eventName) as ElementEventNameWithOn;
-        // the `on`-prop handlers (ElementEventHandlerProps: onclick/onmousedown/...) are
-        //   not modeled on Element (native event seam, CONVENTIONS §9), so `el[eventKey]` and its
-        //   `cancelBubble` write are omitted. The `.on(...)` listener path below works: a listener
-        //   sets `e.cancelBubble = true` on the shared packet (ElementEvent is a reference type), and
-        //   the loop re-reads it after each `trigger` to break — so stopPropagation is functional
-        //   (see InteractionSmokeTests.test_stopPropagation_child_stops_parent).
+        // the `on`-prop handlers (ElementEventHandlerProps: onclick/onmousedown/...) are not ported (see the
+        //   TODO in Element.swift), so `el[eventKey]` is not called. A `.on(...)` listener stops the bubbling
+        //   with `e.cancelBubble = true`: ElementEvent is a reference type.
         let eventPacket = makeEventPacket(eventName, targetInfo, (event as? ZRRawEvent) ?? ZRRawEvent())
 
         while let cur = el {
@@ -415,8 +440,10 @@ public final class Handler: DraggableHandler {
 
     @discardableResult
     public func findHover(_ x: Double, _ y: Double, _ exclude: Displayable? = nil) -> HoveredResult {
-        let list = self.storage.getDisplayList()
         let out = HoveredResult(x, y)
+        // A listener may dispose the instance, for example while an element is dragged.
+        guard let storage = self.storage else { return out }
+        let list = storage.getDisplayList()
         setHoverTarget(list, out, x, y, exclude)
 
         if let pointerSize = self._pointerSize, pointerSize != 0, out.target == nil {
@@ -596,22 +623,22 @@ public final class Handler: DraggableHandler {
 
     // ---- Eventful mixin forwarding (upstream `class Handler extends Eventful`) ----
     // Forwards Eventful's public event surface to the composed `_eventful`, mirroring Element/ZRender.
-    // The handler `ctx` defaults to the Handler (`context ?? self`), matching `ctx: context || this`.
+    // The handler `ctx` defaults to the Handler (`Eventful._owner`), matching `ctx: context || this`.
 
     @discardableResult
     public func on(_ event: String, _ handler: @escaping EventCallback, _ context: AnyObject? = nil) -> Eventful {
-        return self._eventful.on(event, handler, context ?? self)
+        return self._eventful.on(event, handler, context)
     }
 
     public func onWithToken(
         _ event: String, _ handler: @escaping EventCallback, _ context: AnyObject? = nil
     ) -> EventHandlerToken {
-        return self._eventful.onWithToken(event, handler, context ?? self)
+        return self._eventful.onWithToken(event, handler, context)
     }
 
     @discardableResult
     public func on(_ event: String, _ query: EventQuery?, _ handler: @escaping EventCallback, _ context: AnyObject? = nil) -> Eventful {
-        return self._eventful.on(event, query, handler, context ?? self)
+        return self._eventful.on(event, query, handler, context)
     }
 
     // `callAtLast` — upstream sets the flag ON THE FUNCTION OBJECT (`handler.zrEventfulCallAtLast = true`,
@@ -622,7 +649,7 @@ public final class Handler: DraggableHandler {
     @discardableResult
     public func on(_ event: String, _ handler: @escaping EventCallback, _ context: AnyObject?,
                    callAtLast: Bool) -> Eventful {
-        return self._eventful.on(event, nil, handler, context ?? self, callAtLast: callAtLast)
+        return self._eventful.on(event, nil, handler, context, callAtLast: callAtLast)
     }
 
     @discardableResult

@@ -1,4 +1,4 @@
-// Ported (STATIC SUBSET) from echarts/src/chart/chord/ChordView.ts — keep in sync with upstream.
+// Ported from echarts/src/chart/chord/ChordView.ts — keep in sync with upstream.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -30,9 +30,7 @@ import ZRenderKit
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
 //   import ChordSeriesModel, { SERIES_TYPE_CHORD } from './ChordSeries';
-//       -> sibling ChordSeries.swift (assumed ported alongside — provides `ChordSeriesModel` /
-//          `SERIES_TYPE_CHORD` / `getData` / `getEdgeData`). ChordSeriesModel.getInitialData builds the
-//          Graph via createGraphFromNodeEdge (like SankeySeries / GraphSeries).
+//       -> sibling ChordSeries.swift.
 //   import ChordPiece from './ChordPiece';                         -> sibling ChordPiece.swift (Sector arc).
 //   import { ChordEdge } from './ChordEdge';                       -> sibling ChordEdge.swift (ribbon Path).
 //   import { parsePercent } from '../../util/number';
@@ -87,19 +85,8 @@ open class ChordView: ChartView {
         //   TRAP #1: the `startAngle` option is stored as a bare Int/Double/NSNumber in the `[String: Any]`
         //   default bag; a bare `as? Double` would silently drop an Int. Coerce all three (default 90 per
         //   ChordSeries.defaultOption → 90 * RADIAN when genuinely absent).
-        let startAngle = -(chordNum(seriesModel.get("startAngle", false)) ?? 90) * RADIAN
+        let startAngle = -(number.optionNumber(seriesModel.get("startAngle", false)) ?? 90) * RADIAN
 
-        // ------------------------------------------------------------------------------------------
-        // STATIC render deviation: upstream drives `data.diff(oldData).add/update/remove(...).execute()`
-        //   to enter/update/remove `ChordPiece`s (reusing element instances + fade-out on removal). The
-        //   diff + `removeElementWithFadeOut` + `updateData` reuse are DEFERRED (CONVENTIONS §5), so the
-        //   group is rebuilt from scratch each render: one `ChordPiece` per node that HAS a layout.
-        //
-        //   The `if (layout)` guard is faithful (and load-bearing): upstream only creates a piece when the
-        //   node has a layout. Consider two nodes A, B with one link: if a node is deselected from the
-        //   legend there is nothing to display for it, so chordLayout leaves its layout undefined and the
-        //   piece must be skipped (upstream comment on `.add` / `.update`).
-        // ------------------------------------------------------------------------------------------
         // data.diff(oldData).add(...).update(...).remove(...).execute();
         //   Enter/update/remove `ChordPiece`s, REUSING element instances across renders and FADING OUT
         //   removed pieces (`removeElementWithFadeOut`). `ChordPiece.updateData` registers the reused
@@ -114,7 +101,7 @@ open class ChordView: ChartView {
                 // const layout = data.getItemLayout(newIdx);
                 let layout = data.getItemLayout(newIdx)
                 // if (layout) { const el = new ChordPiece(data, newIdx, startAngle); ... group.add(el); }
-                if chordTruthy(layout) {
+                if number.jsTruthy(layout) {
                     let el = ChordPiece(data, newIdx, startAngle)
                     // getECData(el).dataIndex = newIdx;
                     //   (ChordPiece.updateData already tags the same value; set it here too to mirror
@@ -132,7 +119,7 @@ open class ChordView: ChartView {
                 // and B, and when A is disselected from legend, there should be nothing to display. But in
                 // `data.diff`, B will go into `update` having no layout. In this case, we need to remove B.
                 // if (!layout) { el && graphic.removeElementWithFadeOut(el, seriesModel, oldIdx); return; }
-                if !chordTruthy(layout) {
+                if !number.jsTruthy(layout) {
                     if let el = el {
                         removeElementWithFadeOut(el, seriesModel, oldIdx)
                     }
@@ -236,9 +223,8 @@ open class ChordView: ChartView {
     open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
     }
 
-    // The base `ChartView.remove(ecModel, api)` clears the group; chord has no bespoke `remove` upstream,
-    //   but the static render owns `this.group` directly (no _mainGroup), so clear it + reset the diff
-    //   bookkeeping so the next render is treated as a first render.
+    // The base `ChartView.remove(ecModel, api)` clears the group; chord has no bespoke `remove` upstream.
+    //   The diff bookkeeping is reset too, so that the next render is treated as a first render.
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         _ = self.group.removeAll()
         self._data = nil
@@ -249,17 +235,3 @@ open class ChordView: ChartView {
 // export default ChordView;  -> `open class ChordView` above.
 
 // ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
-
-// TRAP #1 GUARD: numeric option coercion (`Int|Double|NSNumber -> Double?`) is provided by the shared
-//   module-scope `chordNum` in ChordPiece.swift (reused here to avoid an identical redeclaration).
-
-// JS truthiness for the `if (layout)` guard: a layout is present when `getItemLayout` returns a non-nil,
-//   non-NSNull value (upstream `if (layout)` — `undefined`/`null` are the only falsy cases the layout
-//   stage produces; a `[String: Any]` shape dict is always truthy).
-private func chordTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    default: return true
-    }
-}

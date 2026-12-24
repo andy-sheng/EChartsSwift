@@ -18,9 +18,6 @@
 * under the License.
 */
 //
-// PHASE-30 PORT — the emphasis/blur/select STATE ENGINE. This is the core of the interaction
-// layer's visual-state application: highlight/downplay/select/blur actions ultimately land here.
-//
 // upstream imports (resolved to the ported modules):
 //   import Displayable, { DisplayableState } from 'zrender/src/graphic/Displayable';  → ZRenderKit.Displayable
 //   import Element, { ElementEvent } from 'zrender/src/Element';                       → ZRenderKit.Element
@@ -73,8 +70,8 @@ public enum states {
     //   (plus the two-phase flags `hoverState`/`selected` and the `onHoverStateChange` hook and the
     //   z2 lift overrides — all from the `ECElement` interface) live in this per-element bag.
     //   SCOPE (see the augmentation-strategy note on `ECElement`, util/types.swift): this bag owns
-    //   the HIGH-DOWN half of `ECElement` ONLY. Its NON-highDown props (`tooltipDisabled` and, when they
-    //   land, `disableLabelAnimation`/`forceLabelAnimation`/`disableLabelLayout`/`disableMorphing`) live
+    //   the HIGH-DOWN half of `ECElement` ONLY. Its NON-highDown props (`tooltipDisabled`,
+    //   `disableLabelAnimation`/`forceLabelAnimation`/`disableLabelLayout`) live
     //   in `innerStore.ECElementProps` / `innerStore.getECElementProps` (util/innerStore.swift) — do not
     //   add them here, and do not create a third bag.
     public final class HighDownInner {
@@ -86,6 +83,7 @@ public enum states {
         public var hoverState: Double = 0
         public var selected: Bool = false
         // ECElement hooks / lifts
+        public var highDownSilentOnTouch: Bool = false
         public var onHoverStateChange: ((DisplayState) -> Void)?
         public var z2EmphasisLift: Double?
         public var z2SelectLift: Double?
@@ -240,18 +238,37 @@ public enum states {
         }
     }
 
+    /// Not in upstream, which makes new elements in every update. A view that keeps an element for its update
+    ///   animation calls this before it sets the new styles, so that the element carries no more than a new one:
+    ///   no states, no highlight or selection, and no label.
+    static func resetKeptElement(_ el: Element) {
+        el.clearStates()
+        el.prevStates = nil
+        el.states = [:]
+        el.stateProxy = nil
+        // The fades of its states end here. `clearStates` has set the normal values as their targets.
+        for animator in el.animators where animator.__fromStateTransition != nil {
+            animator.stop(true)
+        }
+        el.animators = el.animators.filter { $0.__fromStateTransition == nil }
+
+        el.removeTextContent()
+        el.removeTextConfig()
+
+        let inner = getHighDownInner(el)
+        inner.hoverState = HOVER_STATE_NORMAL
+        inner.selected = false
+        inner.__highByOuter = 0
+        let ecData = innerStore.getECData(el)
+        ecData.focus = nil
+        ecData.blurScope = nil
+    }
+
     // ───────────────────────────── stateProxy default-state creation ─────────────────────────────
     //
     // These synthesize the DEFAULT emphasis (color-lift) / blur (opacity ×0.1) / select (z2 lift) states
     // when the element does not define an explicit one. Ported faithfully against `Path.pathStyle`
     // (upstream `el.style`) and the `ElementState.style` prop-bag.
-    //
-    // the synthesized `style` bag lands in `ElementState.style` (a `[String: Any]`). Whether
-    //   that bag is actually pushed into `Path.pathStyle` on `useState` depends on Path's keyed
-    //   animation accessor for the value-type `style` sub-bag, which ZRenderKit's Element.swift marks as
-    //   deferred. So the DEFAULT color-lift / opacity dim is faithful but only becomes VISIBLE once
-    //   that Displayable/Path style-bag accessor lands. View-DEFINED emphasis states (set directly on
-    //   `el.states["emphasis"]`) are unaffected — `useStates` reads them regardless of this proxy.
 
     static func createEmphasisDefaultState(
         _ el: Displayable, _ targetStates: [String]?, _ inState: ElementState?
@@ -264,17 +281,17 @@ public enum states {
             let fromFill = hasSelect ? (store.selectFill ?? store.normalFill) : store.normalFill
             let fromStroke = hasSelect ? (store.selectStroke ?? store.normalStroke) : store.normalStroke
             if hasFillOrStroke(fromFill) || hasFillOrStroke(fromStroke) {
-                if state == nil { state = ElementState() }
+                // Not modify the original value.
+                state = state?.clone() ?? ElementState()
+                cloned = true
                 var emphasisStyle = state!.style ?? [:]
                 // inherit case (store the un-emphasized fill directly; unwrap so it is NOT boxed as
                 //   an Optional under the `[String: Any]` key — later `as? ZRColor` reads must succeed).
-                if let fillStr = emphasisStyle["fill"] as? String, fillStr == "inherit" {
-                    cloned = true
+                if case .string("inherit")? = statePaint(emphasisStyle["fill"]) {
                     if let f = fromFill { emphasisStyle["fill"] = f }
                 }
                 // Apply default color lift
                 else if !hasFillOrStroke(emphasisStyle["fill"]) && hasFillOrStroke(fromFill) {
-                    cloned = true
                     // Already being applied 'emphasis'. DON'T lift color multiple times.
                     if let f = liftZRColor(fromFill) { emphasisStyle["fill"] = f }
                 }
@@ -285,23 +302,27 @@ public enum states {
                 state!.style = emphasisStyle
             }
         }
-        if let s = state {
+        if state != nil {
             // TODO Share with textContent?
-            if s.props["z2"] == nil {
-                _ = cloned   // (upstream clones-on-write; ElementState is already a fresh ref here)
+            if state!.props["z2"] == nil {
+                if !cloned {
+                    state = state!.clone()
+                }
                 let z2Lift = getHighDownInner(el).z2EmphasisLift ?? Z2_EMPHASIS_LIFT
-                s.props["z2"] = el.z2 + z2Lift
+                state!.props["z2"] = el.z2 + z2Lift
             }
         }
         return state
     }
 
     static func createSelectDefaultState(_ el: Displayable, _ inState: ElementState?) -> ElementState? {
-        let state = inState
-        if let s = state {
-            if s.props["z2"] == nil {
+        var state = inState
+        if state != nil {
+            // TODO Share with textContent?
+            if state!.props["z2"] == nil {
+                state = state!.clone()
                 let z2Lift = getHighDownInner(el).z2SelectLift ?? Z2_SELECT_LIFT
-                s.props["z2"] = el.z2 + z2Lift
+                state!.props["z2"] = el.z2 + z2Lift
             }
         }
         return state
@@ -346,9 +367,12 @@ public enum states {
         //   non-blur style animator for its final opacity (see getFromStateStyleOpacity).
         let fromOpacity: Double = hasBlur ? 0 : getFromStateStyleOpacity(el, "blur", 1)
 
-        let state = inState ?? ElementState()
+        var state = inState ?? ElementState()
         var blurStyle = state.style ?? [:]
-        if blurStyle["opacity"] == nil {
+        // The style of a label is typed (`ElementState.textStyle`).
+        if blurStyle["opacity"] == nil && state.textStyle?.opacity == nil {
+            // clone state
+            state = state.clone()
             // Already being applied 'emphasis'. DON'T mul opacity multiple times.
             blurStyle["opacity"] = hasBlur ? (currentOpacity ?? 1) : (fromOpacity * 0.1)
             state.style = blurStyle
@@ -357,9 +381,9 @@ public enum states {
     }
 
     // upstream `elementStateProxy(this, stateName, targetStates)`.
-    static func elementStateProxy(_ el: Displayable, _ stateName: String, _ targetStates: [String]?) -> ElementState? {
+    static func elementStateProxy(_ el: Element, _ stateName: String, _ targetStates: [String]?) -> ElementState? {
         let state = el.states[stateName]
-        if el.style != nil {
+        if let el = el as? Displayable, el.style != nil {
             if stateName == "emphasis" {
                 return createEmphasisDefaultState(el, targetStates, state)
             }
@@ -374,8 +398,8 @@ public enum states {
     }
 
     // upstream: `setDefaultStateProxy(el)` (states.ts:348). Installs the default-state proxy on the
-    //   element and its attached text/guide.
-    public static func setDefaultStateProxy(_ el: Displayable) {
+    //   element and its attached text/guide. `el` can be a group too: a line is a group with a label.
+    public static func setDefaultStateProxy(_ el: Element) {
         el.stateProxy = { [weak el] stateName, targetStates in
             guard let el = el else { return nil }
             return elementStateProxy(el, stateName, targetStates)
@@ -412,28 +436,39 @@ public enum states {
         store.selectStroke = statePaint(selectState?.style?["stroke"])
     }
 
-    // Bridge: upstream `liftColor(fill as ColorString)` only lifts STRING colors. `Path`'s `ZRColor`
-    //   enum and `color.liftColor`'s `ColorValue` enum are distinct types, so extract the string,
-    //   lift it, and re-box. Gradient/pattern fills are returned unchanged (upstream casts to
-    //   ColorString, i.e. only strings are lifted). note: gradient lift.
+    // Bridge: upstream `liftColor(fill as ColorString)` takes the style value as it is — the cast is only
+    //   for the type checker, a gradient is lifted too. `Path`'s `ZRColor` enum and `color.liftColor`'s
+    //   `ColorValue` enum are distinct types, so the value is taken apart and boxed again here. A gradient
+    //   is a class that the normal style (and the user option) still refers to, so lift a copy. A pattern
+    //   is returned unchanged.
     static func liftZRColor(_ c: ZRenderKit.ZRColor?) -> ZRenderKit.ZRColor? {
         guard let c = c else { return nil }
-        if case let .string(s) = c {
+        switch c {
+        case .string(let s):
             if case let .string(lifted) = color.liftColor(.string(s)) {
                 return .string(lifted)
             }
+            return c
+        case .linearGradient(let g):
+            let lifted = LinearGradient(g.x, g.y, g.x2, g.y2, color.liftColorStops(g.colorStops), g.global)
+            lifted.id = g.id
+            return .linearGradient(lifted)
+        case .radialGradient(let g):
+            let lifted = RadialGradient(g.x, g.y, g.r, color.liftColorStops(g.colorStops), g.global)
+            lifted.id = g.id
+            return .radialGradient(lifted)
+        case .pattern:
+            return c
         }
-        return c
     }
 
     // ───────────────────────────── public enter/leave primitives ─────────────────────────────
     //
-    // Phase 33: `enterEmphasisWhenMouseOver` / `leaveEmphasisWhenMouseOut` (states.ts:360-372) are now
-    //   LIVE — the mouse-driven emphasis entry points bound by `EChartsView._initEvents`. They gate on
-    //   `shouldSilent` (touch-silent) and on `__highByOuter` (an "emphasis" event highlight, set by
-    //   `enterEmphasis`, has higher priority than a mouse hover), then apply/clear the single emphasis
-    //   flag via `traverseUpdateState`. `handleGlobalMouseOver/OutForHighDown` (states.ts:638-695) —
-    //   the global blur/focus fan-out — are ported below and bound by `EChartsView._initEvents`.
+    // `enterEmphasisWhenMouseOver` / `leaveEmphasisWhenMouseOut` (states.ts:360-372) are the mouse-driven
+    //   emphasis entry points. They gate on `shouldSilent` (touch-silent) and on `__highByOuter` (an
+    //   "emphasis" event highlight, set by `enterEmphasis`, has higher priority than a mouse hover), then
+    //   apply/clear the single emphasis flag via `traverseUpdateState`. `EChartsView._initEvents` reaches them
+    //   through `handleGlobalMouseOver/OutForHighDown` (states.ts:638-695), the global blur/focus fan-out below.
 
     // upstream: `enterEmphasisWhenMouseOver(el, e)` (states.ts:360). Mouse-over emphasis entry.
     //   `!shouldSilent(el, e) && !el.__highByOuter && traverseUpdateState(el, singleEnterEmphasis)`.
@@ -488,8 +523,7 @@ public enum states {
         traverseUpdateState(el, singleLeaveSelect)
     }
 
-    // upstream: `shouldSilent(el, e)` (states.ts:400). Used only by the mouse-over/out handlers (deferred);
-    //   kept for fidelity.
+    // upstream: `shouldSilent(el, e)` (states.ts:400).
     static func shouldSilent(_ el: Element, _ e: ElementEvent) -> Bool {
         return getHighDownInner(el).__highDownSilentOnTouch && (e.zrByTouch ?? false)
     }
@@ -545,7 +579,7 @@ public enum states {
 
         let fs = focusString(focus)
         // upstream `if (!focus || focus === 'none') return;`
-        if isNullish(focus) || fs == "none" || fs == "" {
+        if util.isNull(focus) || fs == "none" || fs == "" {
             return
         }
 
@@ -630,7 +664,7 @@ public enum states {
     ) {
         let seriesIndex = seriesModel.seriesIndex
         // upstream `payload.dataType` — a dynamic payload key (carried in `.other`).
-        let dataType = payload.other["dataType"] as? SeriesDataType
+        let dataType = SeriesDataType(value: payload.other["dataType"])
         let data = seriesModel.getData(dataType)
         var dataIndex = model.queryDataIndex(data, payload)
         // Pick the first one if there are multiple / none.
@@ -659,7 +693,7 @@ public enum states {
             let focus = seriesModel.get(["emphasis", "focus"])
             let blurScopeRaw = seriesModel.get(["emphasis", "blurScope"])
             let blurScope = (blurScopeRaw as? String).flatMap { BlurScope(rawValue: $0) } ?? (blurScopeRaw as? BlurScope)
-            if !isNullish(focus) {
+            if !util.isNull(focus) {
                 blurSeries(seriesIndex, focus, blurScope, api)
             }
         }
@@ -775,7 +809,7 @@ public enum states {
         _ api: ExtensionAPI
     ) {
         if !isSelectChangePayload(payload) { return }
-        let dataType = payload.other["dataType"] as? SeriesDataType
+        let dataType = SeriesDataType(value: payload.other["dataType"])
         let data = seriesModel.getData(dataType)
         let dataIndexAny = model.queryDataIndex(data, payload)
         let dataIndex: [Double]
@@ -808,19 +842,14 @@ public enum states {
     }
 
     // upstream: `getAllSelectedIndices(ecModel)` (states.ts:729).
-    public struct SelectedIndicesItem {
-        public var seriesIndex: Double
-        public var dataType: SeriesDataType?
-        public var dataIndex: [Double]
-    }
-    public static func getAllSelectedIndices(_ ecModel: GlobalModel) -> [SelectedIndicesItem] {
-        var ret: [SelectedIndicesItem] = []
+    public static func getAllSelectedIndices(_ ecModel: GlobalModel) -> [SelectedItem] {
+        var ret: [SelectedItem] = []
         ecModel.eachSeries { seriesModel, _ in
             let allData = seriesModel.getAllData()
             util.each(allData) { entry, _ in
                 let dataIndices = seriesModel.getSelectedDataIndices()
                 if dataIndices.count > 0 {
-                    ret.append(SelectedIndicesItem(
+                    ret.append(SelectedItem(
                         seriesIndex: seriesModel.seriesIndex,
                         dataType: entry.type,
                         dataIndex: dataIndices
@@ -875,9 +904,7 @@ public enum states {
     // upstream: `enableHoverEmphasis(el, focus?, blurScope?)` (states.ts:762).
     public static func enableHoverEmphasis(_ el: Element, _ focus: InnerFocus? = nil, _ blurScope: BlurScope? = nil) {
         setAsHighDownDispatcher(el, true)
-        traverseUpdateState(el, { child in
-            if let d = child as? Displayable { setDefaultStateProxy(d) }
-        })
+        traverseUpdateState(el, setDefaultStateProxy)
         enableHoverFocus(el, focus, blurScope)
     }
 
@@ -895,7 +922,7 @@ public enum states {
     // upstream: `enableHoverFocus(el, focus, blurScope)` (states.ts:778).
     public static func enableHoverFocus(_ el: Element, _ focus: InnerFocus?, _ blurScope: BlurScope?) {
         let ecData = innerStore.getECData(el)
-        if !isNullish(focus) {
+        if !util.isNull(focus) {
             ecData.focus = focus
             ecData.blurScope = blurScope
         }
@@ -908,14 +935,10 @@ public enum states {
     public static func setAsHighDownDispatcher(_ el: Element, _ asDispatcher: Bool) {
         let disable = (asDispatcher == false)
         let inner = getHighDownInner(el)
-        // upstream: Make `highDownSilentOnTouch` only work after `setAsHighDownDispatcher` is called
-        //   (avoid it being modified by user unexpectedly). Copy `(el as ECElement).highDownSilentOnTouch`
-        //   into the side-store flag. DORMANT for now — the cast is always nil until an Element type
-        //   conforms to `ECElement`, and the only source (upstream `el.highDownSilentOnTouch`, set from
-        //   the touch-mode Geo/Map paths) is itself deferred (both cross-file) — but this is the faithful
-        //   upstream logic, ready to fire the moment those land.
-        if let ec = el as? ECElement, let silentOnTouch = ec.highDownSilentOnTouch {
-            inner.__highDownSilentOnTouch = silentOnTouch
+        // Make `highDownSilentOnTouch` and `onStateChange` only work after
+        // `setAsHighDownDispatcher` called. Avoid it is modified by user unexpectedly.
+        if inner.highDownSilentOnTouch {
+            inner.__highDownSilentOnTouch = inner.highDownSilentOnTouch
         }
         // Simple optimize, since this method might be called for each element of a group in some cases.
         if !disable || inner.__highDownDispatcher {
@@ -969,13 +992,6 @@ public enum states {
     }
 
     // ───────────────────────────── small internal utilities ─────────────────────────────
-
-    // JS-truthy nil check for an `Any?` (nil or an explicit `NSNull` box). Unwrap first so `is NSNull`
-    //   runs on a non-optional (avoids the "always succeeds when non-nil" optional-`is` warning).
-    static func isNullish(_ v: Any?) -> Bool {
-        guard let v = v else { return true }
-        return v is NSNull
-    }
 
     // upstream reads `focus` as `DefaultEmphasisFocus | ArrayLike<number> | Dictionary<...>` and compares
     //   the string cases directly. `InnerFocus` is `Any`; normalize the string-ish cases to a `String`.

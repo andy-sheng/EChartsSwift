@@ -30,8 +30,7 @@ import ZRenderKit
 //   -> VisualMapping (sibling port, visual/VisualMapping.swift): static `findPieceIndex(_:_:_:)`
 //      (takes `[VisualMappingPiece]` — see `toMappingPieces`), `listVisualTypes()`, `retrieveVisuals(_:)`.
 // import visualDefault from '../../visual/visualDefault';
-//   -> visual/visualDefault.swift (enum visualDefault, `get(visualType, key, isCategory)`). The
-//      `visualDefault.get(...)` default-visual completion in `completeVisualOption` is wired below.
+//   -> visual/visualDefault.swift (enum visualDefault, `get(visualType, key, isCategory)`).
 // import {reformIntervals} from '../../util/number';
 //   -> `number.reformIntervals` handles `[number.IntervalItem]`. Upstream reforms the REAL piece
 //      objects (`Required<InnerVisualPiece>[]`), which carry extra fields (visual/value/text/index)
@@ -45,15 +44,14 @@ import ZRenderKit
 // note (sibling-base coupling): this model `extends VisualMapModel`. Members provided by the
 //   sibling base and referenced here exactly as upstream:
 //     - `resetExtent()`, `getExtent() -> [Double]`
-//     - `resetVisual(_ supplementVisualOption: @escaping (VisualMapModel, [String: Any], String) -> Void)`
-//        (callback receives (model, mappingOption-by-value, state); writes are no-ops until the base's
-//         deferred visualSolution.createVisualMappings lands)
+//     - `resetVisual(_ supplementVisualOption: @escaping (VisualMapModel, inout [String: Any], String) -> Void)`
+//        (callback receives (model, inout mappingOption, state))
 //     - `formatValueText(_ value: Any, _ isCategory: Bool?, _ edgeSymbols: [String]?) -> String`
 //     - `eachTargetSeries(_ callback: (SeriesModel) -> Void)`
 //     - `getDataDimensionIndex(_ data: SeriesData) -> DimensionIndex?`
 //     - `isCategory() -> Bool`, `stateList: [VisualState]` (= ["inRange","outOfRange"])
 //     - `getItemSymbol() -> String?` (overridden below)
-//   Abstract base signatures overridden below (real sibling VisualMapModel.swift):
+//   Abstract base signatures overridden below:
 //     - `setSelected(_ selected: Any?)`
 //     - `getValueState(_ value: Any?) -> VisualState?`   (VisualState = String; override narrows to non-optional)
 //     - `getVisualMeta(_ getColorVisual: (Double, VisualState) -> String) -> VisualMeta?`
@@ -230,10 +228,8 @@ open class PiecewiseModel: VisualMapModel {
                 util.each(self.stateList) { state, _ in
                     // (option[state] || (option[state] = {}))[visualType] = visualDefault.get(
                     //     visualType, state === 'inRange' ? 'active' : 'inactive', isCategory);
-                    // visual/visualDefault.swift (enum visualDefault.get) is ported; wired to mirror the
-                    //   sibling VisualMapModel.completeInactive caller. `visualDefault.get` returns the
-                    //   cloned default row for a builtin visual type (always non-nil here, since
-                    //   `visualType` came from VisualMapping.listVisualTypes()).
+                    // `visualDefault.get` returns the cloned default row for a builtin visual type (always
+                    //   non-nil here, since `visualType` came from VisualMapping.listVisualTypes()).
                     var stateOpt = (option[state] as? [String: Any]) ?? [:]
                     stateOpt[visualType] = visualDefault.get(
                         visualType, state == "inRange" ? "active" : "inactive", isCategory)
@@ -283,7 +279,7 @@ open class PiecewiseModel: VisualMapModel {
                 // const key = this.getSelectedMapKey(piece);
                 let key = self.getSelectedMapKey(piece)
                 // if (selected[key]) {
-                if jsTruthyBool(selected[key]) {
+                if number.jsTruthy(selected[key]) {
                     // hasSel ? (selected[key] = false) : (hasSel = true);
                     if hasSel {
                         selected[key] = false
@@ -316,8 +312,8 @@ open class PiecewiseModel: VisualMapModel {
     open func getSelectedMapKey(_ piece: [String: Any]) -> String {
         // return this._mode === 'categories' ? piece.value + '' : piece.index + '';
         return self._mode == "categories"
-            ? jsPlusEmpty(piece["value"])
-            : jsPlusEmpty(piece["index"])
+            ? number.jsToString(piece["value"])
+            : number.jsToString(piece["index"])
     }
 
     /**
@@ -343,7 +339,7 @@ open class PiecewiseModel: VisualMapModel {
         if let pieces = option["pieces"] as? [Any], pieces.count > 0 {
             return "pieces"
         }
-        else if jsTruthyBool(option["categories"]) {
+        else if number.jsTruthy(option["categories"]) {
             return "categories"
         }
         return "splitNumber"
@@ -373,7 +369,7 @@ open class PiecewiseModel: VisualMapModel {
         // (base signature is `value: any`; upstream PiecewiseModel types it as `number` but for a
         //  `categories` visualMap the value is the raw category — often a STRING — so the raw value is
         //  passed through to findPieceIndex, whose category branch does the string equality. Coercing to
-        //  Double here (as before) turned string categories into NaN → always 'outOfRange'.)
+        //  Double here would turn string categories into NaN → always 'outOfRange'.)
         // const index = VisualMapping.findPieceIndex(value, this._pieceList);
         // (findPieceIndex takes `[VisualMappingPiece]`; the model holds the dict form — convert.)
         let index = VisualMapping.findPieceIndex(valueAny, self.toMappingPieces(self._pieceList))
@@ -384,7 +380,7 @@ open class PiecewiseModel: VisualMapModel {
         if let index = index {
             let selected = (self.option as? [String: Any])?["selected"] as? [String: Any] ?? [:]
             let key = self.getSelectedMapKey(self._pieceList[Int(index)])
-            return jsTruthyBool(selected[key]) ? "inRange" : "outOfRange"
+            return number.jsTruthy(selected[key]) ? "inRange" : "outOfRange"
         }
         return "outOfRange"
     }
@@ -411,17 +407,18 @@ open class PiecewiseModel: VisualMapModel {
             let data = seriesModel.getData()
 
             // data.each(this.getDataDimensionIndex(data), function (value, dataIndex) {
-            // POTENTIAL-BUG: base `getDataDimensionIndex` returns `DimensionIndex?`; upstream treats it as
-            //   always-present, so force-unwrap here (latent SIGTRAP if the target dimension is absent).
-            data.each(self.getDataDimensionIndex(data)!) { args in
-                let value = args[0]   // raw value (string for a `categories` visualMap) — see getValueState
-                let dataIndex = asDouble(args[1])
-                // Should always base on model pieceList, because it is order sensitive.
-                // const pIdx = VisualMapping.findPieceIndex(value, pieceList);
-                let pIdx = VisualMapping.findPieceIndex(value, pieceList)
-                // pIdx === pieceIndex && dataIndices.push(dataIndex);
-                if pIdx != nil && pIdx! == pieceIndex {
-                    dataIndices.append(dataIndex)
+            // It is undefined for a series without dimensions, and then upstream finds no index either.
+            if let dim = self.getDataDimensionIndex(data) {
+                data.each(dim) { args in
+                    let value = args[0]   // raw value (string for a `categories` visualMap) — see getValueState
+                    let dataIndex = number.numberCoerce(args[1])
+                    // Should always base on model pieceList, because it is order sensitive.
+                    // const pIdx = VisualMapping.findPieceIndex(value, pieceList);
+                    let pIdx = VisualMapping.findPieceIndex(value, pieceList)
+                    // pIdx === pieceIndex && dataIndices.push(dataIndex);
+                    if pIdx != nil && pIdx! == pieceIndex {
+                        dataIndices.append(dataIndex)
+                    }
                 }
             }
 
@@ -490,7 +487,7 @@ open class PiecewiseModel: VisualMapModel {
         // function setStop(interval: [number, number], valueState?) {
         func setStop(_ interval: [Double], _ valueStateIn: VisualState?) {
             // const representValue = visualMapModel.getRepresentValue({ interval }) as number;// Not category
-            let representValue = asDouble(self.getRepresentValue(["interval": interval]))
+            let representValue = number.numberCoerce(self.getRepresentValue(["interval": interval]))
             // if (!valueState) { valueState = visualMapModel.getValueState(representValue); }
             let valueState = valueStateIn ?? self.getValueState(representValue)
             // const color = getColorVisual(representValue, valueState);
@@ -594,12 +591,15 @@ open class PiecewiseModel: VisualMapModel {
         // const thisOption = this.option;
         var thisOption = (self.option as? [String: Any]) ?? [:]
         // let precision = Math.min(thisOption.precision, 20);
-        var precision = Swift.min(asDouble(thisOption["precision"]), 20)
+        //   where null is 0
+        var precision = thisOption["precision"] is NSNull ? 0 : Swift.min(number.numberCoerce(thisOption["precision"]), 20)
         // const dataExtent = this.getExtent();
         let dataExtent = self.getExtent()
         // let splitNumber = thisOption.splitNumber;
         // splitNumber = Math.max(parseInt(splitNumber as unknown as string, 10), 1);
-        let splitNumber = Swift.max(jsParseInt(thisOption["splitNumber"]), 1)
+        // NaN stays NaN, which gives no pieces.
+        var splitNumber = jsParseInt(thisOption["splitNumber"])
+        if splitNumber < 1 { splitNumber = 1 }
         // thisOption.splitNumber = splitNumber;
         thisOption["splitNumber"] = splitNumber
 
@@ -607,18 +607,18 @@ open class PiecewiseModel: VisualMapModel {
         var splitStep = (dataExtent[1] - dataExtent[0]) / splitNumber
         // Precision auto-adaption
         // while (+splitStep.toFixed(precision) !== splitStep && precision < 5) { precision++; }
-        while jsToFixedNumber(splitStep, precision) != splitStep && precision < 5 {
+        while number.toFixedNumberJS(splitStep, precision) != splitStep && precision < 5 {
             precision += 1
         }
         // thisOption.precision = precision;
         thisOption["precision"] = precision
         // splitStep = +splitStep.toFixed(precision);
-        splitStep = jsToFixedNumber(splitStep, precision)
+        splitStep = number.toFixedNumberJS(splitStep, precision)
 
         self.option = thisOption
 
         // if (thisOption.minOpen) {
-        if jsTruthyBool(thisOption["minOpen"]) {
+        if number.jsTruthy(thisOption["minOpen"]) {
             // outPieceList.push({ interval: [-Infinity, dataExtent[0]], close: [0, 0] });
             outPieceList.append([
                 "interval": [-Double.infinity, dataExtent[0]],
@@ -627,12 +627,11 @@ open class PiecewiseModel: VisualMapModel {
         }
 
         // for (let index = 0, curr = dataExtent[0]; index < splitNumber; curr += splitStep, index++) {
-        var index = 0
+        var index = 0.0
         var curr = dataExtent[0]
-        let splitNumberInt = Int(splitNumber)
-        while index < splitNumberInt {
+        while index < splitNumber {
             // const max = index === splitNumber - 1 ? dataExtent[1] : (curr + splitStep);
-            let maxV = index == splitNumberInt - 1 ? dataExtent[1] : (curr + splitStep)
+            let maxV = index == splitNumber - 1 ? dataExtent[1] : (curr + splitStep)
 
             // outPieceList.push({ interval: [curr, max], close: [1, 1] });
             outPieceList.append([
@@ -645,7 +644,7 @@ open class PiecewiseModel: VisualMapModel {
         }
 
         // if (thisOption.maxOpen) {
-        if jsTruthyBool(thisOption["maxOpen"]) {
+        if number.jsTruthy(thisOption["maxOpen"]) {
             // outPieceList.push({ interval: [dataExtent[1], Infinity], close: [0, 0] });
             outPieceList.append([
                 "interval": [dataExtent[1], Double.infinity],
@@ -715,7 +714,7 @@ open class PiecewiseModel: VisualMapModel {
                 let value = pieceListItem["value"] ?? NSNull()
                 item["value"] = value
                 // item.interval = [value, value];
-                let v = asDouble(value)
+                let v = number.numberCoerce(value)
                 item["interval"] = [v, v]
                 // item.close = [1, 1];
                 item["close"] = [1.0, 1.0]
@@ -765,7 +764,7 @@ open class PiecewiseModel: VisualMapModel {
                 }
 
                 // if (__DEV__) { if (interval[0] > interval[1]) console.warn(...); }
-                // __DEV__ warn (illegal piece: lower bound > upper bound) dropped.
+                // TODO: the __DEV__ warning (illegal piece: lower bound > upper bound) is not ported.
 
                 // if (interval[0] === interval[1] && close[0] && close[1]) {
                 if interval[0] == interval[1] && close[0] != 0 && close[1] != 0 {
@@ -820,7 +819,7 @@ open class PiecewiseModel: VisualMapModel {
     private func normalizeReverse(_ pieceList: [[String: Any]]) -> [[String: Any]] {
         let thisOption = (self.option as? [String: Any]) ?? [:]
         // const inverse = thisOption.inverse;
-        let inverse = jsTruthyBool(thisOption["inverse"])
+        let inverse = number.jsTruthy(thisOption["inverse"])
         var pieceList = pieceList
         // if (thisOption.orient === 'vertical' ? !inverse : inverse) { pieceList.reverse(); }
         if ((thisOption["orient"] as? String) == "vertical") ? !inverse : inverse {
@@ -901,82 +900,36 @@ open class PiecewiseModel: VisualMapModel {
             p.close = asDoubleArrayOpt(d["close"])
             p.text = d["text"] as? String
             p.visual = d["visual"] as? [String: Any]
-            if let idx = d["index"] { p.index = asDouble(idx) }
+            if let idx = d["index"] { p.index = number.numberCoerce(idx) }
             return p
         }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Local coercion / JS-op helpers (not upstream). Reproduce numeric reads from the Int-boxed
-// `[String: Any]` option bag (CONVENTIONS numeric-read trap) and JS operators (`x + ''`, truthiness,
-// `parseInt`, `Number.prototype.toFixed`). Same shape as sibling chart files.
+// Local coercion / JS-op helpers (not upstream): JS operators (`x + ''`, truthiness, `parseInt`,
+// `Number.prototype.toFixed`).
 // ---------------------------------------------------------------------------------------------
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
 
 // Optional number: nil when absent/null/non-numeric (models `x == null`).
 private func asDoubleOpt(_ v: Any?) -> Double? {
-    if v == nil || v is NSNull { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return nil
+    let d = number.numberCoerce(v)
+    return d.isNaN ? nil : d
 }
 
 // Coerce a `number[]`-shaped option slot; nil when absent/null/non-array (models `x == null`).
-private func asDoubleArrayOpt(_ v: Any?) -> [Double]? {
+func asDoubleArrayOpt(_ v: Any?) -> [Double]? {
     if v == nil || v is NSNull { return nil }
     if let arr = v as? [Double] { return arr }
-    if let arr = v as? [Any] { return arr.map { asDouble($0) } }
+    if let arr = v as? [Any] { return arr.map { number.numberCoerce($0) } }
     return nil
-}
-
-// JS `x + ''` (String coercion) for the map-key. Numbers stringify without a trailing `.0`.
-private func jsPlusEmpty(_ v: Any?) -> String {
-    guard let v = v, !(v is NSNull) else { return v == nil ? "undefined" : "null" }
-    if let d = v as? Double {
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    }
-    if let i = v as? Int { return String(i) }
-    if let b = v as? Bool { return b ? "true" : "false" }
-    if let s = v as? String { return s }
-    return String(describing: v)
-}
-
-// JS truthiness of a bag value (used for `if (selected[key])`, `option.minOpen`, `thisOption.inverse`).
-private func jsTruthyBool(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { _ = a; return true }   // arrays/objects are truthy
-    return true
 }
 
 // JS `Math.max(parseInt(x, 10), 1)`-style parseInt: truncate toward zero (NaN -> NaN).
 private func jsParseInt(_ v: Any?) -> Double {
-    let d = asDouble(v)
+    let d = number.numberCoerce(v)
     if d.isNaN { return Double.nan }
     return d.rounded(.towardZero)
-}
-
-// JS `+x.toFixed(p)`: round to `p` decimals (as fixed-point) and parse back to a number.
-// `Number.prototype.toFixed` rounding (round-half-to-even-ish, implementation-defined)
-//   is approximated by `%.*f` (round-half-away). Used only for the precision auto-adaption loop;
-//   the residual sub-ULP difference is not observable in that convergence loop.
-private func jsToFixedNumber(_ x: Double, _ p: Double) -> Double {
-    let digits = Swift.max(0, Int(p))
-    let s = String(format: "%.\(digits)f", x)
-    return Double(s) ?? Double.nan
 }
 
 // export default PiecewiseModel;  -> `open class PiecewiseModel` above.

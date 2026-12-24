@@ -9,21 +9,33 @@
 // boxplot/pictorialBar, pie/funnel/gauge/radar, graph/tree/treemap/sankey/sunburst, heatmap/lines/
 // themeRiver/parallel/map/custom, ...), emitting a ZRenderKit `Group` a host painter draws.
 //
-// Reproduced faithfully: setOption model reuse + incremental merge; `prepareView` view reuse
-// (mark-and-sweep) enabling cross-setOption `data.diff` tween transitions; the update matrix
-// (`updateView`/`updateVisual`/`updateLayout`/`updateTransform`) + `dispatchAction` routing;
+// Reproduced faithfully: setOption model reuse + incremental merge; `prepare` (pipelines, stage tasks,
+// `prepareView` view reuse with mark-and-sweep) enabling cross-setOption `data.diff` tween transitions;
+// the main-process and disposed guards; the update matrix (`updateView`/`updateVisual`/`updateLayout`/
+// `updateTransform`) + `dispatchAction` routing; media queries and disabled animation on `resize`;
 // actions/events substrate; the emphasis/blur/select state engine + `clearStates`/`updateStates`/
 // `updateZ`; coord systems, layout, visual (style/visualMap/aria/decal) and processor stages.
 //
 // Deliberate deviations from upstream (documented at each site):
-//   - The `Scheduler` task/pipeline graph. Upstream runs each stage as a `Task` (`performXxxTasks` /
-//     `renderTask.perform`); here the stages are invoked DIRECTLY. Its progressive/stream/incremental
-//     machinery (large-mode framing) is not reproduced — `renderTask.perform` runs synchronously.
-//   - `prepare()` + `restorePipelines`/`prepareStageTasks`/`plan` (Scheduler pipeline building).
-//   - `lazyUpdate` / media-query re-resolve on resize; `universalTransition` (cross-series morphing).
+//   - The visual, layout and render stages are invoked DIRECTLY, not as `Task`s of the `Scheduler`
+//     (`performVisualTasks` / `renderTask.perform`). The data and processor stages do run through it.
+//     Progressive/stream rendering (large-mode framing) is not reproduced: `render` is synchronous.
+//   - `_onframe` only applies the changed states. Appended data is drawn at the end of the public call
+//     instead of in the next animation frame. A chart that nobody supplies with frames applies the states
+//     at the end of the public call as well, see `applyChangedStatesWithoutFrames`.
 //   - The DOM/zrender `init` facade + painter. EChartsKit depends only on ZRenderKit (NOT
 //     NativePainter), so this driver owns a `Storage` + a root `Group` and exposes them; a host
 //     with a painter (NativePainter's `CALayerPainter`) draws `getRoot()`.
+//
+// TODO: not ported from the `ECharts` class: `setOption`'s `lazyUpdate` / `replaceMerge` / `transition`
+//   (and the PENDING_UPDATE state behind `lazyUpdate`), `getId`, `isSSR`,
+//   `convertToLayout`, `getDataURL` / `getConnectedDataURL` / `renderToCanvas` / `renderToSVGString` /
+//   `getSvgDataURL`, `showLoading` / `hideLoading`, `makeActionFromEvent`, `updateLabelLayout`, the hover
+//   layer (`updateHoverLayerStatus`, `usingTHL`), `allocateZlevels` and `setDarkMode`.
+// TODO: not ported from the module: `connect` / `disconnect` and `group`, `getInstanceById`, and the public
+//   registrars `registerProcessor` / `registerLayout` / `registerVisual` / `registerPostInit` (with the
+//   'afterinit' event) / `registerPostUpdate` / `getCoordinateSystemDimensions`.
+//   A coordinate system is added with `CoordinateSystemManager.register`.
 //
 // ============================================================================
 // REGISTRATION (replaces the per-chart `install(registers)` boilerplate)
@@ -31,11 +43,9 @@
 // Upstream, each feature ships an `install(registers)` (e.g. `component/grid/installSimple.ts`,
 // `chart/bar/install.ts`) that calls `registerComponentModel` / `registerComponentView` /
 // `registerChartView` / `registerSeriesModel` / `registerCoordinateSystem` / `registerLayout` /
-// `registerVisual` / `registerProcessor`. Those registrars are Phase-6b wiring and are NOT bridged
-// to `GlobalModel`'s instantiation path yet. So `installOnce()` below performs the equivalent
-// registration explicitly:
-//   - MODELS  → `ComponentModel.registerClass(...)` (the ONLY instantiation path `GlobalModel`
-//               currently uses; see `Global.swift:537`).
+// `registerVisual` / `registerProcessor`. Most of these registrars do not exist here, so `installOnce()`
+// below performs the equivalent registration explicitly:
+//   - MODELS  → `ComponentModel.registerClass(...)`, `GlobalModel` instantiates the models from there.
 //   - COORD   → `CoordinateSystemManager.register("cartesian2d", GridCoordinateSystemCreator())`.
 //   - VIEWS   → explicit factory maps (`_componentViewFactories` / `_chartViewFactories`). Upstream
 //               stores the view CLASS and does `new Clazz()`; Swift can not `new` a bare
@@ -45,13 +55,9 @@
 //               (axis-statistics) handlers are captured/referenced directly (see the stage methods).
 //
 // NOTE on axis models: upstream `axisModelCreator` GENERATES a distinct `AxisModel` subclass per
-// axis type at runtime and registers it. Swift can not synthesize classes at runtime AND the
-// generated-factory registrar is not bridged to `GlobalModel` instantiation, so this file registers
-// two concrete stand-in subclasses (`EChartsXAxisModel` / `EChartsYAxisModel`) that add the
-// `AxisModelExtendedInCreator` surface (`getOrdinalMeta` etc.) a category axis needs. This mirrors
-// exactly the working `CartesianCoordTests` doubles; it is the documented stand-in for
-// `axisModelCreator(registers, 'x'/'y', CartesianAxisModel, ...)` until the registrar↔instantiation
-// bridge lands (Phase 6b).
+// axis type at runtime and registers it. Swift can not synthesize classes at runtime, so this file
+// registers two concrete stand-in subclasses (`EChartsXAxisModel` / `EChartsYAxisModel`) that add the
+// `AxisModelExtendedInCreator` surface (`getOrdinalMeta` etc.) a category axis needs.
 
 import Foundation
 import ZRenderKit
@@ -71,8 +77,7 @@ struct GridCoordinateSystemCreator: CoordinateSystemCreator {
 }
 
 // ============================================================================
-// Coordinate-system creator for radar (wraps `Radar.create` / `Radar.dimensions`). Radar is the FIRST
-// non-cartesian coordinate system wired here; the shape mirrors GridCoordinateSystemCreator exactly.
+// Coordinate-system creator for radar (wraps `Radar.create` / `Radar.dimensions`).
 // Upstream registers the `Radar` CLASS itself (`registerCoordinateSystem('radar', Radar)`); the ported
 // registry wants a `CoordinateSystemCreator` value, so this thin struct forwards to the static
 // `Radar.create`. Radar's static `dimensions` is `[]` (radar dimensions are data-derived per-indicator).
@@ -87,10 +92,8 @@ struct RadarCoordinateSystemCreator: CoordinateSystemCreator {
 }
 
 // ============================================================================
-// Coordinate-system creator for polar (wraps `polarCreator.create` / `polarCreator.dimensions`). The
-// polar coord system is the SECOND non-cartesian coordinate system wired here (after radar); the shape
-// mirrors GridCoordinateSystemCreator / RadarCoordinateSystemCreator exactly. Upstream registers the
-// `Polar` CLASS itself (`registerCoordinateSystem('polar', Polar)`); the ported registry wants a
+// Coordinate-system creator for polar (wraps `polarCreator.create` / `polarCreator.dimensions`).
+// Upstream registers the `Polar` CLASS itself (`registerCoordinateSystem('polar', Polar)`); the ported registry wants a
 // `CoordinateSystemCreator` value, so this thin struct forwards to the caseless-namespace `polarCreator`.
 // polarCreator.dimensions is the static `polarDimensions` (["radius", "angle"]).
 // ============================================================================
@@ -104,8 +107,7 @@ struct PolarCoordinateSystemCreator: CoordinateSystemCreator {
 }
 
 // ============================================================================
-// single coord system is the FOURTH coordinate system wired here (after cartesian2d / radar / polar);
-// the shape mirrors PolarCoordinateSystemCreator exactly. Upstream registers the caseless-namespace
+// Coordinate-system creator for single. Upstream registers the caseless-namespace
 // `singleCreator` (`registerCoordinateSystem('single', singleCreator)`); the ported registry wants a
 // `CoordinateSystemCreator` value, so this thin struct forwards to it.
 // singleCreator.dimensions is the static `singleDimensions` (["single"]).
@@ -120,8 +122,7 @@ struct SingleCoordinateSystemCreator: CoordinateSystemCreator {
 }
 
 // ============================================================================
-// parallel coord system is the FIFTH coordinate system wired here (after cartesian2d / radar / polar /
-// single); the shape mirrors SingleCoordinateSystemCreator exactly. Upstream registers the caseless
+// Coordinate-system creator for parallel. Upstream registers the caseless
 // `parallelCoordSysCreator` (`registerCoordinateSystem('parallel', parallelCoordSysCreator)`); the ported
 // registry wants a `CoordinateSystemCreator` value, so this thin struct forwards to it.
 // parallelCoordSysCreator has NO static `dimensions` (parallel has no fixed dims), so `dimensions` is nil.
@@ -136,7 +137,7 @@ struct ParallelCoordinateSystemCreator: CoordinateSystemCreator {
 }
 
 // ============================================================================
-// calendar coord system is the SIXTH coordinate system wired here. Upstream registers the `Calendar`
+// Coordinate-system creator for calendar. Upstream registers the `Calendar`
 // class itself as the creator (`registerCoordinateSystem('calendar', Calendar)`); the ported registry
 // wants a `CoordinateSystemCreator` value, so this thin struct forwards to `Calendar.create` /
 // `Calendar.dimensions` (["time","value"]), mirroring GridCoordinateSystemCreator.
@@ -146,11 +147,11 @@ struct CalendarCoordinateSystemCreator: CoordinateSystemCreator {
         return EChartsKit.Calendar.create(ecModel, api).map { $0 as CoordinateSystemMaster }
     }
     var dimensions: [DimensionName]? { EChartsKit.Calendar.dimensions }        // static dimensions = ["time","value"].
-    func getDimensionsInfo() -> [DimensionDefinitionLoose]? { nil } // Calendar has no dimensionsInfo hook.
+    func getDimensionsInfo() -> [DimensionDefinitionLoose]? { EChartsKit.Calendar.getDimensionsInfo() }
 }
 
 // ============================================================================
-// matrix coord system is the EIGHTH coordinate system wired here. Upstream registers the `Matrix`
+// Coordinate-system creator for matrix. Upstream registers the `Matrix`
 // class itself as the creator (`registerCoordinateSystem('matrix', Matrix)`); the ported registry
 // wants a `CoordinateSystemCreator` value, so this thin struct forwards to `Matrix.create` /
 // `Matrix.dimensions` (["x","y","value"]) / `Matrix.getDimensionsInfo`, mirroring
@@ -172,8 +173,8 @@ struct MatrixCoordinateSystemCreator: CoordinateSystemCreator {
 
 /// Resolve the axis sub-type, then merge the per-type `axisDefault` (show:true + axisLine/axisTick/
 /// axisLabel/splitLine sub-defaults) UNDER the model's own option, so `axisModel.get("show")` / the
-/// AxisBuilder's sub-option reads resolve. This stands in for the deferred
-/// `AxisModel.mergeDefaultAndTheme` (the real axisModelCreator path never runs for these models).
+/// AxisBuilder's sub-option reads resolve. This stands in for the `mergeDefaultAndTheme` of the
+/// `AxisModel` that upstream's `axisModelCreator` generates.
 ///
 /// The `option.type = getAxisType(option)` WRITE-BACK is load-bearing, not bookkeeping: upstream an
 /// axis carrying `data` but no explicit `type` IS a category axis, and that resolved type is what
@@ -195,6 +196,10 @@ private func mergeAxisDefaults(_ model: CartesianAxisModel) {
 final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override class var type: ComponentFullType { return "xAxis" }
     private var __ordinalMeta: OrdinalMeta?
+    override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
+        mergeAxisTheme(option, ecModel)
+        super.mergeDefaultAndTheme(option, ecModel)
+    }
     override func optionUpdated(_ n: ModelOption?, _ isInit: Bool) {
         super.optionUpdated(n, isInit)
         mergeAxisDefaults(self)
@@ -209,7 +214,7 @@ final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     //   value/time/log axes never call getOrdinalMeta (createScaleByModel only reads it for 'category').
     func getOrdinalMeta() -> OrdinalMeta { return __ordinalMeta ?? OrdinalMeta.createByAxisModel(self) }
     func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult {
-        return AxisBreakUpdateResult(breaks: [])   // axis-break support is out of the bar scope.
+        return AxisBreakUpdateResult(breaks: [])   // TODO: component/axis/axisBreakHelper.ts is not ported.
     }
 }
 
@@ -217,6 +222,10 @@ final class EChartsXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
 final class EChartsYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     override class var type: ComponentFullType { return "yAxis" }
     private var __ordinalMeta: OrdinalMeta?
+    override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
+        mergeAxisTheme(option, ecModel)
+        super.mergeDefaultAndTheme(option, ecModel)
+    }
     override func optionUpdated(_ n: ModelOption?, _ isInit: Bool) {
         super.optionUpdated(n, isInit)
         mergeAxisDefaults(self)
@@ -229,12 +238,12 @@ final class EChartsYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
     }
     func getOrdinalMeta() -> OrdinalMeta { return __ordinalMeta ?? OrdinalMeta.createByAxisModel(self) }
     func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult {
-        return AxisBreakUpdateResult(breaks: [])
+        return AxisBreakUpdateResult(breaks: [])   // TODO: component/axis/axisBreakHelper.ts is not ported.
     }
 }
 
 // ============================================================================
-// Capturing registrar for the axis-statistics PROCESSOR.
+// Capturing registrar for the axis-statistics PROCESSOR and for the processors of `echarts.use`.
 // The bar cross-series layout (`layout/barGrid.swift`) reads <axis, series> statistics that are
 // computed by a processor registered via `registerBarGridAxisHandlers(registers)`. The base
 // `EChartsExtensionInstallRegisters.registerProcessor` is a no-op stub, so this subclass captures
@@ -243,9 +252,9 @@ final class EChartsYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
 // axisStatistics.swift — that side effect is what makes the statistics collect the bar client.)
 // ============================================================================
 final class EChartsInstallRegisters: EChartsExtensionInstallRegisters {
-    var capturedProcessors: [(GlobalModel) -> Void] = []
+    var capturedProcessors: [(priority: Double, overallReset: (GlobalModel) -> Void)] = []
     override func registerProcessor(_ priority: Double, _ processor: AxisStatProcessorRegistration) {
-        capturedProcessors.append(processor.overallReset)
+        capturedProcessors.append((priority, processor.overallReset))
     }
 }
 
@@ -269,10 +278,6 @@ public struct DispatchActionOpt {
         self.flush = nil
     }
 }
-
-// Phase-30 note: the former `isHighDownPayloadSlim`/`isSelectChangePayloadSlim` stand-ins have been
-// removed — `doDispatchAction` now uses the real `isHighDownPayload`/`isSelectChangePayload` from
-// util/statesPayload.swift (which also drive the ported `updateDirectly` light update).
 
 // ============================================================================
 // The CHART EVENT BUS — ported from echarts.ts:328-353 + `class ECharts extends Eventful`.
@@ -345,11 +350,21 @@ let MOUSE_EVENT_NAMES: [String] = [
 // ============================================================================
 // The ECharts driver.
 // ============================================================================
+
+/// The chart instance: option in, scene graph (`getRoot()`) out.
+///
+/// **Threading.** EChartsKit and ZRenderKit are not thread safe, like the single-threaded JavaScript they are
+/// translated from. All charts of a process share registries, id counters and per-object stores, so using two
+/// different charts on two threads at the same time is as wrong as using one. Call everything from one thread
+/// at a time, and from the main thread as soon as a chart is shown: its animation, its delayed actions and its
+/// events run there. The static functions (`registerTheme`, `registerMap`, `registerAction`, ...) follow the
+/// same rule; call them before the first chart is created. A debug build logs an error when it sees two threads
+/// inside the library at the same time.
 public final class ECharts: EChartsType {
 
     // ---- owned state (mirrors the private fields on upstream `ECharts`) ----
     private var _model: GlobalModel?                             // upstream: this._model
-    private let _coordSysMgr = CoordinateSystemManager()         // upstream: this._coordSysMgr
+    private var _coordSysMgr = CoordinateSystemManager()         // upstream: this._coordSysMgr
     private var _api: ExtensionAPI!                              // upstream: this._api
     private var _width: Double
     private var _height: Double
@@ -359,9 +374,10 @@ public final class ECharts: EChartsType {
 
     // ---- theme / locale (mirrors upstream `ECharts._theme` resolution in `echarts.init`) ----
     /// The theme passed to `init` — a `String` (a name registered via `registerTheme`) or a
-    /// `[String: Any]` theme object. Resolved to a dict in `setOption` and handed to
-    /// `GlobalModel.init`, which merges it into the option via `mergeTheme`. Upstream `echarts.init`.
-    private let _userTheme: Any?
+    /// `[String: Any]` theme object — or the one set later by `setTheme`. Resolved to a dict in
+    /// `setOption` and handed to `GlobalModel.init`, which merges it into the option via `mergeTheme`.
+    /// Upstream `echarts.init`.
+    private var _userTheme: Any?
     /// The locale passed to `init` — a `String` lang name (registered via `registerLocale`) or a
     /// `[String: Any]` locale object. Defaults to `locale.SYSTEM_LANG` (EN). Upstream `echarts.init`.
     private let _userLocale: Any?
@@ -375,21 +391,21 @@ public final class ECharts: EChartsType {
     // (`_componentsViews` internal — reachable from @testable tests to assert a rendered view's state.)
     var _componentsViews: [ComponentView] = []
     private var _chartsViews: [ChartView] = []
+    // The groups of the chart views that this update has removed. `Element.parent` is weak, so without them the
+    // old elements would have lost the transform of their containers when 'series:transition' reads it.
+    private var _removedChartGroups: [Group] = []
     // viewId → view (upstream keyed by `'_ec_' + model.id + '_' + model.type`).
     private var _componentsMap: [String: ComponentView] = [:]
     private var _chartsMap: [String: ChartView] = [:]
-    // model-identity → view (for `api.getViewOfComponentModel`/`getViewOfSeriesModel`).
-    private var _componentViewByModel: [ObjectIdentifier: ComponentView] = [:]
-    private var _chartViewByModel: [ObjectIdentifier: ChartView] = [:]
 
-    // The full-canvas background rect (upstream zr.setBackgroundColor). Removed/reused across renders
-    // so it never accumulates now that render() no longer wipes root (L5 view reuse).
+    // The full-canvas background rect (upstream zr.setBackgroundColor). Each render makes a new one and
+    // removes the old one: `root` keeps its children.
     private var _bgRect: Rect?
 
-    // The Scheduler task/pipeline graph (upstream `this._scheduler`). Built lazily on the first
-    //   setOption (after installOnce() has populated the registries); `restorePipelines` +
-    //   `prepareStageTasks` run each setOption to (re)build the per-series pipelines. Sub-project C1
-    //   routes update()'s perform-stages through it; C2 wires progressive render via prepareView.
+    // The Scheduler task/pipeline graph (upstream `this._scheduler`), created in `init`. `prepare`
+    //   (re)builds the per-series pipelines and the stage tasks; `update` performs the data and the
+    //   processor stages through it. The visual, layout and render stages do not use it, see
+    //   `buildVisualHandlers`.
     private var _scheduler: Scheduler!
 
     // Test-only accessors (assert reuse identity across setOption; assert no view duplication).
@@ -398,19 +414,34 @@ public final class ECharts: EChartsType {
     var testComponentViews: [ComponentView] { _componentsViews }
     /// The driver's own ExtensionAPI (so tests drive hooks with the real instance, not a throwaway).
     var testApi: ExtensionAPI? { _api }
-    // Sub-project C: assert the Scheduler pipelines are built on setOption (one per series).
+    // To assert the Scheduler pipelines (one per series).
     var testScheduler: Scheduler? { _scheduler }
 
     // ---- action-dispatch state (mirrors upstream `ECharts` action fields) ----
     /// Actions dispatched WHILE a render/update cycle is in progress are queued here and drained
     /// after it finishes (upstream: `private _pendingActions: Payload[] = []`).
     private var _pendingActions: [Payload] = []
-    /// Re-entrancy guard: true while inside the update cycle (`doDispatchAction`). Upstream stores this
-    /// under the symbol-ish key `IN_EC_CYCLE_KEY` (`'__flagInMainProcess'`).
-    private var _inEcCycle = false
+    /// Upstream stores this under `EC_UPDATE_CYCLE_VERSION_KEY`. It says whether a rendering result is outdated.
+    fileprivate private(set) var __mainProcessVersion = 1.0
+    /// Re-entrancy guard: true while an update cycle runs (`setOption`, `setTheme`, `resize`,
+    /// `appendData`, `doDispatchAction`). Upstream stores this under the symbol-ish key
+    /// `IN_EC_CYCLE_KEY` (`'__flagInMainProcess'`).
+    private var _inEcCycle = false {
+        didSet {
+            if !_inEcCycle && _disposeAfterCycle {
+                dispose()
+            }
+        }
+    }
+    // `dispose` called from inside an update (for example from a formatter) waits until the update
+    //   has finished. Upstream tears the chart down at once and the rest of the update throws; here that would
+    //   end the process.
+    private var _disposeAfterCycle = false
     /// Upstream `STATUS_NEEDS_UPDATE_KEY`: interaction helpers mutate only ECharts state flags;
     /// `applyChangedStates` applies them to the zrender elements in one storage traversal.
     private var _statusNeedsUpdate = false
+    /// The zr whose frames call `_onframe`.
+    private weak var _zrWithEvents: ZRenderType?
     /// Instance lifecycle flag (upstream: `private _disposed: boolean`). Set by `dispose()`; guards the
     /// public API entry points (upstream logs `disposedWarning` and early-returns when set).
     private var _disposed = false
@@ -435,9 +466,15 @@ public final class ECharts: EChartsType {
         self._height = height
         self._userTheme = theme
         self._userLocale = locale
+        ECharts.beginEntry("init")
+        defer { ECharts.endEntry() }
         ECharts.installOnce()
         // `_api` needs `self`; all stored properties are initialized above, so it is safe now.
         self._api = EChartsExtensionAPI(ec: self)
+
+        // upstream sorts `visualFuncs` / `dataProcessorFuncs` by priority here. The two lists are
+        //   assembled in the order the stages run in, see `buildDataProcessorHandlers`.
+        self._scheduler = Scheduler(self, _api, ECharts.buildDataProcessorHandlers(), buildVisualHandlers())
 
         // Init mouse events. (upstream: `this._initEvents()` in the constructor — its zr half needs a
         //   live zrender, which this driver does not own; see `_initEvents` / `_initZrEvents`.)
@@ -445,40 +482,57 @@ public final class ECharts: EChartsType {
     }
 
     // ------------------------------------------------------------------------
-    // Theme registry. Upstream echarts.ts keeps a module-level `themeStorage` map and
-    //   `registerTheme(name, theme)` writes to it; `init(dom, theme)` looks a string theme up there.
-    //   The built-in `dark` theme is registered in `installOnce()`.
+    // Debug check of the threading rule in the class comment. It only reports calls that really overlap, so
+    //   work that moves from one thread to another is fine. There is no lock: the check may miss an overlap.
     // ------------------------------------------------------------------------
-    private static var _themeStorage: [String: [String: Any]] = [:]
+    private static var _entryDepth = 0
+    private static var _entryThread: pthread_t?
+    private static var _entryOverlapReported = false
 
-    // upstream: export function registerTheme(name: string, theme: ThemeOption)
-    public static func registerTheme(_ name: String, _ theme: [String: Any]) {
-        _themeStorage[name] = theme
+    private static func beginEntry(_ name: String) {
+        guard __DEV__, !_entryOverlapReported else { return }
+        if _entryDepth > 0, let thread = _entryThread, pthread_equal(thread, pthread_self()) == 0 {
+            // The counters are not reliable from here on.
+            _entryOverlapReported = true
+            log.error("`\(name)` is called while another thread is inside EChartsKit. "
+                + "The charts are not thread safe, use them from the main thread.")
+            return
+        }
+        _entryThread = pthread_self()
+        _entryDepth += 1
+    }
+
+    private static func endEntry() {
+        guard __DEV__, !_entryOverlapReported else { return }
+        _entryDepth -= 1
     }
 
     // ------------------------------------------------------------------------
-    // Loading-effect registry. Upstream echarts.ts keeps a module-level
-    //   `loadingEffects` map (echarts.ts:2907) and `registerLoading(name, loadingFx)`
-    //   (echarts.ts:3290) writes to it; `showLoading(name, cfg)` looks the creator up
-    //   there and adds the returned element to zr.
-    //   note (deferred, out of this symbol's scope): the three consumers are
-    //   unported — (1) the built-in `default` creator (`loading/default.ts`), which
-    //   upstream registers at module scope (echarts.ts:3371, alongside
-    //   registerPreprocessor/registerProcessor); the port's equivalent site is
-    //   `installOnce()`. Its graphic dependencies ARE all ported (Group/Rect/Text and
-    //   `Arc` at ZRenderKit/Graphic/Shape/Arc.swift:59 + `Path.animateShape` at
-    //   ZRenderKit/Graphic/Path.swift:863) — the real blocker is the return type:
-    //   upstream's creator returns `graphic.Group & LoadingEffect`, but the Swift
-    //   `LoadingEffect` protocol (util/types.swift:721-724) is a bare `AnyObject` with
-    //   a `resize` requirement and does NOT extend `Element`, and `Group` supplies no
-    //   `resize`, so neither the creator's return nor upstream's `zr.add(el)`
-    //   (echarts.ts:1544) can type-check today. (2) the `showLoading` / `hideLoading`
-    //   instance methods (echarts.ts:1518-1560), (3) the `_loadingFX` field
-    //   (echarts.ts:506).
-    //   The map is populated but NOT read anywhere yet: because showLoading is
-    //   unported, effects registered today are inert until it lands.
-    //   Registering `loadingDefault` in `installOnce()` is also deferred because it requires widening
-    //   `LoadingEffect` to extend `Element` first.
+    // Theme registry. Upstream echarts.ts keeps a module-level `themeStorage` map and
+    //   `registerTheme(name, theme)` writes to it; `init(dom, theme)` looks a string theme up there.
+    //   upstream (module bottom): registerTheme('default', {}); registerTheme('dark', darkTheme);
+    //   Swift has no module side effects, so the built-in themes are the initial value: they are there
+    //   before the first chart is created and a later `registerTheme` of the app always wins.
+    // ------------------------------------------------------------------------
+    private static var _themeStorage: [String: [String: Any]] = [
+        "default": [:],
+        "dark": darkTheme.theme,
+        // Broadened built-in theme spread (ported from upstream/echarts/theme/*.js extension themes).
+        "vintage": vintageTheme.theme,
+        "macarons": macaronsTheme.theme
+    ]
+
+    // upstream: export function registerTheme(name: string, theme: ThemeOption)
+    public static func registerTheme(_ name: String, _ theme: [String: Any]) {
+        _themeStorage[name] = normalizeOption(theme)
+    }
+
+    // ------------------------------------------------------------------------
+    // Loading-effect registry. Upstream echarts.ts keeps a module-level `loadingEffects` map
+    //   (echarts.ts:2907) and `registerLoading(name, loadingFx)` (echarts.ts:3290) writes to it.
+    //   TODO: nothing reads the map, `showLoading` / `hideLoading` (echarts.ts:1518-1560) and the built-in
+    //   effect (`loading/default.ts`) are not ported. `LoadingEffect` (util/types.swift) has to extend
+    //   `Element` first, upstream adds the effect to the zr.
     // ------------------------------------------------------------------------
     private static var loadingEffects: [String: LoadingEffectCreator] = [:]
 
@@ -487,12 +541,15 @@ public final class ECharts: EChartsType {
         ECharts.loadingEffects[name] = loadingFx
     }
 
-    // upstream (echarts.init): theme = isString(theme) ? themeStorage[theme] : theme
+    // upstream (_updateTheme): theme = isString(theme) ? themeStorage[theme] : theme
+    //   upstream resolves the theme and the locale once in the constructor. Here a name is looked
+    //   up when a model is created, so an app may also register it between `init` and the first `setOption`.
+    //   TODO: upstream also runs `backwardCompat(theme, true)` on the theme.
     private func resolveTheme() -> [String: Any] {
         if let name = _userTheme as? String {
             return ECharts._themeStorage[name] ?? [:]
         }
-        return (_userTheme as? [String: Any]) ?? [:]
+        return normalizeOption((_userTheme as? [String: Any]) ?? [:])
     }
 
     // upstream (echarts.init): createLocaleObject(opts.locale || SYSTEM_LANG)
@@ -521,10 +578,89 @@ public final class ECharts: EChartsType {
     }
 
     // ------------------------------------------------------------------------
-    // Registration (idempotent). Replaces the deferred `install(registers)` boilerplate.
+    // Option preprocessors. `OptionManager` runs them on the base option and on every timeline and media
+    //   option before these are merged.
+    //   upstream: const optionPreprocessorFuncs: OptionPreprocessor[] = [];
+    //   The built-in ones are listed in the order in which upstream's installs register them.
+    // ------------------------------------------------------------------------
+    private(set) static var optionPreprocessorFuncs: [OptionPreprocessor] = [
+        // registerPreprocessor(backwardCompat);   (module bottom, so it comes first)
+        // TODO: only the pie/gauge part of preprocessor/backwardCompat.ts is ported (deprecated
+        //   edge-aligned label `margin` → `edgeDistance`). The rest (compatStyle, `series` array
+        //   normalization, bar/graph/map/treemap/tree legacy names) is missing, and `_updateTheme`
+        //   does not run it on the theme.
+        { option, _ in pieBackwardCompat(&option) },
+        // component/grid/installSimple.ts
+        { option, _ in
+            // Only create grid when need
+            if isPresent(option["xAxis"]) && isPresent(option["yAxis"]) && !isPresent(option["grid"]) {
+                option["grid"] = [String: Any]()
+            }
+        },
+        // chart/radar/install.ts
+        { option, _ in radarBackwardCompat(&option) },
+        // coord/parallel/install.ts
+        { option, _ in parallelPreprocessor(&option) },
+        // chart/candlestick/install.ts
+        { option, _ in candlestickPreprocessor(&option) },
+        // component/axisPointer/install.ts
+        { option, _ in
+            // Always has a global axisPointerModel for default setting.
+            if !isPresent(option["axisPointer"])
+                || ((option["axisPointer"] as? [Any])?.isEmpty ?? false) {
+                option["axisPointer"] = [String: Any]()
+            }
+
+            // Normalize to array to avoid object mergin. But if link
+            // is not set, remain null/undefined, otherwise it will
+            // override existent link setting.
+            if var axisPointer = option["axisPointer"] as? [String: Any],
+                isPresent(axisPointer["link"]), let link = axisPointer["link"], !util.isArray(link) {
+                axisPointer["link"] = [link]
+                option["axisPointer"] = axisPointer
+            }
+        },
+        // component/graphic/install.ts
+        { option, _ in graphicOptionPreprocessor(&option) },
+        // component/brush/install.ts
+        { option, isNew in brushPreprocessor(&option, isNew) },
+        // component/timeline/install.ts. The merge of `options[currentIndex]` over the base option is
+        //   not done here but by OptionManager.
+        { option, _ in timelinePreprocessor(&option) },
+        // component/marker/installMark{Point,Line,Area}.ts
+        { option, _ in markPointPreprocessor(&option) },
+        { option, _ in markLinePreprocessor(&option) },
+        { option, _ in markAreaPreprocessor(&option) },
+        // component/visualMap/installCommon.ts
+        { option, _ in visualMapPreprocessor(&option) },
+        // component/aria/install.ts. Runs before `GlobalModel.initBase` stamps the `aria.enabled`
+        //   default, so that a legacy `aria: {show: false}` is honored.
+        { option, _ in ariaPreprocessor(&option) }
+    ]
+
+    /// Register option preprocessor.
+    // upstream: export function registerPreprocessor(preprocessorFunc: OptionPreprocessor): void
+    //   upstream ignores a function that is already in the list. Swift closures have no
+    //   identity, so registering one twice runs it twice.
+    public static func registerPreprocessor(_ preprocessorFunc: @escaping OptionPreprocessor) {
+        optionPreprocessorFuncs.append { option, isTheme in
+            preprocessorFunc(&option, isTheme)
+            // The option was converted before the preprocessors run. This converts what `preprocessorFunc` added.
+            option = normalizeOption(option)
+        }
+    }
+
+    // JS truthiness of a component option: absent and JSON `null` count as not declared.
+    private static func isPresent(_ v: Any?) -> Bool {
+        return v != nil && !(v is NSNull)
+    }
+
+    // ------------------------------------------------------------------------
+    // Registration (idempotent). Replaces upstream's `install(registers)` functions.
     // ------------------------------------------------------------------------
     private static var _installed = false
-    private static let _registers = EChartsInstallRegisters()
+    /// The one registrar of the built-in features and of `echarts.use`, as upstream's `extensionRegisters`.
+    static let _registers = EChartsInstallRegisters()
     // The bar cross-series layout handler (created once; run each layout stage).
     private static let _barLayoutHandler: StageHandler = createCrossSeriesLayoutHandler(SERIES_TYPE_BAR)
     // The bar PER-ITEM layout handler (upstream `registerLayout(PROGRESSIVE_LAYOUT, ...)`). Despite the
@@ -565,17 +701,25 @@ public final class ECharts: EChartsType {
     ]
 
     // ========================================================================
-    // Sub-project C — Scheduler handler assembly.
-    // Wraps every processor/visual handler that `update()` currently hand-calls into a
-    //   `StageHandlerInternal` the Scheduler can run through its task/pipeline graph.
-    //
-    // C1 TEMPORARY ORDERING: the returned array order == the current `update()` hand-call SOURCE order,
-    //   NOT upstream `PRIORITY.PROCESSOR.*`. The ported `_performStageTasks` iterates ARRAY order (it
-    //   does not sort by `__prio`), so routing through the Scheduler reproduces today's output exactly.
-    //   A later reorder task realigns `__prio` to the real upstream priorities and re-sorts the array,
-    //   gated separately against the web oracle. Isolating "does the Scheduler machinery reproduce the
-    //   hand-calls?" from "does upstream order differ?" keeps each landing debuggable.
+    // Wraps the data processors into `StageHandlerInternal`s the Scheduler can run.
+    // upstream collects them with `registerProcessor(priority, processor)` and sorts by `__prio`
+    //   (`prioritizeProcessors`). The list below is written down in that order, and `_performStageTasks` runs it
+    //   as it stands. Only the captured processors of `_registers` are sorted in by priority.
     // ========================================================================
+    private static let PRIORITY_PROCESSOR_SERIES_FILTER = 800.0
+    // In the current impl, "data stack" will modifies the original "series data extent". Some data
+    // processors rely on the stack result dimension to calculate extents. So data stack
+    // should be in front of other data processors.
+    private static let PRIORITY_PROCESSOR_DATASTACK = 900.0
+    // AXIS_STATISTICS should be after SERIES_FILTER, as it may change the statistics result (like min gap).
+    // AXIS_STATISTICS should be before filter (dataZoom), as dataZoom require the result in "containShape" calculation.
+    static let PRIORITY_PROCESSOR_AXIS_STATISTICS = 920.0
+    // `PRIORITY_PROCESSOR_FILTER` is typically used by `dataZoom` (see `AxisProxy`), which relies
+    // on the initialized "axis extent".
+    private static let PRIORITY_PROCESSOR_FILTER = 1000.0
+    private static let PRIORITY_PROCESSOR_DEFAULT = 2000.0
+    private static let PRIORITY_PROCESSOR_STATISTICS = 5000.0
+    // NOTICE: Data processors above block the stream (especially time-consuming processors like data filters).
 
     private static func _mkOverallHandler(_ prio: Double,
                                           _ reset: @escaping StageHandlerOverallReset) -> StageHandlerInternal {
@@ -590,33 +734,16 @@ public final class ECharts: EChartsType {
                                     __prio: prio, __raw: h, isVisual: nil, isLayout: nil, handler: h)
     }
 
-    /// The data-processor StageHandlers the Scheduler runs in `performDataProcessorTasks`, assembled in
-    /// the current `update()` hand-call order (see the block header). Mirrors update() step (3)/(4).
+    /// The data-processor StageHandlers the Scheduler runs in `performDataProcessorTasks`.
     static func buildDataProcessorHandlers() -> [StageHandlerInternal] {
         var list: [StageHandlerInternal] = []
-        var p = 0.0
-        func nextPrio() -> Double { p += 100; return p }
 
-        // 1. legendFilter — series show/hide (SERIES_FILTER 800). Global overall. MUST run BEFORE
-        //    dataStack: upstream orders SERIES_FILTER (800) < DATASTACK (900), and dataStack.ts itself
-        //    notes it "Should be executed after series is filtered" — the stack series list changes with
-        //    legend selection. If dataStack ran first it would stack EVERY series (incl. a series about
-        //    to be legend-hidden), and legendFilter merely dropping it from the render set afterwards
-        //    leaves the survivors with a stale stackResult (still stacked over the hidden one) → the
-        //    y-axis never rescales and the chart "doesn't re-layout" on a legend click. (The remaining
-        //    handlers keep their C1 order — the full __prio realignment is the separate gated reorder,
-        //    see the block header + scheduler design doc.)
-        list.append(_mkOverallHandler(nextPrio(), { ecModel, _, _ in legendFilter(ecModel) }))
-        // 2. dataStack (DATASTACK). Global overall.
-        list.append(_mkOverallHandler(nextPrio(), { ecModel, _, _ in dataStack(ecModel) }))
-        // 3. axis-statistics captured processors (AXIS_STATISTICS). Only the overallReset was captured by
-        //    EChartsInstallRegisters.registerProcessor, so wrap each as a global overall (no seriesType).
-        for cp in ECharts._registers.capturedProcessors {
-            list.append(_mkOverallHandler(nextPrio(), { ecModel, _, _ in cp(ecModel) }))
-        }
-        // 4. dataZoom (FILTER 1000). StageHandler with getTargetSeries (the AxisProxy-creation side-effect,
-        //    which now runs at prepareStageTasks/setOption time — safe: AxisProxy reads only models) +
-        //    overallReset (window calc + filter, at performDataProcessorTasks/update time).
+        // legendFilter — series show/hide. Before dataStack, which "Should be executed after series is
+        //    filtered": it must not stack over a series the legend hides.
+        list.append(_mkOverallHandler(PRIORITY_PROCESSOR_SERIES_FILTER, { ecModel, _, _ in legendFilter(ecModel) }))
+        list.append(_mkOverallHandler(PRIORITY_PROCESSOR_DATASTACK, { ecModel, _, _ in dataStack(ecModel) }))
+        // dataZoom. StageHandler with getTargetSeries (the AxisProxy-creation side-effect, which runs at
+        //    prepareStageTasks time — safe: AxisProxy reads only models) + overallReset (window calc + filter).
         //
         //    MUST run AFTER legendFilter, and this is load-bearing rather than cosmetic. `AxisProxy.reset`
         //    is the FIRST caller of `scaleRawExtentInfoCreate(axis, …FROM_DATA_ZOOM)` for every
@@ -625,38 +752,35 @@ public final class ECharts: EChartsType {
         //    the later `Grid.update()` pass cannot correct it. Running it before legendFilter therefore
         //    unions in the extent of a series the user has just hidden: `isBlank` stays false and the axis
         //    keeps painting ticks, labels, splitLines and dataZoom range labels for a grid with no series
-        //    left. Upstream's ordering constants encode exactly this dependency — SERIES_FILTER 800 <
-        //    DATASTACK 900 < AXIS_STATISTICS 920 < FILTER 1000 (echarts.ts:157-168, with the comment that
-        //    AXIS_STATISTICS must precede the dataZoom filter because dataZoom consumes its result).
-        //    Found by the interaction sweep: official-custom-error-scatter / custom-ohlc /
-        //    data-transform-aggregate all drew the hidden series' axis furniture after a legend click.
-        list.append(_mkHandler(nextPrio(), dataZoomProcessor))
-        // 5. negativeDataFilter (DEFAULT, per-series reset+seriesType).
-        for h in ECharts._negativeDataFilters { list.append(_mkHandler(nextPrio(), h)) }
-        // 6. dataFilter — data-item legend show/hide (DEFAULT, per-series).
-        for h in ECharts._dataFilters { list.append(_mkHandler(nextPrio(), h)) }
-        // 7. dataSample down-sampling (STATISTIC, per-series).
-        for h in ECharts._dataSamplers { list.append(_mkHandler(nextPrio(), h)) }
-        // 8. graph categoryFilter (FILTER). StageHandler (createSimpleOverallStageHandler).
-        list.append(_mkHandler(nextPrio(), graphCategoryFilterStageHandler))
-        // 9. map data statistic (STATISTIC). StageHandler.
-        list.append(_mkHandler(nextPrio(), mapDataStatisticStageHandler))
-        // 10. axisPointer coordSysAxesInfo (STATISTIC). Global overall; stashes the association tree.
-        list.append(_mkOverallHandler(nextPrio(), { ecModel, api, _ in
+        //    left.
+        list.append(_mkHandler(PRIORITY_PROCESSOR_FILTER, dataZoomProcessor))
+        // dataFilter — data-item legend show/hide (per-series); negativeDataFilter (per-series).
+        for h in ECharts._dataFilters { list.append(_mkHandler(PRIORITY_PROCESSOR_DEFAULT, h)) }
+        for h in ECharts._negativeDataFilters { list.append(_mkHandler(PRIORITY_PROCESSOR_DEFAULT, h)) }
+        list.append(_mkHandler(PRIORITY_PROCESSOR_DEFAULT, graphCategoryFilterStageHandler))
+        // Down sample after filter (per-series).
+        for h in ECharts._dataSamplers { list.append(_mkHandler(PRIORITY_PROCESSOR_STATISTICS, h)) }
+        list.append(_mkHandler(PRIORITY_PROCESSOR_STATISTICS, mapDataStatisticStageHandler))
+        // axisPointer coordSysAxesInfo. Global overall; stashes the association tree.
+        list.append(_mkOverallHandler(PRIORITY_PROCESSOR_STATISTICS, { ecModel, api, _ in
             if let apModel = ecModel.getComponent("axisPointer") as? AxisPointerModel {
                 apModel.coordSysAxesInfo = collect(ecModel, api)
             }
         }))
+        // The axis statistics and the processors of extensions. Only the overallReset was captured by
+        //    EChartsInstallRegisters.registerProcessor, so wrap each as a global overall (no seriesType).
+        for (priority, overallReset) in ECharts._registers.capturedProcessors {
+            list.insert(
+                _mkOverallHandler(priority, { ecModel, _, _ in overallReset(ecModel) }),
+                at: list.firstIndex { $0.__prio > priority } ?? list.count
+            )
+        }
         return list
     }
 
-    /// The visual StageHandlers the Scheduler would run in `performVisualTasks`. EMPTY: the visual stage
-    /// stays a DIRECT call (performVisualStage/performVisualMapStage in update()) because the visual
-    /// encoders do their work in the task PROGRESS callback over the pipeline-threaded `context.data`,
-    /// and the overall-processor STUBs piped ahead of the visual tasks do not thread the series data
-    /// through as outputData under the current dirty/perform ordering (a routed visual task pulled nil
-    /// context.data and skipped encoding). Populating this + routing performVisualTasks is deferred to
-    /// C2, together with the stub outputData passthrough fix (also required for progressive render).
+    /// The visual StageHandlers the Scheduler would run in `performVisualTasks`. Empty: the driver calls the
+    /// visual, layout and render stages directly, see `performVisualTasks(_:_:_:)` for the reason.
+    // TODO: run them through the Scheduler. Progressive rendering needs it.
     func buildVisualHandlers() -> [StageHandlerInternal] {
         return []
     }
@@ -665,46 +789,28 @@ public final class ECharts: EChartsType {
         if _installed { return }
         _installed = true
 
-        // -- core/locale.ts module side-effects -- registerLocale('EN', langEN) + registerLocale('ZH',
-        //   langZH). A Swift caseless enum has no module init slot, so the default registration is run
-        //   here (idempotent). `GlobalModel.getLocaleModel()` returns the per-instance locale Model built
-        //   from `locale.createLocaleObject(SYSTEM_LANG)` in setOption below.
-        locale.registerDefaultLocales()
-
-        // -- theme/dark.ts + echarts.ts `registerTheme('dark', darkTheme)` -- register the built-in dark
-        //   theme so `ECharts(width:height:theme: "dark")` resolves it by name (mirrors the upstream
-        //   `themeStorage` lookup in `echarts.init(dom, theme)`).
-        registerTheme("dark", darkTheme.theme)
-        // Broadened built-in theme spread (ported from upstream/echarts/theme/*.js extension themes).
-        registerTheme("vintage", vintageTheme.theme)
-        registerTheme("macarons", macaronsTheme.theme)
+        // The built-in locales and themes are the initial value of their registries (core/locale.swift and
+        //   `_themeStorage`), so that nothing registered by the app is overwritten here.
 
         // -- features/index.ts `use(install)` for the AxisBreak feature -- registers the concrete
         //   scale-break helper (scale/breakImpl.ts `installScaleBreakHelper`). Idempotent; enables the
         //   `xxxAxis.breaks` option. Non-broken axes stay byte-identical (empty breaks => brk stays nil).
         installScaleBreakHelper()
 
-        // -- component/dataset/install.ts -- registerComponentModel(DatasetModel) +
-        //   registerComponentView(DatasetView). Must be registered so a `dataset: [...]` option
-        //   instantiates a `DatasetModelImpl` (its `init` builds a SourceManager); series then query
-        //   it via `querySeriesUpstreamDatasetModel`. `datasetInstall` registers the model in the
-        //   `ComponentModel` registry (the path GlobalModel reads) and the view in the `ComponentView`
-        //   registry; the path resolves the (no-op) DatasetView via the `_componentViewFactories`
-        //   entry below (upstream `DatasetView` renders nothing).
-        datasetInstall(ECharts._registers)
+        // The blocks below follow the order in which upstream's `echarts.all.ts` installs the features
+        // (a feature that `use`s another one comes after it). `ComponentModel.getAllClassMainTypes()` and
+        // `CoordinateSystemManager` hand the registration order on, so it decides the order in which
+        // components are created, laid out and painted when their z / zlevel are equal.
 
-        // -- component/grid/installSimple.ts + coord/cartesian --
-        ComponentModel.registerClass(GridModel.self)                       // registerComponentModel(GridModel)
-        ComponentModel.registerClass(EChartsXAxisModel.self)                  // axisModelCreator(..,'x',..)  (stand-in)
-        ComponentModel.registerClass(EChartsYAxisModel.self)                  // axisModelCreator(..,'y',..)  (stand-in)
-        CoordinateSystemManager.register("cartesian2d", GridCoordinateSystemCreator()) // registerCoordinateSystem('cartesian2d', Grid)
+        // -- chart/line/install.ts -- registerSeriesModel(LineSeries) + registerChartView(LineView) +
+        //   registerLayout(layoutPoints('line', true)), which runs in `render`.
+        //   registerProcessor(PROCESSOR.STATISTIC, dataSample(line)) — captured in `_dataSamplers`.
+        ComponentModel.registerClass(LineSeriesModel.self)
 
         // -- chart/bar/install.ts --
         ComponentModel.registerClass(BarSeriesModel.self)                  // registerSeriesModel(BarSeries)
         // registerLayout(VISUAL.LAYOUT, createCrossSeriesLayoutHandler(bar)) → `_barLayoutHandler`.
-        // registerLayout(PROGRESSIVE_LAYOUT, createProgressiveLayout(bar)) → note: `createProgressiveLayout`
-        //   is ported (barGrid.swift) but not registered here — the non-large bar path recomputes per-item
-        //   geometry inside `BarView.render`, so the progressive layout task is not needed for a basic render.
+        // registerLayout(PROGRESSIVE_LAYOUT, createProgressiveLayout(bar)) → `_barProgressiveLayoutHandler`.
         // registerProcessor(PROCESSOR.STATISTIC, dataSample(bar)) — captured in `_dataSamplers` and run
         //   in the data-processor stage (see the `_dataSamplers` loop in the update pipeline).
         registerBarGridAxisHandlers(_registers)   // populates axisStatistics `clientsForLookup` +
@@ -720,44 +826,6 @@ public final class ECharts: EChartsType {
         //   Without it, polar bars have no item layout and BarView emits zero Sectors (empty polar plot).
         registerBarPolarAxisHandlers(_registers, SERIES_TYPE_BAR)
 
-        // -- chart/bar/installPictorialBar.ts -- registerSeriesModel(PictorialBarSeries) +
-        //   registerChartView(PictorialBarView) (view keyed by subType 'pictorialBar' below) +
-        //   registerLayout(VISUAL.LAYOUT, createCrossSeriesLayoutHandler(pictorialBar)) → `_pictorialBarLayoutHandler`
-        //   + registerLayout(PROGRESSIVE_LAYOUT, createProgressiveLayout(pictorialBar)) →
-        //   `_pictorialBarProgressiveLayoutHandler`. Both are run in the layout stage below. pictorialBar
-        //   draws a repeated/stretched symbol per bar (symbolRepeat / symbolClip / symbolPosition) instead
-        //   of a plain Rect, reusing the bar grid geometry.
-        ComponentModel.registerClass(PictorialBarSeriesModel.self)
-
-        // -- chart/line/install.ts (minimal) -- registerSeriesModel(LineSeries) + registerChartView(LineView).
-        //   Line needs NO cross-series/progressive layout registrar (LineView computes points directly
-        //   from `coord.dataToPoint`); the visual stage colors it like any series.
-        //   registerProcessor(PROCESSOR.STATISTIC, dataSample(line)) — captured in `_dataSamplers`.
-        ComponentModel.registerClass(LineSeriesModel.self)
-
-        // -- chart/scatter/install.ts (minimal) -- registerSeriesModel(ScatterSeries) + registerChartView(ScatterView).
-        //   Scatter (like line) computes point positions directly from `coord.dataToPoint`; no cross-series
-        //   or progressive layout registrar is needed for the static render.
-        ComponentModel.registerClass(ScatterSeriesModel.self)
-
-        // -- chart/effectScatter/install.ts (minimal) -- registerChartView(EffectScatterView) +
-        //   registerSeriesModel(EffectScatterSeries) + registerLayout(layoutPoints('effectScatter')).
-        //   Like scatter, EffectScatterView computes point positions directly from `coord.dataToPoint`
-        //   (inlines pointsLayout), so no cross-series layout registrar is needed for the render; the
-        //   `pointsLayout("effectScatter")` stage IS run below — its item layout feeds the brush selector.
-        //   The animated RIPPLE is ported (SymbolDraw(EffectSymbol) — chart/helper/EffectSymbolElement.swift).
-        //   effectScatterInstall.swift is commented-only (diffable surface); actual wiring lives here per the
-        //   boxplotInstall/parallelInstall convention.
-        ComponentModel.registerClass(EffectScatterSeriesModel.self)
-
-        // -- chart/heatmap/install.ts (minimal) -- registerSeriesModel(HeatmapSeriesModel) +
-        //   registerChartView(HeatmapView) (view keyed by subType 'heatmap' below). Heatmap renders ONLY on
-        //   cartesian2d in the port (one colored Rect per cell); geo/calendar/matrix coord paths are
-        //   TODO: those HeatmapView coord branches are not ported. Cell fill comes from the per-datum color the visualMap ENCODING wrote, so a
-        //   `visualMap` component MUST be present for cells to be colored. heatmapInstall.swift is
-        //   commented-only (diffable surface); actual wiring lives here per the effectScatterInstall convention.
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-
         // -- chart/pie/install.ts (minimal) -- registerSeriesModel(PieSeries) + registerChartView(PieView) +
         //   registerLayout(pieLayout). Pie has NO cartesian coord (coordinateSystemUsage:"box"); PieView reads
         //   its geometry from `data.getItemLayout` populated by the pie layout stage (run in `render`).
@@ -772,38 +840,63 @@ public final class ECharts: EChartsType {
             registerAction(type, handler)
         }
 
-        // -- chart/funnel/install.ts (minimal) -- registerSeriesModel(FunnelSeries) + registerChartView(FunnelView) +
-        //   registerLayout(funnelLayoutStageHandler). Funnel has NO cartesian coord (coordinateSystemUsage:"box",
-        //   like pie); FunnelView reads its per-piece polygon `points` from `data.getItemLayout` populated by the
-        //   funnel layout stage (run in `render`). Funnel needs no `registerLayOutOnCoordSysUsage` (it reads no
-        //   `center`/`getCoord2`; the layout resolves its view rect purely from `createBoxLayoutReference`).
-        ComponentModel.registerClass(FunnelSeriesModel.self)
+        // -- component/grid/installSimple.ts + coord/cartesian --
+        ComponentModel.registerClass(GridModel.self)                       // registerComponentModel(GridModel)
+        ComponentModel.registerClass(EChartsXAxisModel.self)                  // axisModelCreator(..,'x',..)  (stand-in)
+        ComponentModel.registerClass(EChartsYAxisModel.self)                  // axisModelCreator(..,'y',..)  (stand-in)
+        CoordinateSystemManager.register("cartesian2d", GridCoordinateSystemCreator()) // registerCoordinateSystem('cartesian2d', Grid)
 
-        // -- chart/candlestick/install.ts (minimal) -- registerSeriesModel(CandlestickSeries) +
-        //   registerChartView(CandlestickView) + registerLayout(candlestickLayout) + registerVisual(candlestickVisual)
-        //   + registerCandlestickAxisHandlers(registers). Candlestick is a cartesian2d series (like bar): the axis
-        //   handlers populate the axisStatistics `clientsForLookup` (bandWidth for candle width). The already-captured
-        //   axis-statistics processor (registered once by the bar handlers) picks up the candlestick client too.
-        ComponentModel.registerClass(CandlestickSeriesModel.self)
-        registerCandlestickAxisHandlers(_registers)
+        // -- chart/scatter/install.ts -- registerSeriesModel(ScatterSeries) + registerChartView(ScatterView) +
+        //   registerLayout(layoutPoints('scatter')), which runs in `render`.
+        ComponentModel.registerClass(ScatterSeriesModel.self)
 
-        // -- chart/boxplot/install.ts (minimal) -- registerSeriesModel(BoxplotSeries) + registerChartView(BoxplotView)
-        //   + registerLayout(boxplotLayoutStageHandler) + registerBoxplotAxisHandlers(registers). Boxplot is a
-        //   cartesian2d series (like bar); its colors come from the generic visual stage (visualDrawType:'stroke'),
-        //   so it needs NO dedicated visual handler — only the layout stage + axis statistics.
-        ComponentModel.registerClass(BoxplotSeriesModel.self)
-        registerBoxplotAxisHandlers(_registers)
+        // -- component/radar/install.ts + chart/radar/install.ts (radar coordinate system) --
+        //   registerCoordinateSystem('radar', Radar) + registerComponentModel(RadarModel) +
+        //   registerComponentView(RadarComponentView) + registerSeriesModel(RadarSeriesModel) +
+        //   registerChartView(RadarView) + registerLayout(radarLayoutStageHandler) +
+        //   registerPreprocessor(radarBackwardCompat) + registerVisual(legendIcon 'roundRect').
+        //   The RadarModel is the coord-sys HOST component (like GridModel); its per-indicator AxisBaseModels
+        //   feed the IndicatorAxes the coord builds. `_coordSysMgr.create`/`.update` (update() stages 3/5)
+        //   build + update each Radar; the radarLayout stage (run in render()) stores each datum's closed
+        //   point ring, which RadarView reads back. The backwardCompat preprocessor runs in setOption.
+        //   registerVisual(legendIcon 'roundRect') is mirrored in `performChartVisualStage`, after the global
+        //   symbol tasks and on active radar series only.
+        CoordinateSystemManager.register("radar", RadarCoordinateSystemCreator()) // registerCoordinateSystem('radar', Radar)
+        ComponentModel.registerClass(RadarModel.self)                             // registerComponentModel(RadarModel)
+        ComponentModel.registerClass(RadarSeriesModel.self)                       // registerSeriesModel(RadarSeries)
 
-        // -- chart/sunburst/install.ts -- registerSeriesModel(SunburstSeries) +
-        //   registerChartView(SunburstView) + registerLayout(sunburstLayoutStageHandler) +
-        //   registerVisual(sunburstVisualStageHandler) + installSunburstAction(registers). Sunburst has NO
-        //   cartesian coord (hierarchical, box-like usage like pie); SunburstView reads its per-node sector
-        //   geometry from the tree layout populated by the sunburst layout stage (run in `render`). Its
-        //   dedicated visual stage colors each node (run in performCoordlessSeriesVisualStage, before the
-        //   visualMap encoding). `installSunburstAction` (sunburstRootToNode drill-down/roll-up + the
-        //   deprecated sunburstHighlight/sunburstUnhighlight aliases) is invoked below in the action block —
-        //   see sunburstInstall.swift for the full integration surface.
-        ComponentModel.registerClass(SunburstSeriesModel.self)
+        // -- component/geo/install.ts (geo coordinate system) --
+        //   registerCoordinateSystem('geo', geoCreator) + registerComponentModel(GeoModel) +
+        //   registerComponentView(GeoView) (factory above) + registerMap/getMap (geoSourceManager).
+        //   The geo coord projects [lng, lat] to a pixel via the `View` transform (+ optional projection);
+        //   GeoView draws the static GeoJSON region outlines + labels backdrop.
+        //   `geoCreator` is the ported singleton `GeoCreator()` (conforms to CoordinateSystemCreator directly).
+        //   The actions are registered below, by `installGeoActions`.
+        CoordinateSystemManager.register("geo", geoCreator)                         // registerCoordinateSystem('geo', geoCreator)
+        ComponentModel.registerClass(GeoModel.self)                                // registerComponentModel(GeoModel)
+
+        // -- chart/map/install.ts (minimal) -- use(installGeo) [geo coord above] +
+        //   registerSeriesModel(MapSeries) + registerChartView(MapView) + registerLayout(mapSymbolLayoutStageHandler)
+        //   + registerProcessor(PRIORITY.PROCESSOR.STATISTIC, mapDataStatisticStageHandler). Map is a series on
+        //   the GEO coordinate system (dependencies ["geo"]); geoCreator's map-series-group path builds an
+        //   exclusive Geo for a `series.map` (with `map:<name>`) and injects it as `seriesModel.coordinateSystem`.
+        //   The STATISTIC processor (mapDataStatistic) runs in the data-processor stage (stage 4) to merge
+        //   multi-series region values + stamp each series' `originalData`/`seriesGroup`; the mapSymbolLayout
+        //   stage (run in render) places the per-region legend symbols. MapView draws one CompoundPath per
+        //   region, filled by the datum value (visualMap/itemStyle). mapInstall.swift is
+        //   commented-only (diffable surface); actual wiring lives here per the geo/heatmap install convention.
+        ComponentModel.registerClass(MapSeriesModel.self)                          // registerSeriesModel(MapSeries)
+        // createLegacyDataSelectAction('map', registers.registerAction);          (map/install.ts:37)
+        //   Registers the pre-v5 mapToggleSelect/mapSelect/mapUnSelect action names (legacy/dataSelectAction.swift).
+        dataSelectAction.createLegacyDataSelectAction("map") { type, handler in
+            registerAction(type, handler)
+        }
+
+        // -- chart/tree/install.ts (minimal) -- registerSeriesModel(TreeSeries) +
+        //   registerChartView(TreeView) + registerLayout(treeLayout) + registerVisual(treeVisualStageHandler).
+        //   Tree is hierarchical/box-usage (no cartesian coord); TreeView reads each node's x/y from the tree
+        //   layout stage. Its dedicated visual stage sets per-node symbol colors (independent of layout).
+        ComponentModel.registerClass(TreeSeriesModel.self)
 
         // -- chart/treemap/install.ts (minimal) -- registerSeriesModel(TreemapSeries) +
         //   registerChartView(TreemapView) + registerLayout(treemapLayout) + registerVisual(treemapVisual).
@@ -811,12 +904,6 @@ public final class ECharts: EChartsType {
         //   the treemap layout stage, and treemapVisual colors each node FROM that layout (isInView/invisible),
         //   so — like candlestick — the layout MUST run before the visual (both run in `render`).
         ComponentModel.registerClass(TreemapSeriesModel.self)
-
-        // -- chart/tree/install.ts (minimal) -- registerSeriesModel(TreeSeries) +
-        //   registerChartView(TreeView) + registerLayout(treeLayout) + registerVisual(treeVisualStageHandler).
-        //   Tree is hierarchical/box-usage (no cartesian coord); TreeView reads each node's x/y from the tree
-        //   layout stage. Its dedicated visual stage sets per-node symbol colors (independent of layout).
-        ComponentModel.registerClass(TreeSeriesModel.self)
 
         // -- chart/graph/install.ts (minimal) -- registerSeriesModel(GraphSeries) +
         //   registerChartView(GraphView) + registerLayout(circular/simpleLayout stage handlers) +
@@ -827,17 +914,6 @@ public final class ECharts: EChartsType {
         //   source/target stroke reads node fill). categoryFilter (legend-gated processor) runs in the
         //   data-processor stage. All run in `render`/`update` below.
         ComponentModel.registerClass(GraphSeriesModel.self)
-
-        // -- chart/sankey/install.ts (minimal) -- registerSeriesModel(SankeySeries) +
-        //   registerChartView(SankeyView) + registerLayout(sankeyLayoutStageHandler) +
-        //   registerVisual(sankeyVisualStageHandler). Sankey is a COORDLESS flow chart (box usage, no
-        //   cartesian coord; reuses the ported Graph + createGraphFromNodeEdge exactly like GraphSeries).
-        //   SankeyView reads each node's rect {x,y,dx,dy} + each edge's ribbon {sy,ty,dy} from the box
-        //   layout stage (sankeyLayout), and each node's fill from the visual stage (sankeyVisual). The
-        //   visual reads `node.getLayout().value` written by the layout, so the layout MUST run first;
-        //   both run in `render`/`update` below. The `dragNode` action + roam are DEFERRED (roamHelper
-        //   not ported); see chart/sankey/sankeyInstall.swift.
-        ComponentModel.registerClass(SankeySeriesModel.self)
 
         // -- chart/chord/install.ts (minimal) -- registerSeriesModel(ChordSeriesModel) +
         //   registerChartView(ChordView) + registerLayout(PRIORITY.VISUAL.POST_CHART_LAYOUT,
@@ -851,27 +927,102 @@ public final class ECharts: EChartsType {
         //   wired via `legendDataFilter(SERIES_TYPE_CHORD)` in `_dataFilters`; see chart/chord/chordInstall.swift.
         ComponentModel.registerClass(ChordSeriesModel.self)
 
-        // -- chart/lines/install.ts (minimal) -- registerChartView(LinesView) +
-        //   registerSeriesModel(LinesSeries) + registerLayout(linesLayout) + registerVisual(linesVisual).
-        //   Lines is a coord-space series (default coord 'geo'; ONLY cartesian2d is rendered by the ported
-        //   static view — polar/geo/calendar are TODO: unported in linesLayout/LinesView). `linesLayout` is a
-        //   SERIES_STAGE_TASK (seriesType 'lines') whose reset→progress writes each line's per-item layout
-        //   (`data.setItemLayout(i, pts)`), same wiring as candlestickLayout. LinesView also inlines the
-        //   per-item dataToPoint + curveness control-point math (like ScatterView/LineView), so the layout
-        //   stage is run here for fidelity but the view does not depend on it. The effect (moving-dot/trail)
-        //   + large draw path are ANIMATED/DEFERRED. `linesVisual` IS ported and is driven directly in
-        //   `render()` (see the VISUAL comment beside `runSeriesStageHandler(linesVisual, …)` below); it
-        //   writes ONLY fromSymbol/toSymbol/fromSymbolSize/toSymbolSize and NO color, so the lineStyle→
-        //   stroke color still comes from the shared visual/style stage. linesInstall.swift
-        //   is commented-only (diffable surface); actual wiring lives here.
-        ComponentModel.registerClass(LinesSeriesModel.self)
-
         // -- chart/gauge/install.ts (minimal) -- registerSeriesModel(GaugeSeries) + registerChartView(GaugeView).
         //   Gauge is COORDLESS (no coordinate system, no layout/visual stage): center/radius/startAngle/endAngle
         //   drive geometry directly, and GaugeView computes the axis arc bands, ticks, split lines, pointer,
         //   anchor and title/detail text in `render`. Mirrors how pie/funnel register their series model here
         //   (view keyed by subType in `_chartViewFactories` below); no coord-sys and no separate layout stage.
         ComponentModel.registerClass(GaugeSeriesModel.self)
+
+        // -- chart/funnel/install.ts (minimal) -- registerSeriesModel(FunnelSeries) + registerChartView(FunnelView) +
+        //   registerLayout(funnelLayoutStageHandler). Funnel has NO cartesian coord (coordinateSystemUsage:"box",
+        //   like pie); FunnelView reads its per-piece polygon `points` from `data.getItemLayout` populated by the
+        //   funnel layout stage (run in `render`). Funnel needs no `registerLayOutOnCoordSysUsage` (it reads no
+        //   `center`/`getCoord2`; the layout resolves its view rect purely from `createBoxLayoutReference`).
+        ComponentModel.registerClass(FunnelSeriesModel.self)
+
+        // -- coord/parallel/install.ts + component/parallel/install.ts + chart/parallel/install.ts --
+        //   registerCoordinateSystem('parallel', parallelCoordSysCreator) + registerComponentModel(ParallelModel)
+        //   + registerComponentModel(ParallelAxisModel) + axisModelCreator(registers, 'parallel', ParallelAxisModel,
+        //   defaultAxisOption) + registerPreprocessor(parallelPreprocessor) + registerComponentView(ParallelView)
+        //   + registerComponentView(ParallelAxisView) + registerSeriesModel(ParallelSeriesModel) +
+        //   registerChartView(ParallelView[chart]) + registerVisual(PRIORITY.VISUAL.BRUSH, parallelVisual).
+        //   ParallelModel is the coord-sys HOST component (dependencies ["parallelAxis"], so parallelAxis
+        //   models load first); ParallelAxisModel is registered DIRECTLY under mainType 'parallelAxis' (same
+        //   direct-registration shortcut as SingleAxisModel/the polar axis models — no runtime axisModelCreator),
+        //   so `getComponent('parallelAxis', …) as! ParallelAxisModel` in the coord + `axis.dim` /
+        //   getAreaSelectStyle() in ParallelAxisView resolve end-to-end. `_coordSysMgr.create`/`.update`
+        //   (update() stages 3/5) build + update each Parallel; ParallelAxisView draws each axis backdrop (N
+        //   registered 'parallelAxis' component views), ParallelView[component] is interaction-only, and the
+        //   chart-side ParallelView draws one Polyline per data item. The parallelPreprocessor (creates
+        //   parallelAxis components from parallel.parallelAxisDefault) runs in setOption. The actions are
+        //   registered below, by `installParallelActions`.
+        CoordinateSystemManager.register("parallel", ParallelCoordinateSystemCreator()) // registerCoordinateSystem('parallel', parallelCoordSysCreator)
+        ComponentModel.registerClass(ParallelModel.self)                            // registerComponentModel(ParallelModel)
+        ComponentModel.registerClass(ParallelAxisModel.self)                        // registerComponentModel(ParallelAxisModel) + axisModelCreator(..,'parallel',..)
+        ComponentModel.registerClass(ParallelSeriesModel.self)                      // registerSeriesModel(ParallelSeries)
+
+        // -- chart/sankey/install.ts (minimal) -- registerSeriesModel(SankeySeries) +
+        //   registerChartView(SankeyView) + registerLayout(sankeyLayoutStageHandler) +
+        //   registerVisual(sankeyVisualStageHandler). Sankey is a COORDLESS flow chart (box usage, no
+        //   cartesian coord; reuses the ported Graph + createGraphFromNodeEdge exactly like GraphSeries).
+        //   SankeyView reads each node's rect {x,y,dx,dy} + each edge's ribbon {sy,ty,dy} from the box
+        //   layout stage (sankeyLayout), and each node's fill from the visual stage (sankeyVisual). The
+        //   visual reads `node.getLayout().value` written by the layout, so the layout MUST run first;
+        //   both run in `render`/`update` below. The `dragNode` and `sankeyRoam` actions are registered below,
+        //   by `installSankeyAction`.
+        ComponentModel.registerClass(SankeySeriesModel.self)
+
+        // -- chart/boxplot/install.ts (minimal) -- registerSeriesModel(BoxplotSeries) + registerChartView(BoxplotView)
+        //   + registerLayout(boxplotLayoutStageHandler) + registerBoxplotAxisHandlers(registers). Boxplot is a
+        //   cartesian2d series (like bar); its colors come from the generic visual stage (visualDrawType:'stroke'),
+        //   so it needs NO dedicated visual handler — only the layout stage + axis statistics.
+        ComponentModel.registerClass(BoxplotSeriesModel.self)
+        registerBoxplotAxisHandlers(_registers)
+
+        // -- chart/candlestick/install.ts (minimal) -- registerSeriesModel(CandlestickSeries) +
+        //   registerChartView(CandlestickView) + registerLayout(candlestickLayout) + registerVisual(candlestickVisual)
+        //   + registerCandlestickAxisHandlers(registers). Candlestick is a cartesian2d series (like bar): the axis
+        //   handlers populate the axisStatistics `clientsForLookup` (bandWidth for candle width). The already-captured
+        //   axis-statistics processor (registered once by the bar handlers) picks up the candlestick client too.
+        ComponentModel.registerClass(CandlestickSeriesModel.self)
+        registerCandlestickAxisHandlers(_registers)
+
+        // -- chart/effectScatter/install.ts (minimal) -- registerChartView(EffectScatterView) +
+        //   registerSeriesModel(EffectScatterSeries) + registerLayout(layoutPoints('effectScatter')).
+        //   Like scatter, EffectScatterView computes point positions directly from `coord.dataToPoint`
+        //   (inlines pointsLayout), so no cross-series layout registrar is needed for the render; the
+        //   `pointsLayout("effectScatter")` stage IS run below — its item layout feeds the brush selector.
+        //   The animated ripple is SymbolDraw(EffectSymbol) — chart/helper/EffectSymbolElement.swift.
+        //   effectScatterInstall.swift is commented-only (diffable surface); actual wiring lives here per the
+        //   boxplotInstall/parallelInstall convention.
+        ComponentModel.registerClass(EffectScatterSeriesModel.self)
+
+        // -- chart/lines/install.ts (minimal) -- registerChartView(LinesView) +
+        //   registerSeriesModel(LinesSeries) + registerLayout(linesLayout) + registerVisual(linesVisual).
+        //   `linesLayout` is a SERIES_STAGE_TASK (seriesType 'lines') whose reset→progress writes each line's
+        //   per-item layout (`data.setItemLayout(i, pts)`), which LinesView draws. `linesVisual` is driven
+        //   directly in `render()` (see the VISUAL comment beside `runSeriesStageHandler(linesVisual, …)`); it
+        //   writes ONLY fromSymbol/toSymbol/fromSymbolSize/toSymbolSize and NO color, so the lineStyle→
+        //   stroke color still comes from the shared visual/style stage. linesInstall.swift
+        //   is commented-only (diffable surface); actual wiring lives here.
+        ComponentModel.registerClass(LinesSeriesModel.self)
+
+        // -- chart/heatmap/install.ts (minimal) -- registerSeriesModel(HeatmapSeriesModel) +
+        //   registerChartView(HeatmapView) (view keyed by subType 'heatmap' below). Cell fill comes from the
+        //   per-datum color the visualMap ENCODING wrote, so a `visualMap` component MUST be present for cells
+        //   to be colored. heatmapInstall.swift is
+        //   commented-only (diffable surface); actual wiring lives here per the effectScatterInstall convention.
+        ComponentModel.registerClass(HeatmapSeriesModel.self)
+
+        // -- chart/bar/installPictorialBar.ts -- registerSeriesModel(PictorialBarSeries) +
+        //   registerChartView(PictorialBarView) (view keyed by subType 'pictorialBar' below) +
+        //   registerLayout(VISUAL.LAYOUT, createCrossSeriesLayoutHandler(pictorialBar)) → `_pictorialBarLayoutHandler`
+        //   + registerLayout(PROGRESSIVE_LAYOUT, createProgressiveLayout(pictorialBar)) →
+        //   `_pictorialBarProgressiveLayoutHandler`. Both are run in the layout stage below. pictorialBar
+        //   draws a repeated/stretched symbol per bar (symbolRepeat / symbolClip / symbolPosition) instead
+        //   of a plain Rect, reusing the bar grid geometry.
+        ComponentModel.registerClass(PictorialBarSeriesModel.self)
 
         // -- chart/themeRiver/install.ts (minimal) -- registerChartView(ThemeRiverView) +
         //   registerSeriesModel(ThemeRiverSeriesModel) + registerLayout(themeRiverLayout) +
@@ -884,36 +1035,62 @@ public final class ECharts: EChartsType {
         //   `_dataFilters`; see themeRiverInstall.swift.
         ComponentModel.registerClass(ThemeRiverSeriesModel.self)                   // registerSeriesModel(ThemeRiverSeries)
 
-        // -- component/radar/install.ts + chart/radar/install.ts (radar coordinate system) --
-        //   registerCoordinateSystem('radar', Radar) + registerComponentModel(RadarModel) +
-        //   registerComponentView(RadarComponentView) + registerSeriesModel(RadarSeriesModel) +
-        //   registerChartView(RadarView) + registerLayout(radarLayoutStageHandler) +
-        //   registerPreprocessor(radarBackwardCompat) + registerVisual(legendIcon 'roundRect').
-        //   Radar is the FIRST non-cartesian coordinate system wired: the coord-sys register mirrors the
-        //   cartesian2d register above (a CoordinateSystemCreator forwarding to Radar.create). The
-        //   RadarModel is the coord-sys HOST component (like GridModel); its per-indicator AxisBaseModels
-        //   feed the IndicatorAxes the coord builds. `_coordSysMgr.create`/`.update` (update() stages 3/5)
-        //   build + update each Radar; the radarLayout stage (run in render()) stores each datum's closed
-        //   point ring, which RadarView reads back. The backwardCompat preprocessor runs in setOption.
-        //   registerVisual(legendIcon 'roundRect') is mirrored in `performVisualStage`, after the global
-        //   symbol tasks and on active radar series only.
-        CoordinateSystemManager.register("radar", RadarCoordinateSystemCreator()) // registerCoordinateSystem('radar', Radar)
-        ComponentModel.registerClass(RadarModel.self)                             // registerComponentModel(RadarModel)
-        ComponentModel.registerClass(RadarSeriesModel.self)                       // registerSeriesModel(RadarSeries)
+        // -- chart/sunburst/install.ts -- registerSeriesModel(SunburstSeries) +
+        //   registerChartView(SunburstView) + registerLayout(sunburstLayoutStageHandler) +
+        //   registerVisual(sunburstVisualStageHandler) + installSunburstAction(registers). Sunburst has NO
+        //   cartesian coord (hierarchical, box-like usage like pie); SunburstView reads its per-node sector
+        //   geometry from the tree layout populated by the sunburst layout stage (run in `render`). Its
+        //   dedicated visual stage colors each node (run in performCoordlessSeriesVisualStage, before the
+        //   visualMap encoding). `installSunburstAction` (sunburstRootToNode drill-down/roll-up + the
+        //   deprecated sunburstHighlight/sunburstUnhighlight aliases) is invoked below in the action block —
+        //   see sunburstInstall.swift for the full integration surface.
+        ComponentModel.registerClass(SunburstSeriesModel.self)
+
+        // -- chart/custom/install.ts (minimal) -- registerSeriesModel(CustomSeries) +
+        //   registerChartView(CustomChartView) (view keyed by subType 'custom' below). The `renderItem`
+        //   Swift closure is carried on the series option under key "renderItem" typed EXACTLY as
+        //   CustomSeriesRenderItem (CustomSeriesModel.getRenderItem() casts it) OR registered globally via
+        //   registerCustomSeries(subType, renderItem). CustomChartView resolves it as
+        //   `series.getRenderItem() ?? getCustomSeries(subType)`. customInstall.swift is commented-only
+        //   (diffable surface); actual wiring lives here per the boxplot/heatmap install convention.
+        ComponentModel.registerClass(CustomSeriesModel.self)                        // registerSeriesModel(CustomSeries)
+
+        // -- component/axisPointer/install.ts -- registerComponentModel(AxisPointerModel) +
+        //   registerPreprocessor (ensure a global axisPointer option always exists — done in setOption) +
+        //   registerProcessor(PRIORITY.PROCESSOR.STATISTIC, { overallReset: coordSysAxesInfo = collect(...) })
+        //   + registerAction('updateAxisPointer', axisTrigger). The view is in `_componentViewFactories`. The
+        //   `collect` run itself lives in `update()` (statistic stage), see below.
+        ComponentModel.registerClass(AxisPointerModel.self)                 // registerComponentModel(AxisPointerModel)
+        AxisView.registerAxisPointerClass("CartesianAxisPointer", { CartesianAxisPointer() })
+
+        // registers.registerAction({ type:'updateAxisPointer', event:'updateAxisPointer',
+        //   update:':updateAxisPointer' }, axisTrigger);
+        //   Broadcast to all views.
+        var updateAxisPointerAction = ActionInfo(type: "updateAxisPointer")
+        updateAxisPointerAction.event = "updateAxisPointer"
+        updateAxisPointerAction.update = ":updateAxisPointer"
+        registerAction(updateAxisPointerAction) { payload, ecModel, api in
+            // upstream default export `axisTrigger(payload, ecModel, api)` — returns the outputPayload
+            //   (ModelFinderObject + axesInfo) that becomes the event content for `echarts.connect`.
+            let out = axisTrigger(payload, ecModel, api)
+            var ev: ECEventData = [:]
+            if let si = out.seriesIndex { ev["seriesIndex"] = si }
+            if let di = out.dataIndex { ev["dataIndex"] = di }
+            if let dii = out.dataIndexInside { ev["dataIndexInside"] = dii }
+            ev["axesInfo"] = out.axesInfo
+            return ev
+        }
 
         // -- component/polar/install.ts (polar coordinate system) --
         //   registerCoordinateSystem('polar', Polar) + registerComponentModel(PolarModel) +
         //   axisModelCreator(registers, 'angle'/'radius', AngleAxisModel/RadiusAxisModel, extra) +
         //   registerComponentView(AngleAxisView) + registerComponentView(RadiusAxisView) +
-        //   registerComponentView(PolarView) [+ PolarAxisPointer, deferred].
-        //   Polar is the SECOND non-cartesian coordinate system wired: the coord-sys register mirrors the
-        //   cartesian2d/radar registers above (a CoordinateSystemCreator forwarding to polarCreator.create).
+        //   registerComponentView(PolarView) + AxisView.registerAxisPointerClass('PolarAxisPointer', ...).
         //   The PolarModel is the coord-sys HOST component (like GridModel/RadarModel); its angleAxis +
         //   radiusAxis component models feed the AngleAxis/RadiusAxis the coord builds. Unlike the cartesian
         //   x/y stand-ins (EChartsXAxisModel), the polar axis models are the REAL AngleAxisModel/RadiusAxisModel
         //   (concrete PolarAxisModel subclasses), registered directly here — so `PolarModel.findAxisModel`'s
-        //   `as? PolarAxisModel` + `getCoordSysModel()` resolve end-to-end (the axisModelCreator dynamic-
-        //   subclass gap that blocks the cartesian path does not apply). The polar axis models carry the
+        //   `as? PolarAxisModel` + `getCoordSysModel()` resolve end-to-end. The polar axis models carry the
         //   angle/radius extra defaults (startAngle 90 / splitNumber) via `polarAxisExtraOption` (merged in
         //   mergeDefaultAndTheme). `_coordSysMgr.create`/`.update` (update() stages 3/5) build + update each
         //   Polar; the AngleAxisView/RadiusAxisView draw the angle rings + radius axis backdrop.
@@ -921,113 +1098,80 @@ public final class ECharts: EChartsType {
         ComponentModel.registerClass(PolarModel.self)                             // registerComponentModel(PolarModel)
         ComponentModel.registerClass(AngleAxisModel.self)                         // axisModelCreator(..,'angle',..)
         ComponentModel.registerClass(RadiusAxisModel.self)                        // axisModelCreator(..,'radius',..)
+        AxisView.registerAxisPointerClass("PolarAxisPointer", { PolarAxisPointer() })
 
         // -- coord/single/install.ts (single coordinate system) --
         //   registerComponentModel(SingleAxisModel) + axisModelCreator(registers, 'single', SingleAxisModel,
         //   SingleAxisModel.defaultOption) + registerCoordinateSystem('single', singleCreator) +
         //   registerComponentView(SingleAxisView) [in component/axis/install.ts].
-        //   Single is the FOURTH coordinate system wired: the coord-sys register mirrors the polar register
-        //   above (a CoordinateSystemCreator forwarding to singleCreator.create). SingleAxisModel is the
-        //   coord-sys HOST component AND the axis model at once (getCoordSysModel() returns self); like the
+        //   SingleAxisModel is the coord-sys HOST component AND the axis model at once (getCoordSysModel() returns self); like the
         //   polar axis models it is registered directly (this port has no runtime axisModelCreator — the
         //   per-type value/category/time/log subclasses it would generate are collapsed into the one model,
         //   same deviation as the polar axis models). `_coordSysMgr.create`/`.update` build + update each
         //   Single; SingleAxisView draws the axis backdrop + splitLine grid.
         CoordinateSystemManager.register("single", SingleCoordinateSystemCreator()) // registerCoordinateSystem('single', singleCreator)
         ComponentModel.registerClass(SingleAxisModel.self)                          // registerComponentModel(SingleAxisModel)
+        AxisView.registerAxisPointerClass("SingleAxisPointer", { SingleAxisPointer() })
 
-        // -- coord/parallel/install.ts + component/parallel/install.ts + chart/parallel/install.ts --
-        //   registerCoordinateSystem('parallel', parallelCoordSysCreator) + registerComponentModel(ParallelModel)
-        //   + registerComponentModel(ParallelAxisModel) + axisModelCreator(registers, 'parallel', ParallelAxisModel,
-        //   defaultAxisOption) + registerPreprocessor(parallelPreprocessor) + registerComponentView(ParallelView)
-        //   + registerComponentView(ParallelAxisView) + registerSeriesModel(ParallelSeriesModel) +
-        //   registerChartView(ParallelView[chart]) + registerVisual(PRIORITY.VISUAL.BRUSH, parallelVisual).
-        //   Parallel is the FIFTH coordinate system wired: the coord-sys register mirrors the single register
-        //   above. ParallelModel is the coord-sys HOST component (dependencies ["parallelAxis"], so parallelAxis
-        //   models load first); ParallelAxisModel is registered DIRECTLY under mainType 'parallelAxis' (same
-        //   direct-registration shortcut as SingleAxisModel/the polar axis models — no runtime axisModelCreator),
-        //   so `getComponent('parallelAxis', …) as! ParallelAxisModel` in the coord + `axis.dim` /
-        //   getAreaSelectStyle() in ParallelAxisView resolve end-to-end. `_coordSysMgr.create`/`.update`
-        //   (update() stages 3/5) build + update each Parallel; ParallelAxisView draws each axis backdrop (N
-        //   registered 'parallelAxis' component views), ParallelView[component] is interaction-only, and the
-        //   chart-side ParallelView draws one Polyline per data item. The parallelPreprocessor (creates
-        //   parallelAxis components from parallel.parallelAxisDefault) runs in setOption. The `axisAreaSelect`
-        //   active-interval selection ACTION is now wired (installParallelActions below → sets
-        //   ParallelAxisModel.activeIntervals → Parallel.eachActiveState dims out-of-interval lines via
-        //   parallelVisual). The LIVE axis-drag BrushController that would EMIT axisAreaSelect (ParallelAxisView
-        //   ._refreshBrushController/_onBrush) + the axis-expand pointer roam remain // TODO: live brush/roam interaction unported.
-        CoordinateSystemManager.register("parallel", ParallelCoordinateSystemCreator()) // registerCoordinateSystem('parallel', parallelCoordSysCreator)
-        ComponentModel.registerClass(ParallelModel.self)                            // registerComponentModel(ParallelModel)
-        ComponentModel.registerClass(ParallelAxisModel.self)                        // registerComponentModel(ParallelAxisModel) + axisModelCreator(..,'parallel',..)
-        ComponentModel.registerClass(ParallelSeriesModel.self)                      // registerSeriesModel(ParallelSeries)
-
-        // -- coord/calendar/install.ts (calendar coordinate system, the SIXTH) --
+        // -- coord/calendar/install.ts (calendar coordinate system) --
         //   registerCoordinateSystem('calendar', Calendar) + registerComponentModel(CalendarModel) +
         //   registerComponentView(CalendarView). The calendar coord maps a DATE to a day-cell; CalendarView
         //   draws the grid/split-line backdrop + day/week/month/year labels.
         CoordinateSystemManager.register("calendar", CalendarCoordinateSystemCreator()) // registerCoordinateSystem('calendar', Calendar)
         ComponentModel.registerClass(CalendarModel.self)                            // registerComponentModel(CalendarModel)
 
-        // -- component/matrix/install.ts (matrix coordinate system, the EIGHTH) --
+        // -- component/matrix/install.ts (matrix coordinate system) --
         //   registerCoordinateSystem('matrix', Matrix) + registerComponentModel(MatrixModel) +
         //   registerComponentView(MatrixView). The matrix coord maps an (x,y) header/body cell to a rect;
         //   MatrixView draws the table backdrop (header + body cell rects + header text labels).
-        //   TODO: matrixPrepareCustom (custom-series coord hook) is unregistered — same as
-        //   calendarPrepareCustom (no prepareCustom registry yet). Cell interaction is deferred (unported) in MatrixView.
         CoordinateSystemManager.register("matrix", MatrixCoordinateSystemCreator()) // registerCoordinateSystem('matrix', Matrix)
         ComponentModel.registerClass(MatrixModel.self)                              // registerComponentModel(MatrixModel)
 
-        // -- component/geo/install.ts (geo coordinate system, the SEVENTH) --
-        //   registerCoordinateSystem('geo', geoCreator) + registerComponentModel(GeoModel) +
-        //   registerComponentView(GeoView) (factory above) + registerMap/getMap (geoSourceManager).
-        //   The geo coord projects [lng, lat] to a pixel via the `View` transform (+ optional projection);
-        //   GeoView draws the static GeoJSON region outlines + labels backdrop.
-        //   `geoCreator` is the ported singleton `GeoCreator()` (conforms to CoordinateSystemCreator directly).
-        //   geoToggleSelect/geoSelect/geoUnSelect + transform-only geoRoam are installed below;
-        //   the geoPrepareCustom custom-series coord hook is unregistered (no prepareCustom registry yet —
-        //   same as calendarPrepareCustom / polar prepareCustom, custom series is Phase 6b).
-        CoordinateSystemManager.register("geo", geoCreator)                         // registerCoordinateSystem('geo', geoCreator)
-        ComponentModel.registerClass(GeoModel.self)                                // registerComponentModel(GeoModel)
+        // -- component/graphic/install.ts -- registerComponentModel(GraphicComponentModel) +
+        //   registerComponentView(GraphicComponentView) + registerPreprocessor(graphicOptionPreprocessor).
+        //   The preprocessor is invoked in `setOption` (see below).
+        ComponentModel.registerClass(GraphicComponentModel.self)
 
-        // -- chart/map/install.ts (minimal) -- use(installGeo) [geo coord above] +
-        //   registerSeriesModel(MapSeries) + registerChartView(MapView) + registerLayout(mapSymbolLayoutStageHandler)
-        //   + registerProcessor(PRIORITY.PROCESSOR.STATISTIC, mapDataStatisticStageHandler). Map is a series on
-        //   the GEO coordinate system (dependencies ["geo"]); geoCreator's map-series-group path builds an
-        //   exclusive Geo for a `series.map` (with `map:<name>`) and injects it as `seriesModel.coordinateSystem`.
-        //   The STATISTIC processor (mapDataStatistic) runs in the data-processor stage (stage 4) to merge
-        //   multi-series region values + stamp each series' `originalData`/`seriesGroup`; the mapSymbolLayout
-        //   stage (run in render) places the per-region legend symbols. MapView draws one CompoundPath per
-        //   region, filled by the datum value (visualMap/itemStyle). roam actions DEFERRED. mapInstall.swift is
-        //   commented-only (diffable surface); actual wiring lives here per the geo/heatmap install convention.
-        ComponentModel.registerClass(MapSeriesModel.self)                          // registerSeriesModel(MapSeries)
-        // createLegacyDataSelectAction('map', registers.registerAction);          (map/install.ts:37)
-        //   Registers the pre-v5 mapToggleSelect/mapSelect/mapUnSelect action names (legacy/dataSelectAction.swift).
-        dataSelectAction.createLegacyDataSelectAction("map") { type, handler in
-            registerAction(type, handler)
-        }
+        // -- component/toolbox/install.ts -- register the model, canvas icons, actions and native host
+        //   seams for saveAsImage/dataView. DataZoom-select and brush use their native interaction paths.
+        ComponentModel.registerClass(ToolboxModel.self)                     // registerComponentModel(ToolboxModel)
+        registerToolboxFeatures()       // saveAsImage/magicType/dataZoom/restore/dataView
+        installToolboxActions(ECharts._registers) // restore/changeMagicType/changeDataView
 
-        // -- chart/custom/install.ts (minimal) -- registerSeriesModel(CustomSeries) +
-        //   registerChartView(CustomChartView) (view keyed by subType 'custom' below). The `renderItem`
-        //   Swift closure is carried on the series option under key "renderItem" typed EXACTLY as
-        //   CustomSeriesRenderItem (CustomSeriesModel.getRenderItem() casts it) OR registered globally via
-        //   registerCustomSeries(subType, renderItem). CustomChartView resolves it as
-        //   `series.getRenderItem() ?? getCustomSeries(subType)`. cartesian2d prepareCustom supplies
-        //   api.coord/api.size. transitions/morph/states are TODO: unported. customInstall.swift is commented-only
-        //   (diffable surface); actual wiring lives here per the boxplot/heatmap install convention.
-        ComponentModel.registerClass(CustomSeriesModel.self)                        // registerSeriesModel(CustomSeries)
+        // -- component/dataZoom/install.ts (installDataZoomInside + installDataZoomSlider + installCommon) --
+        //   registerComponentModel(InsideZoomModel / SliderZoomModel) + registerComponentView(...) (see
+        //   `_componentViewFactories`) + registerProcessor(PRIORITY.PROCESSOR.FILTER, dataZoomProcessor) + installDataZoomAction +
+        //   registerSubTypeDefaulter('dataZoom', () => 'slider'). Like visualMap, the ABSTRACT base
+        //   `DataZoomModel` is NOT registered; only the two concrete subtypes are. The subtype defaulter
+        //   resolves a bare `dataZoom: [{start, end}]` (mainType 'dataZoom', no subtype) to 'slider'.
+        //   The DATA core (window calc + axis reset + series-data filter) runs from `dataZoomProcessor` in
+        //   `update()`.
+        ComponentModel.registerClass(SelectZoomModel.self)                 // installDataZoomSelect.ts registerComponentModel(SelectZoomModel)
+        ComponentModel.registerClass(InsideZoomModel.self)                 // registerComponentModel(InsideZoomModel)
+        ComponentModel.registerClass(SliderZoomModel.self)                 // registerComponentModel(SliderZoomModel)
+        ComponentModel.registerSubTypeDefaulter("dataZoom", { _ in "slider" })
+        installDataZoomAction(ECharts._registers)                      // registerAction('dataZoom', ...)
+        installDataZoomRoamProcessor(ECharts._registers)                // installDataZoomInside.ts
+        // toolbox/feature/DataZoom.ts:330 module-scope `registerInternalOptionCreator('dataZoom', …)`:
+        //   injects one invisible `select` dataZoom per referenced axis when `toolbox.feature.dataZoom`
+        //   is set, so index-less dataZoom actions reach the y axis too (see SelectZoomModel.swift).
+        installToolboxDataZoomInternalOptionCreator()
+
+        // -- component/tooltip/install.ts -- registerComponentModel(TooltipModel) +
+        //   registerComponentView(TooltipView). `dependencies = ['axisPointer']`; the tooltip's embedded
+        //   `axisPointer` sub-option is kept as an untyped `[String: Any]` bag (see TooltipModel.swift note).
+        ComponentModel.registerClass(TooltipModel.self)                    // registerComponentModel(TooltipModel)
+        installTooltipActions(ECharts._registers)                      // registerAction('showTip'/'hideTip', noop)
+
+        // -- component/brush/install.ts -- registerComponentModel(BrushModel) +
+        //   registerVisual(PRIORITY.VISUAL.BRUSH, { seriesTypes: '', reset: ...brushVisual }) +
+        //   installBrushAction (registerAction 'brush'/'brushSelect'/'brushEnd'). `brushVisual` (in→inBrush /
+        //   out→outOfBrush → dim unselected via blur) runs at the end of `render()`.
+        ComponentModel.registerClass(BrushModel.self)                       // registerComponentModel(BrushModel)
+        installBrushAction(ECharts._registers)                          // registerAction('brush'/'brushSelect'/'brushEnd')
 
         // -- component/title/install.ts -- registerComponentModel(TitleModel) + registerComponentView(TitleView).
         ComponentModel.registerClass(TitleModel.self)
-
-        // -- component/aria/install.ts -- registerPreprocessor(ariaPreprocessor) +
-        //   registerVisual(PRIORITY.VISUAL.ARIA, ariaVisualStageHandler). Aria has NO ComponentModel
-        //   (it reads `ecModel.getModel('aria')` off the raw option; the "aria enabled" default is stamped
-        //   in `initBase`, matching upstream GlobalModel.ts). The preprocessor (`ariaPreprocessor`) runs in
-        //   `setOption` (see below); the visual stage handler generates the accessibility LABEL and is
-        //   invoked directly in `update()` (`aria.ariaLabel(...)` → stored on the ec instance,
-        //   `getAriaLabel()`) because a `StageHandler` returns Void and there is no DOM to write to.
-        //   The `aria.decal.show` decal (SVG-pattern) generation is ported (decal palette infra: util/decal.swift,
-        //   visual/decalVisual.swift). See Sources/EChartsKit/component/aria/ariaVisual.swift + ariaPreprocessor.swift.
 
         // -- component/timeline/install.ts -- registerComponentModel(SliderTimelineModel) +
         //   registerComponentView(SliderTimelineView) + registerSubTypeDefaulter('timeline', ()=>'slider')
@@ -1035,16 +1179,17 @@ public final class ECharts: EChartsType {
         //   the ABSTRACT base `TimelineModel` (type 'timeline') is NOT registered; only the concrete
         //   'timeline.slider' subtype is, and a subtype defaulter resolves a bare `timeline: {...}` to it.
         //   The baseOption+options[currentIndex] MERGE is driven by OptionManager (getTimelineOption reads
-        //   the model's currentIndex). The play AUTO-ADVANCE is DEFERRED (needs the live host); the STATIC
-        //   axis + tick symbols + control buttons + current-index checkpoint are what render here.
+        //   the model's currentIndex).
         ComponentModel.registerClass(SliderTimelineModel.self)
         ComponentModel.registerSubTypeDefaulter("timeline", { _ in "slider" })
         installTimelineAction(ECharts._registers)                      // registerAction('timelineChange'/'timelinePlayChange')
 
-        // -- component/graphic/install.ts -- registerComponentModel(GraphicComponentModel) +
-        //   registerComponentView(GraphicComponentView) + registerPreprocessor(graphicOptionPreprocessor).
-        //   The preprocessor is invoked in `setOption` (see below).
-        ComponentModel.registerClass(GraphicComponentModel.self)
+        // -- component/marker/installMark{Point,Line,Area}.ts --
+        //   registerComponentModel(MarkPointModel/MarkLineModel/MarkAreaModel) + the auto-enable
+        //   preprocessors (called in setOption).
+        ComponentModel.registerClass(MarkPointModel.self)                  // registerComponentModel(MarkPointModel)
+        ComponentModel.registerClass(MarkLineModel.self)                   // registerComponentModel(MarkLineModel)
+        ComponentModel.registerClass(MarkAreaModel.self)                   // registerComponentModel(MarkAreaModel)
 
         // -- component/legend/installLegendPlain.ts -- registerComponentModel(LegendModel) +
         //   registerComponentView(LegendView) + registerSubTypeDefaulter('legend', () => 'plain').
@@ -1052,6 +1197,12 @@ public final class ECharts: EChartsType {
         //   `legend: {...}` option (mainType 'legend', no subtype) to resolve to 'legend.plain'.
         ComponentModel.registerClass(LegendModel.self)
         ComponentModel.registerSubTypeDefaulter("legend", { _ in "plain" })
+
+        // component/legend/legendAction.ts `installLegendAction` — registerAction('legendToggleSelect'/
+        //   'legendSelect'/'legendUnSelect'/'legendAllSelect'/'legendInverseSelect', update:'update'). A
+        //   legend item click dispatches legendToggleSelect (wired in LegendView._createItem); the handler
+        //   toggles LegendModel.selected, and the driver's full update() re-runs legendFilter to show/hide.
+        installLegendAction(ECharts._registers)
 
         // -- component/legend/installLegendScroll.ts -- registerComponentModel(ScrollableLegendModel) +
         //   registerComponentView(ScrollableLegendView) + legendScrollActions (page-flip action). The
@@ -1067,119 +1218,38 @@ public final class ECharts: EChartsType {
         //   registerAction('selectDataRange'). VisualMapModel is the ABSTRACT base and is NOT registered; the
         //   two concrete subtypes are. The subtype defaulter resolves a bare `visualMap: {...}` option
         //   (mainType 'visualMap', no subtype) to 'continuous' | 'piecewise' (ec2-compat splitNumber/pieces/
-        //   calculable heuristic). The value->visual ENCODING runs in the visual stage (performVisualStage →
-        //   performVisualMapStage) AFTER each series' own visual stage, so it overwrites the palette color.
+        //   calculable heuristic). The value->visual ENCODING runs in the visual stage (performVisualTasks →
+        //   performVisualMapStage) AFTER the visuals of each series and BEFORE those of the data items.
         ComponentModel.registerClass(ContinuousModel.self)                 // registerComponentModel(ContinuousModel)
         ComponentModel.registerClass(PiecewiseModel.self)                  // registerComponentModel(PiecewiseModel)
         registerVisualMapSubTypeDefaulter()                                // registerSubTypeDefaulter('visualMap', ...)
         registerAction(visualMapActionInfo, visualMapActionHander)         // registerAction('selectDataRange', ...)
 
-        // -- component/dataZoom/install.ts (installDataZoomInside + installDataZoomSlider + installCommon) --
-        //   registerComponentModel(InsideZoomModel / SliderZoomModel) + registerComponentView(...) [DEFERRED
-        //   view] + registerProcessor(PRIORITY.PROCESSOR.FILTER, dataZoomProcessor) + installDataZoomAction +
-        //   registerSubTypeDefaulter('dataZoom', () => 'slider'). Like visualMap, the ABSTRACT base
-        //   `DataZoomModel` is NOT registered; only the two concrete subtypes are. The subtype defaulter
-        //   resolves a bare `dataZoom: [{start, end}]` (mainType 'dataZoom', no subtype) to 'slider'.
-        //   The DATA core (window calc + axis reset + series-data filter) runs from `dataZoomProcessor` in
-        //   `update()`; the slider/inside VIEWS + roam/drag are DEFERRED (need a live-view host).
-        ComponentModel.registerClass(InsideZoomModel.self)                 // registerComponentModel(InsideZoomModel)
-        ComponentModel.registerClass(SliderZoomModel.self)                 // registerComponentModel(SliderZoomModel)
-        ComponentModel.registerClass(SelectZoomModel.self)                 // installDataZoomSelect.ts registerComponentModel(SelectZoomModel)
-        ComponentModel.registerSubTypeDefaulter("dataZoom", { _ in "slider" })
-        installDataZoomAction(ECharts._registers)                      // registerAction('dataZoom', ...)
-        // toolbox/feature/DataZoom.ts:330 module-scope `registerInternalOptionCreator('dataZoom', …)`:
-        //   injects one invisible `select` dataZoom per referenced axis when `toolbox.feature.dataZoom`
-        //   is set, so index-less dataZoom actions reach the y axis too (see SelectZoomModel.swift).
-        installToolboxDataZoomInternalOptionCreator()
+        // -- component/aria/install.ts -- registerPreprocessor(ariaPreprocessor) +
+        //   registerVisual(PRIORITY.VISUAL.ARIA, ariaVisualStageHandler). Aria has NO ComponentModel
+        //   (it reads `ecModel.getModel('aria')` off the raw option; the "aria enabled" default is stamped
+        //   in `initBase`, matching upstream GlobalModel.ts). The preprocessor (`ariaPreprocessor`) runs in
+        //   `setOption` (see below); the visual stage handler generates the accessibility LABEL and is
+        //   invoked directly in `update()` (`aria.ariaLabel(...)` → stored on the ec instance,
+        //   `getAriaLabel()`) because a `StageHandler` returns Void and there is no DOM to write to.
+        //   `aria.decal.show`: util/decal.swift (decal palette),
+        //   visual/decalVisual.swift. See Sources/EChartsKit/component/aria/ariaVisual.swift + ariaPreprocessor.swift.
 
-        // -- component/tooltip/install.ts -- registerComponentModel(TooltipModel) +
-        //   registerComponentView(TooltipView) + ... . Phase 31 ports ONLY the host-independent
-        //   tooltip CONTENT model (formatTooltip → markup → html/richText string). The on-screen
-        //   TooltipView + the hover TRIGGER are DEFERRED (need the live-view host — a later phase),
-        //   so ONLY the model is registered here (no view). `dependencies = ['axisPointer']`; AxisPointerModel
-        //   is ported (AxisPointerModel.swift), but the tooltip's embedded `axisPointer` sub-option is kept as an
-        //   untyped `[String: Any]` bag (see TooltipModel.swift note).
-        ComponentModel.registerClass(TooltipModel.self)                    // registerComponentModel(TooltipModel)
-        installTooltipActions(ECharts._registers)                      // registerAction('showTip'/'hideTip', noop)
+        // -- component/transform/install.ts -- registers.registerTransform(filterTransform) +
+        //   registers.registerTransform(sortTransform). `transformInstall` registers both built-in data
+        //   transforms in the registry of data/helper/transform.swift so a
+        //   `dataset: { transform: { type: "filter" | "sort", config: {...} } }` resolves WITHOUT the
+        //   user pre-registering. The "echarts:" namespace makes them callable via the bare "filter"/"sort".
+        transformInstall(ECharts._registers)
 
-        // -- component/axisPointer/install.ts (Phase 35 + handle) -- registerComponentModel(AxisPointerModel) +
-        //   registerPreprocessor (ensure a global axisPointer option always exists — done in setOption) +
-        //   registerProcessor(PRIORITY.PROCESSOR.STATISTIC, { overallReset: coordSysAxesInfo = collect(...) })
-        //   + registerAction('updateAxisPointer', axisTrigger). The axisPointer VIEW (the drawn crosshair)
-        //   is driven by `EChartsView` (Phase 36), not a per-axis AxisView factory; only the DATA core
-        //   (collect → coordSysAxesInfo, consumed by axisTrigger) is wired at model registration. The
-        //   `collect` run itself lives in `update()` (statistic stage), see below.
-        ComponentModel.registerClass(AxisPointerModel.self)                 // registerComponentModel(AxisPointerModel)
-
-        // registers.registerAction({ type:'updateAxisPointer', event:'updateAxisPointer',
-        //   update:':updateAxisPointer' }, axisTrigger);
-        //   The draggable axisPointer HANDLE dispatches this action (BaseAxisPointer._doDispatchAxisPointer)
-        //   while dragged; the `axisTrigger` handler recomputes the hovered/dragged axis value(s) and
-        //   writes them onto each axisPointer model (updateModelActually), then fires showTip/hideTip.
-        // note (update method): upstream's `update:':updateAxisPointer'` broadcasts to every
-        //   `AxisView.updateAxisPointer` to re-draw the crosshair+handle at the new value. In THIS port
-        //   there is NO live per-axis `AxisView` (ECharts is zr-less; `EChartsView` owns the pointer
-        //   managers — see EChartsView._updateAxisPointers), so that empty-mainType broadcast has no
-        //   target and was elided (see updateDirectly). We therefore register `update:'none'` — the
-        //   `axisTrigger` action handler still runs (model mutation + tooltip), and `EChartsView`
-        //   re-renders the crosshairs by listening on the emitted `updateAxisPointer` event.
-        var updateAxisPointerAction = ActionInfo(type: "updateAxisPointer")
-        updateAxisPointerAction.event = "updateAxisPointer"
-        updateAxisPointerAction.update = "none"
-        registerAction(updateAxisPointerAction) { payload, ecModel, api in
-            // upstream default export `axisTrigger(payload, ecModel, api)` — returns the outputPayload
-            //   (ModelFinderObject + axesInfo) that becomes the event content for `echarts.connect`.
-            let out = axisTrigger(payload, ecModel, api)
-            var ev: ECEventData = [:]
-            if let si = out.seriesIndex { ev["seriesIndex"] = si }
-            if let di = out.dataIndex { ev["dataIndex"] = di }
-            if let dii = out.dataIndexInside { ev["dataIndexInside"] = dii }
-            ev["axesInfo"] = out.axesInfo
-            return ev
-        }
-
-        // -- component/brush/install.ts (Phase 44, RECT core) -- registerComponentModel(BrushModel) +
-        //   registerVisual(PRIORITY.VISUAL.BRUSH, { seriesTypes: '', reset: ...brushVisual }) +
-        //   installBrushAction (registerAction 'brush'/'brushSelect'/'brushEnd'). The brush VIEW +
-        //   toolbox button + BrushController (polygon/lineX/lineY drag UI) are DEFERRED; only the DATA
-        //   core runs: `layoutCovers` (build per-area boundingRects) + `brushVisual` (in→inBrush /
-        //   out→outOfBrush → dim unselected via blur) execute in `update()`'s visual stage below, and
-        //   a minimal rect-drag in EChartsView dispatches `type:"brush"` with the dragged coordRange.
-        ComponentModel.registerClass(BrushModel.self)                       // registerComponentModel(BrushModel)
-        installBrushAction(ECharts._registers)                          // registerAction('brush'/'brushSelect'/'brushEnd')
-
-        // -- component/toolbox/install.ts -- register the model, canvas icons, actions and native host
-        //   seams for saveAsImage/dataView. DataZoom-select and brush use their native interaction paths.
-        ComponentModel.registerClass(ToolboxModel.self)                     // registerComponentModel(ToolboxModel)
-        registerToolboxFeatures()       // saveAsImage/magicType/dataZoom/restore/dataView
-        installToolboxActions(ECharts._registers) // restore/changeMagicType/changeDataView
-
-        // component/legend/legendAction.ts `installLegendAction` — registerAction('legendToggleSelect'/
-        //   'legendSelect'/'legendUnSelect'/'legendAllSelect'/'legendInverseSelect', update:'update'). A
-        //   legend item click dispatches legendToggleSelect (wired in LegendView._createItem); the handler
-        //   toggles LegendModel.selected, and the driver's full update() re-runs legendFilter to show/hide.
-        installLegendAction(ECharts._registers)
-
-        // -- chart/sunburst/sunburstAction.ts `installSunburstAction` — registerAction('sunburstRootToNode',
-        //   update:'updateView'). Clicking a sunburst sector dispatches sunburstRootToNode with the target
-        //   node (wired per-piece in SunburstView._bindNodeClick); the handler re-roots the series' viewRoot
-        //   (SunburstSeriesModel.resetViewRoot), and the driver's full update() re-runs the sunburst layout
-        //   around the new root (drill-down / roll-up). The deprecated `sunburstHighlight` /
-        //   `sunburstUnhighlight` aliases are registered too — they resolve the target node and fast-forward
-        //   to the ported `highlight` / `downplay` actions.
-        installSunburstAction(ECharts._registers)
-
-        // -- component/marker/installMark{Point,Line,Area}.ts (Phase 52) --
-        //   registerComponentModel(MarkPointModel/MarkLineModel/MarkAreaModel) + the auto-enable
-        //   preprocessors (called in setOption). Markers render statically & faithfully: the Phase-51 axis
-        //   witnesses fixed `coordSys.getAxis/getOtherAxis` and `SeriesModel.indicesOfNearest` is now
-        //   implemented, so both COORDINATE markers (`{yAxis:v}`/`{coord:[x,y]}`) and STATISTIC markers
-        //   (type:'min'/'max'/'average'/'median') resolve. markPoint renders via the real SymbolDraw
-        //   (symbol + value label); markLine via a static LineDraw stand-in (dashed lineStyle + end
-        //   symbols + label); markArea via its Polygon band. TODO: enter/leave animation + emphasis unported.
-        ComponentModel.registerClass(MarkPointModel.self)                  // registerComponentModel(MarkPointModel)
-        ComponentModel.registerClass(MarkLineModel.self)                   // registerComponentModel(MarkLineModel)
-        ComponentModel.registerClass(MarkAreaModel.self)                   // registerComponentModel(MarkAreaModel)
+        // -- component/dataset/install.ts -- registerComponentModel(DatasetModel) +
+        //   registerComponentView(DatasetView). Must be registered so a `dataset: [...]` option
+        //   instantiates a `DatasetModelImpl` (its `init` builds a SourceManager); series then query
+        //   it via `querySeriesUpstreamDatasetModel`. `datasetInstall` registers the model in the
+        //   `ComponentModel` registry (the path GlobalModel reads) and the view in the `ComponentView`
+        //   registry; the path resolves the (no-op) DatasetView via the `_componentViewFactories`
+        //   entry below (upstream `DatasetView` renders nothing).
+        datasetInstall(ECharts._registers)
 
         // -- src/animation/universalTransition.ts `installUniversalTransition(registers)` (upstream
         //   echarts.all.ts / features.ts `use(installUniversalTransition)`) -- registerUpdateLifecycle(
@@ -1189,13 +1259,6 @@ public final class ECharts: EChartsType {
         //   the new one and hands each matched old/new element pair to zrender's morphPath/combineMorph/
         //   separateMorph. `renderSeries` emits both triggers (see its lifecycle.trigger calls).
         installUniversalTransition(ECharts._registers)
-
-        // -- component/transform/install.ts -- registers.registerTransform(filterTransform) +
-        //   registers.registerTransform(sortTransform). Built-in data transforms live in the Phase-27
-        //   registry (data/helper/transform.swift); `transformInstall` registers both against it so a
-        //   `dataset: { transform: { type: "filter" | "sort", config: {...} } }` resolves WITHOUT the
-        //   user pre-registering. The "echarts:" namespace makes them callable via the bare "filter"/"sort".
-        transformInstall(ECharts._registers)
 
         // -- component/grid/installLegacyGridContainLabel.ts `use(LegacyGridContainLabel)` -- registers the
         //   pre-outerBounds `grid.containLabel` layout (registerLayOutGridByContainLabelImpl). Upstream
@@ -1208,22 +1271,29 @@ public final class ECharts: EChartsType {
         //   module-load side effects, so it happens here (see core/actionRegister.swift).
         registerBuiltinActions()
 
+        // -- chart/sunburst/sunburstAction.ts `installSunburstAction` — registerAction('sunburstRootToNode',
+        //   update:'updateView'). Clicking a sunburst sector dispatches sunburstRootToNode with the target
+        //   node (wired per-piece in SunburstView._bindNodeClick); the handler re-roots the series' viewRoot
+        //   (SunburstSeriesModel.resetViewRoot), and the driver's full update() re-runs the sunburst layout
+        //   around the new root (drill-down / roll-up). The deprecated `sunburstHighlight` /
+        //   `sunburstUnhighlight` aliases are registered too — they resolve the target node and fast-forward
+        //   to the ported `highlight` / `downplay` actions.
+        installSunburstAction(ECharts._registers)
+
         // -- chart/graph/install.ts `registerRoamActionSimply(registers, 'series', 'graph')` -- the
-        //   `graphRoam` action (pan/zoom → the graph view coord sys). See roamHelperGraph.swift.
+        //   `graphRoam` action (pan/zoom → the graph view coord sys).
         //   Idempotent: `registerAction` early-returns on a duplicate type.
-        registerGraphRoamAction()
+        // a full update instead of 'none'. GraphView writes the transform of its coordinate system into
+        //   the points of the nodes and edges, it has no group that could take the transform alone.
+        registerRoamActionSimply(ECharts._registers, COMPONENT_MAIN_TYPE_SERIES, SERIES_TYPE_GRAPH, "update")
 
-        // -- component/geo/install.ts `registerAction({type:'geoRoam', ...})` +
-        //   chart/map/install.ts `registerRoamActionSimply(registers, 'series', 'map')` (both resolve to
-        //   action type 'geoRoam', "Historical setting") -- the geo/map pan/zoom action. See roamHelperGeo.
-        registerGeoRoamAction()
+        // -- component/geo/install.ts -- the select actions of the regions and `geoRoam`, which serves the geo
+        //   component and the map series. See component/geo/geoInstall.swift.
+        installGeoActions(ECharts._registers)
 
-        // -- chart/tree/install.ts + chart/sankey/install.ts `registerRoamActionSimply(registers,'series',
-        //   <sub>)` (→ 'treeRoam' / 'sankeyRoam'). Treemap intentionally does not use this helper:
-        //   upstream TreemapView dispatches `treemapMove` / `treemapRender` rootRect actions directly.
         // -- chart/tree/install.ts `installTreeAction(registers)` — registerAction('treeExpandAndCollapse')
-        //   (node click → toggle node.isExpand, update:'update' re-lays-out) + registerTreeRoamAction()
-        //   (the 'treeRoam' view-group roam action). See chart/tree/treeAction.swift.
+        //   (node click → toggle node.isExpand, update:'update' re-lays-out) + 'treeRoam'.
+        //   See chart/tree/treeAction.swift.
         installTreeAction(ECharts._registers)
         // -- chart/treemap/treemapAction.ts `installTreemapAction(registers)` — registers the three noop
         //   actions ('treemapZoomToNode'/'treemapRender'/'treemapMove', update:'updateView') so they are
@@ -1232,21 +1302,19 @@ public final class ECharts: EChartsType {
         installTreemapAction(ECharts._registers)
         // -- chart/sankey/install.ts `installSankeyAction(registers)` — registerAction('dragNode',
         //   update:'update') (node drag → SankeySeriesModel.setNodePosition persists localX/localY, the
-        //   full update() re-renders the moved node + re-routes its edge ribbons) + registerSankeyRoamAction()
-        //   (the 'sankeyRoam' view-group roam action). See chart/sankey/sankeyAction.swift.
+        //   full update() re-renders the moved node + re-routes its edge ribbons) + 'sankeyRoam'.
+        //   See chart/sankey/sankeyAction.swift.
         installSankeyAction(ECharts._registers)
 
         // -- component/axis/parallelAxisAction.ts `installParallelActions(registers)` — registerAction(
         //   'axisAreaSelect', event 'axisAreaSelected') (sets each queried parallelAxis model's active
         //   intervals → Parallel.eachActiveState dims the out-of-interval lines via the visual stage on the
-        //   full update) + registerAction('parallelAxisExpand') (the axis expand-window; the LIVE axis-drag
-        //   BrushController that would emit these is still // TODO: unported in ParallelAxisView). See
-        //   component/axis/parallelAxisAction.swift.
+        //   full update) + registerAction('parallelAxisExpand') (the axis expand-window, dispatched by
+        //   ParallelComponentView). See component/axis/parallelAxisAction.swift.
+        //   TODO: a drag along an axis does not emit 'axisAreaSelect', ParallelAxisView has no BrushController.
         installParallelActions(ECharts._registers)
 
-        // View factories (upstream: registerComponentView / registerChartView; see header deviation).
-        // (component views keyed by mainType; chart views keyed by subType.)
-        // These are file-scope closures, assigned lazily on first `install`.
+        // The views are not registered here, see `_componentViewFactories` / `_chartViewFactories` below.
     }
 
     // Upstream stores the view CLASS; we store factories (see header). Keyed as upstream `getClass`
@@ -1259,8 +1327,8 @@ public final class ECharts: EChartsType {
         //   overrides; it exists only so `getClass('dataset')` succeeds). Registered under mainType
         //   'dataset' (upstream component/dataset/install.ts `registerComponentView(DatasetView)`).
         "dataset": { DatasetView() },
-        // Phase 7 static components (keyed by mainType; legend's subtype 'plain' is resolved by the
-        //   registerSubTypeDefaulter above, but the VIEW is still looked up by mainType 'legend').
+        // Keyed by mainType; legend's subtype 'plain' is resolved by the registerSubTypeDefaulter above,
+        //   but the VIEW is still looked up by mainType 'legend'.
         "title": { TitleView() },
         // Timeline slider widget — the bottom playhead: axis line + per-index tick symbols + the
         //   current-index checkpoint symbol + prev/next/play control buttons. Keyed by FULL type
@@ -1309,10 +1377,12 @@ public final class ECharts: EChartsType {
         "visualMap.continuous": { ContinuousView() },
         "visualMap.piecewise": { PiecewiseVisualMapView() },
         // dataZoom slider widget (the on-screen bar with two draggable handles + the selected band).
-        //   Keyed by FULL type 'dataZoom.slider' (subtype dispatch — the inside dataZoom has no view).
+        //   Keyed by FULL type 'dataZoom.slider' (subtype dispatch).
         //   Registered under upstream `registerComponentView(SliderZoomView)`.
         "dataZoom.slider": { SliderZoomView() },
-        // Phase 52: the per-series marker component views (keyed by mainType). Each iterates the series,
+        // Draws nothing; it turns the gestures over the coordinate system into `dataZoom` actions.
+        "dataZoom.inside": { InsideZoomView() },
+        // The per-series marker component views (keyed by mainType). Each iterates the series,
         //   looks up its per-series marker submodel, and draws the points/lines/areas.
         "markPoint": { MarkPointView() },
         "markLine": { MarkLineView() },
@@ -1323,7 +1393,9 @@ public final class ECharts: EChartsType {
         // brush component view (component/brush/install.ts `registerComponentView(BrushView)`). Owns the
         //   BrushController: it paints the COVER (the draggable selection rect / polygon / line band) into
         //   the zr, and turns a user drag into a `brush` / `brushEnd` action. Keyed by mainType 'brush'.
-        "brush": { BrushView() }
+        "brush": { BrushView() },
+        "axisPointer": { AxisPointerView() },
+        "tooltip": { TooltipView() }
     ]
     private let _chartViewFactories: [String: () -> ChartView] = [
         "bar": { BarView() },
@@ -1335,8 +1407,8 @@ public final class ECharts: EChartsType {
         // EffectScatter chart view (SymbolDraw(EffectSymbol): base symbols + ripple). Registered under series subType
         //   'effectScatter' (upstream chart/effectScatter/install.ts `registerChartView(EffectScatterView)`).
         "effectScatter": { EffectScatterView() },
-        // Heatmap chart view (cartesian2d colored-Rect path; geo/calendar/matrix DEFERRED). Registered under
-        //   series subType 'heatmap' (upstream chart/heatmap/install.ts `registerChartView(HeatmapView)`).
+        // Heatmap chart view. Registered under series subType 'heatmap' (upstream chart/heatmap/install.ts
+        //   `registerChartView(HeatmapView)`).
         "heatmap": { HeatmapView() },
         "pie": { PieView() },
         "funnel": { FunnelView() },
@@ -1355,9 +1427,8 @@ public final class ECharts: EChartsType {
         //   (upstream chart/chord/install.ts `registerChartView(ChordView)`).
         "chord": { ChordView() },
         // Lines chart view (one Line/BezierCurve per two-point line, or one Polyline per polyline line);
-        //   geometry inlined via coord.dataToPoint + the curveness control-point formula (the layout STAGE
-        //   is registered/run but the view projects coords itself, like ScatterView/LineView). Registered
-        //   under series subType 'lines' (upstream chart/lines/install.ts `registerChartView(LinesView)`).
+        //   geometry from the linesLayout stage. Registered under series subType 'lines'
+        //   (upstream chart/lines/install.ts `registerChartView(LinesView)`).
         "lines": { LinesView() },
         // Gauge chart view (coordless): axis arc color bands, split lines + ticks, tick labels, pointer
         //   needle, anchor, and title/detail text — all computed in render. Registered under series subType
@@ -1385,143 +1456,138 @@ public final class ECharts: EChartsType {
     ]
 
     // ------------------------------------------------------------------------
-    // setOption — build the GlobalModel, then run the update cycle.
-    // Mirrors `ECharts.setOption` → `prepare` + `updateMethods.prepareAndUpdate` in the minimal case:
-    //   build a fresh `GlobalModel` via `OptionManager` (the ported option → model pipeline), then
-    //   `update()`. Re-`setOption` merge/notMerge semantics are out of scope (each call rebuilds).
+    // setOption — ported from `ECharts.prototype.setOption` (echarts.ts:733-822).
     // ------------------------------------------------------------------------
     public func setOption(_ option: [String: Any]) {
         setOption(option, notMerge: false)
     }
 
-    // upstream echarts.ts:770-777 — reuse `this._model` and MERGE unless first call or notMerge.
-    //   The default (notMerge:false) merge preserves each SeriesModel instance, so its prior
-    //   getData() survives for `data.diff`-driven cross-setOption tween transitions (L5). The
-    //   demo-switch host path passes notMerge:true to rebuild a fresh chart per demo.
-    public func setOption(_ option: [String: Any], notMerge: Bool) {
-        var opt = option
-        // Preprocessor from `installSimple.ts`: inject an (empty) grid if x+y axes are present but no
-        //   grid was declared, so the axis models can resolve their coord-sys (`getCoordSysModel`).
-        if opt["xAxis"] != nil && opt["yAxis"] != nil && opt["grid"] == nil {
-            opt["grid"] = [String: Any]()
-        }
-        // Preprocessor from component/graphic/install.ts: normalize the `graphic` option into its
-        //   canonical `[{ elements: [...] }]` shape so GraphicComponentModel can consume it.
-        graphicOptionPreprocessor(&opt)
-        // Preprocessor from chart/radar/backwardCompat.ts (registerPreprocessor(radarBackwardCompat)):
-        //   migrate ec2's `polar` radar option (a `polar` with an `indicator`) into `radar`, and map a
-        //   series' `polarIndex` → `radarIndex`. Mutates option.polar/option.radar/option.series in place
-        //   (inout write-back, value-type semantics, per the candlestick preprocessor precedent).
-        radarBackwardCompat(&opt)
-        // Pie/gauge portion of the global backward-compat preprocessor: migrate the deprecated
-        // edge-aligned label `margin` to `edgeDistance` before PieSeries defaults supply 25%.
-        pieBackwardCompat(&opt)
-        // Preprocessor from coord/parallel/install.ts (registerPreprocessor(parallelPreprocessor)):
-        //   create the `parallelAxis` components from `parallel.parallelAxisDefault` when absent, and merge
-        //   the per-axis option from the parallel component. Mutates option.parallel/option.parallelAxis in
-        //   place (inout write-back; ECUnitOption == [String: Any], so `&opt` binds directly — the bespoke
-        //   `inout ECUnitOption` signature is the same value type, no adapter needed).
-        parallelPreprocessor(&opt)
-        // Preprocessor from component/visualMap/preprocessor.ts (registerPreprocessor(visualMapPreprocessor)):
-        //   array-normalize the `visualMap` option, split ec2 `splitList` into `pieces`, and migrate each
-        //   piece's `start`/`end` → `min`/`max`. Mutates option.visualMap in place (inout ECUnitOption).
-        visualMapPreprocessor(&opt)
-        // Preprocessors from component/marker/installMark{Point,Line,Area}.ts (Phase 52): auto-enable the
-        //   master marker component when ANY series declares markPoint/markLine/markArea, so the per-series
-        //   inner submodels get instantiated during component build.
-        markPointPreprocessor(&opt)
-        markLinePreprocessor(&opt)
-        markAreaPreprocessor(&opt)
-        // Preprocessor from component/brush/install.ts (registerPreprocessor(brushPreprocessor)): turn a
-        //   brush component's `toolbox: ['rect','polygon',…]` list into `toolbox.feature.brush.type`, i.e.
-        //   put the brush BUTTONS in the toolbar. Those buttons dispatch `takeGlobalCursor` — the way a
-        //   user arms the brush paint cursor in the official examples. Self-gates on `option.brush`.
-        brushPreprocessor(&opt)
-        // Preprocessor from component/timeline/preprocessor.ts (registerPreprocessor(timelinePreprocessor)):
-        //   normalize the `timeline` option (ec2-compat: type→axisType, controlPosition→controlStyle.position,
-        //   transfer label/itemStyle on each data item). Mutates option.timeline in place (inout ECUnitOption).
-        //   NOTE: the baseOption+options[currentIndex] MERGE is NOT done here — it is driven by OptionManager
-        //   (parseRawOption splits `{baseOption, options, timeline}`; getTimelineOption merges options[
-        //   timelineModel.getCurrentIndex()] over baseOption). This preprocessor only normalizes the timeline
-        //   COMPONENT option itself.
-        timelinePreprocessor(&opt)
-        // Preprocessor from component/aria/preprocessor.ts (registerPreprocessor(ariaPreprocessor)):
-        //   migrate the deprecated `aria.show` → `aria.enabled`, and move top-level
-        //   `description`/`general`/`series`/`data` under `aria.label`. Mutates option.aria in place.
-        //   Must run BEFORE `initBase` stamps the `aria.enabled` default (so `show:false` is honored).
-        ariaPreprocessor(&opt)
-        // Preprocessor from component/axisPointer/install.ts (registerPreprocessor): always ensure a
-        //   global axisPointer option exists (for default settings). tooltip `dependencies:['axisPointer']`
-        //   and the axis-tooltip DATA core (modelHelper.collect) both need the AxisPointerModel component
-        //   to be instantiated. Upstream forces `option.axisPointer = {}` unconditionally; mirror that.
-        //   (The `link` normalization to array is out of the bar/tooltip scope — link-groups are DEFERRED.)
-        if opt["axisPointer"] == nil
-            || ((opt["axisPointer"] as? [Any])?.isEmpty ?? false) {
-            opt["axisPointer"] = [String: Any]()
+    /// - Parameters:
+    ///   - notMerge: replace the current option instead of merging into it.
+    ///   - silent: do not trigger the `updated` event.
+    // TODO: `SetOptionOpts` also has `lazyUpdate`, `replaceMerge` and `transition` (the option-driven form
+    //   of `UpdateLifecycleParams.seriesTransition`; the id / `dataGroupId` driven form is ported).
+    public func setOption(_ option: [String: Any], notMerge: Bool, silent: Bool = false) {
+        if _inEcCycle {
+            if __DEV__ {
+                log.error("`setOption` should not be called during main process.")
+            }
+            return
         }
 
-        // First call or notMerge → fresh GlobalModel + init (upstream `new GlobalModel()`); else
-        //   reuse the persistent model and MERGE the new option into it (upstream
-        //   `this._model.setOption(option, {replaceMerge})`). GlobalModel.setOption already routes
-        //   first-vs-merge internally via its OptionManager (_resetOption → _mergeOption reuses each
-        //   component by id and sets __requireNewView on a type change), so reusing the same model
-        //   and calling setOption again performs the incremental merge that keeps SeriesModel
-        //   instances (and their getData()) alive for transitions.
-        if _model == nil || notMerge {
-            let ecModel = GlobalModel()
-            let om = OptionManager(_api)
-            // init(option, parentModel, ecModel, theme, locale, optionManager)
-            //   theme: resolved from the `init(theme:)` arg (a registered name or a dict); merged into
-            //   the option by GlobalModel.mergeTheme (backgroundColor / textStyle / axis colors /
-            //   palette). locale: `createLocaleObject(opts.locale || SYSTEM_LANG)` — the default (EN)
-            //   locale Model feeds getLocaleModel() (legend selector, time-axis names, toolbox titles).
-            ecModel.`init`(nil, nil, nil, resolveTheme(), resolveLocale(), om)
-            ecModel.setOption(opt, nil, [])
-            self._model = ecModel
-        }
-        else {
-            self._model!.setOption(opt, nil, [])
+        if _disposed {
+            disposedWarning()
+            return
         }
 
-        // Sub-project C — build the Scheduler pipelines (upstream `prepare()`, echarts.ts:1675-1676:
-        //   `scheduler.restorePipelines(zr, model); scheduler.prepareStageTasks();`). Built lazily on
-        //   the first setOption (installOnce() has run in init, so the registries are populated) and
-        //   re-primed each setOption. `restorePipelines` rebuilds a per-series pipeline (head = the
-        //   series dataTask); `prepareStageTasks` creates the overall/series stage tasks + stubs and
-        //   pipes them. `prepareView` (the series RENDER task) is deferred to C2 (ChartView.renderTask
-        //   is still a stub). No update() routing yet in C1-T2 — the scheduler is built but unused, so
-        //   this is a pure additive change (getTargetSeries's AxisProxy side-effect now runs here at
-        //   setOption instead of in update(), where update()'s own getTargetSeries call then no-ops
-        //   via the `getAxisProxyFromModel == nil` guard).
-        if _scheduler == nil {
-            _scheduler = Scheduler(self, _api, ECharts.buildDataProcessorHandlers(), buildVisualHandlers())
-        }
-        _scheduler.restorePipelines(nil, _model!)
-        _scheduler.prepareStageTasks()
+        ECharts.beginEntry("setOption")
+        defer { ECharts.endEntry() }
 
-        // upstream echarts.ts:779 —
-        //   const updateParams = { seriesTransition: transitionOpt, optionChanged: true } as UpdateLifecycleParams;
-        //   ... updateMethods.update.call(this, null, updateParams);
-        // `optionChanged: true` is exactly what gates universalTransition's 'series:transition' handler
-        // (a dispatchAction-driven update leaves it unset → no cross-series morph). `seriesTransition`
-        // comes from `setOption`'s `transition` opt, which the port's setOption signature does not carry
-        // (note: `SetOptionOpts.transition` unported — the option-driven finder form; the seriesKey/
-        // id-driven form, which is what every ported demo uses, is fully wired).
-        // A render hook may dispatch an internal action (realtimeSort does this on its first frame).
-        // Upstream marks the whole setOption/update pipeline as the EC main process, so that action is
-        // queued until the first render has finished. Without the guard the port re-entered render while
-        // BarView._data was still nil: both renders took the diff `.add` branch and permanently mounted
-        // two copies of every racing bar and label.
+        // A render hook may dispatch an internal action (realtimeSort does this on its first frame). It is
+        // queued until the first render has finished: re-entering render while BarView._data is still nil
+        // would mount two copies of every bar and label.
         _inEcCycle = true
-        update(UpdateLifecycleParams(optionChanged: true))
+        updateECUpdateCycleVersion()
+
+        // The merge into the existing model keeps every SeriesModel instance whose id is still there, so its
+        // prior getData() survives for the `data.diff`-driven transitions.
+        if _model == nil || notMerge {
+            let optionManager = OptionManager(_api)
+            let ecModel = GlobalModel()
+            self._model = ecModel
+            ecModel.`init`(nil, nil, nil, resolveTheme(), resolveLocale(), optionManager)
+        }
+
+        // the library reads plain Double/Bool/Array/Dictionary options; whatever numeric or
+        //   Foundation types the app used are converted once, here, before the preprocessors run.
+        _model!.setOption(normalizeOption(option), nil, ECharts.optionPreprocessorFuncs)
+
+        // `optionChanged` is what lets the 'series:transition' handler of universalTransition run; an update
+        // caused by an action leaves it unset.
+        let updateParams = UpdateLifecycleParams(optionChanged: true)
+
+        prepare()
+        update(nil, updateParams)
+
+        // (this._zr.flush() — note (platform): the host owns the zr and refreshes it.)
+
         _inEcCycle = false
-        flushPendingActions(false)
+
+        flushPendingActions(silent)
+        applyChangedStatesWithoutFrames()
+        triggerUpdatedEvent(silent)
+    }
+
+    /// Update theme with name or theme option and repaint the chart.
+    /// Ported from `ECharts.prototype.setTheme` (echarts.ts:829-877).
+    public func setTheme(_ theme: Any, silent: Bool = false) {
+        if _inEcCycle {
+            if __DEV__ {
+                log.error("`setTheme` should not be called during main process.")
+            }
+            return
+        }
+
+        if _disposed {
+            disposedWarning()
+            return
+        }
+
+        guard let ecModel = _model else { return }
+
+        ECharts.beginEntry("setTheme")
+        defer { ECharts.endEntry() }
+
+        _inEcCycle = true
+        updateECUpdateCycleVersion()
+
+        _updateTheme(theme)
+        ecModel.setTheme(resolveTheme())
+
+        prepare()
+        update(Payload(type: "setTheme"))
+
+        _inEcCycle = false
+
+        flushPendingActions(silent)
+        applyChangedStatesWithoutFrames()
+        triggerUpdatedEvent(silent)
+    }
+
+    /// Ported from `ECharts.prototype._updateTheme`: an unknown theme name keeps the current theme.
+    private func _updateTheme(_ theme: Any) {
+        if let name = theme as? String, ECharts._themeStorage[name] == nil {
+            return
+        }
+        _userTheme = theme
     }
 
     // ------------------------------------------------------------------------
-    // §UPDATE — faithful stage ORDER of `updateMethods.update` (echarts.ts:1880), minimal bodies.
+    // prepare — ported from `prepare` (echarts.ts:1669-1682). Runs when the option changed (setOption,
+    //   setTheme, a media query on resize, a `prepareAndUpdate` action), before the update: it rebuilds what
+    //   depends on the set of component models.
     // ------------------------------------------------------------------------
-    private func update(_ updateParams: UpdateLifecycleParams = UpdateLifecycleParams()) {
+    private func prepare() {
+        guard let ecModel = _model else { return }
+
+        resetCachePerECPrepare(ecModel)
+
+        _scheduler.restorePipelines(nil, ecModel)
+        _scheduler.prepareStageTasks()
+
+        prepareView(isComponent: true)
+        prepareView(isComponent: false)
+
+        _scheduler.plan()
+    }
+
+    // ------------------------------------------------------------------------
+    // §UPDATE — faithful stage ORDER of `updateMethods.update` (echarts.ts:1880).
+    // ------------------------------------------------------------------------
+    private func update(
+        _ payload: Payload?,
+        _ updateParams: UpdateLifecycleParams = UpdateLifecycleParams()
+    ) {
         guard let ecModel = _model else { return }          // upstream: if (!ecModel) return;
         let api = _api!
 
@@ -1531,58 +1597,287 @@ public final class ECharts: EChartsType {
         //     without this the axis-statistics <axis,series> association maps (+ the DEV duplicate-pair
         //     check in associateSeriesWithAxis) carry stale state and trip an assert.
         resetCachePerECFullUpdate(ecModel)
+        // Also resets it to nil on a `setOption`: the views and `getAnimationConfig` read it, so the payload of
+        // an earlier action must not stay in effect.
+        ecModel.setUpdatePayload(payload)
 
         // (1) restoreData — re-derive component/series state (upstream echarts.ts:1896
-        //   `scheduler.restoreData(ecModel, payload)`). Route through the Scheduler (not bare
-        //   `ecModel.restoreData()`): besides `ecModel.restoreData(payload)` (which dirties the PIPELINE
-        //   tasks), the scheduler ALSO marks every OVERALL stage task dirty. This is REQUIRED now that
-        //   `performDataProcessorTasks` runs the overall tasks (dataZoom filter / legendFilter / map
-        //   statistic / axisPointer collect): a dispatchAction-driven 2nd update() does not re-run
-        //   prepareStageTasks, so without re-dirtying, the overall tasks would be clean and skip — the
-        //   dataZoom/legend/toolbox interactions would silently stop re-filtering. The empty payload
-        //   restores ALL series (isNotTargetSeries is false with no seriesIndex/Id/Name), == the old
-        //   `ecModel.restoreData()`.
-        _scheduler.restoreData(ecModel, Payload(type: ""))
+        //   `scheduler.restoreData(ecModel, payload)`). Not the bare `ecModel.restoreData()`: the scheduler
+        //   ALSO marks every OVERALL stage task dirty. A dispatchAction-driven 2nd update() does not re-run
+        //   prepareStageTasks, so without re-dirtying, the overall tasks (dataZoom filter / legendFilter / map
+        //   statistic / axisPointer collect) would be clean and skip. Only the series the
+        //   payload targets are restored; without `seriesIndex`/`seriesId`/`seriesName` that is all of them.
+        _scheduler.restoreData(ecModel, payload ?? Payload(type: ""))
 
         // (2) performSeriesTasks — perform each series' DATA task through the Scheduler (upstream
         //   echarts.ts:1897 `scheduler.performSeriesTasks(ecModel)` = `seriesModel.dataTask.perform()`).
         //   The dataTask is the HEAD of each series pipeline (restorePipelines pipes it), so `perform()`
         //   runs its reset (`dataTaskReset` — `setData(getRawData().cloneShallow())`) AND threads its
         //   output DOWN the pipeline to the per-series data-processor stage tasks (negativeDataFilter /
-        //   data-item legendDataFilter / dataSample). The old hand-called `dataTaskReset(context)` ran
-        //   the reset but skipped that threading, so downstream per-series filter tasks received stale/
-        //   disconnected input and a legend data-item toggle failed to re-filter on the 2nd update().
+        //   data-item legendDataFilter / dataSample).
         _scheduler.performSeriesTasks(ecModel)
 
         // (3) coordSysMgr.create — build the Grid coordinate system(s), lay them out on the container
         //     rect, and inject `coordinateSystem` into each series (Grid.create → injectCoordSysByOption).
+        clearCoordSys(ecModel)
         _coordSysMgr.create(ecModel, api)
+        filterSeriesWithoutCoordSys(ecModel)
         // upstream echarts.ts:1907 — lifecycle.trigger('coordsys:aftercreate', ecModel, api);
         lifecycle.trigger("coordsys:aftercreate", ecModel, api)
 
         // (4) performDataProcessorTasks — run every data-processor stage task through the Scheduler
-        //   (upstream echarts.ts:1909 `scheduler.performDataProcessorTasks(ecModel, payload)`). The
-        //   handlers are assembled in `buildDataProcessorHandlers()` in the SAME order this block used to
-        //   hand-call them — dataZoom (FILTER; window calc + filter) → dataStack → axis-statistics captured
-        //   processors → negativeDataFilter → data-item legend filters → dataSample → legendFilter (series
-        //   show/hide) → graph categoryFilter → map data statistic → axisPointer coordSysAxesInfo — so the
-        //   output is unchanged (the ported `_performStageTasks` iterates array order, not `__prio`; a
-        //   later task realigns to the real upstream PRIORITY and gates that reorder separately). dataZoom's
-        //   AxisProxy was already created by prepareStageTasks' getTargetSeries at setOption, so this only
-        //   runs its overallReset. Runs BETWEEN coordSysMgr.create (3) and coordSysMgr.update (5), faithful.
-        // updateStreamModes(...) — NOT skipped (this comment previously said "deferred", which is stale):
-        //   upstream runs it here, this port runs it a few steps later (see the `_scheduler.updateStreamModes`
-        //   loop below, ~line 1891) because it needs the chart VIEWS, which `prepareView` resolves after this
-        //   point. It still lands before the layout stages and `renderSeries`, so every reader of
-        //   `seriesModel.pipelineContext` sees the real progressive/large context.
-        _scheduler.performDataProcessorTasks(ecModel)
+        //   (upstream echarts.ts:1909 `scheduler.performDataProcessorTasks(ecModel, payload)`), in the order of
+        //   `buildDataProcessorHandlers()`. dataZoom's AxisProxy was already created by prepareStageTasks'
+        //   getTargetSeries in `prepare`, so this only runs its overallReset.
+        _scheduler.performDataProcessorTasks(ecModel, payload)
+
+        // Current stream render is not supported in data process. So we can update
+        // stream modes after data processing, where the filtered data is used to
+        // determine whether to use progressive rendering.
+        updateStreamModes(ecModel)
+
+        // We update stream modes before coordinate system updated, then the modes info
+        // can be fetched when coord sys updating (consider the barGrid extent fix). But
+        // the drawback is the full coord info can not be fetched. Fortunately this full
+        // coord is not required in stream mode updater currently.
 
         // (5) coordSysMgr.update — update axis pixel + data extents from the (now processed) series data,
         //     and build the axis tick/label geometry (Grid.update → resize → createAxisBiulders).
         _coordSysMgr.update(ecModel, api)
 
-        // (6) VISUAL — resolve series/data styles (fill/stroke from palette + itemStyle).
-        //   KEPT DIRECT (not routed through _scheduler.performVisualTasks): the visual encoders do their
+        clearColorPalette(ecModel)
+        // (6) VISUAL — the part of the visual stages that does not need the layout.
+        performVisualTasks(ecModel, api, payload)
+
+        // background / darkMode (zr.setBackgroundColor / setDarkMode) — note (platform): the driver exposes a
+        //     bare Group; background is a host concern, handled by the native host, not this layer.
+
+        // (7) LAYOUT + RENDER — `render(this, ecModel, api, payload, updateParams)`.
+        render(ecModel, api, payload, updateParams)
+
+        // upstream echarts.ts:1937 — lifecycle.trigger('afterupdate', ecModel, api);
+        lifecycle.trigger("afterupdate", ecModel, api)
+    }
+
+    // not in upstream. There a series whose axis or coordinate system does not exist throws, and the
+    //   page can catch that. Here it is logged, and the series is left out of the update like one the legend has
+    //   switched off: the layouts and views may then rely on `coordinateSystem`.
+    private func filterSeriesWithoutCoordSys(_ ecModel: GlobalModel) {
+        ecModel.filterSeries { seriesModel, _ in
+            let decided = decideCoordSysUsageKind(seriesModel)
+            guard decided.kind == COORD_SYS_USAGE_KIND_DATA,
+                  let coordSysType = decided.coordSysType,
+                  seriesModel.coordinateSystem == nil,
+                  // An internal one such as "view" is made by the layout of the series. The option says
+                  // "singleAxis" for the one that is registered as "single".
+                  CoordinateSystemManager.get(coordSysType == "singleAxis" ? "single" : coordSysType) != nil
+            else { return true }
+            log.error(
+                "\(seriesModel.type) (index: \(Int(seriesModel.seriesIndex))) is not drawn:"
+                    + " its coordinate system \"\(coordSysType)\" is not found.",
+                true
+            )
+            return false
+        }
+    }
+
+    /// Upstream throws when a merged option leaves a series without its coordinate system. Here the update
+    /// goes on, so nothing may keep the coordinate system and the axes that the previous update created.
+    private func clearCoordSys(_ ecModel: GlobalModel) {
+        ecModel.eachComponent { (_: ComponentMainType, componentModel: ComponentModel, _: Double) in
+            (componentModel as? SeriesModel)?.coordinateSystem = nil
+            (componentModel as? CoordinateSystemHostModel)?.coordinateSystem = nil
+            (componentModel as? AxisBaseModel)?.clearAxis()
+        }
+    }
+
+    /// Ported from `updateMethods.prepareAndUpdate` (echarts.ts:1869-1878).
+    private func prepareAndUpdate(_ payload: Payload) {
+        prepare()
+        // Needs to mark option changed if newOption is given.
+        // It's from MagicType.
+        // TODO If use a separate flag optionChanged in payload?
+        update(payload, UpdateLifecycleParams(optionChanged: payload.other["newOption"] != nil))
+    }
+
+    /// Ported from `updateStreamModes` (echarts.ts:2346-2358).
+    private func updateStreamModes(_ ecModel: GlobalModel) {
+        ecModel.eachSeries { seriesModel, _ in
+            if let chartView = self.viewOfSeriesModel(seriesModel) {
+                self._scheduler.updateStreamModes(seriesModel, chartView)
+            }
+        }
+    }
+
+    /// Ported from `clearColorPalette` (echarts.ts:2360-2365).
+    private func clearColorPalette(_ ecModel: GlobalModel) {
+        ecModel.clearColorPalette()
+        ecModel.eachSeries { seriesModel, _ in
+            seriesModel.clearColorPalette()
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // §UPDATE MATRIX — the lighter update methods `dispatchAction` routes to, per an action's
+    //   `update` field, instead of always re-running the full `update()`. Faithful to
+    //   `updateMethods.{updateView,updateVisual,updateLayout,updateTransform}` (echarts.ts:2011-2110).
+    //   All reuse the persistent views; none re-derive series data (no restoreData /
+    //   performSeriesTasks), so the DataStore + coord systems from the last full update() are kept.
+    // ------------------------------------------------------------------------
+
+    /// upstream `updateMethods.updateView` (echarts.ts:2011): re-run the visual and layout stages and
+    /// re-render from the current (already-processed) data, reusing views, without reprocessing data.
+    /// The layout stages run inside `render()`.
+    public func updateView(_ payload: Payload? = nil) {
+        guard let ecModel = _model else { return }
+        let api = _api!
+
+        ecModel.setUpdatePayload(payload)
+
+        clearColorPalette(ecModel)
+
+        performVisualTasks(ecModel, api, payload)
+
+        render(ecModel, api, payload)
+
+        lifecycle.trigger("afterupdate", ecModel, api)
+    }
+
+    /// upstream `updateMethods.updateVisual` (echarts.ts:2033): re-run the visual stages (style /
+    /// visualMap / aria / decal) then re-render, reusing views. No data reprocessing.
+    // upstream then calls `updateVisual` of every view, which by default is `render`. No ported view
+    //   overrides it, and some visual stages of this port (brush, treemap, ...) run inside `render()`.
+    public func updateVisual(_ payload: Payload? = nil) {
+        guard let ecModel = _model else { return }
+        let api = _api!
+
+        ecModel.setUpdatePayload(payload)
+
+        // clear all visual
+        // This is essential for pointer-driven brush updates: the first (degenerate) drag frame can mark
+        // every datum outOfBrush, and the next frame must be able to restore inBrush items to their
+        // palette/itemStyle colour. All series, because the visual stage below covers the filtered ones too.
+        ecModel.eachRawSeries { seriesModel, _ in
+            seriesModel.getData().clearAllVisual()
+        }
+
+        clearColorPalette(ecModel)
+
+        performVisualTasks(ecModel, api, payload)
+
+        render(ecModel, api, payload)
+
+        lifecycle.trigger("afterupdate", ecModel, api)
+    }
+
+    /// upstream `updateMethods.updateLayout` (echarts.ts:2080): refresh coordinate layout, then re-run
+    /// series layout and render. Most layout stages are folded into `render()` here, but cartesian axis
+    /// builders are produced by `coordSysMgr.update`. Realtime-sort mutates the ordinal scale in place;
+    /// without this refresh its bars move to the new rows while the axis keeps the previous labels.
+    // upstream has deprecated this method, there it is the full `update(payload)`. This port keeps the
+    //   light path for realtime sort (`changeAxisOrder`), which dispatches on every frame of a race.
+    public func updateLayout(_ payload: Payload? = nil) {
+        guard let ecModel = _model else { return }
+        let api = _api!
+
+        ecModel.setUpdatePayload(payload)
+
+        // Rebuild cartesian axis builders from the already-updated scales. Calling the full
+        // CoordinateSystemManager.update a second time in the same data cycle would repeat raw-extent
+        // initialization (which is intentionally single-shot); Grid.resize is the upstream-equivalent
+        // geometry/axis-builder part needed by this light update.
+        for coordSys in _coordSysMgr.getCoordinateSystems() {
+            if let grid = coordSys as? Grid {
+                grid.resize(grid.gridModel, api)
+            }
+        }
+        render(ecModel, api, payload)
+
+        lifecycle.trigger("afterupdate", ecModel, api)
+    }
+
+    /// upstream `updateMethods.updateTransform` (echarts.ts:1943): a coordinate-transform-only refresh
+    /// (roam / inside-dataZoom pan). Each component/chart view gets its `updateTransform` hook; a view
+    /// that returns `false` handled it in place and needs nothing more, otherwise only that dirty series
+    /// is laid out and rendered again. The base hook returns nil (NO hook — no transform-only path), so a view without a real
+    /// implementation is marked dirty, matching upstream's "no hook -> dirty". Tri-state
+    /// contract shared by `ComponentView`/`ChartView`: nil == no hook, false == implemented hook that
+    /// returned upstream `void` (handled in place), true == upstream `{update: true}`.
+    // upstream re-runs the visual tasks and the render of the dirty SERIES only and never re-renders a
+    //   component. Here the layout stages of all series live in `render()`, and geo has no transform-only hook,
+    //   so one dirty view renders everything.
+    public func updateTransform(_ payload: Payload? = nil) {
+        guard let ecModel = _model else { return }
+        let api = _api!
+
+        ecModel.setUpdatePayload(payload)
+
+        let hookPayload = payload ?? Payload(type: "")
+        // Upstream records componentDirtyList but intentionally does not render components in this path
+        // (Geo is updated directly by its action). Evaluate the hooks for parity, but do not turn one
+        // component without a hook into an unrelated full-chart render.
+        for cv in _componentsViews {
+            guard cv.__alive == true, let m = cv.__model else { continue }
+            _ = cv.updateTransform(m, ecModel, api, hookPayload)
+        }
+        // A view whose series is filtered out is not alive.
+        var dirtySeries = Set<ObjectIdentifier>()
+        for sv in _chartsViews {
+            guard sv.__alive, let m = sv.__model else { continue }
+            if sv.updateTransform(m, ecModel, api, hookPayload) != false {
+                dirtySeries.insert(ObjectIdentifier(m))
+            }
+        }
+
+        // Palette should not be cleared, otherwise the variation of dirty series
+        // can cause color change unexpectedly.
+        // clearColorPalette(ecModel);
+
+        if !dirtySeries.isEmpty {
+            performLayoutTasks(ecModel, api, payload, dirtySeries)
+            renderSeries(ecModel, api, payload, UpdateLifecycleParams(), dirtySeries)
+        }
+        else {
+            // The 'series:layoutlabels' part of upstream's `renderSeries`. It is for all series, also for
+            // those that moved their labels in place.
+            LabelManager.runLabelLayoutStage(_chartsViews, api)
+        }
+        // Upstream ALWAYS continues past the loop into `performVisualTasks` + `renderSeries`, so the
+        //   in-place `markRedraw()` work a hook did (e.g. `SymbolDraw.updateLayout()`) always reaches the
+        //   screen. The flush must therefore NOT be conditional on `needRender`: when EVERY view handled
+        //   its transform in place (returning `false`) nothing above repaints. nil zr == headless.
+        getZr()?.refresh()
+
+        lifecycle.trigger("afterupdate", ecModel, api)
+    }
+
+    /// The layout part of upstream's `scheduler.performVisualTasks(ecModel, payload, {setDirty: true, dirtyMap})`:
+    /// an overall layout runs again if a series of its type is dirty. Only the layouts that read a coordinate
+    /// system that can roam are here; the views of the other types compute their points themselves
+    /// (heatmap, custom) or have a layout that does not depend on the transform.
+    private func performLayoutTasks(
+        _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?, _ dirtySeries: Set<ObjectIdentifier>
+    ) {
+        var dirtyTypes = Set<ComponentSubType>()
+        ecModel.eachSeries { seriesModel, _ in
+            if dirtySeries.contains(ObjectIdentifier(seriesModel)) { dirtyTypes.insert(seriesModel.subType) }
+        }
+        if dirtyTypes.contains("pie") { pieLayout(ecModel, api) }
+        if dirtyTypes.contains(SERIES_TYPE_GRAPH) { graphSimpleLayoutStageHandler.overallReset?(ecModel, api, nil) }
+        if dirtyTypes.contains("lines") { runSeriesStageHandler(linesLayout, ecModel, api, payload) }
+        if dirtyTypes.contains("map") { mapSymbolLayout(ecModel) }
+        for type in ["scatter", "effectScatter"] where dirtyTypes.contains(type) {
+            runSeriesStageHandler(pointsLayout(type), ecModel, api, payload)
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // performVisualTasks — the driver's stand-in for `scheduler.performVisualTasks(ecModel, payload)`. The
+    //   visual stages that read the layout, and the layout stages themselves, run in `render()`.
+    // ------------------------------------------------------------------------
+    private func performVisualTasks(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?) {
+        // VISUAL — resolve series/data styles (fill/stroke from palette + itemStyle).
+        //   KEPT DIRECT (not routed through `_scheduler.performVisualTasks`): the visual encoders do their
         //   per-datum work in the task PROGRESS callback over `context.data`, which the pipeline threads
         //   from the immediate upstream task's outputData. For visual tasks that upstream is an overall-
         //   processor STUB (dataZoom/dataStack/legendFilter/… stubs are piped into every series pipeline
@@ -1590,9 +1885,9 @@ public final class ECharts: EChartsType {
         //   outputData under the current dirty/perform ordering, so a routed visual task pulled nil
         //   context.data and skipped encoding (visualMap slices lost their colors). The data-processor and
         //   series stages route fine because their work is in the RESET (reading getData() directly), not
-        //   the progress callback. Fixing the stub outputData passthrough end-to-end is C2-level pipeline
-        //   work (also required for real progressive render); until then the visual stage stays direct.
-        performVisualStage(ecModel, api)
+        //   the progress callback.
+        performGlobalVisualStage(ecModel, api, payload)
+        performChartVisualStage(ecModel, api)
 
         // VISUAL (coordless series own color) — sunburst's layout and visual are both Scheduler stage
         //   tasks upstream: LAYOUT (1000) sorts the node tree, then CHART visual (3000) assigns palette
@@ -1603,11 +1898,14 @@ public final class ECharts: EChartsType {
         performCoordlessSeriesVisualStage(ecModel, api)
 
         // VISUAL (component) — visualMap value->visual encoding. Registered upstream at
-        //   PRIORITY.VISUAL.COMPONENT (registerVisual(visualMapEncodingHandlers)), i.e. AFTER each series'
-        //   own visual stage above, so the per-datum encoded color OVERWRITES the palette color. Handler #1
-        //   walks each target series' data and `setItemVisual`s the mapped color/opacity/symbol; handler #2
-        //   emits the `visualMeta` gradient stops (consumed by heatmap/tooltip). This is the KEY deliverable.
+        //   PRIORITY.VISUAL.COMPONENT (registerVisual(visualMapEncodingHandlers)), i.e. AFTER the style of
+        //   each series above, so the per-datum encoded color overwrites the series color, and BEFORE the
+        //   styles of the single data items below, so an item's own `itemStyle` wins over the encoding.
+        //   Handler #1 walks each target series' data and `setItemVisual`s the mapped color/opacity/symbol;
+        //   handler #2 emits the `visualMeta` gradient stops (consumed by heatmap/tooltip).
         performVisualMapStage(ecModel, api)
+
+        performDataVisualStage(ecModel, api, payload)
 
         // VISUAL (aria) — accessibility label. Upstream registers `ariaVisualStageHandler` at
         //   PRIORITY.VISUAL.ARIA (component/aria/install.ts) and it sets the container DOM's `aria-label`.
@@ -1633,143 +1931,26 @@ public final class ECharts: EChartsType {
         //   which the driver only populates inside `render()`'s layout stages (bar/scatter/etc.). So the
         //   brush visual CANNOT run here (item layout is still nil at this point); it runs at the end of
         //   `render()`, right before `renderSeries` — see the `brushVisual(...)` call there.
-
-        // background / darkMode (zr.setBackgroundColor / setDarkMode) — note (platform): the driver exposes a
-        //     bare Group; background is a host concern, handled by the native host, not this layer.
-
-        // (7) LAYOUT + RENDER — `render(this, ecModel, api, payload, updateParams)`.
-        render(ecModel, api, updateParams)
-
-        // upstream echarts.ts:1937 — lifecycle.trigger('afterupdate', ecModel, api);
-        lifecycle.trigger("afterupdate", ecModel, api)
     }
 
     // ------------------------------------------------------------------------
-    // §UPDATE MATRIX (L6) — the lighter update methods `dispatchAction` routes to, per an action's
-    //   `update` field, instead of always re-running the full `update()`. Faithful to
-    //   `updateMethods.{updateView,updateVisual,updateLayout,updateTransform}` (echarts.ts:2011-2110).
-    //   All reuse the persistent views (L5); none re-derive series data (no restoreData /
-    //   performSeriesTasks), so the DataStore + coord systems from the last full update() are kept.
+    // VISUAL stage — run the ported `visual/style.swift` and `visual/symbol.swift` handlers.
+    // Upstream registers them with three priorities (core/echarts.ts, `PRIORITY_VISUAL_*`): GLOBAL (2000),
+    // CHART (3000) and CHART_DATA_CUSTOM (4500). visualMap (COMPONENT, 4000) runs between the last two.
     // ------------------------------------------------------------------------
-
-    /// upstream `updateMethods.updateView` (echarts.ts:2011): re-render series/components from the
-    /// current (already-processed) data, reusing views, without reprocessing data. In the the
-    /// per-series layout runs inside `render()`, so a bare `render()` is the faithful view-only refresh.
-    public func updateView() {
-        guard let ecModel = _model else { return }
-        render(ecModel, _api!)
-    }
-
-    /// upstream `updateMethods.updateVisual` (echarts.ts:2033): re-run the visual stages (style /
-    /// visualMap / aria / decal) then re-render, reusing views. No data reprocessing.
-    public func updateVisual() {
-        guard let ecModel = _model else { return }
-        let api = _api!
-        // Upstream's first visual-stage task is created with `useClearVisual`, so every light
-        // `updateVisual` starts from the series' base visuals. This is essential for pointer-driven
-        // brush updates: the first (degenerate) drag frame can mark every datum outOfBrush, and the
-        // next frame must be able to restore inBrush items to their palette/itemStyle colour.
-        // Our direct stage runner bypasses Scheduler.seriesTaskReset, where `clearAllVisual()` normally
-        // happens, so mirror that reset explicitly before rebuilding the visual pipeline.
-        ecModel.eachRawSeries { seriesModel, _ in
-            seriesModel.getData().clearAllVisual()
-        }
-        performVisualStage(ecModel, api)
-        performCoordlessSeriesVisualStage(ecModel, api)
-        performVisualMapStage(ecModel, api)
-        _ariaLabel = aria.ariaLabel(ecModel, api)
-        aria.setDecal(ecModel, api)
-        decalVisualStageHandler.overallReset?(ecModel, api, nil)
-        render(ecModel, api)
-    }
-
-    /// upstream `updateMethods.updateLayout` (echarts.ts:2080): refresh coordinate layout, then re-run
-    /// series layout and render. Most layout stages are folded into `render()` here, but cartesian axis
-    /// builders are produced by `coordSysMgr.update`. Realtime-sort mutates the ordinal scale in place;
-    /// without this refresh its bars move to the new rows while the axis keeps the previous labels.
-    public func updateLayout() {
-        guard let ecModel = _model else { return }
-        let api = _api!
-        // Rebuild cartesian axis builders from the already-updated scales. Calling the full
-        // CoordinateSystemManager.update a second time in the same data cycle would repeat raw-extent
-        // initialization (which is intentionally single-shot); Grid.resize is the upstream-equivalent
-        // geometry/axis-builder part needed by this light update.
-        for coordSys in _coordSysMgr.getCoordinateSystems() {
-            if let grid = coordSys as? Grid {
-                grid.resize(grid.gridModel, api)
-            }
-        }
-        render(ecModel, api)
-    }
-
-    /// upstream `updateMethods.updateTransform` (echarts.ts:1943): a coordinate-transform-only refresh
-    /// (roam / inside-dataZoom pan). Each component/chart view gets its `updateTransform` hook; a view
-    /// that returns `false` handled it in place and needs nothing more, otherwise only that dirty series
-    /// is re-rendered. The base hook returns nil (NO hook — no transform-only path), so a view without a real
-    /// implementation is marked dirty, matching upstream's "no hook -> dirty". Tri-state
-    /// contract shared by `ComponentView`/`ChartView`: nil == no hook, false == implemented hook that
-    /// returned upstream `void` (handled in place), true == upstream `{update: true}`.
-    public func updateTransform() {
-        guard let ecModel = _model else { return }
-        let api = _api!
-        // upstream opens with `ecModel.setUpdatePayload(payload)` and hands the REAL dispatch payload to
-        //   every hook (`updateMethods.updateTransform(payload)`). The driver parks the in-flight payload
-        //   on `_payload` in doDispatchAction, so recover it there instead of synthesizing an empty one
-        //   (MarkPoint ignores it, but the MarkLine/MarkArea/Brush hooks read it).
-        let payload = _payload ?? Payload(type: "")
-        ecModel.setUpdatePayload(payload)
-        // Upstream records componentDirtyList but intentionally does not render components in this path
-        // (Geo is updated directly by its action). Evaluate the hooks for parity, but do not turn one
-        // component without a hook into an unrelated full-chart render.
-        for cv in _componentsViews {
-            guard let m = cv.__model else { continue }
-            _ = cv.updateTransform(m, ecModel, api, payload)
-        }
-        var dirtySeries = Set<ObjectIdentifier>()
-        for sv in _chartsViews {
-            guard let m = sv.__model else { continue }
-            if sv.updateTransform(m, ecModel, api, payload) != false {
-                dirtySeries.insert(ObjectIdentifier(m))
-            }
-        }
-        if !dirtySeries.isEmpty {
-            renderSeries(ecModel, api, UpdateLifecycleParams(), dirtySeries)
-        }
-        // Upstream ALWAYS continues past the loop into `performVisualTasks` + `renderSeries`, so the
-        //   in-place `markRedraw()` work a hook did (e.g. `SymbolDraw.updateLayout()`) always reaches the
-        //   screen. The flush must therefore NOT be conditional on `needRender`: when EVERY view handled
-        //   its transform in place (returning `false`) nothing above repaints. nil zr == headless.
-        getZr()?.refresh()
-    }
-
-    // ------------------------------------------------------------------------
-    // VISUAL stage — run the ported `visual/style.swift` handlers.
-    // ------------------------------------------------------------------------
-    private func performVisualStage(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // Order mirrors upstream registration (core/echarts.ts:3360-3365): seriesStyleTask and
-        //   seriesSymbolTask (GLOBAL), then dataStyleTask, dataColorPaletteTask and dataSymbolTask
-        //   (all CHART_DATA_CUSTOM). Symbol visuals MUST be resolved here, before renderComponents:
-        //   legends read `data.getVisual("legendIcon")`, and running symbolVisual only from each chart
-        //   view is too late because component views render first (pictorialBar then falls back from its
-        //   configured `circle` to the generic `roundRect`). The chart views keep their inline calls for
-        //   now; the tasks are idempotent and those calls remain the slim-scheduler fallback.
+    private func performGlobalVisualStage(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?) {
+        // Symbol visuals MUST be resolved here, before renderComponents: legends read
+        //   `data.getVisual("legendIcon")`. And before visualMap, which overwrites what a callback returned.
         //
         //   Use every RAW series, matching upstream `createOnAllSeries + performRawSeries`, so a
         //   legend-filtered series still retains the visual needed to draw its inactive legend item.
-        //
-        //   The palette task
-        //   MUST run LAST: it reads the `colorFromPalette` item visual that seriesStyleTask sets, and
-        //   assigns per-item palette colors for `colorBy:'data'` series (e.g. pie slices). Running it
-        //   first (as before) left `colorFromPalette` unset → every pie slice collapsed to one color.
-        runSeriesStageHandler(seriesStyleTask, ecModel, api)
+        runSeriesStageHandler(seriesStyleTask, ecModel, api, payload)
         ecModel.eachRawSeries { seriesModel, _ in
             symbolVisual.seriesSymbolTask(seriesModel, ecModel)
         }
-        runSeriesStageHandler(dataStyleTask, ecModel, api)
-        runOverallStageHandler(dataColorPaletteTask, ecModel, api)
-        ecModel.eachRawSeries { seriesModel, _ in
-            symbolVisual.dataSymbolTask(seriesModel, ecModel)
-        }
+    }
+
+    private func performChartVisualStage(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         // component/radar/install.ts registers a chart visual that overwrites the plotted symbol's
         // legend icon with `roundRect`. It runs after the global symbol tasks and only on currently
         // active radar series: this distinction is visible with selectedMode:'single', where radar
@@ -1777,6 +1958,18 @@ public final class ECharts: EChartsType {
         // swatch, exactly like upstream.
         ecModel.eachSeriesByType(SERIES_TYPE_RADAR) { seriesModel, _ in
             seriesModel.getData().setVisual("legendIcon", "roundRect")
+        }
+
+        // chart/line/install.ts: visual coding for legend
+        ecModel.eachSeriesByType(SERIES_TYPE_LINE) { seriesModel, _ in
+            let data = seriesModel.getData()
+            var lineStyle = seriesModel.getModel("lineStyle").getLineStyle()
+            if !number.jsTruthy(lineStyle["stroke"]) {
+                // Fill in visual should be palette color if
+                // has color callback
+                lineStyle["stroke"] = (data.getVisual("style") as? [String: Any])?["fill"]
+            }
+            data.setVisual("legendLineStyle", lineStyle)
         }
 
         // VISUAL — graph node/edge colours. Upstream registers `categoryVisual` + `edgeVisual` as normal
@@ -1788,6 +1981,18 @@ public final class ECharts: EChartsType {
         //   Order matters: edgeVisual reads each node's fill, so category must precede edge.
         graphCategoryVisualStageHandler.overallReset?(ecModel, api, nil)
         graphEdgeVisualStageHandler.overallReset?(ecModel, api, nil)
+    }
+
+    private func performDataVisualStage(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?) {
+        //   The palette task MUST run after the other style tasks: it reads the `colorFromPalette` item
+        //   visual that seriesStyleTask sets (and that a data style or a visualMap clears), and assigns
+        //   per-item palette colors for `colorBy:'data'` series (e.g. pie slices). Running it first left
+        //   `colorFromPalette` unset → every pie slice collapsed to one color.
+        runSeriesStageHandler(dataStyleTask, ecModel, api, payload)
+        runOverallStageHandler(dataColorPaletteTask, ecModel, api)
+        ecModel.eachRawSeries { seriesModel, _ in
+            symbolVisual.dataSymbolTask(seriesModel, ecModel)
+        }
     }
 
     /// Run an OVERALL_STAGE_TASK handler (has `overallReset`).
@@ -1819,10 +2024,11 @@ public final class ECharts: EChartsType {
     // returned executor's `progress` over the data chunks; here it is a single synchronous full-range pass.
     // Handler #2's reset does its work inline (setVisual('visualMeta', ...)) and returns nil.
     // ------------------------------------------------------------------------
-    private func performVisualMapStage(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+    private func performVisualMapStage(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ seriesType: String? = nil) {
         for handler in visualMapEncodingHandlers {
             guard let reset = handler.reset else { continue }
             ecModel.eachSeries { seriesModel, _ in
+                if let seriesType = seriesType, seriesModel.subType != seriesType { return }
                 let result = reset(seriesModel, ecModel, api, nil)
                 // Normalize the reset result to a list of executors.
                 var executors: [StageHandlerProgressExecutor] = []
@@ -1858,20 +2064,31 @@ public final class ECharts: EChartsType {
         }
     }
 
+    // upstream runs every layout before the first visual. Here most layouts run in `render()`, and
+    //   so do the chart visuals of these series, which read the layout. They overwrite the colors that
+    //   visualMap has encoded before, so visualMap and the stages behind it have to run again.
+    private func repeatVisualMapAfterLateVisuals(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?) {
+        guard ecModel.getComponent("visualMap") != nil else { return }
+        for seriesType in [SERIES_TYPE_CANDLESTICK, "treemap", SERIES_TYPE_TREE, SERIES_TYPE_SANKEY]
+        where !ecModel.getSeriesByType(seriesType).isEmpty {
+            performVisualMapStage(ecModel, api, seriesType)
+            var dataStyle = dataStyleTask
+            dataStyle.seriesType = seriesType
+            runSeriesStageHandler(dataStyle, ecModel, api, payload)
+            ecModel.eachSeriesByType(seriesType) { seriesModel, _ in symbolVisual.dataSymbolTask(seriesModel, ecModel) }
+        }
+    }
+
     /// Run a SERIES_STAGE_TASK handler (`reset` per series, then drive its returned executor over the
     /// data range). Upstream the Scheduler drives `progress`/`dataEach` over data chunks; here it is a
     /// single synchronous pass over `[0, data.count())` (no progressive chunking — documented).
     /// `payload` mirrors upstream's Scheduler handing the in-flight action payload to each stage handler's
     /// `reset(seriesModel, ecModel, api, payload)`. Stage handlers that re-root on an action — notably
     /// `treemapLayout`, which reads `payload.type === 'treemapZoomToNode'` + `retrieveTargetInfo`
-    /// (chart/treemap/treemapLayout.swift) — are inert without it. Defaults to the driver's parked
-    /// `_payload` (see doDispatchAction). NOT `ecModel.getUpdatePayload()`: upstream threads the payload
-    /// through the call chain, and the model-stashed copy is never cleared — reading it here would replay
-    /// a stale action payload on the next unrelated `setOption` update.
+    /// (chart/treemap/treemapLayout.swift) — are inert without it.
     private func runSeriesStageHandler(_ handler: StageHandler, _ ecModel: GlobalModel, _ api: ExtensionAPI,
-                                       _ payload: Payload? = nil) {
+                                       _ payload: Payload?) {
         guard let reset = handler.reset else { return }
-        let stagePayload = payload ?? _payload
         let visitSeries: (@escaping (SeriesModel, Double) -> Void) -> Void = { visit in
             if handler.performRawSeries == true {
                 ecModel.eachRawSeries(visit)
@@ -1885,7 +2102,7 @@ public final class ECharts: EChartsType {
             if let st = handler.seriesType, seriesModel.subType != st {
                 return
             }
-            guard let executor = reset(seriesModel, ecModel, api, stagePayload) as? StageHandlerProgressExecutor else {
+            guard let executor = reset(seriesModel, ecModel, api, payload) as? StageHandlerProgressExecutor else {
                 return
             }
             let data = seriesModel.getData()
@@ -1917,22 +2134,13 @@ public final class ECharts: EChartsType {
     }
 
     // ------------------------------------------------------------------------
-    // render — `render` (echarts.ts:2430): allocateZlevels (skip) → renderComponents → renderSeries.
+    // render — `render` (echarts.ts:2430): renderComponents → renderSeries.
     // LAYOUT runs just before series render (upstream layout tasks are part of the visual-task pipe;
     // here the bar cross-series layout is invoked explicitly right before `renderSeries`).
     // ------------------------------------------------------------------------
-    private func render(_ ecModel: GlobalModel, _ api: ExtensionAPI,
+    private func render(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?,
                         _ updateParams: UpdateLifecycleParams = UpdateLifecycleParams()) {
-        // allocateZlevels(ecModel) — note skip (single grid + one series; default z ordering).
-
-        // View REUSE (L5): the driver no longer wipes root + the view registries each render.
-        //   `prepareView` now performs upstream's mark-and-sweep (echarts.ts:1687-1770): every view
-        //   is marked not-alive, re-marked alive if its model still resolves it (reused by
-        //   `_ec_<id>_<type>`), and `sweepDeadViews` disposes any left dead. This keeps a reused
-        //   view's prior element tree + `_data` so its `data.diff`/`updateProps` can tween across a
-        //   merge-mode `setOption`. The demo-switch host path passes `notMerge:true`, which installs
-        //   a fresh GlobalModel whose brand-new models force fresh views (old ones swept) — so a
-        //   demo switch still rebuilds cleanly with no stale-view bleed.
+        // TODO: allocateZlevels(ecModel) is not ported.
 
         // BACKGROUND — upstream `echarts._updateBackground` calls `zr.setBackgroundColor(backgroundColor)`
         //   (a painter-level clear color). The driver renders into a bare Group and has no painter clear
@@ -1941,8 +2149,7 @@ public final class ECharts: EChartsType {
         //   allowed to use negative `z`/`zlevel`, lowering only `z2` is insufficient: a z:-12 series
         //   would sort before a z:0 background and be covered by it. Pin all three sort keys to the
         //   lowest finite value, matching the painter-level background's before-display-list semantics.
-        //   Now that render() no longer
-        //   wipes `root`, the prior bg rect must be removed/reused each render so it never accumulates.
+        //   `root` keeps its children across renders, so the prior bg rect must be removed.
         //   Transparent/absent → no rect (the host clear shows through, preserving the default white).
         if let old = _bgRect { _ = root.remove(old); _bgRect = nil }
         // upstream `backgroundColor` is a full `ZRColor`: a string, OR a gradient/pattern OBJECT
@@ -1968,10 +2175,7 @@ public final class ECharts: EChartsType {
             // The style MUST be a typed `PathStyleProps`. `Path`'s prop init does
             // `(value as? PathStyleProps) ?? PathStyleProps()` — a `[String: Any]` casts to nil there,
             // silently yielding an EMPTY style, which then falls back to zrender's DEFAULT_PATH_STYLE
-            // whose fill is `#000`. So the background rect was painted BLACK no matter what the option
-            // said: `backgroundColor: '#fff'` came out black (sankey-itemstyle), and the maps'
-            // `'#404a59'` came out black too. It was the single biggest source of native-vs-echarts.js
-            // divergence in the official-examples sweep.
+            // whose fill is `#000`.
             var bgStyle = PathStyleProps()
             bgStyle.fill = bgFill
             let bgRect = Rect([
@@ -1986,39 +2190,19 @@ public final class ECharts: EChartsType {
             _bgRect = bgRect
         }
 
-        prepareView(isComponent: true, ecModel: ecModel, api: api)
-        prepareView(isComponent: false, ecModel: ecModel, api: api)
-        sweepDeadViews(ecModel, api)
-
-        // updateStreamModes (echarts.ts:680 — run after performDataProcessorTasks, before the layout
-        //   stage and renderSeries): compute each series' `pipelineContext` (large / progressiveRender)
-        //   off the now-populated data. MUST precede the bar layout below — barGrid's `isInLargeMode`
-        //   reads `pipelineContext.large` to decide whether to pack `largePoints` (which
-        //   BarView._renderLarge / LargeBarPath then draw), and every series' render reads
-        //   `pipelineContext.large` for its large-draw branch. The port had DEFERRED this pass, so
-        //   pipelineContext.large stayed at its default `false` and no `large: true` series ever took its
-        //   large path. Views are resolved (prepareView above), data is ready (update() ran the data +
-        //   processor tasks) — both invariants updateStreamModes needs.
-        ecModel.eachSeries { seriesModel, _ in
-            if let chartView = self._chartViewByModel[ObjectIdentifier(seriesModel)] {
-                self._scheduler.updateStreamModes(seriesModel, chartView)
-            }
-        }
-
         // LAYOUT — bar cross-series layout (sets bandWidth/offset/size on each series' data layout).
         //   Depends on the axis statistics computed in stage (4).
         ECharts._barLayoutHandler.overallReset?(ecModel, api, nil)
         // LAYOUT (per item) — the bar PROGRESSIVE_LAYOUT handler computes each bar's x/y/width/height
         //   from bandWidth/offset/size + the cartesian `dataToPoint`, and stores it via
         //   `data.setItemLayout`. This is a SERIES_STAGE_TASK (has `reset`), so drive it through the same
-        //   `runSeriesStageHandler` used for the visual stages (the `next`-iterator fix above makes its
-        //   `progress` executor actually iterate the data). `BarView.getLayoutCartesian2D` consumes it.
-        runSeriesStageHandler(ECharts._barProgressiveLayoutHandler, ecModel, api)
+        //   `runSeriesStageHandler` used for the visual stages. `BarView.getLayoutCartesian2D` consumes it.
+        runSeriesStageHandler(ECharts._barProgressiveLayoutHandler, ecModel, api, payload)
 
         // Component views include markPoint. Render them only after bar layout has published the
         // per-series offset/size; grouped-bar marker anchors otherwise fall back to the category
         // centre and land on the middle bar instead of their host series.
-        renderComponents(ecModel, api)
+        renderComponents(ecModel, api, payload)
 
         // LAYOUT — polar bar sector layout (upstream `registerLayout(barLayoutPolarStageHandler)`). An
         //   OVERALL stage: for each polar axis carrying bar series it computes bar width/offset sharing +
@@ -2051,7 +2235,7 @@ public final class ECharts: EChartsType {
         //   overall stage must prepare information for it.
         if !ecModel.getSeriesByType(SERIES_TYPE_PICTORIAL_BAR).isEmpty {
             ECharts._pictorialBarLayoutHandler.overallReset?(ecModel, api, nil)
-            runSeriesStageHandler(ECharts._pictorialBarProgressiveLayoutHandler, ecModel, api)
+            runSeriesStageHandler(ECharts._pictorialBarProgressiveLayoutHandler, ecModel, api, payload)
         }
 
         // LAYOUT — pie angle/radius layout (upstream `registerLayout(pieLayout)`). Pie has no cartesian
@@ -2072,10 +2256,10 @@ public final class ECharts: EChartsType {
         //   READS the sign written by candlestickLayout, so — unlike the generic visual stage, which runs
         //   before layout — the layout MUST run first. Upstream orders them by pipeline priority (layout
         //   before visual); the driver reproduces that by running BOTH here (layout, then visual),
-        //   after the generic performVisualStage (candlestickVisual only extends fill/stroke onto the
+        //   after the generic performVisualTasks (candlestickVisual only extends fill/stroke onto the
         //   existing item-visual style, so running it last is correct). Both are SERIES_STAGE_TASKs.
-        runSeriesStageHandler(candlestickLayout, ecModel, api)
-        runSeriesStageHandler(candlestickVisual, ecModel, api)
+        runSeriesStageHandler(candlestickLayout, ecModel, api, payload)
+        runSeriesStageHandler(candlestickVisual, ecModel, api, payload)
 
         // LAYOUT — boxplot box/whisker geometry (upstream `registerLayout(boxplotLayoutStageHandler)`).
         //   An OVERALL stage (cross-series offset/width from the axis bandWidth statistics); computes each
@@ -2102,10 +2286,9 @@ public final class ECharts: EChartsType {
         //   returns nil), so drive them through `runSeriesStageHandler` (layout, then visual).
         //   `treemapLayout` MUST see the in-flight payload: the drill-down re-root (`treemapZoomToNode`)
         //   is performed by THAT stage (estimateRootSize + calculateRootPosition), not by the noop action
-        //   handler. `runSeriesStageHandler` resolves the driver's parked `_payload` by default; passed
-        //   explicitly here to make the dependency legible.
-        runSeriesStageHandler(treemapLayout, ecModel, api, _payload)
-        runSeriesStageHandler(treemapVisual, ecModel, api)
+        //   handler.
+        runSeriesStageHandler(treemapLayout, ecModel, api, payload)
+        runSeriesStageHandler(treemapVisual, ecModel, api, payload)
 
         // LAYOUT + VISUAL — tree. Upstream registers `treeLayout` (a 2-arg OVERALL layout fn that computes
         //   each node's x/y via the non-layered tidy-tree walk) and `treeVisualStageHandler` (an OVERALL
@@ -2124,30 +2307,17 @@ public final class ECharts: EChartsType {
         //   The edge visual MUST run AFTER the category visual (edge source/target stroke reads node
         //   fill). All four are OVERALL stage handlers (like sunburst/tree visual).
         // COORD SYS — upstream registers the graph's roam `View` coordinate system via a coord-sys creator
-        //   (`registerCoordinateSystem('view', View)` + `createViewCoordSys`) that runs before layout. That
-        //   full `View` is deferred (roam §5); `createViewCoordSys` here assigns a stand-in view coord sys
-        //   (GraphViewCoordSys) onto each graph series so the layout stages can read its bounding rect.
+        //   (`registerCoordinateSystem('view', View)` + `createViewCoordSys`) that runs before layout.
         //   MUST run before the layout handlers below (circularLayout force-derefs the coord sys).
         createViewCoordSys(ecModel, api)
-        // Graph circular layout spaces nodes by the resolved `symbolSize` visual. In upstream the
-        // generic symbol visual tasks have completed before graph layout runs. This port also runs
-        // those tasks from GraphView for drawing, but that is too late for the layout stage and made
-        // circular graphs fall back to the defensive 2 px size for every node (uniform angular gaps).
-        // Resolve the graph symbol visuals here as well, immediately before the layout consumers.
-        ecModel.eachSeriesByType(SERIES_TYPE_GRAPH) { seriesModel, _ in
-            symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-            symbolVisual.dataSymbolTask(seriesModel, ecModel)
-        }
         graphCircularLayoutStageHandler.overallReset?(ecModel, api, nil)
         graphSimpleLayoutStageHandler.overallReset?(ecModel, api, nil)
         // `layout:'force'` — iterative physics simulation (graphForceLayoutStageHandler). Self-gates on
-        //   the series `layout` option; for a static frame it settles the simulation synchronously (the
-        //   live per-frame tick is a TODO: unported — see forceLayout.swift). Runs alongside the other two.
+        //   the series `layout` option. It makes the simulation and its first step; the further steps are run
+        //   by GraphView. Runs alongside the other two.
         graphForceLayoutStageHandler.overallReset?(ecModel, api, nil)
-        // graphCategoryVisualStageHandler / graphEdgeVisualStageHandler are now run in `performVisualStage`
+        // graphCategoryVisualStageHandler / graphEdgeVisualStageHandler run in `performChartVisualStage`
         //   (the visual phase, before renderComponents) so the legend can read the category swatch colours.
-        //   See the note there. They are intentionally NOT re-run here (a second pass would re-walk the
-        //   palette; keeping a single authoritative pass in the visual phase matches upstream).
 
         // LAYOUT + VISUAL — sankey. Upstream registers `sankeyLayoutStageHandler` (an OVERALL box-layout
         //   stage that computes each node's {x,y,dx,dy} column/height + each edge's {sy,ty,dy} ribbon
@@ -2159,6 +2329,8 @@ public final class ECharts: EChartsType {
         //   visual is an OVERALL stage handler.
         sankeyLayout(ecModel, api)
         sankeyVisualStageHandler.overallReset?(ecModel, api, nil)
+
+        repeatVisualMapAfterLateVisuals(ecModel, api, payload)
 
         // LAYOUT — chord circular arc layout (upstream `registerLayout(PRIORITY.VISUAL.POST_CHART_LAYOUT,
         //   chordCircularLayoutStageHandler)`). Chord is coordless (box usage, no cartesian coord; reuses
@@ -2175,30 +2347,17 @@ public final class ECharts: EChartsType {
         //   SERIES_STAGE_TASK (seriesType 'lines') whose `reset`→`progress` maps each line's data-space
         //   coords through the cartesian `dataToPoint` (plus the quadratic curveness control point) and
         //   stores it with `data.setItemLayout(i, pts)`. Same wiring as candlestickLayout.
-        //   LOAD-BEARING for LARGE mode: this stage's `isLarge` branch is the SOLE PRODUCER of the packed
-        //   `linesPoints` buffer that `LinesView.render`'s large branch draws through
-        //   chart/helper/LargeLineDraw — remove this call and a `large: true` lines series renders NOTHING.
-        //   Only the NON-large per-item projection is ADDITIONALLY inlined in the view (like
-        //   ScatterView/LineView), so for those modes the stage is redundant-but-faithful.
-        //   Polar is not handled (TODO: `Polar` does not witness `CoordinateSystem` in
-        //   linesLayout).
-        runSeriesStageHandler(linesLayout, ecModel, api)
+        //   In large mode it makes the packed `linesPoints` buffer that chart/helper/LargeLineDraw draws.
+        runSeriesStageHandler(linesLayout, ecModel, api, payload)
 
         // VISUAL — lines endpoint symbol visuals (upstream `registerVisual(linesVisual)`). A
         //   SERIES_STAGE_TASK (seriesType 'lines') whose `reset` normalizes `symbol`/`symbolSize` into
         //   pairs and stores `fromSymbol`/`toSymbol`/`fromSymbolSize`/`toSymbolSize` as DATA visuals, then
         //   returns a per-item `dataEach` (only when `data.hasItemOption`) writing the same four as ITEM
         //   visuals. It writes NO color (the stroke still comes from the shared visual/style stage), so it
-        //   is order-independent w.r.t. performVisualStage; driven here — directly, like candlestickVisual/
-        //   treemapVisual — because `buildVisualHandlers()` (the ported `visualFuncs` registrar array) is
-        //   still empty pending the sub-project C2 visual-routing fix.
-        //   LIVE (not a dormant stage): the four visuals are read on the main render path — LinesView
-        //   drives the straight/curved lines through `_lineDraw` (LinesView.swift:216-220) -> LineDraw ->
-        //   `ECLine`, whose makeSymbol/makeSymbolTypeValue do `getItemVisual(idx, 'fromSymbol'|'toSymbol'|
-        //   'fromSymbolSize'|'toSymbolSize')` (ECLine.swift:69-115). Only the inlined POLYLINE branch
-        //   (LinesView.finishBuildLine) still ignores them. The LinesSeries default `symbol:
-        //   ['none','none']` keeps every default-symbol demo pixel-identical.
-        runSeriesStageHandler(linesVisual, ecModel, api)
+        //   is order-independent w.r.t. performVisualTasks. `ECLine` reads the four visuals
+        //   (`getItemVisual(idx, 'fromSymbol'|'toSymbol'|'fromSymbolSize'|'toSymbolSize')`).
+        runSeriesStageHandler(linesVisual, ecModel, api, payload)
 
         // LAYOUT — radar point rings (upstream `registerLayout(radarLayoutStageHandler)`). Radar HAS a
         //   (non-cartesian) coordinate system, already built + updated by `_coordSysMgr.create`/`.update`
@@ -2232,10 +2391,10 @@ public final class ECharts: EChartsType {
         // VISUAL — parallel per-line opacity (upstream `registerVisual(PRIORITY.VISUAL.BRUSH, parallelVisual)`).
         //   Parallel HAS a coordinate system, already built + updated by `_coordSysMgr.create`/`.update`
         //   (update() stages 3/5). This SERIES_STAGE_TASK sets each line's item-visual `style.opacity` from
-        //   the (deferred) active-state → in the static-render phase every row is 'normal', giving each
-        //   polyline the `lineStyle.opacity`. ParallelView.render reads that item-visual style back. Run
-        //   AFTER the generic performVisualStage (it only extends `opacity` onto the existing style bag).
-        runSeriesStageHandler(parallelVisual, ecModel, api)
+        //   its active state ('normal' / 'active' / 'inactive', see `Parallel.eachActiveState`).
+        //   ParallelView.render reads that item-visual style back. Run
+        //   AFTER the generic performVisualTasks (it only extends `opacity` onto the existing style bag).
+        runSeriesStageHandler(parallelVisual, ecModel, api, payload)
 
         // LAYOUT — point-series pixel projection (upstream `registerLayout(layoutPoints('scatter'))` in
         //   chart/scatter/install.ts and `layoutPoints('effectScatter')` in chart/effectScatter/install.ts).
@@ -2244,14 +2403,11 @@ public final class ECharts: EChartsType {
         //   same math for drawing, but `SeriesModel#brushSelector` reads `data.getItemLayout(dataIndex)` —
         //   so WITHOUT this stage a brush over a scatter selects nothing at all.
         //   Upstream also registers `layoutPoints('line', true)` (chart/line/install.ts), whose
-        //   `forceStoreInTypedArray` branch writes the flat `data.setLayout('points')` buffer. LineView's
-        //   faithful render path (getVisualGradient / _initSymbolLabelAnimation / lineAnimationDiff /
-        //   _doUpdateAnimation / endLabel / clip) all read `data.getLayout('points')`, so the line stage
-        //   IS wired here now (write-only `setLayout('points')`; line is not brushable, so no selector
-        //   depends on it). The polar branch is handled by `pointsLayoutCoordSys` (see layout/points.swift).
-        runSeriesStageHandler(pointsLayout("line", true), ecModel, api)
-        runSeriesStageHandler(pointsLayout("scatter"), ecModel, api)
-        runSeriesStageHandler(pointsLayout("effectScatter"), ecModel, api)
+        //   `forceStoreInTypedArray` branch writes the flat `data.setLayout('points')` buffer that LineView
+        //   reads. The polar branch is handled by `pointsLayoutCoordSys` (see layout/points.swift).
+        runSeriesStageHandler(pointsLayout("line", true), ecModel, api, payload)
+        runSeriesStageHandler(pointsLayout("scatter"), ecModel, api, payload)
+        runSeriesStageHandler(pointsLayout("effectScatter"), ecModel, api, payload)
 
         // VISUAL (brush) — upstream PRIORITY.VISUAL.BRUSH (5000), the same priority as parallelVisual above,
         //   i.e. AFTER every layout stage (so each datum's `getItemLayout` pixel geometry exists for the rect
@@ -2263,36 +2419,45 @@ public final class ECharts: EChartsType {
         //   The PAYLOAD is threaded through (upstream `visualEncoding.brushVisual(ecModel, api, payload)`):
         //   it is what arms the paint cursor (`takeGlobalCursor` -> `brushModel.setBrushOption`) and what
         //   gates the `brushSelect` dispatch (upstream never fires `brushselected` for a plain setOption).
-        brushVisual(ecModel, api, _payload)
+        brushVisual(ecModel, api, payload)
 
-        renderSeries(ecModel, api, updateParams)
+        for chartView in _chartsViews {
+            chartView.__alive = false
+        }
 
-        // LABEL LAYOUT — upstream registers `installLabelLayout`, which runs the
-        //   `series:layoutlabels` lifecycle stage AFTER `renderSeries` (once every series view has
-        //   attached its label textContents). `LabelManager.runLabelLayoutStage` applies each series'
-        //   user `labelLayout` option (x / y / rotate / align / moveOverlap / hideOverlap) and resolves
-        //   cross-label overlap globally (rotated-rect OBB `hideOverlap`). It self-gates: a chart whose
-        //   series set no `labelLayout` option collects zero labels and the stage is a no-op, so charts
-        //   without overlapping labels are unaffected (existing pie/bar/scatter label PNGs unchanged).
-        LabelManager.runLabelLayoutStage(_chartsViews, api)
+        renderSeries(ecModel, api, payload, updateParams)
+
+        // Remove groups of unrendered charts
+        for chartView in _chartsViews where !chartView.__alive {
+            chartView.remove(ecModel, api)
+        }
+
+        // Every changed element asks its zr for a repaint. This is for a render that only removed something.
+        getZr()?.refresh()
     }
 
-    // prepareView — get-or-create a view per component/series, add its group to the root + storage.
-    // Faithful reduction of `prepareView` (echarts.ts:1687): no reuse across notMerge/replaceMerge
-    // (each setOption rebuilds), no dispose of dead views (fresh model each call).
-    private func prepareView(isComponent: Bool, ecModel: GlobalModel, api: ExtensionAPI) {
-        // (a) Mark every existing view of this kind not-alive (upstream prepareView 1695-1697).
-        //     doPrepare re-marks the reused/created ones alive; sweepDeadViews disposes the rest.
-        if isComponent { for v in _componentsViews { v.__alive = false } }
-        else { for v in _chartsViews { v.__alive = false } }
+    // ------------------------------------------------------------------------
+    // Prepare view instances of charts and components. Ported from `prepareView` (echarts.ts:1687-1770).
+    // ------------------------------------------------------------------------
+    private func prepareView(isComponent: Bool) {
+        guard let ecModel = _model else { return }
+        let api = _api!
+
+        if isComponent { for view in _componentsViews { view.__alive = false } }
+        else { for view in _chartsViews { view.__alive = false } }
 
         func doPrepare(_ model: ComponentModel) {
-            // By default a view is reused if possible (same id + type) so a merge-mode setOption can
-            //   transition. `__requireNewView` (set by _mergeOption on a brand-new/replaced model)
-            //   forces a fresh view. The flag must not work twice (upstream 1712-1714).
+            // By default view will be reused if possible for the case that `setOption` with "notMerge"
+            // mode and need to enable transition animation. (Usually, when they have the same id, or
+            // especially no id but have the same type & name & index. See the `model.id` generation
+            // rule in `makeIdAndName` and `viewId` generation rule here).
+            // But in `replaceMerge` mode, this feature should be able to disabled when it is clear that
+            // the new model has nothing to do with the old model.
             let requireNewView = model.__requireNewView ?? false
+            // This command should not work twice.
             model.__requireNewView = false
-            let viewId = "_ec_\(model.id)_\(model.type)"   // upstream 1716: keyed by model.id (+type)
+            // Consider: id same and type changed.
+            let viewId = "_ec_\(model.id)_\(model.type)"
             if isComponent {
                 let existing = requireNewView ? nil : _componentsMap[viewId]
                 let view = existing ?? {
@@ -2314,9 +2479,9 @@ public final class ECharts: EChartsType {
                 }()
                 guard let componentView = view else { return }
                 model.__viewId = viewId
+                componentView.__id = viewId
                 componentView.__alive = true
                 componentView.__model = model
-                _componentViewByModel[ObjectIdentifier(model)] = componentView
             }
             else {
                 guard let seriesModel = model as? SeriesModel else { return }
@@ -2337,98 +2502,72 @@ public final class ECharts: EChartsType {
                 }()
                 guard let chartView = view else { return }
                 model.__viewId = viewId
+                chartView.__id = viewId
                 chartView.__alive = true
                 chartView.__model = seriesModel
-                _chartViewByModel[ObjectIdentifier(seriesModel)] = chartView
-                // upstream: `scheduler.prepareView(view, model, ...)` builds the series pipeline and sets
-                //   `seriesModel.pipelineContext` (progressive/large flags read by `BarView._updateDrawMode`
-                //   at BarView.swift:221). note: this assignment is only the INITIAL value — it makes
-                //   the implicitly-unwrapped `pipelineContext` non-nil for every series the moment its view
-                //   is resolved, so any reader is safe. The REAL context is computed right after, by the
-                //   `updateStreamModes` pass in `update()` (see the `_scheduler.updateStreamModes` loop
-                //   above, ~line 1891), which dispatches `seriesModel.__preparePipelineContext(view, pipeline)`
-                //   -> `modelUtil.preparePipelineContext` and overwrites this. That pass runs BEFORE the
-                //   layout stages and `renderSeries`, so `pipelineContext.large` / `.progressiveRender` are
-                //   authoritative by the time `linesLayout` / `barGrid` / any view's large branch reads them.
-                //   Do NOT re-derive a private `large` predicate at a call site — read `pipelineContext.large`.
+                _scheduler.prepareView(chartView, seriesModel, ecModel, api)
+                // the initial value makes the implicitly-unwrapped `pipelineContext` non-nil for
+                //   every reader. `updateStreamModes` computes the real one in each `update`, before the layout
+                //   stages and `renderSeries`. Do NOT re-derive a private `large` predicate at a call site —
+                //   read `pipelineContext.large`.
                 seriesModel.pipelineContext = PipelineContext(progressiveRender: false, large: false, modDataCount: nil)
             }
         }
 
         if isComponent {
-            ecModel.eachComponent({ (mainType, model, _) in
-                if mainType != "series" { doPrepare(model) }
+            ecModel.eachComponent({ (componentType, model, _) in
+                if componentType != "series" { doPrepare(model) }
             })
         }
         else {
-            ecModel.eachSeries { seriesModel, _ in doPrepare(seriesModel) }
+            // upstream uses `eachSeries`. No series is filtered yet when the option has changed, but a
+            //   custom action with `update: 'prepareAndUpdate'` gets here with a series hidden by the legend.
+            //   Its view must survive, otherwise the series can not come back.
+            ecModel.eachRawSeries { seriesModel, _ in doPrepare(seriesModel) }
         }
-    }
 
-    // Dispose views left __alive == false after both prepareView passes: their model was removed or
-    // replaced by a different-type/brand-new model, so the old view instance is orphaned. Faithful to
-    // prepareView's tail sweep (echarts.ts:1754-1769) + renderSeries' dead-chart remove (2445-2449).
-    private func sweepDeadViews(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        var i = 0
-        while i < _componentsViews.count {
-            let v = _componentsViews[i]
-            if v.__alive != true {
-                _ = root.remove(v.group)
-                storage.delRoot(v.group)
-                v.dispose(ecModel, api)
-                _componentsViews.remove(at: i)
-                for (k, vv) in _componentsMap where vv === v { _componentsMap.removeValue(forKey: k) }
-                for (k, vv) in _componentViewByModel where vv === v { _componentViewByModel.removeValue(forKey: k) }
-            } else {
-                i += 1
+        if isComponent {
+            var i = 0
+            while i < _componentsViews.count {
+                let view = _componentsViews[i]
+                if view.__alive != true {
+                    _ = root.remove(view.group)
+                    storage.delRoot(view.group)
+                    view.dispose(ecModel, api)
+                    _componentsViews.remove(at: i)
+                    if let viewId = view.__id, _componentsMap[viewId] === view {
+                        _componentsMap.removeValue(forKey: viewId)
+                    }
+                    view.__id = nil
+                }
+                else {
+                    i += 1
+                }
             }
         }
-        i = 0
-        while i < _chartsViews.count {
-            let v = _chartsViews[i]
-            // FILTERED-OUT vs GONE. Upstream reaches these two states from two different places and
-            // treats them differently:
-            //   - `prepare()` runs prepareView + the hard sweep at setOption time, BEFORE any data
-            //     processing, so nothing is legend-filtered yet and only a view whose MODEL really
-            //     disappeared is disposed (echarts.ts:1754-1769).
-            //   - `renderSeries` runs AFTER filtering and, for a view left non-alive, calls ONLY
-            //     `chart.remove(ecModel, api)` (echarts.ts:2445-2449) — the animated teardown
-            //     (ScatterView/LineView/… override it to fade their elements out). The view is NOT
-            //     disposed and its group stays in the scene graph so the fade can actually play.
-            // This port runs prepareView + this sweep in one pass INSIDE render(), i.e. after filtering,
-            // so both states arrive here together. Doing the full disposal for both is what made a legend
-            // click snap instead of fade: `v.remove` duly started the fade-out animators and the next two
-            // lines then yanked the group out of the scene graph and disposed the view. Distinguish them
-            // with `isSeriesFiltered` — the model of a legend-hidden series is still in ecModel.
-            let stillModelled = v.__model.map { m in
-                var present = false
-                ecModel.eachRawSeries { s, _ in if s === m { present = true } }
-                return present && ecModel.isSeriesFiltered(m)
-            } ?? false
-            if !v.__alive && stillModelled {
-                // Filtered out, model alive → animated teardown only, exactly upstream's renderSeries leg.
-                v.remove(ecModel, api)
-                i += 1
-            }
-            else if !v.__alive {
-                // Upstream prepareView's dead-view sweep removes the view root from zrender and calls
-                // dispose; it does NOT call ChartView.remove. Keeping the old element hierarchy intact
-                // is required by universalTransition: the saved old SeriesData still references those
-                // paths and their parent transforms until `series:transition` consumes them.
-                _ = root.remove(v.group)
-                storage.delRoot(v.group)
-                v.dispose(ecModel, api)
-                _chartsViews.remove(at: i)
-                for (k, vv) in _chartsMap where vv === v { _chartsMap.removeValue(forKey: k) }
-                for (k, vv) in _chartViewByModel where vv === v { _chartViewByModel.removeValue(forKey: k) }
-            } else {
-                i += 1
+        else {
+            var i = 0
+            while i < _chartsViews.count {
+                let view = _chartsViews[i]
+                if !view.__alive {
+                    view.renderTask.dispose()
+                    _ = root.remove(view.group)
+                    _removedChartGroups.append(view.group)
+                    storage.delRoot(view.group)
+                    view.dispose(ecModel, api)
+                    _chartsViews.remove(at: i)
+                    if let viewId = view.__id, _chartsMap[viewId] === view {
+                        _chartsMap.removeValue(forKey: viewId)
+                    }
+                    view.__id = nil
+                }
+                else {
+                    i += 1
+                }
             }
         }
     }
 
-    // renderComponents (echarts.ts:2452) — minimal: clearStates/updateZ/updateStates dropped (states
-    // system deferred). Just `componentView.render(model, ecModel, api, payload)`.
     // upstream `clearStates(model, view)` (echarts.ts:2667): before a (possibly reused) view re-renders,
     //   reset its rendered elements to the normal state so a lingering emphasis/select from before a
     //   merge-mode setOption does not survive into the new render. Runs BEFORE render (walks the OLD
@@ -2511,14 +2650,23 @@ public final class ECharts: EChartsType {
         }
     }
 
-    private func renderComponents(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // upstream: `renderComponents(ecModel, api, payload)` — the in-flight action payload is handed to
-        //   every component view's `render`. Views read it to skip work they themselves caused: BrushView
+    private func renderComponents(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload?) {
+        // upstream: `renderComponents(ecModel, api, payload)` — the action payload is handed to every
+        //   component view's `render`. Views read it to skip work they themselves caused: BrushView
         //   compares `payload.$from` with its own model id so a cover being DRAGGED is not rebuilt underneath
-        //   the drag. The driver stashes it in `_payload` for the duration of a dispatch (see doDispatchAction).
-        let payload = _payload ?? Payload(type: "")
+        //   the drag.
+        let payload = payload ?? Payload(type: "")
         for componentView in _componentsViews {
             guard let model = componentView.__model else { continue }
+            // upstream throws in the view of an axis that belongs to no coordinate system.
+            if let axisModel = model as? AxisBaseModel, !axisModel.hasAxis {
+                log.error(
+                    "\(model.mainType) (index: \(Int(model.componentIndex))) is not drawn:"
+                        + " its coordinate system is not complete.",
+                    true
+                )
+                continue
+            }
             // upstream renderComponents wraps render with clearStates (before) — reset a reused view.
             clearRenderedStates(componentView.eachRendered)
             componentView.render(model, ecModel, api, payload)
@@ -2526,12 +2674,8 @@ public final class ECharts: EChartsType {
             //   every rendered element's z/zlevel from the model. Coordinate components default z:0.
             // Components such as `graphic` and marker models author element-level z values
             // themselves (for example the invisible draggable handles in line-draggable use
-            // z:100). Upstream's `preventAutoZ` contract preserves those values. Applying the
-            // component model's default z here would flatten them back to zero and let series
-            // symbols steal their pointer events.
-            if !model.preventAutoZ {
-                updateZ(model, componentView.group, 0)
-            }
+            // z:100), which `preventAutoZ` preserves.
+            updateZ(model, componentView.eachRendered)
             // upstream renderComponents `updateStates(model, view)` (echarts.ts:2464) — save each
             //   emphasis-capable element's normal fill so hover lifts it (see updateRenderedStates).
             updateRenderedStates(model, componentView.eachRendered)
@@ -2542,14 +2686,6 @@ public final class ECharts: EChartsType {
         }
     }
 
-    // upstream: echarts.ts `updateZ(model, view)` → `graphic.retrieveZInfo(model)` +
-    //   `traverseUpdateZ(el, z, zlevel)`. Set every rendered element's `z`/`zlevel` from the model. The
-    //   painter sorts by (zlevel, z, z2), so this is what lifts SERIES (z 2/3) above the coordinate
-    //   COMPONENTS (z 0) — without it, a coordinate axis/splitLine (z2 1‑2) renders OVER the series data
-    //   (radar spokes over vertices, polar grid over the line). `z2` is preserved (intra-view order).
-    //   `defaultZ` fills a model with no explicit `z`: series default to 2 (echarts gives line 3,
-    //   scatter/radar/pie/candlestick 2, and bar relies on z2 — a 2 floor keeps every series above the
-    //   z:0 coordinate grid), components to 0.
     private func zNum(_ v: Any?) -> Double? {
         if let d = v as? Double { return d }
         if let i = v as? Int { return Double(i) }
@@ -2557,79 +2693,37 @@ public final class ECharts: EChartsType {
         return nil
     }
 
-    private func updateZ(_ model: ComponentModel, _ group: Group, _ defaultZ: Double) {
-        let z = zNum(model.get("z")) ?? defaultZ
-        let zlevel = zNum(model.get("zlevel")) ?? 0
-        // upstream `updateZ` does `view.eachRendered(el => { traverseUpdateZ(el, z, zlevel); return true })`
-        //   — `return true` stops descent, so `traverseUpdateZ` runs once per TOP-LEVEL rendered element
-        //   (each with a fresh `maxZ2 = -Infinity`). Mirror that: run `doUpdateZ` on each direct child of
-        //   the view group. The container `group` itself is a `Group` (not a Displayable) → nothing to set.
-        //
-        // Graph symbols, treemap tiles, bars, heatmap cells, and chord node arcs are opaque hosts whose attached labels
-        // otherwise paint behind them in this port. Keep the lift scoped to those series until the upstream
-        // `ignoreModelZ` flag is fully represented: other views intentionally author special z2
-        // values (for example line end labels at 200) or keep host/label z2 equal for state lifting.
-        let liftLabelZ2 = model is GraphSeriesModel
-            || model is ScatterSeriesModel
-            || model is TreemapSeriesModel
-            || model is BarSeriesModel
-            || model is HeatmapSeriesModel
-            || model is CustomSeriesModel
-            || model is ChordSeriesModel
-        for child in group.children() {
-            _ = doUpdateZ(child, z, zlevel, -Double.infinity, liftLabelZ2)
+    /**
+     * Update chart and blend.
+     */
+    private func updateBlend(_ seriesModel: SeriesModel, _ chartView: ChartView) {
+        let option = seriesModel.get("blendMode")
+        let blendMode = number.jsTruthy(option) ? option as? String : nil
+        chartView.eachRendered { el in
+            // NOTICE: Do not call any method that can set REDRAW_BIT,
+            // otherwise progressive rendering is broken.
+
+            // FIXME marker and other components
+            // DON'T mark the element dirty. In case element is incremental and don't want to rerender.
+            if let el = el as? Displayable, el.styleBlend != blendMode {
+                el.styleBlend = blendMode
+            }
+            return false
         }
     }
 
-    // upstream: util/graphic.ts `doUpdateZ(el, z, zlevel, maxZ2)`. Sets `z`/`zlevel` on every displayable
-    //   (preserving `z2`, the intra-view order the painter tie-breaks on) and on each host's attached
-    //   label. When `liftLabelZ2` is set, also threads the running max `z2`
-    //   through the DFS and LIFTS each label to `z2 = subtreeMaxZ2 + 2` (and the text guide line to
-    //   `maxZ2 ± 1`) so it paints over the glyph it annotates.
-    //   `ignoreModelZ` (an ExtendedElement flag used to intentionally pin lifted elements) is
-    //   not ported → not checked here.
-    @discardableResult
-    private func doUpdateZ(
-        _ el: Element, _ z: Double, _ zlevel: Double, _ maxZ2In: Double, _ liftLabelZ2: Bool
-    ) -> Double {
-        // upstream `traverseUpdateZ` leaves intentionally lifted extended-element subtrees alone.
-        if el.ignoreModelZ { return maxZ2In }
-        var maxZ2 = maxZ2In
-
-        // Group may also have textContent.
-        let label = el.getTextContent()
-        let labelLine = el.getTextGuideLine()
-
-        if el.isGroup {
-            if let g = el as? Group {
-                for child in g.children() {
-                    maxZ2 = Swift.max(doUpdateZ(child, z, zlevel, maxZ2, liftLabelZ2), maxZ2)
-                }
-            }
+    // upstream: function updateZ(model: ComponentModel, view: ComponentView | ChartView): void
+    private func updateZ(_ model: ComponentModel, _ eachRendered: (_ cb: @escaping (_ el: Element) -> Bool) -> Void) {
+        if model.preventAutoZ {
+            return
         }
-        else if let d = el as? Displayable {
-            d.z = z
-            d.zlevel = zlevel
-            // upstream `el.z2 || 0` — treat a NaN z2 as 0.
-            maxZ2 = Swift.max(d.z2.isNaN ? 0 : d.z2, maxZ2)
+        let zInfo = retrieveZInfo(model)
+        // Set z and zlevel
+        eachRendered { el in
+            traverseUpdateZ(el, zInfo.z, zInfo.zlevel)
+            // Don't traverse the children because it has been traversed in _updateZ.
+            return true
         }
-
-        // Always set z/zlevel if label/labelLine exists; lift z2 above the subtree glyphs.
-        if let label = label {   // ZRText is a Displayable — no downcast needed.
-            label.z = z
-            label.zlevel = zlevel
-            if liftLabelZ2, maxZ2.isFinite { label.z2 = maxZ2 + 2 }
-        }
-        // Keep the guide line adjacent to the label/host using the same upstream z2 rule.
-        if liftLabelZ2, let labelLine = labelLine {
-            labelLine.z = z
-            labelLine.zlevel = zlevel
-            if maxZ2.isFinite {
-                let showAbove = el.textGuideLineConfig?.showAbove ?? false
-                labelLine.z2 = maxZ2 + (showAbove ? 1 : -1)
-            }
-        }
-        return maxZ2
     }
 
     // renderSeries (echarts.ts:2472) — minimal: bypass the Scheduler `renderTask.perform` and call
@@ -2640,15 +2734,15 @@ public final class ECharts: EChartsType {
     private func renderSeries(
         _ ecModel: GlobalModel,
         _ api: ExtensionAPI,
-        _ updateParams: UpdateLifecycleParams = UpdateLifecycleParams(),
+        _ payload: Payload?,
+        _ updateParams: UpdateLifecycleParams,
         _ dirtySeries: Set<ObjectIdentifier>? = nil
     ) {
         // upstream: `renderSeries(ecModel, api, payload, ...)` — the in-flight action payload reaches every
         //   series view's `render`. Views read it both to filter themselves out of a targeted dispatch
         //   (`findComponents({... query: payload})`, e.g. TreemapView) and to recover the action's target
-        //   node (`retrieveTargetInfo`). Mirrors `renderComponents` above. (Not `getUpdatePayload()` —
-        //   that stash is never cleared and would replay a stale payload on the next plain update.)
-        let payload = _payload ?? Payload(type: "")
+        //   node (`retrieveTargetInfo`). Mirrors `renderComponents` above.
+        let payload = payload ?? Payload(type: "")
 
         // updateParams = extend(updateParams || {}, { updatedSeries: ecModel.getSeries() });
         var updateParams = updateParams
@@ -2661,7 +2755,7 @@ public final class ECharts: EChartsType {
 
         ecModel.eachSeries { seriesModel, _ in
             if let dirtySeries = dirtySeries, !dirtySeries.contains(ObjectIdentifier(seriesModel)) { return }
-            guard let chartView = self._chartViewByModel[ObjectIdentifier(seriesModel)] else { return }
+            guard let chartView = self.viewOfSeriesModel(seriesModel) else { return }
             // upstream (echarts.ts renderSeries): mark the rendered view alive so the `updateDirectly`
             //   light-update path (callView's `view.__alive` guard) can dispatch highlight/downplay to it.
             chartView.__alive = true
@@ -2669,31 +2763,33 @@ public final class ECharts: EChartsType {
             //   normal before re-render so emphasis/select from before a merge-mode setOption is gone.
             self.clearRenderedStates(chartView.eachRendered)
             chartView.render(seriesModel, ecModel, api, payload)
+
+            chartView.group.silent = number.jsTruthy(seriesModel.get("silent"))
+
+            self.updateBlend(seriesModel, chartView)
+
             // upstream renderSeries `updateSeriesElementSelection(seriesModel)` (echarts.ts:2515) —
             //   re-apply the select state from the model's selectedMap after render, so a selected
             //   pie sector / bar stays selected across a merge-mode setOption re-render.
             states.updateSeriesElementSelection(seriesModel)
         }
 
-        // upstream echarts.ts:2520 — lifecycle.trigger('series:layoutlabels', ...).
-        //   nothing listens on it here. The port hand-calls the label-layout stage
-        //   (`LabelManager.runLabelLayoutStage`) at the end of `render()` instead of registering
-        //   `installLabelLayout` as a listener, so the label layout currently runs AFTER 'series:transition'
-        //   rather than before it. Harmless for the morph (labels are `ZRText` textContents, never
-        //   `getPathList` morph endpoints), but the trigger is emitted at the faithful position so a real
-        //   `installLabelLayout` listener can land here later without moving anything.
+        // LABEL LAYOUT — upstream registers `installLabelLayout` for 'series:layoutlabels', once every series
+        //   view has attached its label textContents. It applies each series' user `labelLayout` option
+        //   (x / y / rotate / align / moveOverlap / hideOverlap) and resolves cross-label overlap globally
+        //   (rotated-rect OBB `hideOverlap`). A chart without such an option only gets its label animation.
+        LabelManager.runLabelLayoutStage(_chartsViews.filter { $0.__alive }, api)
         lifecycle.trigger("series:layoutlabels", ecModel, api, updateParams)
 
         // transition after label is layouted.
         lifecycle.trigger("series:transition", ecModel, api, updateParams)
+        _removedChartGroups.removeAll()
 
         ecModel.eachSeries { seriesModel, _ in
             if let dirtySeries = dirtySeries, !dirtySeries.contains(ObjectIdentifier(seriesModel)) { return }
-            guard let chartView = self._chartViewByModel[ObjectIdentifier(seriesModel)] else { return }
+            guard let chartView = self.viewOfSeriesModel(seriesModel) else { return }
             // Update Z after labels updated. Before applying states.
-            // upstream echarts.ts renderSeries runs `updateZ(seriesModel, view)` — lift the series' z above
-            //   the coordinate components (default 2) so the data draws over the grid/axis/splitLine.
-            self.updateZ(seriesModel, chartView.group, 2)
+            self.updateZ(seriesModel, chartView.eachRendered)
 
             // NOTE: Update states after label is updated.
             // label should be in normal status when layouting.
@@ -2714,14 +2810,14 @@ public final class ECharts: EChartsType {
     // ========================================================================
     // ACTION DISPATCH ROUND-TRIP — ported from echarts.ts `dispatchAction` (1574) +
     // `doDispatchAction` (2148) + `flushPendingActions`/`triggerUpdatedEvent` (2274).
-    // Phase 29 substrate: run an action programmatically and drive a re-render through the EXISTING
-    // update() pipeline. HEADLESS — no live zrender, no pointer/gesture events, no message center yet.
     // ========================================================================
 
     /// Ported from `ECharts.dispatchAction` (echarts.ts:1574-1624).
     public func dispatchAction(_ payload: Payload, _ opt: DispatchActionOpt? = nil) {
-        // if (this._disposed) { disposedWarning(this.id); return; }
-        //   the driver has no `_disposed` flag / lifecycle (dispose is Phase 6b) — no guard.
+        if _disposed {
+            disposedWarning()
+            return
+        }
 
         // if (!isObject(opt)) { opt = {silent: !!opt}; }
         //   The `boolean | {silent,flush}` normalization is absorbed by `DispatchActionOpt` (nil → silent:false;
@@ -2729,7 +2825,7 @@ public final class ECharts: EChartsType {
         let opt = opt ?? DispatchActionOpt(silent: false)
 
         // if (!actions[payload.type]) { return; }  — unregistered action type is a silent no-op.
-        //   `lookupAction` is the action-registry accessor from TASK 1 (integrator reconciles the name).
+        //   `lookupAction` is the accessor of the action registry (core/action.swift).
         guard lookupAction(payload.type) != nil else {
             return
         }
@@ -2740,6 +2836,8 @@ public final class ECharts: EChartsType {
             return
         }
 
+        let payload = normalizePayload(payload)
+
         // May dispatchAction in rendering procedure → queue it and drain after the cycle.
         // if (this[IN_EC_CYCLE_KEY]) { this._pendingActions.push(payload); return; }
         if _inEcCycle {
@@ -2747,38 +2845,36 @@ public final class ECharts: EChartsType {
             return
         }
 
+        ECharts.beginEntry("dispatchAction")
+        defer { ECharts.endEntry() }
+
         let silent = opt.silent
         doDispatchAction(payload, silent)
 
         let flush = opt.flush
         if flush == true {
             // upstream: this._zr.flush();
-            // note (platform): forces a SYNCHRONOUS zrender repaint of the deferred frame. There is no live zr
-            //   this phase, and the driver's `update()` ALREADY renders synchronously inside
-            //   doDispatchAction, so there is no pending frame to flush → no-op.
+            // TODO: `flush: true` is ignored. The model and the elements are up to date here, but the painter
+            //   draws them in the next frame of the zr.
         }
         else if flush != false {
             // upstream: `else if (flush !== false && env.browser.weChat) this._throttledZrFlush();`
-            // note (platform): the WeChat throttled-flush workaround is N/A (no browser env / live zr).
+            // note (platform): the WeChat throttled-flush workaround is N/A (no browser env).
         }
 
         flushPendingActions(silent)
-
-        // Upstream applies marked states from `_onframe`. This platform driver owns no ECharts
-        // animation-frame callback, so the end of the synchronous public action turn is its frame
-        // boundary.
-        applyChangedStates()
+        applyChangedStatesWithoutFrames()
 
         triggerUpdatedEvent(silent)
     }
 
     /// Ported from `doDispatchAction` (echarts.ts:2148-2272).
     private func doDispatchAction(_ payload: Payload, _ silent: Bool) {
-        let ecModel = getModel()!                 // guarded non-nil by dispatchAction (`_model` check).
+        guard let ecModel = getModel() else { return }
         let api = _api!
         let payloadType = payload.type
         let escapeConnect = payload.escapeConnect
-        let actionInfo = lookupAction(payloadType)!   // guaranteed by the dispatchAction registry guard.
+        guard let actionInfo = lookupAction(payloadType) else { return }
 
         // const cptTypeTmp = (actionInfo.update || 'update').split(':');
         // const updateMethod = cptTypeTmp.pop();
@@ -2789,9 +2885,7 @@ public final class ECharts: EChartsType {
             ? clazz.parseClassType(cptTypeTmp[0]) : nil   // only set when the update spec had a "cpt:method" prefix.
 
         _inEcCycle = true
-        // updateECUpdateCycleVersion(this);
-        //   util/states (the emphasis/blur state machine) is ported and wired; the EC update-cycle
-        //   version counter it uses as a staleness guard is simply not tracked in this driver.
+        updateECUpdateCycleVersion()
 
         // Batch action → one payload per batch item (`defaults(extend({}, item), payload); item.batch = null`).
         var payloads: [Payload] = [payload]
@@ -2814,7 +2908,8 @@ public final class ECharts: EChartsType {
 
         var eventObjBatch: [ECActionEvent] = []
         var eventObj: ECActionEvent?
-        // actionInfo.nonRefinedEventType is computed by registerAction (TASK 1).
+        var actionResultBatch: [ECEventData] = []
+        // actionInfo.nonRefinedEventType is computed by registerAction.
         let nonRefinedEventType = actionInfo.nonRefinedEventType
 
         let isSelectChange = states.isSelectChangePayload(payload)
@@ -2829,17 +2924,18 @@ public final class ECharts: EChartsType {
         for batchItem in payloads {
             // The ONE thing an ActionHandler is designed to do: modify the models. Runs for every payload.
             let actionResult: ECEventData? = actionInfo.action?(batchItem, ecModel, api)
-            // refineEvent path (actionInfo.refineEvent) is DEFERRED (Phase 30). Non-refined event replicates
-            //   the payload: eventObj = actionResult || extend({}, batchItem); eventObj.type = nonRefinedEventType.
+            if actionInfo.refineEvent != nil {
+                actionResultBatch.append(actionResult ?? [:])
+            }
             var e = ECActionEvent(type: nonRefinedEventType)
             // upstream: `eventObj = eventObj || extend({} as ECActionEvent, batchItem)` — when the action
             //   handler returns nothing, the event IS a copy of the payload (that is how a user's
             //   `legendselectchanged` handler reads `params.name` / `params.selected`). The payload's
             //   dynamic bag is `batchItem.other`; the action's returned bag wins when present.
-            e.eventData = actionResult ?? batchItem.other
+            e.eventData = actionInfo.refineEvent == nil ? actionResult ?? batchItem.other : batchItem.other
             e.componentType = e.eventData["componentType"] as? String
-            e.componentIndex = ecEventNumber(e.eventData["componentIndex"])
-            e.seriesIndex = ecEventNumber(e.eventData["seriesIndex"])
+            e.componentIndex = number.optionNumber(e.eventData["componentIndex"])
+            e.seriesIndex = number.optionNumber(e.eventData["seriesIndex"])
             e.escapeConnect = batchItem.escapeConnect
             eventObj = e
             eventObjBatch.append(e)
@@ -2874,37 +2970,17 @@ public final class ECharts: EChartsType {
             //   updateMethods[updateMethod].call(this, payload);
             //   PENDING_UPDATE (a still-dirty setOption awaiting flush) is not tracked in the driver,
             //   so there is only the else-branch.
-            // Route to the update method the action declares (L6). The light methods (updateView/
+            // Route to the update method the action declares. The light methods (updateView/
             //   updateVisual/updateLayout/updateTransform) reuse the persistent views and skip data
-            //   reprocessing; 'update'/'prepareAndUpdate' run the full pipeline. (In the every
-            //   layout stage lives inside render(), so updateView/updateLayout re-lay-out too.)
-            //
-            // The update methods take no payload argument here (upstream: `updateMethods[m].call(this,
-            //   payload)`), so park it on the driver for the duration — `render()` hands it to the
-            //   component views + the brush visual stage. Restored (not just cleared) so a nested
-            //   dispatch — e.g. brushVisual's own `brushSelect` — cannot strand the outer payload.
-            // Upstream `updateMethods.updateView/updateVisual/updateLayout` each open with
-            //   `ecModel.setUpdatePayload(payload)`; stage handlers and views that are handed no payload
-            //   directly recover it via `getUpdatePayload()`. Mirrors `updateDirectly` (the highDown
-            //   branch above), which already does this.
-            _model?.setUpdatePayload(payload)
-            let prevPayload = _payload
-            _payload = payload
-            defer { _payload = prevPayload }
+            //   reprocessing; 'update'/'prepareAndUpdate' run the full pipeline. (Every layout stage
+            //   lives inside render(), so updateView/updateLayout re-lay-out too.)
             switch updateMethod {
-            case "updateView":      updateView()
-            case "updateVisual":    updateVisual()
-            case "updateLayout":    updateLayout()
-            case "updateTransform": updateTransform()
-            case "prepareAndUpdate":
-                // Actions such as toolbox restore recreate the GlobalModel's component and
-                // series instances. Their scheduler pipelines and overall stage tasks must be
-                // rebuilt before the full update; reusing the old pipelines leaves recreated
-                // dataZoom models without AxisProxy state and silently expands them to [0,100].
-                _scheduler.restorePipelines(nil, ecModel)
-                _scheduler.prepareStageTasks()
-                update()
-            default:                update()
+            case "updateView":      updateView(payload)
+            case "updateVisual":    updateVisual(payload)
+            case "updateLayout":    updateLayout(payload)
+            case "updateTransform": updateTransform(payload)
+            case "prepareAndUpdate": prepareAndUpdate(payload)
+            default:                update(payload)
             }
         }
 
@@ -2920,13 +2996,17 @@ public final class ECharts: EChartsType {
         _inEcCycle = false
 
         if !silent {
-            // let refinedEvent: ECActionEvent;
-            // if (actionInfo.refineEvent) { ... refinedEvent = defaults({type: actionInfo.refinedEventType}, eventContent); ... }
-            //   note (gap): `refineEvent` is not ported (it needs `makeSelectChangedEvent` →
-            //   `getAllSelectedIndices`; see core/actionRegister.swift, which registers select/unselect/
-            //   toggleSelect WITHOUT it). Consequence: the REFINED 'selectchanged' event is not emitted;
-            //   the non-refined per-action event ('select'/'unselect'/'toggleselect') IS — those are the
-            //   `nonRefinedEventType`s `registerAction` computed, and they carry the payload's fields.
+            var refinedEvent: ECActionEvent?
+            if let refineEvent = actionInfo.refineEvent {
+                let eventContent = refineEvent(actionResultBatch, payload, ecModel, api).eventContent
+                var e = ECActionEvent(type: actionInfo.refinedEventType)
+                e.eventData = eventContent
+                e.eventData["fromAction"] = payload.type
+                e.eventData["fromActionPayload"] = payload
+                e.escapeConnect = true
+                refinedEvent = e
+            }
+
             let messageCenter = self._messageCenter
             // - If `refineEvent` created a `refinedEvent`, `eventObj` (replicated from the original payload)
             //  is still needed to be triggered for the feature `connect`. But it will not be triggered to
@@ -2935,27 +3015,57 @@ public final class ECharts: EChartsType {
             if let eventObj = eventObj {
                 messageCenter.trigger(eventObj.type, eventObj)
             }
+            if let refinedEvent = refinedEvent {
+                messageCenter.trigger(refinedEvent.type, refinedEvent)
+            }
         }
     }
 
     /// Ported from `flushPendingActions` (echarts.ts:2274-2280). Drain + re-dispatch queued actions.
     private func flushPendingActions(_ silent: Bool) {
         while !_pendingActions.isEmpty {
+            // An event handler of the previous action may have disposed the chart.
+            if _disposed {
+                _pendingActions = []
+                return
+            }
             let payload = _pendingActions.removeFirst()   // pendingActions.shift()
             doDispatchAction(payload, silent)
         }
     }
 
-    /// Ported from `markStatusToUpdate` (echarts.ts). `wakeUp()` belongs to EChartsView's event host;
-    /// action dispatches are flushed synchronously at the public dispatch boundary above.
+    /// Ported from `markStatusToUpdate` (echarts.ts:2541-2545).
     func markStatusToUpdate() {
         _statusNeedsUpdate = true
+        // Wake up zrender if it's sleep. Let it update states in the next frame.
+        getZr()?.wakeUp()
+    }
+
+    /// Ported from `ECharts.prototype._onframe` (echarts.ts:620-709), without the lazy update and the stream
+    /// progress, which are not ported.
+    private func _onframe() {
+        if _disposed {
+            return
+        }
+        applyChangedStates()
+    }
+
+    /// The end of a public call. Upstream applies the changed states in the next frame only, once for all the
+    /// actions and pointer events since the last one: the default states of an element are derived from its
+    /// present z2 and opacity, so applying them more often gives other values. There may never be a next frame: a
+    /// driver without a zr, one whose elements were added to the zr of someone else, and a zr whose host has no
+    /// clock, or not now. There the call itself has to do it.
+    func applyChangedStatesWithoutFrames() {
+        if let zr = getZr(), zr === _zrWithEvents, zr.animation.hasFrames {
+            return
+        }
+        applyChangedStates()
     }
 
     /// Ported from `applyChangedStates` + `applyElementStates` (echarts.ts). Removed elements can stay
     /// in storage for their leave animation and must not receive a new interaction state.
     func applyChangedStates() {
-        guard _statusNeedsUpdate else { return }
+        guard _statusNeedsUpdate, !_disposed else { return }
         storage.traverse { el in
             if !isElementRemoved(el) {
                 states.applyElementStates(el)
@@ -2967,7 +3077,8 @@ public final class ECharts: EChartsType {
     /// Ported from `triggerUpdatedEvent` (echarts.ts:2282-2284).
     private func triggerUpdatedEvent(_ silent: Bool) {
         // upstream: !silent && this.trigger('updated');
-        if !silent {
+        // not after an event handler has disposed the chart, there is nothing left to read.
+        if !silent && !_disposed {
             self.trigger("updated")
         }
     }
@@ -2991,9 +3102,19 @@ public final class ECharts: EChartsType {
 
         ecModel.setUpdatePayload(payload)
 
-        // if (!mainType) { broadcast to all views; return; }
-        //   the empty-mainType broadcast branch (`:updateAxisPointer`) is unreachable from the
-        //   ported call sites (doDispatchAction always passes a concrete mainType), so it is elided.
+        // broadcast
+        if mainType.isEmpty {
+            // FIXME
+            // Chart will not be update directly here, except set dirty.
+            // But there is no such scenario now.
+            for view in _componentsViews {
+                if let m = view.__model { callComponentViewMethod(view, m, method, payload, ecModel, api) }
+            }
+            for view in _chartsViews {
+                if let m = view.__model { callChartViewMethod(view, m, method, payload, ecModel, api) }
+            }
+            return
+        }
 
         let condition = model.makeQueryConditionKindA(payload, mainType, subType)
 
@@ -3019,17 +3140,15 @@ public final class ECharts: EChartsType {
 
             if states.isHighDownPayload(payload) {
                 if let seriesModel = m as? SeriesModel {
-                    let notBlur = (payload.other["notBlur"] as? Bool) ?? false
-                    // `!model.get(['emphasis','disabled'])` — `disabled` is a boolean option (JS truthiness
-                    //   reduces to the bool here).
-                    let disabled = (seriesModel.get(["emphasis", "disabled"]) as? Bool) ?? false
+                    let notBlur = number.jsTruthy(payload.other["notBlur"])
+                    let disabled = number.jsTruthy(seriesModel.get(["emphasis", "disabled"]))
                     if payload.type == states.HIGHLIGHT_ACTION_TYPE && !notBlur && !disabled {
                         states.blurSeriesFromHighlightPayload(seriesModel, payload, api)
                     }
                 }
                 else {
                     // Component (non-series) high-down dispatch (upstream echarts.ts:1820-1834).
-                    let notBlur = (payload.other["notBlur"] as? Bool) ?? false
+                    let notBlur = number.jsTruthy(payload.other["notBlur"])
                     let found = states.findComponentHighDownDispatchers(
                         m.mainType, m.componentIndex, payload.other["name"] as? String, api
                     )
@@ -3049,8 +3168,7 @@ public final class ECharts: EChartsType {
                 if let seriesModel = m as? SeriesModel {
                     states.toggleSelectionFromPayload(seriesModel, payload, api)
                     states.updateSeriesElementSelection(seriesModel)
-                    // markStatusToUpdate(ecIns);  — note: no status-needs-update flag tracked in the
-                    //   driver (upstream sets it so a later flush repaints; here the caller repaints).
+                    markStatusToUpdate()
                 }
             }
         })
@@ -3070,29 +3188,51 @@ public final class ECharts: EChartsType {
         _ m: ComponentModel, _ method: String, _ payload: Payload, _ ecModel: GlobalModel, _ api: ExtensionAPI
     ) {
         if let seriesModel = m as? SeriesModel {
-            guard let view = viewOfSeriesModel(seriesModel), view.__alive else { return }
-            switch method {
-            case "highlight":    view.highlight(seriesModel, ecModel, api, payload)
-            case "downplay":     view.downplay(seriesModel, ecModel, api, payload)
-            case "updateView":   view.updateView(seriesModel, ecModel, api, payload)
-            case "updateVisual": view.updateVisual(seriesModel, ecModel, api, payload)
-            case "render":       view.render(seriesModel, ecModel, api, payload)
-            default: break
-            }
+            guard let view = viewOfSeriesModel(seriesModel) else { return }
+            callChartViewMethod(view, seriesModel, method, payload, ecModel, api)
         }
         else {
-            guard let view = viewOfComponentModel(m), (view.__alive ?? false) else { return }
-            switch method {
-            case "updateView":   view.updateView(m, ecModel, api, payload)
-            case "updateLayout": view.updateLayout(m, ecModel, api, payload)
-            case "updateVisual": view.updateVisual(m, ecModel, api, payload)
-            case "updateSelectStatus":
-                if let geoView = view as? GeoView, let geoModel = m as? GeoModel {
-                    geoView.updateSelectStatus(geoModel, ecModel, api)
-                }
-            case "render":       view.render(m, ecModel, api, payload)
-            default: break
+            guard let view = viewOfComponentModel(m) else { return }
+            callComponentViewMethod(view, m, method, payload, ecModel, api)
+        }
+    }
+
+    private func callChartViewMethod(
+        _ view: ChartView, _ seriesModel: SeriesModel, _ method: String, _ payload: Payload,
+        _ ecModel: GlobalModel, _ api: ExtensionAPI
+    ) {
+        guard view.__alive else { return }
+        switch method {
+        case "highlight":    view.highlight(seriesModel, ecModel, api, payload)
+        case "downplay":     view.downplay(seriesModel, ecModel, api, payload)
+        case "updateView":   view.updateView(seriesModel, ecModel, api, payload)
+        case "updateVisual": view.updateVisual(seriesModel, ecModel, api, payload)
+        case "render":       view.render(seriesModel, ecModel, api, payload)
+        default: break
+        }
+    }
+
+    private func callComponentViewMethod(
+        _ view: ComponentView, _ m: ComponentModel, _ method: String, _ payload: Payload,
+        _ ecModel: GlobalModel, _ api: ExtensionAPI
+    ) {
+        guard view.__alive ?? false else { return }
+        switch method {
+        case "updateView":   view.updateView(m, ecModel, api, payload)
+        case "updateLayout": view.updateLayout(m, ecModel, api, payload)
+        case "updateVisual": view.updateVisual(m, ecModel, api, payload)
+        case "render":       view.render(m, ecModel, api, payload)
+        case "updateSelectStatus":
+            if let geoView = view as? GeoView, let geoModel = m as? GeoModel {
+                geoView.updateSelectStatus(geoModel, ecModel, api)
             }
+        case "updateAxisPointer":
+            if let axisView = view as? AxisView, let axisModel = m as? AxisBaseModel, axisModel.hasAxis {
+                axisView.updateAxisPointer(axisModel, ecModel, api, payload)
+            }
+        case "manuallyShowTip": (view as? TooltipView)?.manuallyShowTip(m, ecModel, api, payload)
+        case "manuallyHideTip": (view as? TooltipView)?.manuallyHideTip(m, ecModel, api, payload)
+        default: break
         }
     }
 
@@ -3128,8 +3268,10 @@ public final class ECharts: EChartsType {
         _ query: EventQuery?,
         _ handler: @escaping (ECEventParams) -> Void
     ) -> ECharts {
-        // `if (this.isDisposed()) { disposedWarning(this.id); return; }` — the driver has no
-        //   `_disposed` flag / dispose lifecycle (see `dispatchAction`), so there is no guard to port.
+        if self.isDisposed() {
+            disposedWarning()
+            return self
+        }
         // `args[0]` is event name. Event name is all lowercase.
         let lowerName = eventName.lowercased()
         _eventful.on(lowerName, query, { _, args in
@@ -3158,6 +3300,10 @@ public final class ECharts: EChartsType {
     ///   Consequence: you can unbind ALL handlers of an event, not a single one.
     @discardableResult
     public func off(_ eventName: String? = nil) -> ECharts {
+        if self.isDisposed() {
+            disposedWarning()
+            return self
+        }
         _eventful.off(eventName?.lowercased())
         return self
     }
@@ -3211,17 +3357,8 @@ public final class ECharts: EChartsType {
         }
 
         // handleLegacySelectEvents(messageCenter, this, this._api);
-        //   `legacy/dataSelectAction.ts` is now ported (dataSelectAction.handleLegacySelectEvents): it
-        //   registers the deprecated 'pieselectchanged' / 'mapselectchanged' / 'selected' back-compat
+        //   Registers the deprecated 'pieselectchanged' / 'mapselectchanged' / 'selected' back-compat
         //   events that re-emit the modern 'selectchanged' under the pre-v5 names.
-        //   note (gap — the handler RUNS today, it is NOT dormant): 'selectchanged' is already
-        //   published as the NON-refined event type (actionRegister.swift:48 registers select/unselect/
-        //   toggleSelect with `event = SELECT_CHANGED_EVENT_TYPE` and no `refineEvent`, so
-        //   `nonRefinedEventType` resolves to 'selectchanged'), and doDispatchAction triggers it with an
-        //   `ECActionEvent` replicated from the payload. The handler accepts that shape. What is still
-        //   missing is `refineEvent` (`makeSelectChangedEvent`), which is what computes the `selected`
-        //   array; without it the reconstructed event has `selected == []`, so the legacy per-series
-        //   events still emit nothing. See the detailed note in legacy/dataSelectAction.swift.
         dataSelectAction.handleLegacySelectEvents(messageCenter, self, self._api)
     }
 
@@ -3255,24 +3392,13 @@ public final class ECharts: EChartsType {
                             // const dataModel = ecData.dataModel || ecModel.getSeriesByIndex(ecData.seriesIndex);
                             // params = dataModel && dataModel.getDataParams(ecData.dataIndex, ecData.dataType, el) || {};
                             //
-                            // `ecData.dataModel` is populated by all three marker views now that
-                            //   `MarkerModel` conforms to `DataModel` (MarkerModel.swift):
-                            //   `getECData(el).dataModel = mlModel` (MarkLineView.renderSeries),
-                            //   `= mpModel` (MarkPointView.renderSeries) and `= maModel`
-                            //   (MarkAreaView.renderSeries). Upstream's
-                            //   `ecData.dataModel || ecModel.getSeriesByIndex(...)` precedence is therefore
-                            //   restored: a click on a MARKER element packs its params from the MARKER model,
-                            //   not the host series. `SeriesModel` does not conform to `DataModel`, so the two
-                            //   arms of the `||` cannot share one `DataModel?` binding and are branched
-                            //   instead; the evaluation order is upstream's.
-                            // `getDataParams(dataIndex, dataType, el)` — the 3rd argument (`el`)
-                            //   exists only on the CustomSeries override (`DataFormatMixin.getDataParams` takes
-                            //   two); `MarkerModel`'s 3-arg `DataModel` witness delegates to the 2-arg form and
-                            //   ignores it. `CustomSeries` DOES define a 3-arg `getDataParams`
-                            //   (chart/custom/CustomSeries.swift), but it is an OVERLOAD returning
-                            //   `CustomCallbackDataParams` — not a `DataModel` witness — so it is unreachable
-                            //   through the `SeriesModel`-typed binding of the fallback arm below. Custom
-                            //   series' extra `el`-derived params are therefore still not packed.
+                            // `SeriesModel` does not conform to `DataModel`, so the two arms of the `||`
+                            //   cannot share one `DataModel?` binding and are branched instead; the
+                            //   evaluation order is upstream's.
+                            // TODO: the 3rd argument (`el`) is only used by CustomSeries upstream, for
+                            //   `params.info`. Its 3-arg `getDataParams` (chart/custom/CustomSeries.swift) is an
+                            //   OVERLOAD that returns `CustomCallbackDataParams`, so the fallback arm below does
+                            //   not reach it and the event of a custom series has no `info`.
                             if let dataModel = ecData.dataModel {
                                 params = ECElementEvent(
                                     type: eveName,
@@ -3328,14 +3454,12 @@ public final class ECharts: EChartsType {
                         ? ecModel.getComponent(componentType!, componentIndex!) : nil
                     let view: AnyObject? = model.flatMap { m -> AnyObject? in
                         m.mainType == "series"
-                            ? self._chartViewByModel[ObjectIdentifier(m)]
-                            : self._componentViewByModel[ObjectIdentifier(m)]
+                            ? m.__viewId.flatMap { self._chartsMap[$0] }
+                            : m.__viewId.flatMap { self._componentsMap[$0] }
                     }
 
-                    // (__DEV__ warn 'model or view can not be found by params' — no dev logging path.)
+                    // TODO: the __DEV__ warning 'model or view can not be found by params'.
 
-                    params.componentType = componentType
-                    params.componentIndex = componentIndex
                     params.event = e
                     params.type = eveName
 
@@ -3362,6 +3486,13 @@ public final class ECharts: EChartsType {
             //   other binding in EChartsView; the closure already captures `[weak self]`).
             zr.on(eveName, handler, nil, callAtLast: true)
         }
+
+        // zr.animation.on('frame', this._onframe, this);
+        zr.animation.on("frame", { [weak self] _, _ in
+            self?._onframe()
+            return nil
+        })
+        _zrWithEvents = zr
 
         // upstream: `bindRenderedEvent(zr, this)` (echarts.ts:612 / 2298) — also a constructor-time zr
         //   binding, so it belongs to this half of the split.
@@ -3394,6 +3525,9 @@ public final class ECharts: EChartsType {
             }
             self.trigger("rendered", params)
 
+            // the listener may have disposed the chart; upstream throws in the next statement then.
+            if zr.isDisposed { return nil }
+
             // The `finished` event should not be triggered repeatedly, so it should only be triggered
             // when rendering indeed happens in zrender.
             if zr.animation.isFinished()
@@ -3417,7 +3551,10 @@ public final class ECharts: EChartsType {
     //   "Is the specified coordinate systems or components contain the given pixel point."
     // ------------------------------------------------------------------------
     public func containPixel(_ finder: ModelFinder, _ value: [Double]) -> Bool {
-        // if (this._disposed) { disposedWarning(this.id); return; }  — no dispose lifecycle (see above).
+        if _disposed {
+            disposedWarning()
+            return false
+        }
         guard let ecModel = self._model else { return false }
         var result: Bool = false
 
@@ -3446,12 +3583,12 @@ public final class ECharts: EChartsType {
                     // const view = this._chartsMap[model.__viewId];
                     // if (view && view.containPoint) { result = result || view.containPoint(value, model); }
                     if let series = m as? SeriesModel,
-                       let view = self._chartViewByModel[ObjectIdentifier(series)] {
+                       let view = self.viewOfSeriesModel(series) {
                         result = result || view.containPoint(value, series)
                     }
-                    // (__DEV__ warn: 'The found component do not support containPoint.' — no dev logging.)
+                    // TODO: the __DEV__ warning 'The found component do not support containPoint.'
                 }
-                // (__DEV__ warn: key + ': containPoint is not supported' — no dev logging path.)
+                // TODO: the __DEV__ warning key + ': containPoint is not supported'.
             }
         }
 
@@ -3485,8 +3622,10 @@ public final class ECharts: EChartsType {
     // upstream: `doConvertPixelImpl(ecIns, methodName, finder, value, opt)`.
     private func doConvertPixel(_ methodName: String, _ finder: ModelFinder,
                                 _ value: CoordinateSystemDataCoord, _ opt: Any?) -> Any? {
-        // if (ecIns._disposed) { disposedWarning(ecIns.id); return; }
-        if _disposed { return nil }
+        if _disposed {
+            disposedWarning()
+            return nil
+        }
         guard let ecModel = _model else { return nil }
         let coordSysList = _coordSysMgr.getCoordinateSystems()
         let parsedFinder = model.parseFinder(ecModel, finder)
@@ -3504,7 +3643,7 @@ public final class ECharts: EChartsType {
             }
             if let result = result { return result }
         }
-        // (__DEV__ warn: 'No coordinate system that supports ' + methodName + ' found …' — no dev log.)
+        // TODO: the __DEV__ warning 'No coordinate system that supports ' + methodName + ' found …'.
         return nil
     }
 
@@ -3535,32 +3674,13 @@ public final class ECharts: EChartsType {
 
         return dataIndexInside != nil
             ? getItemVisualFromData(data, dataIndexInside!, visualType)
-            : ECharts._getVisualFromData(data, visualType)
-    }
-
-    // Minimal port of `visual/helper.ts#getVisualFromData` (series-level). Mirrors visualEncoding.swift's
-    //   file-private copy; kept here because that one is not visible across files.
-    private static func _getVisualFromData(_ data: SeriesData, _ key: String) -> Any? {
-        switch key {
-        case "color":
-            let style = data.getVisual("style") as? [String: Any]
-            let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-            return style?[drawType]
-        case "opacity":
-            return (data.getVisual("style") as? [String: Any])?["opacity"]
-        case "symbol", "symbolSize", "liftZ":
-            return data.getVisual(key)
-        default:
-            return nil
-        }
+            : getVisualFromData(data, visualType)
     }
 
     // Coerce a finder's dataIndex value (may be boxed as Int or Double) to Int. See the Int-vs-Double
     //   option-read trap: defaultOptions box numbers as Int, but a finder built in code may pass Double.
     private static func _finderInt(_ v: Any?) -> Int? {
-        if let i = v as? Int { return i }
-        if let d = v as? Double { return Int(d) }
-        return nil
+        return number.optionInt(v)
     }
 
     // ------------------------------------------------------------------------
@@ -3571,14 +3691,28 @@ public final class ECharts: EChartsType {
     // ------------------------------------------------------------------------
     public func isDisposed() -> Bool { return _disposed }
 
+    /// Ported from the module-local `disposedWarning` (echarts.ts:2869).
+    private func disposedWarning() {
+        if __DEV__ {
+            log.warn("The chart instance has been disposed")
+        }
+    }
+
     // upstream: `this.setOption({ series: [] }, true)`.
     public func clear() {
-        if _disposed { return }
+        if _disposed {
+            disposedWarning()
+            return
+        }
         setOption(["series": [Any]()], notMerge: true)
     }
 
     public func dispose() {
         if _disposed { return }
+        if _inEcCycle {
+            _disposeAfterCycle = true
+            return
+        }
         _disposed = true
 
         // upstream hangs its per-chart throttle wrappers on the zr, so they die with it. This port keeps
@@ -3589,21 +3723,14 @@ public final class ECharts: EChartsType {
 
         let api = _api!
         let ecModel = _model
-        clearUniversalTransitionStore(api)
         if let ecModel = ecModel {
             for component in _componentsViews { component.dispose(ecModel, api) }
             for chart in _chartsViews { chart.dispose(ecModel, api) }
-            ecModel.eachRawSeries { series, _ in series.disposeForChart() }
-            // A top-level component inherits from `ecModel`, while `ecModel` owns every component
-            // in `_componentsMap`. JavaScript's GC collects that cycle; Swift ARC cannot. Keep
-            // `Model.parentModel` strong for temporary option-inheritance chains, and sever only
-            // these chart-root backlinks when the chart is disposed.
-            ecModel.eachComponent { (_: String, component: ComponentModel, _: Double) in
-                component.parentModel = nil
-                component.ecModel = nil
-            }
         }
         // upstream: `chart._zr.dispose()` — the driver owns no zr (host-owned); clear its display list.
+        // A running clip holds its animator, and the animator what it animates. The host's animation still holds
+        //   the clips, and an element without a zr can not cancel them any more.
+        releaseAnimatorsInTree(root)
         _ = root.removeAll()
         storage.delAllRoots()
 
@@ -3613,33 +3740,74 @@ public final class ECharts: EChartsType {
         _componentsMap = [:]
         _chartsViews = []
         _componentsViews = []
-        _chartViewByModel = [:]
-        _componentViewByModel = [:]
+        _bgRect = nil
+        _scheduler = nil
+        _coordSysMgr = CoordinateSystemManager()
+        _pendingActions = []
+        // The app usually keeps the chart in the object its handlers capture.
+        _eventful.off()
+        _messageCenter.off()
+        clearUniversalTransitionStore(api)
+    }
+
+    deinit {
+        clearUniversalTransitionStore(_api)
     }
 
     // ------------------------------------------------------------------------
     // resize — ported from `ECharts.prototype.resize` (echarts.ts:1449-1511). The driver takes an
-    //   explicit width/height (there is no DOM to auto-measure — the same adaptation `init` makes), sets
-    //   them, and re-runs the update pipeline so the coordinate systems re-layout at the new size.
-    //   The media-query re-resolve (`ecModel.resetOption('media')`) + zr.resize are documented-deferred
-    //   (see the file header); everything else mirrors upstream (main-process guard + flush + updated event).
+    //   explicit width/height (there is no DOM to auto-measure — the same adaptation `init` makes); the
+    //   host resizes its own zr.
     // ------------------------------------------------------------------------
-    public func resize(width: Double, height: Double, silent: Bool = false) {
-        // upstream: `if (this[IN_EC_CYCLE_KEY]) { error('`resize` should not be called during main process.'); return; }`
-        if _inEcCycle { return }
-        if _disposed { return }
+    /// - Parameters:
+    ///   - silent: do not trigger the `updated` event.
+    ///   - animation: animate the change of the layout. By default there is no animation (duration 0).
+    public func resize(
+        width: Double, height: Double, silent: Bool = false, animation: PayloadAnimationPart? = nil
+    ) {
+        if _inEcCycle {
+            if __DEV__ {
+                log.error("`resize` should not be called during main process.")
+            }
+            return
+        }
+
+        if _disposed {
+            disposedWarning()
+            return
+        }
+
+        ECharts.beginEntry("resize")
+        defer { ECharts.endEntry() }
 
         _width = width
         _height = height
 
-        guard _model != nil else { return }
+        // TODO: resize the loading effect, once `showLoading` is ported.
+
+        guard let ecModel = _model else { return }
+
+        let needPrepare = ecModel.resetOption("media")
 
         _inEcCycle = true
-        // upstream: `updateMethods.update.call(this, { type: 'resize', animation: { duration: 0, … } });`
-        update()
+        updateECUpdateCycleVersion()
+
+        if needPrepare {
+            prepare()
+        }
+        var payload = Payload(type: "resize")
+        payload.animation = animation ?? PayloadAnimationPart()
+        if payload.animation?.duration == nil {
+            // Disable animation
+            payload.animation?.duration = 0
+        }
+        update(payload)
+
         _inEcCycle = false
 
         flushPendingActions(silent)
+        applyChangedStatesWithoutFrames()
+
         triggerUpdatedEvent(silent)
     }
 
@@ -3651,38 +3819,39 @@ public final class ECharts: EChartsType {
     //   initial extent must be specified via `xxxAxis.data` / `xxxAxis.min/max`).
     // ------------------------------------------------------------------------
     public func appendData(seriesIndex: Int, data: ArrayLike<Any>) {
-        // if (this._disposed) { disposedWarning(this.id); return; }
-        if _disposed { return }
+        if _disposed {
+            disposedWarning()
+            return
+        }
         // const ecModel = this.getModel(); const seriesModel = ecModel.getSeriesByIndex(seriesIndex);
         guard let ecModel = _model,
               let seriesModel = ecModel.getSeriesByIndex(Double(seriesIndex)) else { return }
         // if (__DEV__) { assert(params.data && seriesModel); } — no dev asserts.
 
-        seriesModel.appendData(SeriesAppendDataParams(data: data))
+        ECharts.beginEntry("appendData")
+        defer { ECharts.endEntry() }
+
+        seriesModel.appendData(SeriesAppendDataParams(data: normalizeOptionData(data)))
 
         // `appendData` does not support updating axis scale extent of coordinate systems (see the
         // upstream NOTICE). Upstream marks the scheduler unfinished and `_onframe` incrementally
-        // performs the pipeline. This port does not yet bind ECharts._onframe to the host ZRender
-        // animation loop, so `wakeUp()` alone only repaints the OLD display list. Perform one
+        // performs the pipeline. The `_onframe` of this port only applies changed states, so
+        // `wakeUp()` alone would repaint the OLD display list. Perform one
         // synchronous update per append as the native fallback. Streaming callers still append on
         // separate run-loop turns, preserving the visible progressive build-up without making this
         // API silently inert.
         _scheduler?.unfinished = true
         if !_inEcCycle {
             _inEcCycle = true
-            update()
+            update(nil)
             _inEcCycle = false
             _scheduler?.unfinished = false
             flushPendingActions(false)
+            applyChangedStatesWithoutFrames()
             triggerUpdatedEvent(false)
         }
         getZr()?.wakeUp()
     }
-
-    // makeActionFromEvent (echarts.ts:1559-1563) is DEFERRED: it consumes an `ECActionEvent` object and
-    //   reverts it to a `Payload` via `connectionEventRevertMap`; `Payload` here is a struct (not a dict)
-    //   and the method only feeds the unwired cross-chart `connect` mirroring, so a faithful port needs
-    //   the `connect`/`ECActionEvent` machinery first (deferred with it).
 
     // ------------------------------------------------------------------------
     // Public accessors for the host / tests.
@@ -3700,6 +3869,9 @@ public final class ECharts: EChartsType {
     public func getWidth() -> Double { return _width }
     public func getHeight() -> Double { return _height }
 
+    /// 1 without a zr.
+    public func getDevicePixelRatio() -> Double { return getZr()?.painter?.dpr ?? 1 }
+
     // ------------------------------------------------------------------------
     // Toolbox SaveAsImage host seams (component/toolbox/feature/SaveAsImage.ts). Upstream the feature's
     //   onclick calls `api.getConnectedDataURL(...)` (a DOM canvas → data URL) then triggers a browser
@@ -3715,23 +3887,13 @@ public final class ECharts: EChartsType {
     public var onPresentDataView: ((_ presentation: ToolboxDataViewPresentation) -> Void)?
 
     // ------------------------------------------------------------------------
-    // Toolbox DataZoom box-select arm state (component/toolbox/feature/DataZoom.ts). Upstream the feature
-    //   stores `_isZoomActive` and enables its `BrushController` cover-drag; the host has no live
-    //   feature-owned BrushController at drag time, so the arm flag lives on the driver: the
-    //   `takeGlobalCursor` action (key 'dataZoomSelect') writes it, and the live host (`EChartsView`)
-    //   reads it to switch its rect-drag from a `brush` action to a `dataZoom` box-select. Default off.
+    /// Whether the zoom tool of the toolbox is switched on, so that a drag selects the range of the axes.
     // ------------------------------------------------------------------------
-    public var dataZoomSelectActive: Bool = false
-
-    // ------------------------------------------------------------------------
-    // The in-flight action payload (upstream: `updateMethods.update(payload)` threads it down through
-    //   `renderComponents(ecModel, api, payload)` and the visual stages). This port's update methods take
-    //   no payload argument, so `doDispatchAction` parks it here for the duration of the dispatch and
-    //   `render()` reads it back (component views' `render`; the brush visual's takeGlobalCursor +
-    //   brushSelect gate). `nil` outside a dispatch — i.e. during a `setOption` — which is exactly the
-    //   condition upstream's brush visual uses to NOT emit `brushselected` on setOption.
-    // ------------------------------------------------------------------------
-    fileprivate var _payload: Payload?
+    public var dataZoomSelectActive: Bool {
+        return _componentsViews.contains { view in
+            ((view as? ToolboxView)?._features["dataZoom"] as? ToolboxDataZoomFeature)?._isZoomActive == true
+        }
+    }
 
     // upstream: `getZr()` returns `this._zr`. This driver owns no ZRender (see ExtensionAPI.getZr's PORT
     //   SEAM note): the live host adds `getRoot()` to its zr, which stamps the `__zr` back-pointer on the
@@ -3740,12 +3902,18 @@ public final class ECharts: EChartsType {
         return root.__zr
     }
 
+    private func updateECUpdateCycleVersion() {
+        __mainProcessVersion = (__mainProcessVersion + 1).truncatingRemainder(dividingBy: 1e6)
+    }
+
     // For `api.getViewOf*` forwarding.
     fileprivate func viewOfComponentModel(_ model: ComponentModel) -> ComponentView? {
-        return _componentViewByModel[ObjectIdentifier(model)]
+        guard let viewId = model.__viewId else { return nil }
+        return _componentsMap[viewId]
     }
     fileprivate func viewOfSeriesModel(_ model: SeriesModel) -> ChartView? {
-        return _chartViewByModel[ObjectIdentifier(model)]
+        guard let viewId = model.__viewId else { return nil }
+        return _chartsMap[viewId]
     }
     fileprivate func coordinateSystems() -> [CoordinateSystemMaster] {
         return _coordSysMgr.getCoordinateSystems()
@@ -3754,29 +3922,41 @@ public final class ECharts: EChartsType {
 
 // ============================================================================
 // Concrete ExtensionAPI backed by the driver (upstream: the `availableMethods` forwarding to
-// the `ECharts` instance). Only the members the bar path reads are implemented; the rest inherit
-// the abstract `fatalError` (never reached in the bar slice).
+// the `ECharts` instance).
 // ============================================================================
 final class EChartsExtensionAPI: ExtensionAPI {
-    private unowned let ec: ECharts
+    // A deferred callback (a throttled dispatch, a zr listener) can hold the api longer than the chart lives.
+    private weak var ec: ECharts?
     init(ec: ECharts) {
         self.ec = ec
         super.init(ecInstance: ec)
     }
-    override func getWidth() -> Double { ec.getWidth() }
-    override func getHeight() -> Double { ec.getHeight() }
+    override func getWidth() -> Double { ec?.getWidth() ?? 0 }
+    override func getHeight() -> Double { ec?.getHeight() ?? 0 }
+    override func getDevicePixelRatio() -> Double { ec?.getDevicePixelRatio() ?? 1 }
+    override func getECUpdateCycleVersion() -> Double { ec?.__mainProcessVersion ?? 1 }
+    // The hover layer is not ported.
+    override func usingTHL() -> Bool { false }
     // upstream `availableMethods` binds `getZr` to the ec instance. See ExtensionAPI.getZr's PORT SEAM.
-    override func getZr() -> ZRenderType? { ec.getZr() }
+    override func getZr() -> ZRenderType? { ec?.getZr() }
     // upstream `availableMethods` binds `isDisposed` to the ec instance. Guards deferred dispatches
     //   (brush's throttled `doDispatch`) from running against a torn-down driver.
-    override func isDisposed() -> Bool { ec.isDisposed() }
-    override func getModel() -> GlobalModel { ec.getModel()! }
-    override func getCoordinateSystems() -> [CoordinateSystemMaster] { ec.coordinateSystems() }
+    override func isDisposed() -> Bool { ec?.isDisposed() ?? true }
+    override func getModel() -> GlobalModel {
+        if let ecModel = ec?.getModel() { return ecModel }
+        // upstream returns null after `dispose` and the caller throws. A pointer leaving a disposed
+        //   chart gets here (`allLeaveBlur`), so hand out a model without components instead of trapping.
+        let ecModel = GlobalModel()
+        ecModel.`init`(nil, nil, nil, [:], [:], OptionManager(self))
+        ecModel.setOption([:], nil, [])
+        return ecModel
+    }
+    override func getCoordinateSystems() -> [CoordinateSystemMaster] { ec?.coordinateSystems() ?? [] }
     override func getViewOfComponentModel(_ componentModel: ComponentModel) -> ComponentView? {
-        return ec.viewOfComponentModel(componentModel)   // may be nil: viewless component (e.g. polar)
+        return ec?.viewOfComponentModel(componentModel)   // may be nil: viewless component (e.g. polar)
     }
     override func getViewOfSeriesModel(_ seriesModel: SeriesModel) -> ChartView? {
-        return ec.viewOfSeriesModel(seriesModel)   // nil for a legend-filtered / unrendered series
+        return ec?.viewOfSeriesModel(seriesModel)   // nil for a legend-filtered / unrendered series
     }
     // upstream: `getComponentByElement(el)` — walk `el` up (via `__hostTarget ?? parent`) to the nearest
     //   element carrying ECData, and resolve the owning component/series model. Used by roam/brush
@@ -3787,69 +3967,64 @@ final class EChartsExtensionAPI: ExtensionAPI {
         var cur: Element? = el
         while let e = cur {
             let ecData = innerStore.getECData(e)
-            if let si = ecData.seriesIndex, let sm = ec.getModel()?.getSeriesByIndex(si) {
+            if let si = ecData.seriesIndex, let sm = ec?.getModel()?.getSeriesByIndex(si) {
                 return sm
             }
             if let mt = ecData.componentMainType,
-               let cm = ec.getModel()?.getComponent(mt, ecData.componentIndex) {
+               let cm = ec?.getModel()?.getComponent(mt, ecData.componentIndex) {
                 return cm
             }
             cur = e.__hostTarget ?? (e.parent as? Element)
         }
-        return ComponentModel(nil, nil, ec.getModel())
+        return ComponentModel(nil, nil, ec?.getModel())
     }
     // upstream: `dispatchAction` is bound onto the api from `ecInstance` (availableMethods). Forward to
     //   the driver's ported round-trip (an action/view handler calls `api.dispatchAction(...)`).
     override func dispatchAction(_ payload: Payload, _ opt: DispatchActionOpt? = nil) {
-        ec.dispatchAction(payload, opt)
+        ec?.dispatchAction(payload, opt)
     }
 
     // upstream: the api's emphasis seam (`availableMethods`) binds `enterEmphasis`/`leaveEmphasis`/
     //   `enterBlur`/`leaveBlur`/`enterSelect`/`leaveSelect` to the module-level `util/states` functions.
-    //   These forward to the ported `states.*` element-state helpers (TASK 1). Views + the payload-driven
+    //   These forward to the ported `states.*` element-state helpers. Views + the payload-driven
     //   `updateDirectly` reach element state through these methods (echarts.ts `availableMethods`).
     // upstream: `api.getConnectedDataURL(opts)` — a data-URL string of the rendered chart. The port
     //   returns the ENCODED PNG/JPEG bytes rendered by the host-injected `ECharts.getRenderedImage`
     //   (nil in pure headless). See the SaveAsImage host seam note on ECharts.
     override func getConnectedDataURL(_ opts: [String: Any]) -> Data? {
-        return ec.getRenderedImage?(opts)
+        return ec?.getRenderedImage?(opts)
     }
     // PORT SEAM: upstream downloads the data URL via a DOM `<a download>`; the port hands the encoded
     //   bytes to the host's `ECharts.onSaveImage` callback.
     override func saveAsImage(_ data: Data, _ filename: String) {
-        ec.onSaveImage?(data, filename)
+        ec?.onSaveImage?(data, filename)
     }
     override func presentDataView(_ presentation: ToolboxDataViewPresentation) {
-        ec.onPresentDataView?(presentation)
+        ec?.onPresentDataView?(presentation)
     }
-    // Toolbox DataZoom box-select arm state (see ECharts.dataZoomSelectActive). Read by the feature's
-    //   `zoom` onclick (so the toggle survives the feature being rebuilt each render) + written by the
-    //   `takeGlobalCursor` action handler.
-    var dataZoomSelectActiveValue: Bool { ec.dataZoomSelectActive }
-    func setDataZoomSelectActive(_ active: Bool) { ec.dataZoomSelectActive = active }
 
     override func enterEmphasis(_ el: Element, _ highlightDigit: Double? = nil) {
         states.enterEmphasis(el, highlightDigit)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
     override func leaveEmphasis(_ el: Element, _ highlightDigit: Double? = nil) {
         states.leaveEmphasis(el, highlightDigit)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
     override func enterBlur(_ el: Element) {
         states.enterBlur(el)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
     override func leaveBlur(_ el: Element) {
         states.leaveBlur(el)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
     override func enterSelect(_ el: Element) {
         states.enterSelect(el)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
     override func leaveSelect(_ el: Element) {
         states.leaveSelect(el)
-        ec.markStatusToUpdate()
+        ec?.markStatusToUpdate()
     }
 }

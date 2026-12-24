@@ -50,10 +50,7 @@ import ZRenderKit
 //   import { GeoProjection, ProjectionStream } from '../../coord/geo/geoTypes';  → geoTypes.swift / Region.swift.
 //   import { MapOrGeoModel } from '../../coord/geo/geoCreator';  → `MapOrGeoModel` (= `ComponentModel`).
 //   import { updateRoamControllerSimply } from './roamHelper';
-//     → `updateGeoRoamControllerSimply` (component/helper/roamHelperGeo.swift — the GEO/MAP slice of
-//       roamHelper; it already bakes in upstream's MapDraw `isInSelf` (`coordinateSystem.containPoint`)
-//       and the `false`/`true` roam-type-default/zoomOnMouseWheel tail args, so those params are not
-//       re-passed here. `clipRect` IS passed (the helper grew the `clipRect:` param + `isInClip`).)
+//     → component/helper/roamHelper.swift.
 //   import { transformableGetLocalTransform } from 'zrender/src/core/Transformable';  → ZRenderKit.
 //   import { applyTransform } from 'zrender/src/core/vector';  → `vector.applyTransform` (value-returning, §10).
 
@@ -126,6 +123,24 @@ private func fixLineStyle(_ styleHost: ElementState) {
     styleHost.style = style
 }
 
+// note (ownership, PORTING §17): the registered map keeps a graphic for every `uid` that uses one. A chart may be
+//   dropped without `dispose()`, which would have called `MapDraw#remove`, so the group gives the graphic back when it goes
+//   away. The MapDraw itself can not do that, because the host may still paint the elements of a chart it has dropped.
+private final class SVGHostGroup: Group {
+    var freeGraphic: (() -> Void)?
+    deinit {
+        if let freeGraphic = self.freeGraphic {
+            _ = self.removeAll()
+            freeGraphic()
+        }
+    }
+}
+
+// `mapOrGeoModel.coordinateSystem`, a `Geo` of both.
+private func mapDrawCoordSys(_ mapOrGeoModel: MapOrGeoModel) -> Geo? {
+    return ((mapOrGeoModel as? GeoModel)?.coordinateSystem ?? (mapOrGeoModel as? MapSeriesModel)?.coordinateSystem) as? Geo
+}
+
 // upstream: class MapDraw
 // CONVENTIONS §4: TS `class` → Swift `final class` (reference identity — it owns a live scene subtree).
 public final class MapDraw {
@@ -136,7 +151,7 @@ public final class MapDraw {
     // upstream: private _controller: RoamController;
     //   upstream constructs it optimistically from `api.getZr()`. The Swift `getZr()` is
     //   Optional (a model-only ExtensionAPI has no zr), so this is an IUO — explicitly annotated
-    //   (MEMORY: a `let`-bound IUO infers `Optional`), and every use is nil-guarded.
+    //   (a `let`-bound IUO infers `Optional`), and every use is nil-guarded.
     private var _controller: RoamController!
 
     // upstream: readonly group: graphic.Group;
@@ -163,7 +178,7 @@ public final class MapDraw {
     private var _svgMapName: String?
 
     // upstream: private _svgGroup: graphic.Group;
-    private var _svgGroup: Group
+    private var _svgGroup: SVGHostGroup
 
     // upstream: private _svgGraphicRecord: GeoSVGGraphicRecord;
     private var _svgGraphicRecord: GeoSVGGraphicRecord?
@@ -184,7 +199,7 @@ public final class MapDraw {
 
         let regionsGroup = Group()
         self._regionsGroup = regionsGroup
-        let svgGroup = Group()
+        let svgGroup = SVGHostGroup()
         self._svgGroup = svgGroup
         _ = transformGroup.add(regionsGroup)
         _ = transformGroup.add(svgGroup)
@@ -224,11 +239,10 @@ public final class MapDraw {
 
         // upstream: const geo = mapOrGeoModel.coordinateSystem;
         //   `MapOrGeoModel` erases to `ComponentModel`, which declares no `coordinateSystem`
-        //   (each subclass does). `geoRoamHostCoordSys` (roamHelperGeo.swift) is the already-ported
-        //   GeoModel/MapSeriesModel dispatch for exactly this — reuse it (PORTING §2).
+        //   (each subclass does), see `mapDrawCoordSys`.
         //   note (§12): `Geo.view` is `View!` (genuinely nilable), so it is folded into the guard
         //   rather than force-unwrapped — matching `__updateOnOwnRoam` below.
-        guard let geo = geoRoamHostCoordSys(mapOrGeoModel), let viewCoordSys = geo.view else {
+        guard let geo = mapDrawCoordSys(mapOrGeoModel), let viewCoordSys = geo.view else {
             return
         }
 
@@ -273,17 +287,21 @@ public final class MapDraw {
             self._buildSVG(viewCoordSys, api, geo, mapOrGeoModel, data, isVisualEncodedByVisualMap)
         }
 
-        // upstream: updateRoamControllerSimply(mapOrGeoModel, api, this._controller,
-        //     (e, x, y) => mapOrGeoModel.coordinateSystem.containPoint([x, y]),
-        //     clipRect, () => { mapDraw._mouseDownFlag = false; }, false, true);
-        //   The ported `updateGeoRoamControllerSimply` already bakes in the `isInSelf` predicate and the
-        //   two tail args; its 4th param is the port's `onDispatched` seam, which is the natural home for
-        //   upstream's `onMouseDownOrPointerDown`-ish `_mouseDownFlag` reset. `clipRect` is passed through
-        //   to `RoamOption.isInClip` (the roam limit for a clipped geo), as upstream does.
         if let controller = self._controller {
-            updateGeoRoamControllerSimply(mapOrGeoModel, api, controller, clipRect: clipRect, { [weak self] in
-                self?._mouseDownFlag = false
-            })
+            updateRoamControllerSimply(
+                mapOrGeoModel,
+                api,
+                controller,
+                { [weak mapOrGeoModel] _, x, y in
+                    return mapOrGeoModel.flatMap(mapDrawCoordSys)?.containPoint([x, y]) ?? false
+                },
+                clipRect,
+                { [weak self] _ in
+                    self?._mouseDownFlag = false
+                },
+                false,
+                true
+            )
         }
 
         self._updateMapSelectHandler(mapOrGeoModel, regionsGroup, api, fromView)
@@ -291,7 +309,7 @@ public final class MapDraw {
 
     // upstream: __updateOnOwnRoam(mapOrGeoModel: MapOrGeoModel): void
     public func __updateOnOwnRoam(_ mapOrGeoModel: MapOrGeoModel) {
-        guard let geo = geoRoamHostCoordSys(mapOrGeoModel), let view = geo.view else {
+        guard let geo = mapDrawCoordSys(mapOrGeoModel), let view = geo.view else {
             return
         }
         applyViewCoordSysTransToElement(
@@ -317,11 +335,7 @@ public final class MapDraw {
         let regionsInfoByName: HashMap<RegionInfo> = createHashMap()
         let regionsGroup = self._regionsGroup
         let projection = geo.projection
-        // upstream: const projectionStream = projection && projection.stream;
-        //   TODO: the ported `GeoProjection` protocol (coord/geo/Region.swift) has NO `stream`
-        //   member yet (see the consolidation note in geoTypes.swift), so the d3-style
-        //   clip/resample stream path is unreachable; `projectPolys` below is ported and dormant.
-        let projectionStream: ((ProjectionStream) -> ProjectionStream)? = nil
+        let projectionStream = projection?.stream
 
         let transMt = transformableGetLocalTransform(
             viewCoordSysCopyTrans(nil, viewCoordSys, VIEW_COORD_SYS_TRANS_RAW)
@@ -384,7 +398,7 @@ public final class MapDraw {
 
                 // upstream: const silent = regionModel.get('silent', true); silent != null && (regionGroup.silent = silent);
                 if let silent = regionModel?.get("silent", true), !(silent is NSNull) {
-                    newGroup.silent = jsTruthy(silent)
+                    newGroup.silent = number.jsTruthy(silent)
                 }
 
                 regionsInfoByName.set(regionName, RegionInfo(dataIdx: dataIdx, regionModel: regionModel))
@@ -400,8 +414,9 @@ public final class MapDraw {
                     // upstream: let polys = [geometry.exterior].concat(geometry.interiors || []);
                     var polys: [[[Double]]] = [polyGeo.exterior]
                     polys.append(contentsOf: polyGeo.interiors ?? [])
-                    // upstream: if (projectionStream) { polys = projectPolys(polys, projectionStream); }
-                    //   (see the `projectionStream` TODO above.)
+                    if let projectionStream = projectionStream {
+                        polys = projectPolys(polys, projectionStream)
+                    }
                     for poly in polys {
                         var shape = PolygonShape()
                         shape.points = transformPolygonPoints(poly)
@@ -410,8 +425,10 @@ public final class MapDraw {
                 }
                 // LineString and MultiLineString
                 else if let lineGeo = geometry as? GeoJSONLineStringGeometry {
-                    let points = lineGeo.points
-                    // upstream: if (projectionStream) { points = projectPolys(points, projectionStream, true); }
+                    var points = lineGeo.points
+                    if let projectionStream = projectionStream {
+                        points = projectPolys(points, projectionStream, true)
+                    }
                     for pts in points {
                         var shape = PolylineShape()
                         shape.points = transformPolygonPoints(pts)
@@ -518,19 +535,13 @@ public final class MapDraw {
 
             // upstream: const silent = regionModel.get('silent', true); silent != null && (el.silent = silent);
             if let silent = regionModel?.get("silent", true), !(silent is NSNull) {
-                el.silent = jsTruthy(silent)
+                el.silent = number.jsTruthy(silent)
             }
 
             // We do not know how the SVG like so we'd better not to change z2.
             // Otherwise it might bring some unexpected result. For example,
             // an area hovered that make some inner city can not be clicked.
-            // upstream: (el as ECElement).z2EmphasisLift = 0;
-            //   TODO: no scene-graph class conforms to `ECElement` yet (util/types.swift models the
-            //   TS interface augmentation as a protocol), so this is a no-op cast — the states engine may
-            //   still apply the default emphasis z2 lift to an SVG region on hover.
-            if let ec = el as? ECElement {
-                ec.z2EmphasisLift = 0
-            }
+            states.getHighDownInner(el).z2EmphasisLift = 0
 
             // If self named:
             if namedItem.namedFrom == nil {
@@ -649,6 +660,7 @@ public final class MapDraw {
         if let resource = resource, resource.type == "geoSVG", let svgResource = resource as? GeoSVGResource {
             let svgGraphic = svgResource.useGraphic(self.uid)
             _ = self._svgGroup.add(svgGraphic.root)
+            self._svgGroup.freeGraphic = { [uid = self.uid] in svgResource.freeGraphic(uid) }
             self._svgGraphicRecord = svgGraphic
             self._svgMapName = mapName
         }
@@ -667,6 +679,7 @@ public final class MapDraw {
         self._svgGraphicRecord = nil
         self._svgDispatcherMap = nil
         _ = self._svgGroup.removeAll()
+        self._svgGroup.freeGraphic = nil
         self._svgMapName = nil
     }
 
@@ -701,7 +714,7 @@ public final class MapDraw {
         _ = regionsGroup.off("mousedown")
         _ = regionsGroup.off("click")
 
-        if jsTruthy(mapOrGeoModel.get("selectedMode")) {
+        if number.jsTruthy(mapOrGeoModel.get("selectedMode")) {
 
             // note (§12 / repo convention): `regionsGroup` is a strong descendant of `self.group`,
             //   which `self` owns, so a strong capture here closes a retain cycle that leaks the whole
@@ -769,7 +782,7 @@ private func applyOptionStyleForRegion(
 
     // Update the itemStyle if has data visual
     // no `dataIndex >= 0` guard — upstream has none, and `getItemVisual(-1, ...)` falls
-    //   through to the SERIES-level visual (SeriesData.swift:1128 is index-safe), which is how a region
+    //   through to the SERIES-level visual (it is index-safe), which is how a region
     //   with no matching data item still gets the series style/decal under visualMap encoding.
     if let data = data, let dataIndex = dataIndex {
         // Only visual color of each item will be used. It can be encoded by visualMap
@@ -819,14 +832,14 @@ private func resetLabelForRegion(
     guard let regionModel = regionModel else { return }
 
     // upstream: const isDataNaN = data && isNaN(data.get(data.mapDimension('value'), dataIdx) as number);
-    //   the value read goes through `mapDrawToNumber` (MEMORY: Int-vs-Double option/store trap —
+    //   the value read goes through `number.optionNumber` (Int-vs-Double option/store trap —
     //   `as? Double` returns nil for an Int/NSNumber-boxed store value, which would make EVERY region
     //   report NaN and draw a label). A missing `value` dimension is `isNaN(undefined)` upstream → true.
     var isDataNaN = false
     if let data = data, let dataIdx = dataIdx {
         if let valueDim = data.mapDimension("value") {
             let v = data.get(valueDim, dataIdx)
-            isDataNaN = (mapDrawToNumber(v) ?? Double.nan).isNaN
+            isDataNaN = (number.optionNumber(v) ?? Double.nan).isNaN
         }
         else {
             isDataNaN = true
@@ -836,7 +849,7 @@ private func resetLabelForRegion(
     var showLabelFromLayout = false
     if let data = data, let dataIdx = dataIdx,
        let itemLayout = data.getItemLayout(dataIdx) as? [String: Any] {
-        showLabelFromLayout = jsTruthy(itemLayout["showLabel"])
+        showLabelFromLayout = number.jsTruthy(itemLayout["showLabel"])
     }
 
     // In the following cases label will be drawn
@@ -846,24 +859,17 @@ private func resetLabelForRegion(
     if (isGeoModel(mapOrGeoModel) || isDataNaN) || showLabelFromLayout {
 
         // upstream: const query = !isGeoModel(mapOrGeoModel) ? dataIdx : regionName;
-        //   TODO (behavioural gap): `SetLabelStyleOpt.labelDataIndex` is a `Double?` (the numeric-index
-        //   form only), so a NAME-keyed geo query is not representable. For the geo component the formatted
-        //   region label is resolved eagerly here for the NORMAL state only and passed as `defaultText`
-        //   (same deviation as GeoView's inlined subset), so a per-state `formatter` under
-        //   `emphasis` / `select` / `blur` is silently ignored on geo-component regions. Fix by widening
-        //   `SetLabelStyleOpt` with a name-keyed `labelQuery`, or by resolving all four states eagerly
-        //   (`getFormattedLabel(regionName, state)`) into per-state `specifiedTextOpt` entries.
-        //   The map-series branch keeps the faithful `labelFetcher` + numeric `labelDataIndex`.
+        //   `SetLabelStyleOpt.labelDataIndex` is a number, so the fetcher of the geo component holds the region name.
         var opt = SetLabelStyleOpt()
         opt.defaultText = regionName
 
         // Consider dataIdx not found.
         if data == nil || (dataIdx ?? -1) >= 0 {
-            if isGeoModel(mapOrGeoModel) {
-                if let geoModel = mapOrGeoModel as? GeoModel,
-                   let formatted = geoModel.getFormattedLabel(regionName, "normal") {
-                    opt.defaultText = formatted
+            if let geoModel = mapOrGeoModel as? GeoModel {
+                opt.labelFetcher = LabelFetcherFn { _, status, _, _, _, _ in
+                    geoModel.getFormattedLabel(regionName, status?.rawValue)
                 }
+                opt.labelDataIndex = 0
             }
             else {
                 opt.labelFetcher = mapOrGeoModel as? DataFormatMixin
@@ -1001,18 +1007,14 @@ private func resetStateTriggerForRegion(
     _ regionName: String,
     _ regionModel: RegionModel?
 ) -> InnerFocus? {
-    // upstream: el.highDownSilentOnTouch = !!mapOrGeoModel.get('selectedMode');
-    //   (see the ECElement TODO in `_buildSVG` — no scene-graph class conforms yet.)
-    if let ec = el as? ECElement {
-        ec.highDownSilentOnTouch = jsTruthy(mapOrGeoModel.get("selectedMode"))
-    }
+    states.getHighDownInner(el).highDownSilentOnTouch = number.jsTruthy(mapOrGeoModel.get("selectedMode"))
     guard let regionModel = regionModel else { return nil }
     let emphasisModel = regionModel.getModel("emphasis")
     let focus: InnerFocus? = emphasisModel.get("focus")
     let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
     // upstream `emphasisModel.get('disabled')` is used as a JS boolean — route through `jsTruthy` so an
-    //   Int-boxed `1`/`0` in the option bag is not silently read as `false` (MEMORY: boxed-option trap).
-    let isDisabled = jsTruthy(emphasisModel.get("disabled"))
+    //   Int-boxed `1`/`0` in the option bag is not silently read as `false`.
+    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
     states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
     if isGeoModel(mapOrGeoModel), let geoModel = mapOrGeoModel as? GeoModel {
         states.enableComponentHighDownFeatures(el, geoModel, regionName)
@@ -1022,8 +1024,6 @@ private func resetStateTriggerForRegion(
 }
 
 // upstream: function projectPolys(rings, createStream, isLine?)
-//   TODO (dormant): reachable only once `GeoProjection.stream` lands (see the `projectionStream`
-//   TODO in `_buildGeoJSON`). Ported now so the stream path is a one-line wiring when it does.
 private func projectPolys(
     _ rings: [[[Double]]],   // Polygons include exterior and interiors. Or polylines.
     _ createStream: (ProjectionStream) -> ProjectionStream,
@@ -1088,11 +1088,9 @@ private func getRegionModel(_ mapOrGeoModel: MapOrGeoModel, _ regionName: String
 
 
 // ============================================================================
-// note helpers — NOT part of MapDraw.ts upstream. They bridge the dynamic
-// `[String: Any]` itemStyle bag (`Model.getItemStyle()`) onto the typed
-// `PathStyleProps`, reproducing upstream's duck-typed `el.setStyle(styleBag)`
-// MERGE. Mirrors the (private) `mapPathStyleFromDict` in MapView.swift —
-// delete both when the `util/graphic` `useStyle` dict bridge lands.
+// Helpers that are not part of MapDraw.ts. They bridge the dynamic `[String: Any]` itemStyle bag
+// (`Model.getItemStyle()`) onto the typed `PathStyleProps`, reproducing upstream's duck-typed
+// `el.setStyle(styleBag)` MERGE.
 // ============================================================================
 
 /// upstream `el.setStyle(normalStyle); el.style.strokeNoScale = true;` for a region element.
@@ -1104,18 +1102,18 @@ private func mapDrawSetStyleForRegion(_ el: Displayable, _ dict: [String: Any]) 
     var s = path.pathStyle ?? PathStyleProps()
     if let v = zrPaintFromStyleValue(dict["fill"]) { s.fill = v }
     if let v = zrPaintFromStyleValue(dict["stroke"]) { s.stroke = v }
-    if let v = mapDrawToNumber(dict["lineWidth"]) { s.lineWidth = v }
+    if let v = number.optionNumber(dict["lineWidth"]) { s.lineWidth = v }
     if let v = dict["lineCap"] as? String { s.lineCap = v }
     if let v = dict["lineJoin"] as? String { s.lineJoin = v }
-    if let v = mapDrawToNumber(dict["miterLimit"]) { s.miterLimit = v }
-    if let v = mapDrawToNumber(dict["opacity"]) { s.opacity = v }
-    if let v = mapDrawToNumber(dict["fillOpacity"]) { s.fillOpacity = v }
-    if let v = mapDrawToNumber(dict["strokeOpacity"]) { s.strokeOpacity = v }
-    if let v = mapDrawToNumber(dict["shadowBlur"]) { s.shadowBlur = v }
+    if let v = number.optionNumber(dict["miterLimit"]) { s.miterLimit = v }
+    if let v = number.optionNumber(dict["opacity"]) { s.opacity = v }
+    if let v = number.optionNumber(dict["fillOpacity"]) { s.fillOpacity = v }
+    if let v = number.optionNumber(dict["strokeOpacity"]) { s.strokeOpacity = v }
+    if let v = number.optionNumber(dict["shadowBlur"]) { s.shadowBlur = v }
     if let v = dict["shadowColor"] as? String { s.shadowColor = v }
-    if let v = mapDrawToNumber(dict["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = mapDrawToNumber(dict["shadowOffsetY"]) { s.shadowOffsetY = v }
-    if let v = mapDrawToNumber(dict["lineDashOffset"]) { s.lineDashOffset = v }
+    if let v = number.optionNumber(dict["shadowOffsetX"]) { s.shadowOffsetX = v }
+    if let v = number.optionNumber(dict["shadowOffsetY"]) { s.shadowOffsetY = v }
+    if let v = number.optionNumber(dict["lineDashOffset"]) { s.lineDashOffset = v }
     if let pat = dict["decal"] as? ZRenderKit.Pattern { s.decal = pat }
     if let dash = dict["lineDash"] as? [Double] { s.lineDash = .values(dash) }
     else if let dashi = dict["lineDash"] as? [Int] { s.lineDash = .values(dashi.map { Double($0) }) }
@@ -1123,23 +1121,4 @@ private func mapDrawSetStyleForRegion(_ el: Displayable, _ dict: [String: Any]) 
     // upstream: el.style.strokeNoScale = true;
     s.strokeNoScale = true
     path.useStyle(s)
-}
-
-/// Coerce a dynamic option value to Double, tolerating Int boxing (MEMORY: Int-vs-Double option-read trap).
-private func mapDrawToNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` on `get(...)`) — CONVENTIONS §6.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
 }

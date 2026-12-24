@@ -5,6 +5,7 @@
 // longer possible to tell whether the caller explicitly provided edgeDistance.
 
 import Foundation
+import ZRenderKit
 
 /// Migrate the deprecated pie/gauge edge-aligned label margin to `edgeDistance`.
 ///
@@ -51,13 +52,9 @@ private func compatPieSeries(_ seriesOption: inout [String: Any]) {
 
 private func compatPieLabel(_ label: inout [String: Any]) {
     guard (label["alignTo"] as? String) == "edge",
-          !isNullish(label["margin"]),
-          isNullish(label["edgeDistance"])
+          !util.isNull(label["margin"]),
+          util.isNull(label["edgeDistance"])
     else { return }
 
     label["edgeDistance"] = label["margin"]
-}
-
-private func isNullish(_ value: Any?) -> Bool {
-    value == nil || value is NSNull
 }

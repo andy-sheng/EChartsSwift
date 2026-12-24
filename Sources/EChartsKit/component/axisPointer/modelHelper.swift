@@ -43,11 +43,10 @@ import ZRenderKit
 //      shared with `axisInfo.linkGroup`, so it must be a class (JS object semantics).
 public final class LinkGroup {
     // mapper: AxisPointerOption['link'][number]['mapper']
-    //   -> the user link `mapper` callback. TODO: link-group value mapping (`axisTrigger`'s
-    //      cross-axis linking) is deferred; the callback is stored opaquely as `Any?`.
+    //   -> the user link `mapper` callback, stored opaquely as `Any?` (invoked in axisTrigger.swift).
     public var mapper: Any?
     // { [axisKey]: AxisInfo }
-    public var axesInfo: [String: AxisInfo] = [:]
+    public let axesInfo: HashMap<AxisInfo> = createHashMap()
     public init() {}
 }
 
@@ -66,7 +65,8 @@ public final class AxisInfo {
     public let useHandle: Bool
     public var seriesModels: [SeriesModel]
 
-    public var linkGroup: LinkGroup?
+    // note (ownership, PORTING.md §17): weak. A group refers to its members; `CollectionResult` owns both.
+    public weak var linkGroup: LinkGroup?
     public var seriesDataCount: Int?
 
     public init(
@@ -99,14 +99,18 @@ public final class AxisInfo {
 // interface CollectionResult { ... }
 //   -> reference type: populated across `collect` / `collectAxesInfo` / `collectSeriesInfo` by
 //      mutating its nested dictionaries in place (JS object aliasing).
+//   `HashMap` and not a Swift Dictionary, because the order of the axes decides the order of the
+//      blocks in the tooltip, of the formatter params and of the events. JS objects keep insertion order.
 public final class CollectionResult {
     // { [coordSysKey]: { [axisKey]: AxisInfo } }
-    public var coordSysAxesInfo: [String: [String: AxisInfo]] = [:]
+    public let coordSysAxesInfo: HashMap<HashMap<AxisInfo>> = createHashMap()
     // { [axisKey]: AxisInfo }
-    public var axesInfo: [String: AxisInfo] = [:]
+    public let axesInfo: HashMap<AxisInfo> = createHashMap()
     // { [coordSysKey]: CoordinateSystemMaster }
-    public var coordSysMap: [String: CoordinateSystemMaster] = [:]
+    public let coordSysMap: HashMap<CoordinateSystemMaster> = createHashMap()
     public var seriesInvolved: Bool = false
+    // note (ownership, PORTING.md §17): owner of the groups that the axis infos refer to.
+    var linkGroups: [LinkGroup] = []
     public init() {}
 }
 
@@ -154,8 +158,9 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
         }
 
         let coordSysKey = makeKey(coordSysModel)
-        var axesInfoInCoordSys: [String: AxisInfo] = [:]
-        result.coordSysMap[coordSysKey] = coordSys
+        let axesInfoInCoordSys: HashMap<AxisInfo> = createHashMap()
+        result.coordSysAxesInfo.set(coordSysKey, axesInfoInCoordSys)
+        result.coordSysMap.set(coordSysKey, coordSys)
 
         // Set tooltip (like 'cross') is a convenient way to show axisPointer
         // for user. So we enable setting tooltip on coordSys model.
@@ -164,10 +169,12 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
         // fromTooltip: true | false | 'cross'
         // triggerTooltip: true | false | null
         func saveTooltipAxisInfo(_ fromTooltip: FromTooltip, _ triggerTooltipIn: Bool?, _ axis: Axis) {
-            var axisPointerModel: Model = axis.model.getModel("axisPointer", globalAxisPointerModel)
+            // note (ownership, PORTING.md §17): `holdParentWeakly`, because `globalAxisPointerModel.coordSysAxesInfo`
+            //   keeps the model.
+            var axisPointerModel: Model = axis.model.getModel("axisPointer", globalAxisPointerModel).holdParentWeakly()
 
             let axisPointerShow = axisPointerModel.get("show")
-            if !jsTruthy(axisPointerShow) || (
+            if !number.jsTruthy(axisPointerShow) || (
                 (axisPointerShow as? String) == "auto"
                 && fromTooltip == .no
                 && !isHandleTrigger(axisPointerModel)
@@ -177,7 +184,7 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
 
             var triggerTooltip = triggerTooltipIn
             if triggerTooltip == nil {
-                triggerTooltip = jsTruthy(axisPointerModel.get("triggerTooltip"))
+                triggerTooltip = number.jsTruthy(axisPointerModel.get("triggerTooltip"))
             }
 
             axisPointerModel = (fromTooltip != .no)
@@ -187,8 +194,8 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
                 )
                 : axisPointerModel
 
-            let snap = jsTruthy(axisPointerModel.get("snap"))
-            let triggerEmphasis = jsTruthy(axisPointerModel.get("triggerEmphasis"))
+            let snap = number.jsTruthy(axisPointerModel.get("snap"))
+            let triggerEmphasis = number.jsTruthy(axisPointerModel.get("triggerEmphasis"))
             let axisKey = makeKey(axis.model)
             let involveSeries = (triggerTooltip ?? false) || snap || axis.type == "category"
 
@@ -206,8 +213,8 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
                 seriesModels: [],
                 linkGroup: nil
             )
-            result.axesInfo[axisKey] = axisInfo
-            axesInfoInCoordSys[axisKey] = axisInfo
+            result.axesInfo.set(axisKey, axisInfo)
+            axesInfoInCoordSys.set(axisKey, axisInfo)
             result.seriesInvolved = result.seriesInvolved || involveSeries
 
             if let groupIndex = getLinkGroupIndex(linksOption, axis) {
@@ -217,8 +224,9 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
                 } else {
                     linkGroup = LinkGroup()
                     linkGroups[groupIndex] = linkGroup
+                    result.linkGroups.append(linkGroup)
                 }
-                linkGroup.axesInfo[axisKey] = axisInfo
+                linkGroup.axesInfo.set(axisKey, axisInfo)
                 linkGroup.mapper = (linksOption[groupIndex] as? [String: Any])?["mapper"]
                 axisInfo.linkGroup = linkGroup
             }
@@ -236,7 +244,7 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
         if globalTooltipModel != nil
             // If tooltip.showContent is set as false, tooltip will not
             // show but axisPointer will show as normal.
-            && jsTruthy(baseTooltipModel.get("show")) {
+            && number.jsTruthy(baseTooltipModel.get("show")) {
             // Compatible with previous logic. But series.tooltip.trigger: 'axis'
             // or series.data[n].tooltip.trigger: 'axis' are not support any more.
             let triggerAxis = (baseTooltipModel.get("trigger") as? String) == "axis"
@@ -255,11 +263,6 @@ private func collectAxesInfo(_ result: CollectionResult, _ ecModel: GlobalModel,
                 }
             }
         }
-
-        // Write the per-coordSys axis map back (upstream aliases `result.coordSysAxesInfo[key] = {}`
-        // and mutates it by reference; Swift dicts are value types, so assign the populated copy —
-        // always, so an axis-less coordSys still gets the empty-`{}` entry).
-        result.coordSysAxesInfo[coordSysKey] = axesInfoInCoordSys
     }
 }
 
@@ -325,7 +328,8 @@ private func makeAxisPointerModel(
 
     return axis.model.getModel(
         "axisPointer",
-        Model(volatileOption, globalAxisPointerModel, ecModel)
+        // note (ownership, PORTING.md §17): `holdParentWeakly`, see `collectAxesInfo`.
+        Model(volatileOption, globalAxisPointerModel, ecModel).holdParentWeakly()
     )
 }
 
@@ -336,19 +340,8 @@ private func collectSeriesInfo(_ result: CollectionResult, _ ecModel: GlobalMode
         let seriesTooltipShow = seriesModel.get(["tooltip", "show"], true)
 
         // Resolve the series' coord-sys model + a per-axis membership test. Upstream is generic
-        //  (`coordSys.getAxis(axis.dim) === axis`), but here we narrow to the CONCRETE coord-sys type:
-        //  neither `Cartesian2D.getAxis(_ dim: DimensionName)` (non-optional param) nor `Single.getAxis()`
-        //  (no param) witnesses the `CoordinateSystem` protocol's `getAxis(_ dim: DimensionName?) -> Axis?`
-        //  requirement, so an existential cast would bind the nil-returning protocol default → `nil === axis`
-        //  is always false → `axisInfo.seriesModels` never populates → the axis tooltip never appears.
-        //  - Cartesian2D: `getAxis(axis.dim)` (grid, x/y).
-        //  - Single: themeRiver / streamgraph on the SINGLE coord sys — exactly one axis, so match it
-        //    directly (this is what makes trigger:'axis' tooltip work for themeRiver). Mirrors
-        //    findPointFromSeries.swift.
-        //  - Polar: `getAxis(axis.dim)` (radius/angle) — `Polar.getAxis(_ dim: DimensionName) -> Axis`
-        //    (non-optional) does not witness the protocol's optional-returning requirement either, so it
-        //    is narrowed here too; this makes trigger:'axis' tooltip populate seriesModels for polar series.
-        //  TODO: other coord systems still out of scope.
+        //  (`coordSys.getAxis(axis.dim) === axis`); here it is written out for the coord systems that have
+        //  `getTooltipAxes`.
         let coordSysModel: ComponentModel?
         let belongsToAxis: (Axis) -> Bool
         if let coordSys = seriesModel.coordinateSystem as? Cartesian2D {
@@ -364,21 +357,21 @@ private func collectSeriesInfo(_ result: CollectionResult, _ ecModel: GlobalMode
             belongsToAxis = { axis in coordSys.getAxis(axis.dim) === axis }
         }
         else {
-            return   // !coordSys (or a coord system whose tooltip-axis series info is not ported)
+            return   // !coordSys (or a coord system without tooltip axes)
         }
         guard let coordSysModel = coordSysModel else {
             return   // !coordSys.model
         }
         if (seriesTooltipTrigger as? String) == "none"
             || (seriesTooltipTrigger as? Bool) == false
+            || (seriesTooltipTrigger as? String) == "item"
             || (seriesTooltipShow as? Bool) == false
             || (seriesModel.get(["axisPointer", "show"], true) as? Bool) == false {
             return
         }
 
         // each(result.coordSysAxesInfo[makeKey(coordSys.model)], function (axisInfo) { ... });
-        let axesInfoMap = result.coordSysAxesInfo[makeKey(coordSysModel)] ?? [:]
-        for (_, axisInfo) in axesInfoMap {
+        result.coordSysAxesInfo.get(makeKey(coordSysModel))?.each { axisInfo, _ in
             if belongsToAxis(axisInfo.axis) {
                 axisInfo.seriesModels.append(seriesModel)
                 if axisInfo.seriesDataCount == nil {
@@ -439,6 +432,20 @@ private func checkPropInLink(_ linkPropValue: Any?, _ axisPropValue: Any?) -> Bo
     return looseEq(linkPropValue, axisPropValue)
 }
 
+/// Writes `status`, `value` and `seriesDataIndices` of an axis pointer.
+///
+/// upstream mutates `axisPointerModel.option`, which is the same object as `axisModel.option.axisPointer`.
+///   So they survive a merging `setOption`, and the pointer stays where it is. Here the option is a value, hence it is
+///   written to both.
+func setAxisPointerOption(_ axisInfo: AxisInfo, _ option: [String: Any]) {
+    axisInfo.axisPointerModel.option = option
+    let axisModel: AxisBaseModel? = axisInfo.axis.model
+    if let axisModel = axisModel, var axisOption = axisModel.option as? [String: Any] {
+        axisOption["axisPointer"] = option
+        axisModel.option = axisOption
+    }
+}
+
 public func fixValue(_ axisModel: AxisBaseModel) {
     guard let axisInfo = getAxisInfo(axisModel) else {
         return
@@ -446,9 +453,7 @@ public func fixValue(_ axisModel: AxisBaseModel) {
 
     let axisPointerModel = axisInfo.axisPointerModel
     let scale = axisInfo.axis.scale
-    guard var option = axisPointerModel.option as? [String: Any] else {
-        return
-    }
+    var option = axisPointerModel.option as? [String: Any] ?? [:]
     let status = axisPointerModel.get("status")
     let rawValue = axisPointerModel.get("value")
 
@@ -485,7 +490,7 @@ public func fixValue(_ axisModel: AxisBaseModel) {
         option["status"] = axisInfo.axis.scale.isBlank() ? "hide" : "show"
     }
 
-    axisPointerModel.option = option
+    setAxisPointerOption(axisInfo, option)
 }
 
 public func getAxisInfo(_ axisModel: AxisBaseModel) -> AxisInfo? {
@@ -494,7 +499,7 @@ public func getAxisInfo(_ axisModel: AxisBaseModel) -> AxisInfo? {
     guard let coordSysAxesInfo = apModel?.coordSysAxesInfo as? CollectionResult else {
         return nil
     }
-    return coordSysAxesInfo.axesInfo[makeKey(axisModel)]
+    return coordSysAxesInfo.axesInfo.get(makeKey(axisModel))
 }
 
 public func getAxisPointerModel(_ axisModel: AxisBaseModel) -> Model? {
@@ -503,7 +508,7 @@ public func getAxisPointerModel(_ axisModel: AxisBaseModel) -> Model? {
 }
 
 private func isHandleTrigger(_ axisPointerModel: Model) -> Bool {
-    return jsTruthy(axisPointerModel.get(["handle", "show"]))
+    return number.jsTruthy(axisPointerModel.get(["handle", "show"]))
 }
 
 /**
@@ -514,40 +519,14 @@ public func makeKey(_ model: ComponentModel) -> String {
     return model.type + "||" + model.id
 }
 
-// `viewHelper.buildLabelElOption` — the drawn crosshair label *element* build
-//   (an `AxisPointerElementOption`) lives in `component/axisPointer/viewHelper.ts` and is ported in
-//   the sibling `viewHelper.swift` (not here in modelHelper). `axisTrigger` (this phase) consumes only
-//   the collected models (`collect` / `getAxisPointerModel` / `makeKey`) + their coordSys / value / status above.
-
-// --- JS truthiness (shared local helper; mirrors the sibling `jsTruthy` in coord/View.swift etc.) ---
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}
-
 // Loose scalar equality for link matching: numbers compare numerically (guards the Int-vs-Double
 // option-read trap — axis `componentIndex` is Double while option indices box as Int), strings by value.
 private func looseEq(_ a: Any?, _ b: Any?) -> Bool {
     if let x = a as? String, let y = b as? String {
         return x == y
     }
-    if let x = asDouble(a), let y = asDouble(b) {
+    if let x = number.optionNumber(a), let y = number.optionNumber(b) {
         return x == y
     }
     return false
-}
-
-private func asDouble(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    default: return nil
-    }
 }

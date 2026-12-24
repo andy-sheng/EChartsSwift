@@ -1,6 +1,6 @@
 // lines-effect — a lines series with the flying-trail `effect` on. Renders on BOTH panes: native
 // (EChartsKit's LinesView draws the static Line/BezierCurve PLUS a moving `createSymbol` trail symbol
-// animated along each line via a looping animator — chart/lines/EffectLine.swift) and real echarts.js.
+// animated along each line via a looping animator — chart/helper/EffectLine.swift) and real echarts.js.
 // The headless native PNG advances every animator to a fixed frame, so the trail symbols appear
 // partway along each line rather than frozen at the start.
 extension EChartsDemoRegistry {

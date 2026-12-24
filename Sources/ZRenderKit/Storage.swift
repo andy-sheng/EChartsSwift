@@ -13,7 +13,7 @@ import Foundation
 // import { NullUndefined } from './core/types';                → modeled as Optional (CONVENTIONS §6)
 
 // upstream uses `timsort` ("because in most case elements are partially sorted").
-//   No timsort has been ported (Phase 0 has none). We use Swift's standard-library sort, which
+//   timsort is not ported. We use Swift's standard-library sort, which
 //   is GUARANTEED STABLE as of Swift 5 (SE-0372) — so equal-priority elements keep their
 //   insertion order, matching timsort's stable behavior that this code relies on for the
 //   (zlevel, z, z2, insertion) ordering. See `updateDisplayList`.
@@ -45,6 +45,11 @@ public final class Storage {
     private var _displayList: [Displayable] = []
 
     private var _displayListLen: Int = 0
+
+    // the groups of the elements in `_displayList`. An element of the list can be hit until the
+    //   next refresh, also when it was removed in the meantime, and the event bubbles to its old parents.
+    //   Upstream's elements reference their parent; here `parent` is weak.
+    private var _displayListGroups: [Element] = []
 
     public init() {}
 
@@ -84,6 +89,7 @@ public final class Storage {
      */
     public func updateDisplayList(_ includeIgnore: Bool? = nil) {
         self._displayListLen = 0
+        self._displayListGroups.removeAll(keepingCapacity: true)
 
         let roots = self._roots
         for i in 0..<roots.count {
@@ -186,6 +192,8 @@ public final class Storage {
             // Mark group clean here
             el.__dirty = 0
 
+            self._displayListGroups.append(el)
+
         }
         else {
             let disp = el as! Displayable
@@ -271,6 +279,7 @@ public final class Storage {
     public func delAllRoots() {
         self._roots = []
         self._displayList = []
+        self._displayListGroups = []
         self._displayListLen = 0
 
         return
@@ -287,6 +296,7 @@ public final class Storage {
         // upstream sets `_displayList = null; _roots = null`. The Swift fields are
         //   non-optional arrays; cleared to empty rather than nil.
         self._displayList = []
+        self._displayListGroups = []
         self._roots = []
     }
 

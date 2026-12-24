@@ -63,6 +63,20 @@ final class MapSVGTests: XCTestCase {
         XCTAssertTrue(el.currentStates.isEmpty, "downplay must clear the region emphasis")
     }
 
+    /// The paint order of an SVG is left as it is: a region that is lifted could cover others inside of it.
+    func test_geoSVG_emphasisDoesNotLiftTheRegion() throws {
+        ECharts.registerMap("liftSVG", ["svg": toySVG] as [String: Any])
+        let ec = ECharts(width: 520, height: 320)
+        ec.setOption(["animation": false, "geo": ["map": "liftSVG"] as [String: Any]])
+        let geoView = try XCTUnwrap(ec._componentsViews.compactMap { $0 as? GeoView }.first)
+        let el = try XCTUnwrap(geoView.findHighDownDispatchers("alpha")?.first as? Path)
+        XCTAssertEqual(el.z2, 0)
+        states.enterEmphasis(el)
+        states.applyElementStates(el)
+        XCTAssertEqual(el.currentStates, ["emphasis"])
+        XCTAssertEqual(el.z2, 0)
+    }
+
     // MARK: (b) region name labels
 
     func test_geoSVG_namedRegions_getNameLabels() {

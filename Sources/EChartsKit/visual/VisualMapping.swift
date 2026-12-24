@@ -36,7 +36,7 @@ typealias Normalizer = (VisualMapping, RawValue?) -> NormalizedValue
 // upstream: interface ColorMapper {
 //     (this, value: RawValue | NormalizedValue, isNormalized?: boolean, out?: number[]): ColorString | number[]
 // }
-// DEFERRED usage helper. Return is ColorString | number[] modeled as `Any`.
+// Return is ColorString | number[] modeled as `Any`.
 public typealias ColorMapper = (_ value: Any, _ isNormalized: Bool, _ out: [Double]?) -> Any
 // upstream: interface DoMap { (this, normalzied?, value?): VisualValue }
 typealias DoMap = (VisualMapping, NormalizedValue, RawValue?) -> VisualValue?
@@ -145,7 +145,7 @@ public struct VisualMappingOption {
     public init() {}
 
     /**
-     * Bridge the dynamic `[String: Any]` mapping-option bag that the (still-deferred) visualMap /
+     * Bridge the dynamic `[String: Any]` mapping-option bag that the visualMap /
      * treemap / sankey consumers build. Numeric fields are read through the Int|Double coercion
      * helper (never a bare `as? Double`), per the port's INT-vs-DOUBLE trap.
      */
@@ -164,7 +164,7 @@ public struct VisualMappingOption {
                 p.close = coerceDoubleArray(d["close"])
                 p.text = d["text"] as? String
                 p.visual = d["visual"] as? [String: Any]
-                if let idx = d["index"] { p.index = asDouble(idx) }
+                if let idx = d["index"] { p.index = number.numberCoerce(idx) }
                 return p
             }
         }
@@ -302,7 +302,7 @@ final class VisualMapping {
                 },
                 category: doMapCategory,
                 piecewise: { mapping, normalized, value in
-                    var result = getSpecifiedVisual(mapping, asDouble(value))
+                    var result = getSpecifiedVisual(mapping, number.numberCoerce(value))
                     if result == nil {
                         result = color.stringify(
                             color.fastLerp(normalized, mapping.option.parsedVisual) ?? [],
@@ -320,7 +320,7 @@ final class VisualMapping {
                     return { (value: Any, isNormalized: Bool, _ out: [Double]?) -> Any in
                         var value: Any = value
                         if !isNormalized { value = mapping._normalizeData(value) }
-                        return doMapCategory(mapping, asDouble(value), nil) as Any
+                        return doMapCategory(mapping, number.numberCoerce(value), nil) as Any
                     }
                 }
                 else {
@@ -328,7 +328,7 @@ final class VisualMapping {
                         // If output rgb array
                         // which will be much faster and useful in pixel manipulation
                         let returnRGBArray = out != nil
-                        let v: Double = !isNormalized ? mapping._normalizeData(value) : asDouble(value)
+                        let v: Double = !isNormalized ? mapping._normalizeData(value) : number.numberCoerce(value)
                         let res = color.fastLerp(v, thisOption.parsedVisual, out)
                         return returnRGBArray ? (res as Any) : (color.stringify(res ?? [], "rgba") as Any)
                     }
@@ -390,7 +390,7 @@ final class VisualMapping {
                 linear: doMapToArray,
                 category: doMapCategory,
                 piecewise: { mapping, normalized, value in
-                    var result = getSpecifiedVisual(mapping, asDouble(value))
+                    var result = getSpecifiedVisual(mapping, number.numberCoerce(value))
                     if result == nil {
                         result = doMapToArray(mapping, normalized, nil)
                     }
@@ -526,15 +526,14 @@ final class VisualMapping {
             return []
         }
 
-        // Swift dictionaries have no source insertion order, so establish the actual dependency
-        // deterministically: the base `color` mapping must run before colorLightness/colorAlpha/etc.
-        // Preserve all unrelated visual types in their collected order.
-        if let colorIndex = types.firstIndex(of: "color"),
-           let firstDerivedIndex = types.firstIndex(where: { $0 != "color" && $0.hasPrefix("color") }),
-           colorIndex > firstDerivedIndex {
-            types.remove(at: colorIndex)
-            types.insert("color", at: firstDerivedIndex)
+        // upstream sorts with a comparator that puts 'color' in front of colorSaturation, colorAlpha, ... and says
+        //   "after" for every other pair, which in V8 reverses them. A dictionary has no order, and `opacity` and
+        //   `color` both write the opacity of a gradient, so all of them get a fixed one (PORTING §16): that of
+        //   echarts.js for the usual `{color, opacity}`.
+        func rank(_ type: String) -> Int {
+            return type == "opacity" ? 0 : type == "color" ? 2 : type.hasPrefix("color") ? 3 : 1
         }
+        types.sort { (rank($0), $0) < (rank($1), $1) }
 
         return types
     }
@@ -559,10 +558,8 @@ final class VisualMapping {
     // upstream types `value: number`, but the parameter is loosely used — for a `categories`
     //   visualMap the caller passes the raw CATEGORY VALUE, which can be a string (e.g. a food-group
     //   name). The equality clause below (`pieceValue === value || (isString(pieceValue) && pieceValue ===
-    //   value + '')`) relies on that. Narrowing `value` to `Double` (as the old port did) coerced string
-    //   categories to NaN, so a piecewise-categories visualMap never matched any piece → every datum fell
-    //   to outOfRange. Kept as `Any?` here to preserve the string path; the interval / findClosest math
-    //   below reads it through `numValue = asDouble(value)` (NaN for non-numeric, which correctly matches
+    //   value + '')`) relies on that. The interval / findClosest math
+    //   below reads it through `numValue = number.numberCoerce(value)` (NaN for non-numeric, which correctly matches
     //   no numeric interval).
     static func findPieceIndex(
         _ value: Any?,
@@ -571,7 +568,7 @@ final class VisualMapping {
     ) -> Double? {
         var possibleI: Double? = nil
         var abs = Double.infinity
-        let numValue = asDouble(value)
+        let numValue = number.numberCoerce(value)
 
         // upstream `updatePossible` is a hoisted function declaration; defined up front here.
         func updatePossible(_ val: Double, _ index: Int) {
@@ -595,7 +592,7 @@ final class VisualMapping {
                     || (util.isString(pieceValue) && (pieceValue as? String) == jsLooseStr(value)) {
                     return Double(i)
                 }
-                if findClosestWhenOutside { updatePossible(asDouble(pieceValue), i) }
+                if findClosestWhenOutside { updatePossible(number.numberCoerce(pieceValue), i) }
             }
         }
 
@@ -751,7 +748,7 @@ private func makePartialColorVisualHandler(
             //   color string, so unwrap the enum first; otherwise the `as? String` guard inside applyValue
             //   fails and every mapped color collapses to nil (→ black). Mirrors `symbolColorString`.
             let baseColor = visualMapColorString(getter("color"))
-            setter("color", applyValue(baseColor, asDouble(colorChannel)))
+            setter("color", applyValue(baseColor, number.numberCoerce(colorChannel)))
         },
         _normalizedToVisual: createNormalizedToNumericVisual([0, 1])
     )
@@ -759,10 +756,11 @@ private func makePartialColorVisualHandler(
 
 private func doMapToArray(_ mapping: VisualMapping, _ normalized: NormalizedValue, _ value: RawValue?) -> VisualValue? {
     let visual = asAnyOptArray(mapping.option.visual)
-    let idx = Int(number.mathRound(number.linearMap(normalized, [0, 1], [0, Double(visual.count - 1)], true)))
-    let el = (idx >= 0 && idx < visual.count) ? visual[idx] : nil
+    // NaN for a datum without a value
+    let idx = Int(exactly: number.mathRound(number.linearMap(normalized, [0, 1], [0, Double(visual.count - 1)], true)))
+    let el = idx.flatMap { $0 >= 0 && $0 < visual.count ? visual[$0] : nil }
     // upstream: `visual[...] || {}`  (TODO {}?)
-    return jsTruthy(el) ? el : [String: Any]()
+    return number.jsTruthy(el) ? el : [String: Any]()
 }
 
 private func makeApplyVisual(_ visualType: String) -> (VisualMapping, RawValue, VisualValueGetter, VisualValueSetter) -> Void {
@@ -774,13 +772,14 @@ private func makeApplyVisual(_ visualType: String) -> (VisualMapping, RawValue, 
 private func doMapCategory(_ mapping: VisualMapping, _ normalized: NormalizedValue, _ value: RawValue?) -> VisualValue? {
     let visual = asAnyOptArray(mapping.option.visual)
     let count = visual.count
+    guard let normalized = Int(exactly: normalized) else { return nil }
     let idx: Int
-    if mapping.option.loop == true && normalized != CATEGORY_DEFAULT_VISUAL_INDEX {
+    if mapping.option.loop == true && normalized != Int(CATEGORY_DEFAULT_VISUAL_INDEX) {
         // JS `normalized % visual.length`
-        idx = count == 0 ? Int(normalized) : Int(normalized).jsMod(count)
+        idx = count == 0 ? normalized : normalized.jsMod(count)
     }
     else {
-        idx = Int(normalized)
+        idx = normalized
     }
     if idx == Int(CATEGORY_DEFAULT_VISUAL_INDEX) {
         return mapping.option.categoryDefaultVisual   // arr[-1]
@@ -807,7 +806,7 @@ private func createNormalizedToNumericVisual(_ sourceExtent: [Double]) -> Normal
         },
         category: doMapCategory,
         piecewise: { mapping, normalized, value in
-            var result = getSpecifiedVisual(mapping, asDouble(value))
+            var result = getSpecifiedVisual(mapping, number.numberCoerce(value))
             if result == nil {
                 result = number.linearMap(normalized, sourceExtent, visualAsDoublePair(mapping.option), true)
             }
@@ -858,12 +857,12 @@ private func setVisualToOption(_ thisOption: VisualMappingInnerOption, _ visualA
 // upstream: const normalizers: { [key in MappingMethod]: Normalizer }
 private let normalizers: [MappingMethod: Normalizer] = [
     "linear": { mapping, value in
-        number.linearMap(asDouble(value), mapping.option.dataExtent ?? [], [0, 1], true)
+        number.linearMap(number.numberCoerce(value), mapping.option.dataExtent ?? [], [0, 1], true)
     },
 
     "piecewise": { mapping, value in
         let pieceList = mapping.option.pieceList ?? []
-        let pieceIndex = VisualMapping.findPieceIndex(asDouble(value), pieceList, true)
+        let pieceIndex = VisualMapping.findPieceIndex(number.numberCoerce(value), pieceList, true)
         if let pieceIndex = pieceIndex {
             return number.linearMap(pieceIndex, [0, Double(pieceList.count - 1)], [0, 1], true)
         }
@@ -877,7 +876,7 @@ private let normalizers: [MappingMethod: Normalizer] = [
             index = mapping.option.categoryMap[categoryKey(value)]
         }
         else {
-            index = value == nil ? nil : asDouble(value)   // ordinal value
+            index = value == nil ? nil : number.numberCoerce(value)   // ordinal value
         }
         return index == nil ? CATEGORY_DEFAULT_VISUAL_INDEX : index!
     },
@@ -894,42 +893,9 @@ private func littleThan(_ close: Double, _ a: Double, _ b: Double) -> Bool {
 
 // MARK: - Port helpers (not upstream symbols)
 
-/// Int|Double|NSNumber|String -> Double coercion (never a bare `as? Double`, per the INT-vs-DOUBLE trap).
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
-/// JS truthiness shim (`nil`/`NSNull`/`false`/`0`/`NaN`/`""` are falsy).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// JS `value + ''` for a number (matches color.numToStr behavior: integral values print without ".0").
-private func jsNumStr(_ n: Double) -> String {
-    if n.isNaN { return "NaN" }
-    if n.isInfinite { return n > 0 ? "Infinity" : "-Infinity" }
-    if n == n.rounded(.towardZero) && Swift.abs(n) < 1e16 {
-        return String(Int(n))
-    }
-    return String(n)
-}
-
 /// JS object key coercion for a category value (number -> its JS string form, string -> itself).
 private func categoryKey(_ v: Any?) -> String {
-    if let s = v as? String { return s }
-    if let d = v as? Double { return jsNumStr(d) }
-    if let i = v as? Int { return String(i) }
-    return String(describing: v ?? "")
+    return v == nil ? "" : number.jsString(v)
 }
 
 /// Read a (possibly `[Any]` or `[Any?]`) normalized visual array as `[Any?]` (holes = nil).
@@ -941,7 +907,8 @@ private func asAnyOptArray(_ v: Any?) -> [Any?] {
 
 /// `this.option.visual as [number, number]` — coerce the (paired) numeric visual array.
 private func visualAsDoublePair(_ option: VisualMappingInnerOption) -> [Double] {
-    return asAnyOptArray(option.visual).map { asDouble($0) }
+    let visual = asAnyOptArray(option.visual).map { number.numberCoerce($0) }
+    return visual.count >= 2 ? visual : visual + [Double](repeating: Double.nan, count: 2 - visual.count)
 }
 
 /// Bridge a `color` visual to a plain color string. Upstream color visuals are always strings; the
@@ -968,38 +935,16 @@ private func elementAt(_ v: Any?, _ i: Int) -> Any? {
     return nil
 }
 
-/// upstream JS strict equality `a === b` for the number|string values a piece / data value can hold.
-///   Same-type only: number===number or string===string (mixed types are never `===` in JS).
-private func jsStrictEquals(_ a: Any?, _ b: Any?) -> Bool {
-    // string === string
-    if let sa = a as? String { return (b as? String) == sa }
-    if b is String { return false }
-    // number === number (Int/Double/NSNumber all read as a Double here)
-    let na = numericOrNil(a)
-    let nb = numericOrNil(b)
-    if let na = na, let nb = nb { return na == nb }
-    return false
-}
-
-/// A numeric coercion that returns nil (not NaN) for non-numeric values, so `jsStrictEquals` can tell a
-///   number apart from a string/other. (`asDouble` returns NaN for strings, which would break `===`.)
-private func numericOrNil(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(v is Bool) { return n.doubleValue }
-    return nil
-}
-
 /// upstream `value + ''` (JS string coercion): string -> itself, number -> its JS numeric string form.
 private func jsLooseStr(_ v: Any?) -> String {
     if let s = v as? String { return s }
-    return jsNumStr(asDouble(v))
+    return number.jsNumberString(number.numberCoerce(v))
 }
 
 /// Coerce an `Any?` (array of Int/Double/NSNumber) to `[Double]?` for the `[String: Any]` option bag.
 private func coerceDoubleArray(_ v: Any?) -> [Double]? {
     guard let arr = v as? [Any] else { return nil }
-    return arr.map { asDouble($0) }
+    return arr.map { number.numberCoerce($0) }
 }
 
 private extension Int {

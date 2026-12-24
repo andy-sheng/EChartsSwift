@@ -22,6 +22,19 @@ final class TreemapLabelStyleTests: XCTestCase {
         }
     }
 
+    // The colours are those of echarts.js 6.0, not the ones that version 5 had.
+    func testBreadcrumbColors() throws {
+        let view = EChartsView(width: 400, height: 400)
+        view.setOption(option())
+        let crumb = try XCTUnwrap(view.zr.storage.getDisplayList(true).first {
+            innerStore.getECData($0).eventData?["selfType"] as? String == "breadcrumb"
+        } as? Path)
+        guard case .string(let fill) = crumb.pathStyle.fill else { return XCTFail("the breadcrumb has a colour") }
+        XCTAssertEqual(fill, "#e8ebf0")
+        XCTAssertEqual(crumb.states["emphasis"]?.style?["fill"] as? String, "#f4f7fd")
+        XCTAssertEqual((crumb.getTextContent() as? ZRText)?.textStyle.fill, "#54555a")
+    }
+
     private func option() -> [String: Any] {
         [
             "series": [[

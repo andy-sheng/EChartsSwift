@@ -9,7 +9,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class LineDenseSymbolTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(LineSeriesModel.self) }
 
     private func symbolCount(_ ec: ECharts) -> Int {
         var n = 0

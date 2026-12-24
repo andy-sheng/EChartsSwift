@@ -29,7 +29,7 @@ final class OfficialLinePolarInteractionTests: XCTestCase {
             (view.ec.getModel()?.getComponent("axisPointer") as? AxisPointerModel)?
                 .coordSysAxesInfo as? CollectionResult
         )
-        let angleInfo = try XCTUnwrap(collection.axesInfo.values.first { $0.axis.dim == "angle" })
+        let angleInfo = try XCTUnwrap(collection.axesInfo.map(\.value).first { $0.axis.dim == "angle" })
         let angleValue = try XCTUnwrap(angleInfo.axisPointerModel.get("value") as? Double)
         XCTAssertEqual(angleValue, 22, accuracy: 0.001,
                        "the exact official visible point must resolve through the same polar axis path as Web")

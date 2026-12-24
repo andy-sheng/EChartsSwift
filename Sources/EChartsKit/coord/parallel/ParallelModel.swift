@@ -172,7 +172,7 @@ public final class ParallelModel: ComponentModel, CoordinateSystemHostModel {
         let parallelIndex = model.get("parallelIndex")
         // return parallelIndex != null && ecModel.getComponent('parallel', parallelIndex) === this;
         if parallelIndex != nil && !(parallelIndex is NSNull) {
-            if let comp = ecModel.getComponent("parallel", numOpt(parallelIndex)), comp === self {
+            if let comp = ecModel.getComponent("parallel", number.optionNumber(parallelIndex)), comp === self {
                 return true
             }
         }
@@ -219,8 +219,8 @@ public final class ParallelModel: ComponentModel, CoordinateSystemHostModel {
         let queried = self.ecModel?.queryComponents(QueryConditionKindB(mainType: "parallelAxis")) ?? []
         let axisModels = util.filter(queried) { axisModel, _ in
             // (axisModel.get('parallelIndex') || 0) === this.componentIndex
-            //   `|| 0` (JS falsy): a missing/0 parallelIndex resolves to 0 -> `numOpt(...) ?? 0`.
-            return (numOpt(axisModel.get("parallelIndex")) ?? 0) == self.componentIndex
+            //   `|| 0` (JS falsy): a missing/0 parallelIndex resolves to 0 -> `number.optionNumber(...) ?? 0`.
+            return (number.optionNumber(axisModel.get("parallelIndex")) ?? 0) == self.componentIndex
         }
 
         // zrUtil.each(axisModels, function (axisModel) {
@@ -228,33 +228,10 @@ public final class ParallelModel: ComponentModel, CoordinateSystemHostModel {
         //     parallelAxisIndex.push(axisModel.componentIndex);
         // });
         util.each(axisModels) { axisModel, _ in
-            self.dimensions.append("dim" + jsNumStr(axisModel.get("dim")))
+            self.dimensions.append("dim" + number.jsToString(axisModel.get("dim")))
             self.parallelAxisIndex.append(axisModel.componentIndex)
         }
     }
 }
 
 // export default ParallelModel;  -> `public final class ParallelModel` above.
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]`
-// defaultOption literals use (e.g. `"axisExpandWidth": 50`). A bare `as? Double` returns nil on an
-// Int, which silently drops the value — the recurring Int-vs-Double option-read trap.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-// JS `'dim' + value` string concat. Integer numbers print without a trailing `.0`
-// (JS `'dim' + 0` === 'dim0', not 'dim0.0'); strings pass through unchanged.
-private func jsNumStr(_ v: Any?) -> String {
-    if let d = numOpt(v) {
-        if d == d.rounded() && abs(d) < 1e15 { return String(Int(d)) }
-        return String(d)
-    }
-    if let s = v as? String { return s }
-    // JS would stringify other values (e.g. `undefined` -> "undefined"); `dim` is always a
-    //   number/string in practice, so non-number/non-string falls back to "".
-    return ""
-}

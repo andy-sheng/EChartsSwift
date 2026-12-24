@@ -23,22 +23,18 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';                    -> ZRenderKit.util
-//   import {...} from './../coord/axisCommonTypes';                     -> note: coord/axisCommonTypes.swift
-//       is ported, but the TimeAxisLabelFormatter* types it exports are still declared here (kept in
-//       time.swift rather than moved into axisCommonTypes.swift).
+//   import {...} from './../coord/axisCommonTypes';                     -> the TimeAxisLabelFormatter* types are
+//       declared here, not in coord/axisCommonTypes.swift.
 //   import * as numberUtil from './number';                            -> EChartsKit.number (same module)
 //   import {NullUndefined, ScaleTick} from './types';                  -> ScaleTick in types.swift;
 //                                                                          NullUndefined collapses to `nil`.
 //   import { getDefaultLocaleModel, getLocaleModel, SYSTEM_LANG, LocaleOption } from '../core/locale';
-//                                                                       -> note: core/locale.swift (ported).
-//   import Model from '../model/Model';                                -> model/Model.swift (ported).
-//   import { getScaleBreakHelper } from '../scale/break';              -> note: scale/break.swift (ported).
+//                                                                       -> core/locale.swift.
+//   import Model from '../model/Model';                                -> model/Model.swift.
+//   import { getScaleBreakHelper } from '../scale/break';              -> scale/break.swift.
 
 // ============================================================================
-// FORWARD-REFERENCE TYPES for coord/axisCommonTypes.ts
-// These TimeAxisLabelFormatter* aliases/types are exported by `coord/axisCommonTypes`
-// upstream. coord/axisCommonTypes.swift is now ported, but these Time* types are still
-// declared here (kept in time.swift); they could later be moved/reconciled into that file.
+// The TimeAxisLabelFormatter* aliases/types of coord/axisCommonTypes.ts.
 // ============================================================================
 
 // upstream: AxisLabelTimeFormatter = (value, index, extra: TimeAxisLabelFormatterExtraParams) => string
@@ -227,7 +223,7 @@ public enum time {
 
                 var tplArr: [String]
                 if util.isArray(upperDictItemOption) {
-                    tplArr = (upperDictItemOption as! [String]) // slice()
+                    tplArr = (upperDictItemOption as! [Any]).map { number.jsString($0) } // slice()
                     lowerTpl = tplArr.first ?? "" // tplArr[0] || ''
                 }
                 else if util.isString(upperDictItemOption) {
@@ -258,7 +254,7 @@ public enum time {
                     // If bad cases encountered, users can specify the entire dictionary themselves
                     // instead of going through this logic.
                     else if !test(primaryTimeUnitFormatterMatchers[upperUnit]!, lowerTpl!) {
-                        lowerTpl = "\(dict[upperUnit]![upperUnit]![0]) \(lowerTpl!)"
+                        lowerTpl = "\(dict[upperUnit]![upperUnit]!.first ?? "undefined") \(lowerTpl!)"
                     }
                     tplArr = [lowerTpl!]
                     if canAddHighlight {
@@ -365,14 +361,14 @@ public enum time {
             |> { replaceAll($0, "{yyyy}", numStr(y)) }
             |> { replaceAll($0, "{yy}", pad(y.truncatingRemainder(dividingBy: 100), 2)) }
             |> { replaceAll($0, "{Q}", numStr(q)) }
-            |> { replaceAll($0, "{MMMM}", month[Int(M) - 1]) }
-            |> { replaceAll($0, "{MMM}", monthAbbr[Int(M) - 1]) }
+            |> { replaceAll($0, "{MMMM}", itemStr(month, M - 1)) }
+            |> { replaceAll($0, "{MMM}", itemStr(monthAbbr, M - 1)) }
             |> { replaceAll($0, "{MM}", pad(M, 2)) }
             |> { replaceAll($0, "{M}", numStr(M)) }
             |> { replaceAll($0, "{dd}", pad(d, 2)) }
             |> { replaceAll($0, "{d}", numStr(d)) }
-            |> { replaceAll($0, "{eeee}", dayOfWeek[Int(e)]) }
-            |> { replaceAll($0, "{ee}", dayOfWeekAbbr[Int(e)]) }
+            |> { replaceAll($0, "{eeee}", itemStr(dayOfWeek, e)) }
+            |> { replaceAll($0, "{ee}", itemStr(dayOfWeekAbbr, e)) }
             |> { replaceAll($0, "{e}", numStr(e)) }
             |> { replaceAll($0, "{HH}", pad(H, 2)) }
             |> { replaceAll($0, "{H}", numStr(H)) }
@@ -421,19 +417,19 @@ public enum time {
             let tickTime = tick.time
             if let tickTime = tickTime {
                 let leveledTplArr = (formatter as! TimeAxisLabelFormatterDictionary)[tickTime.lowerTimeUnit]![tickTime.upperTimeUnit]!
-                template = leveledTplArr[Int(Swift.min(tickTime.level, Double(leveledTplArr.count - 1)))] // || ''
+                template = leveledTplArr.isEmpty
+                    ? "" : leveledTplArr[Int(Swift.min(tickTime.level, Double(leveledTplArr.count - 1)))] // || ''
             }
             else {
                 // tick may be from customTicks or timeline therefore no tick.time.
                 let unit = getUnitFromValue(tick.value, isUTC)
-                template = (formatter as! TimeAxisLabelFormatterDictionary)[unit]![unit]![0]
+                template = (formatter as! TimeAxisLabelFormatterDictionary)[unit]![unit]!.first // || ''
             }
         }
 
-        // Keep the `{primary|...}` token generated by the default leveled formatter. AxisBuilder now
-        // carries `axisLabel.rich` into ZRText, so zrender can render primary ticks (typically years)
-        // with the upstream bold style. Stripping the token here made all time-axis levels plain.
-        return format(Date(timeIntervalSince1970: tick.value / 1000), template, isUTC, lang)
+        // Keep the `{primary|...}` token generated by the default leveled formatter: it gives the primary
+        // ticks (typically years) the bold style of `axisLabel.rich`.
+        return format(number.jsDate(tick.value), template, isUTC, lang)
     }
 
     public static func getUnitFromValue(
@@ -623,10 +619,20 @@ public enum time {
 
     // Emulates `date[getterName]()` returning the JS field value as a Double.
     static func jsDateGet(_ date: Date, _ getterName: String) -> Double {
+        let timestamp = number.timestamp(date)
+        // An Invalid Date has no fields.
+        if timestamp.isNaN { return Double.nan }
+        if getterName == "getMilliseconds" || getterName == "getUTCMilliseconds" {
+            // Not from the calendar: its nanoseconds are often a little too small (6.99… for 7).
+            let ms = timestamp.truncatingRemainder(dividingBy: ONE_SECOND)
+            return ms < 0 ? ms + ONE_SECOND : ms
+        }
         let isUTC = getterName.hasPrefix("getUTC")
         let cal = calendar(isUTC)
+        // `timestamp` is rounded to whole milliseconds, as a JS date is. The fields have to agree with it.
         let c = cal.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second, .nanosecond, .weekday], from: date
+            [.year, .month, .day, .hour, .minute, .second, .weekday],
+            from: Date(timeIntervalSince1970: timestamp / ONE_SECOND)
         )
         switch getterName {
         case "getUTCFullYear", "getFullYear": return Double(c.year ?? 0)
@@ -636,18 +642,20 @@ public enum time {
         case "getUTCHours", "getHours": return Double(c.hour ?? 0)
         case "getUTCMinutes", "getMinutes": return Double(c.minute ?? 0)
         case "getUTCSeconds", "getSeconds": return Double(c.second ?? 0)
-        case "getUTCMilliseconds", "getMilliseconds": return Double((c.nanosecond ?? 0) / 1_000_000)
         default: return Double.nan
         }
     }
 
     // Emulates `date[setterName](value)` returning the resulting `Date`.
     static func jsDateSet(_ date: Date, _ setterName: String, _ value: Double) -> Date {
+        // `value` beyond any date has to be ruled out as well, `Int(value)` would trap.
+        if number.timestamp(date).isNaN || !(Swift.abs(value) <= 8.64e15) { return number.invalidDate }
         let isUTC = setterName.hasPrefix("setUTC")
         let cal = calendar(isUTC)
         var c = cal.dateComponents(
-            [.year, .month, .day, .hour, .minute, .second, .nanosecond], from: date
+            [.year, .month, .day, .hour, .minute, .second], from: date
         )
+        c.nanosecond = Int(jsDateGet(date, millisecondsGetterName(isUTC))) * 1_000_000
         switch setterName {
         case "setUTCFullYear", "setFullYear": c.year = Int(value)
         case "setUTCMonth", "setMonth": c.month = Int(value) + 1 // JS month is 0-based
@@ -663,10 +671,12 @@ public enum time {
 
     // JS `'' + x` for the integer-valued date fields used by `format`/`pad`.
     static func numStr(_ x: Double) -> String {
-        if x == x.rounded() && x.isFinite {
-            return String(Int(x))
-        }
-        return String(x)
+        return number.jsNumberString(x)
+    }
+
+    // JS `'' + arr[i]`: the index is NaN for an Invalid Date.
+    static func itemStr(_ arr: [String], _ i: Double) -> String {
+        return i >= 0 && i < Double(arr.count) ? arr[Int(i)] : "undefined"
     }
 
     // JS `String.prototype.replace(/{token}/g, replacement)` — replace all literal occurrences.

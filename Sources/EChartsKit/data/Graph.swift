@@ -64,6 +64,11 @@ public final class Graph: LinkableStruct {
     // upstream `edgeData: SeriesData` is assigned by linkSeriesData; implicitly-unwrapped.
     public weak var edgeData: SeriesData!
 
+    // note (ownership, PORTING §17): until a series has taken the node list over (`takeData`), the graph that
+    //   `createGraphFromNodeEdge` returned is its only owner. (The node list owns the edge list, see
+    //   linkSeriesData.)
+    var _createdData: SeriesData?
+
     /**
      * Whether directed graph.
      */
@@ -96,11 +101,13 @@ public final class Graph: LinkableStruct {
     public func addNode(_ id: Any?, _ dataIndex: Int? = nil) -> GraphNode? {
         // id = id == null ? ('' + dataIndex) : ('' + id);
         let isNull = (id == nil) || (id is NSNull)
-        let idStr: String = isNull ? jsPlus(dataIndex) : jsPlus(id)
+        let idStr: String = isNull ? number.jsToString(dataIndex) : number.jsToString(id)
 
         // const nodesMap = this._nodesMap;  (Swift dictionaries are value types; mutate via self._nodesMap.)
         if self._nodesMap[generateNodeKey(idStr)] != nil {
-            // if (__DEV__) { console.error('Graph nodes have duplicate name or id'); }
+            if __DEV__ {
+                log.error("Graph nodes have duplicate name or id")
+            }
             return nil
         }
 
@@ -172,18 +179,18 @@ public final class Graph: LinkableStruct {
         // upstream: `if (isNumber(n)) { n = this.nodes[n]; }` runs UNCONDITIONALLY, so an
         //   out-of-range numeric index becomes `undefined` and the follow-up map lookup keys on
         //   `generateNodeKey(undefined)` (== "_EC_undefined") — NOT on the original number. Track the
-        //   resolved value the same way (nil == undefined) so jsPlus(nil) yields "undefined".
+        //   resolved value the same way (nil == undefined) so jsToString(nil) yields "undefined".
         var resolved: Any? = n
-        // upstream `zrUtil.isNumber(n)`; accept Int too since node indices may arrive as either.
-        if util.isNumber(n) || (n is Int) {
-            let idx = asInt(n)
-            resolved = (idx >= 0 && idx < self.nodes.count) ? self.nodes[idx] : nil
+        // upstream `zrUtil.isNumber(n)`
+        if let idx = number.optionNumber(n) {
+            resolved = (idx >= 0 && idx < Double(self.nodes.count) && idx == idx.rounded())
+                ? self.nodes[Int(idx)] : nil
         }
         // upstream: `if (!(n instanceof GraphNode)) { n = nodesMap[generateNodeKey(n)]; }`
         if let gn = resolved as? GraphNode {
             return gn
         }
-        return self._nodesMap[generateNodeKey(jsPlus(resolved))]
+        return self._nodesMap[generateNodeKey(number.jsToString(resolved))]
     }
 
     /**
@@ -199,8 +206,8 @@ public final class Graph: LinkableStruct {
     // getEdge(n1: string | GraphNode, n2: string | GraphNode): GraphEdge
     public func getEdge(_ n1: Any?, _ n2: Any?) -> GraphEdge? {
         // if (n1 instanceof GraphNode) { n1 = n1.id; }
-        let id1: String = (n1 as? GraphNode)?.id ?? jsPlus(n1)
-        let id2: String = (n2 as? GraphNode)?.id ?? jsPlus(n2)
+        let id1: String = (n1 as? GraphNode)?.id ?? number.jsToString(n1)
+        let id2: String = (n2 as? GraphNode)?.id ?? number.jsToString(n2)
 
         if self._directed {
             return self._edgesMap[id1 + "-" + id2]
@@ -261,7 +268,7 @@ public final class Graph: LinkableStruct {
             start = sn
         }
         else {
-            start = self._nodesMap[generateNodeKey(jsPlus(startNode))]
+            start = self._nodesMap[generateNodeKey(number.jsToString(startNode))]
         }
         guard let startNodeResolved = start else {
             return
@@ -276,7 +283,7 @@ public final class Graph: LinkableStruct {
         }
 
         // if (cb.call(context, startNode, null)) { return; }
-        if jsBool(cb(startNodeResolved, nil)) {
+        if number.jsTruthy(cb(startNodeResolved, nil)) {
             return
         }
 
@@ -289,7 +296,7 @@ public final class Graph: LinkableStruct {
                 let e = edges[i]
                 let otherNode = e.node1 === currentNode ? e.node2 : e.node1
                 if !otherNode.__visited {
-                    if jsBool(cb(otherNode, currentNode)) {
+                    if number.jsTruthy(cb(otherNode, currentNode)) {
                         // Stop traversing
                         return
                     }
@@ -344,6 +351,14 @@ public final class Graph: LinkableStruct {
         }
     }
 
+    /// upstream: `graph.data`, read right after `createGraphFromNodeEdge`.
+    // note (ownership, PORTING §17): hands the list over to the caller, which becomes its owner.
+    func takeData() -> SeriesData {
+        let data = self.data!
+        self._createdData = nil
+        return data
+    }
+
     /**
      * @return {module:echarts/data/Graph}
      */
@@ -375,7 +390,9 @@ public final class GraphNode {
 
     // upstream `hostGraph: Graph` is set right after construction (addNode/clone);
     //   implicitly-unwrapped so the proxy accessors can reach `hostGraph.data`.
-    public unowned var hostGraph: Graph!
+    // note (ownership, PORTING §17): weak. The graph owns its nodes and edges, but either may be held longer
+    //   than the graph, so the inverse references are not `unowned`.
+    public weak var hostGraph: Graph!
 
     public var dataIndex: Int = -1
 
@@ -505,7 +522,7 @@ public final class GraphNode {
     public func getValue(_ dimension: DimensionLoose? = nil) -> ParsedValue {
         let data: SeriesData = self.hostGraph.data
         // data.getStore().get(data.getDimensionIndex(dimension || 'value'), this.dataIndex)
-        let dim: DimensionLoose = jsTruthy(dimension) ? dimension! : "value"
+        let dim: DimensionLoose = number.jsTruthy(dimension) ? dimension! : "value"
         return data.getStore().get(data.getDimensionIndex(dim), self.dataIndex)
     }
 
@@ -558,7 +575,7 @@ public final class GraphEdge {
     public var dataIndex: Int = -1
 
     // upstream `hostGraph: Graph` is set right after construction; implicitly-unwrapped.
-    public unowned var hostGraph: Graph!
+    public weak var hostGraph: Graph!
 
     // constructor(n1: GraphNode, n2: GraphNode, dataIndex?: number)
     public init(_ n1: GraphNode, _ n2: GraphNode, _ dataIndex: Int? = nil) {
@@ -646,7 +663,7 @@ public final class GraphEdge {
 
     public func getValue(_ dimension: DimensionLoose? = nil) -> ParsedValue {
         let data: SeriesData = self.hostGraph.edgeData
-        let dim: DimensionLoose = jsTruthy(dimension) ? dimension! : "value"
+        let dim: DimensionLoose = number.jsTruthy(dimension) ? dimension! : "value"
         return data.getStore().get(data.getDimensionIndex(dim), self.dataIndex)
     }
 
@@ -686,49 +703,9 @@ public final class GraphEdge {
 
 // ---- port-local helpers (not part of upstream Graph.ts) ----
 
-// JS `'' + x` string coercion for the `string | number` id / node arguments.
-private func jsPlus(_ v: Any?) -> String {
-    switch v {
-    case nil: return "undefined"
-    case is NSNull: return "null"
-    case let s as String: return s
-    case let i as Int: return String(i)
-    case let d as Double:
-        if d.isNaN { return "NaN" }
-        if d.isInfinite { return d > 0 ? "Infinity" : "-Infinity" }
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: v!)
-    }
-}
-
 // Extract an Int index from a JS `number` argument (Int or Double).
 private func asInt(_ v: Any?) -> Int {
     if let i = v as? Int { return i }
     if let d = v as? Double { return Int(d) }
     return -1
-}
-
-// Mirrors JavaScript truthiness for a `boolean | void` callback result (nil / NSNull / false /
-// 0 / NaN / "" are falsy).
-private func jsBool(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-// Mirrors JS `dimension || 'value'` falsy fall-through (see TreeNode.getValue).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

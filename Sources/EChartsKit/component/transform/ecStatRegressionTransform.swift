@@ -11,21 +11,36 @@
 // fitted point's dim 2).
 import Foundation
 
-// number | numeric-string -> Double, else nil (ecStat/dataProcess `isNumber` + coercion).
-private func ecStatNum(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s)
-    default: return nil
-    }
+// number | numeric-string -> Double, else nil. Shared by the `ecStat:*` transforms.
+// upstream src/util/number.js `isNumber(value)`:
+//   `value = value===null?NaN:+value; typeof value==='number' && !isNaN(value)`.
+func ecStatNum(_ v: Any?) -> Double? {
+    if v == nil || v is NSNull { return nil }
+    let n = number.numberCoerce(v)
+    return n.isNaN ? nil : n
+}
+
+// The same for a dimension index or a count. nil if it is not a whole number.
+func ecStatInt(_ v: Any?) -> Int? {
+    return ecStatNum(v).flatMap { Int(exactly: $0) }
 }
 
 // `Math.round(x * 10^p) / 10^p`.
 private func ecStatRound(_ x: Double, _ p: Int) -> Double {
     let f = pow(10.0, Double(p))
-    return (x * f).rounded() / f
+    return number.mathRound(x * f) / f
+}
+
+// src/transform/helper.js `normalizeExistingDimensions(params, dimsConfig)`, always as an array: resolves the
+//   names or indices of `config.dimensions` to indices. nil if `config.dimensions` was not supplied.
+func ecStatExistingDimensions(_ upstream: ExternalSource, _ dimsConfig: Any?) throws -> [Int]? {
+    guard let dimsConfig = dimsConfig, !(dimsConfig is NSNull) else { return nil }
+    return try ((dimsConfig as? [Any]) ?? [dimsConfig]).map { entry in
+        guard let info = upstream.getDimensionInfo(entry) else {
+            throw EChartsError(message: "Can not find dimension by \(entry)")
+        }
+        return Int(info.index)
+    }
 }
 
 private struct EcStatRegResult { var points: [[Any]]; var expression: String }
@@ -45,6 +60,18 @@ private func ecStatRegress(_ method: String, _ predata: [[Any]], _ dims: [Int], 
     }
 
     switch method {
+    case "linearThroughOrigin":
+        var sumXX = 0.0, sumXY = 0.0
+        for row in predata {
+            let xv = x(row), yv = y(row)
+            sumXX += xv * xv
+            sumXY += xv * yv
+        }
+        let gradient = sumXY / sumXX
+        let points = fit(predata) { $0 * gradient }
+        let expr = "y = " + number.jsNumberString(ecStatRound(gradient, 2)) + "x"
+        return EcStatRegResult(points: points, expression: expr)
+
     case "exponential":
         var sumX = 0.0, sumY = 0.0, sumXXY = 0.0, sumYlny = 0.0, sumXYlny = 0.0, sumXY = 0.0
         for row in predata {
@@ -162,13 +189,12 @@ let ecStatRegressionTransform = ExternalDataTransform(
     transform: { params in
         let config = (params.config as? [String: Any]) ?? [:]
         let method = (config["method"] as? String) ?? "linear"
-        let order = (config["order"] as? Double).map { Int($0) } ?? (config["order"] as? Int) ?? 2
+        let order = Swift.max(-1, ecStatInt(config["order"]) ?? 2)
         // config.dimensions default [0, 1] (the demos don't override it).
-        let dims: [Int] = {
-            if let d = config["dimensions"] as? [Any] { return d.compactMap { ecStatNum($0).map { Int($0) } } }
-            if let d = ecStatNum(config["dimensions"]) { return [Int(d)] }
-            return [0, 1]
-        }()
+        let dims = try ecStatExistingDimensions(params.upstream, config["dimensions"]) ?? [0, 1]
+        if dims.count < 2 {
+            throw EChartsError(message: "ecStat:regression needs two `dimensions`.")
+        }
 
         // dataPreprocess: keep rows that are number arrays at the target dims.
         let raw = (try? params.upstream.cloneRawData()) as? [[Any]] ?? []

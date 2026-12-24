@@ -27,11 +27,11 @@ import ZRenderKit
 //   import * as eventTool from 'zrender/src/core/event';             → native-event `stop` (no-op headless).
 //   import VisualMapView from './VisualMapView';                     → `VisualMapView` (base, same dir).
 //   import * as graphic from '../../util/graphic';                   → `Group`/`Rect`/`Polygon`/`ZRText`;
-//        `getTransform`/`applyTransform`/`transformDirection` reproduced locally (bottom).
+//        `getTransform` (util/graphic.swift); `applyTransform`/`transformDirection` reproduced locally (bottom).
 //   import {linearMap, mathMax, mathMin, mathPI} from '../../util/number';
 //        → `number.linearMap`; `mathMax`/`mathMin` == `Swift.max`/`Swift.min`; `mathPI` == `Double.pi`.
 //   import sliderMove from '../helper/sliderMove';                   → `sliderMove` (component/helper/sliderMove.swift).
-//   import * as helper from './helper';                              → `getItemAlign`/`makeHighDownBatch` (local + visualMapHelper).
+//   import * as helper from './helper';                              → `getItemAlign`/`makeHighDownBatch` (visualMapHelper.swift).
 //   import * as modelUtil from '../../util/model';                   → `model.makeInner` / `model.compressBatches`.
 //   import ContinuousModel from './ContinuousModel';                 → `ContinuousModel` (sibling).
 //   import Element, { ElementEvent } from 'zrender/src/Element';     → `Element` / `ElementEvent`.
@@ -64,10 +64,10 @@ private final class ShapeStorage {
     var mainGroup: Group!
     var inRange: Polygon!
     var outOfRange: Polygon!
-    var handleThumbs: [Path] = []
+    var handleThumbs: [Displayable] = []
     var handleLabels: [ZRText] = []
     var handleLabelPoints: [[Double]] = []
-    var indicator: Path?
+    var indicator: Displayable?
     var indicatorLabel: ZRText?
     var indicatorLabelPoint: [Double] = [0, 0]
     init() {}
@@ -93,15 +93,17 @@ public final class ContinuousView: VisualMapView {
     private var _useHandle: Bool = false
     // private _hoverLinkDataIndices: TargetDataIndices = [];
     private var _hoverLinkDataIndices: [BatchItem] = []
+    // `_hoverLinkFromSeriesMouseOver` and `_hideIndicator` on the zr.
+    private var _hoverLinkFromSeriesListeners = ZrListeners()
     // private _dragging / _hovering / _firstShowIndicator: boolean;
     private var _dragging: Bool = false
     private var _hovering: Bool = false
     private var _firstShowIndicator: Bool = false
 
     // ---- test seam: expose the two draggable handle thumbs so a headless test can compute their
-    //   global pixel centres and inject a synthetic pointer drag over them (see ZZVisualMapDragTests).
+    //   global pixel centres and inject a synthetic pointer drag over them.
     internal func _handleThumbForTest(_ i: Int) -> Path? {
-        return _shapes.handleThumbs.indices.contains(i) ? _shapes.handleThumbs[i] : nil
+        return _shapes.handleThumbs.indices.contains(i) ? _shapes.handleThumbs[i] as? Path : nil
     }
     internal var _dataIntervalForTest: [Double] { return _dataInterval }
     internal func _showIndicatorForTest(_ value: Double) {
@@ -135,7 +137,7 @@ public final class ContinuousView: VisualMapView {
         let thisGroup = self.group
 
         self._orient = (visualMapModel.get("orient") as? String) ?? "vertical"
-        self._useHandle = visualMapJsTruthy(visualMapModel.get("calculable"))
+        self._useHandle = number.jsTruthy(visualMapModel.get("calculable"))
 
         // this._resetInterval();
         self._resetInterval()
@@ -157,10 +159,7 @@ public final class ContinuousView: VisualMapView {
         self._updateView(false)
 
         self._enableHoverLinkToSeries()
-        // `_enableHoverLinkFromSeries()` binds `api.getZr().on('mouseover'/'mouseout')`.
-        //   The ExtensionAPI has no live `getZr()`, so the series→bar hover indicator (the "and vice
-        //   versa" direction) is driven by the host `EChartsView` instead: it calls this view's public
-        //   `_hoverLinkFromSeriesMouseOver(_:)` / `_hideIndicator()` on a series-element mouseover/mouseout.
+        self._enableHoverLinkFromSeries()
 
         self.positionGroup(thisGroup)
     }
@@ -179,7 +178,7 @@ public final class ContinuousView: VisualMapView {
         // "<null>", which both leaks into the chart and expands the visualMap layout bounds.
         let text = (rawText == nil || rawText is NSNull) ? "" : stringifyAny(rawText)
 
-        let textGap = visualMapAsDouble(visualMapModel.get("textGap")) ?? 0
+        let textGap = number.optionNumber(visualMapModel.get("textGap")) ?? 0
         let itemSize = visualMapModel.itemSize
 
         let barGroup = self._shapes.mainGroup!
@@ -270,11 +269,11 @@ public final class ContinuousView: VisualMapView {
         // const handleSize = parsePercent(visualMapModel.get('handleSize'), itemSize[0]);
         let handleSize = text.parsePercent(numberOrString(visualMapModel.get("handleSize")), itemSize[0])
         // const handleThumb = createSymbol(handleIcon, -handleSize/2, -handleSize/2, handleSize, handleSize, null, true);
-        let handleThumb = symbol.createSymbol(
+        guard let handleThumb = symbol.createSymbol(
             (visualMapModel.get("handleIcon") as? String) ?? "roundRect",
             -handleSize / 2, -handleSize / 2, handleSize, handleSize,
             nil, true
-        ) as! Path
+        ) as? Displayable else { return }
         let cursor = getCursor(self._orient)
         handleThumb.cursor = cursor
         // handleThumb.attr({ onmousemove(e){ eventTool.stop(e.event) } }) — native stop, no-op headless.
@@ -282,10 +281,17 @@ public final class ContinuousView: VisualMapView {
         self._mountDrag(handleThumb, .at(handleIndex))
         handleThumb.x = itemSize[0] / 2
 
-        handleThumb.useStyle(barStyleFromDict(visualMapModel.getModel("handleStyle").getItemStyle()))
-        handleThumb.pathStyle.strokeNoScale = true
-        handleThumb.pathStyle.strokeFirst = true
-        handleThumb.pathStyle.lineWidth = (handleThumb.pathStyle.lineWidth ?? 0) * 2
+        let handleStyle = visualMapModel.getModel("handleStyle").getItemStyle()
+        if let handleThumb = handleThumb as? Path {
+            handleThumb.useStyle(barStyleFromDict(handleStyle))
+            handleThumb.pathStyle.strokeNoScale = true
+            handleThumb.pathStyle.strokeFirst = true
+            handleThumb.pathStyle.lineWidth = (handleThumb.pathStyle.lineWidth ?? 0) * 2
+        }
+        else if let handleThumb = handleThumb as? ZRImage {
+            // Upstream replaces the whole style, so an `image://` icon loses its picture.
+            handleThumb.useStyle(symbolImageStyleFromDict(nil, handleStyle))
+        }
 
         handleThumb.ensureState("emphasis").style =
             visualMapModel.getModel(["emphasis", "handleStyle"]).getItemStyle()
@@ -303,7 +309,7 @@ public final class ContinuousView: VisualMapView {
         handleLabel.cursor = cursor
         self._mountDrag(handleLabel, .at(handleIndex))
         handleLabel.ensureState("blur").style = ["opacity": 0.1]
-        // handleLabel.stateTransition = { duration: 200 } — animation, DEFERRED.
+        // TODO: handleLabel.stateTransition = { duration: 200 } — the label fades at once.
 
         _ = self.group.add(handleLabel)
 
@@ -326,19 +332,24 @@ public final class ContinuousView: VisualMapView {
     ) {
         // const scale = parsePercent(visualMapModel.get('indicatorSize'), itemSize[0]);
         let scale = text.parsePercent(numberOrString(visualMapModel.get("indicatorSize")), itemSize[0])
-        let indicator = symbol.createSymbol(
+        guard let indicator = symbol.createSymbol(
             (visualMapModel.get("indicatorIcon") as? String) ?? "circle",
             -scale / 2, -scale / 2, scale, scale,
             nil, true
-        ) as! Path
+        ) as? Displayable else { return }
         indicator.cursor = "move"
         indicator.invisible = true
         indicator.silent = true
         indicator.x = itemSize[0] / 2
         // const indicatorStyle = visualMapModel.getModel('indicatorStyle').getItemStyle();
-        indicator.useStyle(barStyleFromDict(visualMapModel.getModel("indicatorStyle").getItemStyle()))
-        // ZRImage-icon branch (image indicator) — the ported createSymbol image path falls
-        //   back to a SymbolClz here, so the upstream ZRImage special-case is not needed.
+        let indicatorStyle = visualMapModel.getModel("indicatorStyle").getItemStyle()
+        if let indicator = indicator as? ZRImage {
+            // indicator.useStyle(extend({ image, x, y, width, height } of indicator.style, indicatorStyle));
+            indicator.useStyle(symbolImageStyleFromDict(indicator.imageStyle, indicatorStyle))
+        }
+        else if let indicator = indicator as? Path {
+            indicator.useStyle(barStyleFromDict(indicatorStyle))
+        }
 
         _ = mainGroup.add(indicator)
 
@@ -411,7 +422,7 @@ public final class ContinuousView: VisualMapView {
 
         // dragEnd do not dispatch action when realtime.
         // isEnd === !realtime
-        let realtime = visualMapJsTruthy(self.visualMapModel!.get("realtime"))
+        let realtime = number.jsTruthy(self.visualMapModel!.get("realtime"))
         if isEnd == !realtime {
             var payload = Payload(type: "selectDataRange")
             payload.other["from"] = self.uid
@@ -484,8 +495,7 @@ public final class ContinuousView: VisualMapView {
             dataExtent, dataExtent, outOfRangeHandleEnds, "outOfRange"
         )
 
-        // shapes.inRange.setStyle({fill}).setShape('points', points);  — per-key setShape is a no-op in
-        //   this port, so assign the shape/fill directly (equivalent).
+        // shapes.inRange.setStyle({fill}).setShape('points', points);  — assigned directly.
         _setPolygon(shapes.inRange, fill: visualInRange.barColor, points: visualInRange.barPoints)
         _setPolygon(shapes.outOfRange, fill: visualOutOfRange.barColor, points: visualOutOfRange.barPoints)
 
@@ -509,9 +519,9 @@ public final class ContinuousView: VisualMapView {
         )
 
         let symbolSizes = [
-            cvDouble(self.getControllerVisual(dataInterval[0], "symbolSize", forceState: forceState, convertOpacityToAlpha: true))
+            number.optionNumber(self.getControllerVisual(dataInterval[0], "symbolSize", forceState: forceState, convertOpacityToAlpha: true))
                 ?? self.visualMapModel!.itemSize[0],
-            cvDouble(self.getControllerVisual(dataInterval[1], "symbolSize", forceState: forceState, convertOpacityToAlpha: true))
+            number.optionNumber(self.getControllerVisual(dataInterval[1], "symbolSize", forceState: forceState, convertOpacityToAlpha: true))
                 ?? self.visualMapModel!.itemSize[0]
         ]
         let barPoints = self._createBarPoints(handleEnds, symbolSizes)
@@ -584,7 +594,7 @@ public final class ContinuousView: VisualMapView {
         let isVertical = self._orient == "vertical"
         let isItemAlignButtom = itemAlign == "bottom"
         let isItemAlignLeft = itemAlign == "left"
-        let inverse = visualMapJsTruthy(self.visualMapModel!.get("inverse"))
+        let inverse = number.jsTruthy(self.visualMapModel!.get("inverse"))
 
         let props: [String: Any]
         if !isVertical && !inverse {
@@ -624,12 +634,11 @@ public final class ContinuousView: VisualMapView {
             guard handleThumbs.indices.contains(handleIndex),
                   handleLabels.indices.contains(handleIndex) else { continue }
             let handleThumb = handleThumbs[handleIndex]
-            handleThumb.pathStyle.fill = .string(visualInRange.handlesColor[handleIndex])
-            handleThumb.dirtyStyle()
+            _ = handleThumb.setStyle("fill", visualInRange.handlesColor[handleIndex])
             handleThumb.y = handleEnds[handleIndex]
 
             let val = number.linearMap(handleEnds[handleIndex], [0, itemSize[1]], dataExtent, true)
-            let symbolSize = cvDouble(self.getControllerVisual(val, "symbolSize")) ?? itemSize[0]
+            let symbolSize = number.optionNumber(self.getControllerVisual(val, "symbolSize")) ?? itemSize[0]
 
             handleThumb.scaleX = symbolSize / itemSize[0]
             handleThumb.scaleY = symbolSize / itemSize[0]
@@ -718,7 +727,7 @@ public final class ContinuousView: VisualMapView {
         indicator.invisible = false
 
         let color = colorToString(self.getControllerVisual(cursorValue, "color", convertOpacityToAlpha: true))
-        let symbolSize = cvDouble(self.getControllerVisual(cursorValue, "symbolSize")) ?? itemSize[0]
+        let symbolSize = number.optionNumber(self.getControllerVisual(cursorValue, "symbolSize")) ?? itemSize[0]
         let y = number.linearMap(cursorValue, dataExtent, sizeExtent, true)
         let x = itemSize[0] - symbolSize / 2
 
@@ -740,9 +749,7 @@ public final class ContinuousView: VisualMapView {
             s.text = (rangeSymbol ?? "") + visualMapModel.formatValueText(textValue)
             s.verticalAlign = isHorizontal ? TextVerticalAlign(rawValue: alignDir) : .middle
             s.align = isHorizontal ? .center : TextAlign(rawValue: alignDir)
-            // ZRText's nested style animation is not advanced by the native painter, so animating
-            // `{style: {x, y}}` leaves the label stranded at the preceding hover value. Commit the
-            // semantic label position immediately; the indicator symbol itself can still animate.
+            // TODO: `labelNewProps` is not animated, the label moves at once (the indicator itself animates).
             s.x = textPoint[0]
             s.y = textPoint[1]
             indicatorLabel.useStyle(s)
@@ -765,8 +772,7 @@ public final class ContinuousView: VisualMapView {
         else {
             indicator.x = x
             indicator.y = y
-            indicator.pathStyle.fill = .string(color)
-            indicator.dirtyStyle()
+            _ = indicator.setStyle("fill", color)
         }
 
         self._firstShowIndicator = false
@@ -802,12 +808,26 @@ public final class ContinuousView: VisualMapView {
         })
     }
 
+    // upstream: _enableHoverLinkFromSeries()
+    private func _enableHoverLinkFromSeries() {
+        if number.jsTruthy(self.visualMapModel!.get("hoverLink")) {
+            if self._hoverLinkFromSeriesListeners.isEmpty {
+                let zr = self.api!.getZr()
+                self._hoverLinkFromSeriesListeners.on(zr, "mouseover") { [weak self] e in self?._hoverLinkFromSeriesMouseOver(e) }
+                self._hoverLinkFromSeriesListeners.on(zr, "mouseout") { [weak self] _ in self?._hideIndicator() }
+            }
+        }
+        else {
+            self._clearHoverLinkFromSeries()
+        }
+    }
+
     // upstream: _doHoverLinkToSeries(cursorPos, hoverOnBar?)
     private func _doHoverLinkToSeries(_ cursorPosIn: Double, _ hoverOnBar: Bool) {
         let visualMapModel = self.visualMapModel! as! ContinuousModel
         let itemSize = visualMapModel.itemSize
 
-        if !visualMapJsTruthy(visualMapModel.get("hoverLink")) {
+        if !number.jsTruthy(visualMapModel.get("hoverLink")) {
             return
         }
 
@@ -854,7 +874,7 @@ public final class ContinuousView: VisualMapView {
     }
 
     // upstream: _hoverLinkFromSeriesMouseOver(e) — hovering a data point highlights the corresponding
-    //   position on the visualMap bar (the "and vice versa" direction). Driven by the host EChartsView.
+    //   position on the visualMap bar (the "and vice versa" direction).
     public func _hoverLinkFromSeriesMouseOver(_ e: ElementEvent) {
         // findEventDispatcher(e.target, target => getECData(target).dataIndex != null, true) — walk up
         //   to the nearest ECData-bearing ancestor.
@@ -880,7 +900,7 @@ public final class ContinuousView: VisualMapView {
         let data = dataModel.getData(ecData.dataType)
         guard let dimIdx = visualMapModel.getDataDimensionIndex(data) else { return }
         let value = data.getStore().get(dimIdx, Int(dataIndex))
-        let valueD = cvDouble(value)
+        let valueD = number.optionNumber(value)
 
         if let v = valueD, !v.isNaN {
             self._showIndicator(v, v)
@@ -907,6 +927,21 @@ public final class ContinuousView: VisualMapView {
         self._dispatchHighDown("downplay", makeHighDownBatch(indices, self.visualMapModel!))
 
         self._hoverLinkDataIndices = []
+    }
+
+    // upstream: _clearHoverLinkFromSeries()
+    private func _clearHoverLinkFromSeries() {
+        self._hideIndicator()
+
+        self._hoverLinkFromSeriesListeners.off(self.api!.getZr())
+    }
+
+    // upstream: dispose()
+    public override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        // It has none of the members if it has never been rendered.
+        guard self.api != nil, self.visualMapModel != nil else { return }
+        self._clearHoverLinkFromSeries()
+        self._clearHoverLinkToSeries()
     }
 
     // upstream: _dispatchHighDown(type, batch)
@@ -948,7 +983,7 @@ private func createPolygon(_ points: [VectorArray]?, _ cursor: String?) -> Polyg
 // upstream: function getHalfHoverLinkSize(visualMapModel, dataExtent, sizeExtent)
 private func getHalfHoverLinkSize(_ visualMapModel: ContinuousModel, _ dataExtent: [Double], _ sizeExtent: [Double]) -> Double {
     var halfHoverLinkSize = HOVER_LINK_SIZE / 2
-    if let hoverLinkDataSize = visualMapAsDouble(visualMapModel.get("hoverLinkDataSize")) {
+    if let hoverLinkDataSize = number.optionNumber(visualMapModel.get("hoverLinkDataSize")) {
         halfHoverLinkSize = number.linearMap(hoverLinkDataSize, dataExtent, sizeExtent, true) / 2
     }
     return halfHoverLinkSize
@@ -959,9 +994,9 @@ private func useHoverLinkOnHandle(_ visualMapModel: VisualMapModel) -> Bool {
     let hoverLinkOnHandle = visualMapModel.get("hoverLinkOnHandle")
     // return !!(hoverLinkOnHandle == null ? get('realtime') : hoverLinkOnHandle);
     if hoverLinkOnHandle == nil || hoverLinkOnHandle is NSNull {
-        return visualMapJsTruthy(visualMapModel.get("realtime"))
+        return number.jsTruthy(visualMapModel.get("realtime"))
     }
-    return visualMapJsTruthy(hoverLinkOnHandle)
+    return number.jsTruthy(hoverLinkOnHandle)
 }
 
 // upstream: function getCursor(orient)
@@ -969,31 +1004,7 @@ private func getCursor(_ orient: String) -> String {
     return orient == "vertical" ? "ns-resize" : "ew-resize"
 }
 
-// upstream helper.makeHighDownBatch(batch, visualMapModel) — move dataIndex → dataIndexInside + stamp a
-//   `highlightKey`. Here we take the compressed `[BatchItem]` and emit `[PayloadItem]`.
-private func makeHighDownBatch(_ batch: [BatchItem], _ visualMapModel: VisualMapModel) -> [PayloadItem] {
-    var out: [PayloadItem] = []
-    for item in batch {
-        var p = PayloadItem()
-        p.other["seriesId"] = item.seriesId
-        // batchItem.dataIndexInside = batchItem.dataIndex; batchItem.dataIndex = null;
-        p.other["dataIndexInside"] = item.dataIndex
-        p.other["highlightKey"] = "visualMap" + String(Int(visualMapModel.componentIndex))
-        out.append(p)
-    }
-    return out
-}
-
-// Convert `findTargetDataIndices` output ([{seriesId, dataIndex:[Double]}]) → [BatchItem].
-private func targetDataIndicesToBatchItems(_ list: [[String: Any]]) -> [BatchItem] {
-    return list.compactMap { dict in
-        guard let seriesId = dict["seriesId"] else { return nil }
-        let dataIndex = dict["dataIndex"] ?? ([] as [Double])
-        return BatchItem(seriesId: seriesId, dataIndex: dataIndex)
-    }
-}
-
-// Assign a polygon's points + fill directly (per-key setShape/setStyle is a no-op in this port).
+// Assign a polygon's points + fill directly.
 private func _setPolygon(_ poly: Polygon?, fill: LinearGradient, points: [VectorArray]) {
     guard let poly = poly else { return }
     var shape = PolygonShape()
@@ -1003,29 +1014,17 @@ private func _setPolygon(_ poly: Polygon?, fill: LinearGradient, points: [Vector
     poly.dirtyStyle()
 }
 
-// getControllerVisual('color'/'symbolSize', …) → coerce to the concrete Swift type the callers need.
-private func cvDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 // `parsePercent(get('handleSize'), base)` takes a `NumberOrString`; bridge the dynamic option value.
 private func numberOrString(_ v: Any?) -> NumberOrString {
     if let s = v as? String { return .string(s) }
-    if let d = cvDouble(v) { return .number(d) }
+    if let d = number.optionNumber(v) { return .number(d) }
     return .number(0)
 }
 
 // ============================================================================
-// note helpers — NOT part of visualMap/ContinuousView.ts upstream. These reproduce out-of-phase
-// sibling APIs (`util/graphic` transform helpers, `visualMap/helper.getItemAlign`) so the view compiles.
+// note helpers — NOT part of visualMap/ContinuousView.ts upstream. Local copies of the `util/graphic`
+// transform helpers.
 // ============================================================================
-
-// `getTransform` — the local stand-in is GONE: `util/graphic.getTransform(target, ancestor?)` is now the
-//   real ported helper (util/graphic.swift), with an identical body, so the call sites below resolve to it.
-//   (Keeping both is a hard "invalid redeclaration": same module, same signature.)
 
 /// upstream `util/graphic.applyTransform(target, transform, invert?)`.
 private func applyTransformPoint(_ target: [Double], _ transform: MatrixArray, _ invert: Bool) -> [Double] {
@@ -1055,59 +1054,14 @@ private func transformDirection(_ direction: String, _ transform: MatrixArray, _
         : (vertex[1] > 0 ? "bottom" : "top")
 }
 
-/// The `getControllerVisual('color', ...)` result is a color option value (a `String` in the static path).
+/// The `getControllerVisual('color', ...)` result is a color option value.
 internal func colorToString(_ v: Any?) -> String {
     if let s = v as? String { return s }
-    // TODO: gradient/pattern color objects are not stringified here (only the String
-    //   form of a visual-result color is handled).
+    // TODO: a gradient/pattern color of a `visualMap` mapping gives no color here.
     return ""
 }
 
 /// `String(value)` for the `text + ''` idiom in `_renderEndsText`.
 internal func stringifyAny(_ v: Any?) -> String {
-    guard let v = v else { return "" }
-    if let s = v as? String { return s }
-    if let d = visualMapAsDouble(v) {
-        return d == d.rounded() && d.isFinite ? String(Int(d)) : String(d)
-    }
-    return "\(v)"
-}
-
-/// faithful reproduction of `visualMap/helper.getItemAlign` (NOT ported).
-internal func getItemAlign(_ visualMapModel: VisualMapModel, _ api: ExtensionAPI, _ itemSize: [Double]) -> String {
-    let paramsSet = [["left", "right", "width"], ["top", "bottom", "height"]]
-
-    let itemAlign = visualMapModel.get("align") as? String
-    if let itemAlign = itemAlign, itemAlign != "auto" {
-        return itemAlign
-    }
-
-    let ecWidth = api.getWidth()
-    let ecHeight = api.getHeight()
-    let realIndex = (visualMapModel.get("orient") as? String) == "horizontal" ? 1 : 0
-
-    let reals = paramsSet[realIndex]
-    let fakeValue: [Any?] = [0.0, nil, 10.0]
-
-    var layoutInput: [String: Any] = [:]
-    for i in 0..<3 {
-        if let fv = fakeValue[i] {
-            layoutInput[paramsSet[1 - realIndex][i]] = fv
-        }
-        if i == 2 {
-            layoutInput[reals[i]] = itemSize[0]
-        }
-        else if let v = visualMapModel.get(reals[i]) {
-            layoutInput[reals[i]] = v
-        }
-    }
-
-    let ecSize = BoundingRect(0, 0, ecWidth, ecHeight)
-    let rect = layout.getLayoutRect(layoutInput as Any?, ecSize, visualMapModel.get("padding"))
-
-    let rectStart = realIndex == 0 ? rect.x : rect.y
-    let rectLen = realIndex == 0 ? rect.width : rect.height
-    let ecLen = realIndex == 0 ? ecWidth : ecHeight
-
-    return reals[(0 + rectStart + rectLen * 0.5) < ecLen * 0.5 ? 0 : 1]
+    return v == nil ? "" : number.jsString(v)
 }

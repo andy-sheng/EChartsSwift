@@ -22,20 +22,14 @@ import Foundation
 import ZRenderKit
 
 // import * as axisPointerModelHelper from '../axisPointer/modelHelper';
-//   -> modelHelper (component/axisPointer/modelHelper.swift) is ported; its two call sites here
-//      (`fixValue`, `getAxisPointerModel`) are wired below as free functions. They are guarded by
-//      `axisPointerClass`, which no in-scope subclass sets, so the registry (`axisPointerClazz`) is
-//      never populated and these paths stay effectively dead — but faithfully wired.
+//   -> the free functions `fixValue` / `getAxisPointerModel` (component/axisPointer/modelHelper.swift).
 // import ComponentView from '../../view/Component';        -> EChartsKit `ComponentView` (view/ComponentView.swift).
 // import { AxisBaseModel } from '../../coord/AxisBaseModel'; -> EChartsKit `AxisBaseModel` (coord/AxisBaseModel.swift).
 // import GlobalModel from '../../model/Global';            -> EChartsKit `GlobalModel` (model/Global.swift).
 // import ExtensionAPI from '../../core/ExtensionAPI';      -> EChartsKit `ExtensionAPI` (core/ExtensionAPI.swift).
 // import { Payload, Dictionary } from '../../util/types';  -> EChartsKit util/types.swift (`Payload`, `Dictionary<T>` = [String: T]).
 // import type BaseAxisPointer from '../axisPointer/BaseAxisPointer';
-//   -> note: BaseAxisPointer is ported (component/axisPointer/BaseAxisPointer.swift), but this
-//      base-AxisView path is unused here (axisPointer is driven by AxisPointerView/globalListener instead);
-//      referenced in this file only via the `Any?`
-//      `_axisPointer` slot and the `AxisPointerConstructor` factory typealias below.
+//   -> component/axisPointer/BaseAxisPointer.swift.
 
 // upstream:
 //   const axisPointerClazz: Dictionary<AxisPointerConstructor> = {};
@@ -44,11 +38,8 @@ import ZRenderKit
 //       new(): BaseAxisPointer
 //   }
 //
-// BaseAxisPointer IS ported (component/axisPointer/BaseAxisPointer.swift). The
-//   `new(): BaseAxisPointer` constructor interface is modeled as a factory closure `() -> AnyObject`
-//   (the concrete registrant returns a BaseAxisPointer subclass). The registry starts empty and nothing
-//   registers into it in-scope, so `getAxisPointerClass` yields nil and the dispatch below short-circuits.
-public typealias AxisPointerConstructor = () -> AnyObject
+// the `new(): BaseAxisPointer` constructor interface is modeled as a factory closure.
+public typealias AxisPointerConstructor = () -> BaseAxisPointer
 
 /**
  * Base class of AxisView.
@@ -69,15 +60,13 @@ open class AxisView: ComponentView {
      * @private
      */
     // upstream: private _axisPointer: BaseAxisPointer;
-    // BaseAxisPointer is ported; typed faithfully. Assigned only when the axisPointer registry
-    //   is populated (never in-scope), so this stays nil in practice.
     private var _axisPointer: BaseAxisPointer?
 
     /**
      * @protected
      */
     // upstream: axisPointerClass: string;  (protected — Swift has no `protected`, use `open` so
-    //   subclasses can set it; see ComponentView §2 note). Defaults nil (no axisPointer in-scope).
+    //   subclasses can set it; see ComponentView §2 note).
     open var axisPointerClass: String?
 
     /**
@@ -92,14 +81,17 @@ open class AxisView: ComponentView {
         // (axis scale updated), and should be performed each time update.
         // So put it here temporarily, although it is not appropriate to
         // put a model-writing procedure in `view`.
-        if self.axisPointerClass != nil {
+        let axisBaseModel = axisModel as? AxisBaseModel
+        if self.axisPointerClass != nil, let axisBaseModel = axisBaseModel {
             // axisPointerModelHelper.fixValue(axisModel);
-            fixValue(axisModel as! AxisBaseModel)
+            fixValue(axisBaseModel)
         }
 
         super.render(axisModel, ecModel, api, payload)
 
-        self._doUpdateAxisPointerClass(axisModel as! AxisBaseModel, api, true)
+        if let axisBaseModel = axisBaseModel {
+            self._doUpdateAxisPointerClass(axisBaseModel, api, true)
+        }
     }
 
     /**
@@ -139,13 +131,12 @@ open class AxisView: ComponentView {
         guard let Clazz = AxisView.getAxisPointerClass(self.axisPointerClass) else {
             return
         }
-        // Unreachable in-scope because the registry is empty (`Clazz` is always nil), but faithfully wired.
         // const axisPointerModel = axisPointerModelHelper.getAxisPointerModel(axisModel);
         let axisPointerModel = getAxisPointerModel(axisModel)
         if let axisPointerModel = axisPointerModel {
             // (this._axisPointer || (this._axisPointer = new Clazz())).render(axisModel, axisPointerModel, api, forceRender)
             if self._axisPointer == nil {
-                self._axisPointer = Clazz() as? BaseAxisPointer
+                self._axisPointer = Clazz()
             }
             self._axisPointer?.render(axisModel, axisPointerModel, api, forceRender ?? false)
         }
@@ -164,8 +155,8 @@ open class AxisView: ComponentView {
     public static func registerAxisPointerClass(_ type: String, _ clazz: @escaping AxisPointerConstructor) {
         if __DEV__ {
             if axisPointerClazz[type] != nil {
-                // upstream: throw new Error('axisPointer ' + type + ' exists');
-                fatalError("axisPointer " + type + " exists")
+                // upstream throws. Here the new class replaces the old one, as in the release build.
+                log.error("axisPointer " + type + " exists")
             }
         }
         axisPointerClazz[type] = clazz

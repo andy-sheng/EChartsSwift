@@ -25,18 +25,30 @@ final class CGRectBatchTests: XCTestCase {
         XCTAssertEqual(pixels(actual), pixels(expected))
     }
 
-    func testIndependentOrTranslucentRectanglesKeepPerPointAlphaAccumulation() {
-        let rect = CGRect(x: 5.25, y: 8.2, width: 3.38, height: 40.5)
+    func testIndependentRectanglesKeepPerPointAlphaAccumulation() {
         let packed = Array(repeating: [5.25, 8.2, 3.38, 40.5], count: 64).flatMap { $0 }
-        for (compound, colorAlpha, opacity) in [(false, 1.0, 1.0), (true, 0.4, 1.0), (true, 1.0, 0.4)] {
+        let actual = context(), expected = context()
+        var paint = PaintStyle(); paint.fill = CGColor(srgbRed: 0.2, green: 0.4, blue: 0.8, alpha: 0.4)
+        CGRenderer(actual, flipped: false).fillBoostRects(packed, paint)
+        expected.setFillColor(paint.fill!)
+        for _ in 0..<64 { expected.fill(CGRect(x: 5.25, y: 8.2, width: 3.38, height: 40.5)) }
+        XCTAssertEqual(pixels(actual), pixels(expected))
+    }
+
+    // upstream fills the path of a large bar series once.
+    func testTranslucentCompoundRectanglesDoNotAddUp() {
+        let packed: [Double] = (0..<64).flatMap { _ in [5, 8, 30, 40] }
+        for (colorAlpha, opacity) in [(0.4, 1.0), (1.0, 0.4), (0.5, 0.5)] {
             let actual = context(), expected = context()
             var paint = PaintStyle(); paint.fill = CGColor(srgbRed: 0.2, green: 0.4, blue: 0.8, alpha: colorAlpha)
             paint.opacity = opacity
             actual.setAlpha(opacity); expected.setAlpha(opacity)
-            CGRenderer(actual, flipped: false).fillBoostRects(packed, paint, compound: compound)
+            CGRenderer(actual, flipped: false)
+                .fillBoostRects(packed, paint, compound: true, composited: opacity != 1)
             expected.setFillColor(paint.fill!)
-            for _ in 0..<64 { expected.fill(rect) }
-            XCTAssertEqual(pixels(actual), pixels(expected))
+            expected.fill(CGRect(x: 5, y: 8, width: 30, height: 40))
+            let difference = zip(pixels(actual), pixels(expected)).map { abs(Int($0) - Int($1)) }.max()
+            XCTAssertLessThanOrEqual(difference ?? 255, 2, "\(colorAlpha), \(opacity)")
         }
     }
 

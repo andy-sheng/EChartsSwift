@@ -24,12 +24,9 @@ import ZRenderKit
 // upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';                 -> `util.*` (ZRenderKit).
 //   import SeriesModel from '../../model/Series';                    -> SeriesModel (model/Series.swift).
-//   import Tree, { TreeNode } from '../../data/Tree';                -> Tree / TreeNode (data/Tree.swift — the
-//       sibling tree-data track). This file references `Tree.createTree`, `tree.data`,
-//       `tree.getNodeByDataIndex`, `tree.root`, `node.depth`, `node.contains(...)`.
+//   import Tree, { TreeNode } from '../../data/Tree';                -> Tree / TreeNode (data/Tree.swift).
 //   import {wrapTreePathInfo} from '../helper/treeHelper';
-//       -> treeHelper.wrapTreePathInfo (chart/helper/treeHelper.swift, fully ported); consumed by the
-//          `getDataParams` override below.
+//       -> treeHelper.wrapTreePathInfo (chart/helper/treeHelper.swift).
 //   import { ... } from '../../util/types';                          -> type-only; the dynamic option tree is
 //       the `[String: Any]` bag per CONVENTIONS §2.
 //   import GlobalModel from '../../model/Global';                    -> GlobalModel (model/Global.swift).
@@ -46,11 +43,6 @@ import ZRenderKit
 // `[String: Any]` bag; these types are kept as documentation only — no Swift types are emitted, except
 // `SortParam` which is materialized (below) because the `sort` callback consumes it by value.
 // ============================================================================
-
-// TreeNode `depth`/`height`/`dataIndex` are `number` upstream. The exact Swift numeric type
-//   (Int vs Double) is owned by the sibling data/Tree.swift track. To stay build-robust regardless of
-//   that choice, every float-math use here wraps the metric in `Double(...)` and every array-index use
-//   wraps it in `Int(...)` (both compile whether the source is Int or Double). Integrate reconciles.
 
 // export const SERIES_TYPE_SUNBURST = 'sunburst';
 public let SERIES_TYPE_SUNBURST = "sunburst"
@@ -97,7 +89,8 @@ open class SunburstSeriesModel: SeriesModel {
         let levels = (opt?["levels"] as? [Any]) ?? []
         let levelModels: [Model] = util.map(levels) { levelDefine, _ in
             // ModelOption is `Any`; `levelDefine` (Any) is already a valid ModelOption? arg.
-            return Model(levelDefine, self, ecModel)
+            // note (ownership, PORTING §17): kept in `_levelModels` and by the series data.
+            return Model(levelDefine, self, ecModel).holdParentWeakly()
         }
         self._levelModels = levelModels
 
@@ -115,14 +108,6 @@ open class SunburstSeriesModel: SeriesModel {
         //         return model;
         //     });
         // }
-        // SeriesData.wrapMethod cannot rebind a method by string name, so a `getItemModel`
-        //   injection is routed into the dedicated `_getItemModelInjections` store, which
-        //   `SeriesData.getItemModel` threads through its (possibly replaced) result — see
-        //   data/SeriesData.swift. The closure below therefore DOES fire per datum: it resolves the node
-        //   for `idx`, selects the per-depth `levelModels[node.depth]`, and sets it as `model.parentModel`,
-        //   so `node.getModel('itemStyle'|'label')` inherits the matching `levels[]` entry (mirroring
-        //   upstream's `beforeLink` wrap). (`getLevelModel` below independently resolves the per-depth
-        //   level model for the layout path.)
         let beforeLink: (SeriesData) -> Void = { nodeData in
             nodeData.wrapMethod("getItemModel") { args in
                 let model = args.first as? Model
@@ -139,7 +124,7 @@ open class SunburstSeriesModel: SeriesModel {
 
         let tree = Tree.createTree(root, self, beforeLink)
         treeRef = tree
-        return tree.data
+        return tree.takeData()
     }
 
     // optionUpdated() { this.resetViewRoot(); }
@@ -272,7 +257,7 @@ open class SunburstSeriesModel: SeriesModel {
     open func getViewRoot() -> TreeNode {
         // upstream returns `this._viewRoot`, which is set by `optionUpdated()` (a model
         //   lifecycle hook). If the driver has not invoked `optionUpdated` yet, `_viewRoot` is
-        //   nil; lazily reset here so the layout/view see a valid root (safe fallback per task rule 6).
+        //   nil; lazily reset here so the layout/view see a valid root.
         if self._viewRoot == nil {
             self.resetViewRoot()
         }
@@ -378,15 +363,11 @@ func completeTreeValue(_ dataNode: inout [String: Any]) {
 }
 
 // JS `x as number` coercion shim for the dynamic option bag: a number stays; a leading array element
-// is unwrapped; everything else (null/undefined/non-numeric string) -> NaN (so `isNaN` replaces it with
+// is unwrapped, a numeric string is parsed; everything else (null/undefined/other string) -> NaN (so `isNaN` replaces it with
 // the children sum, matching upstream). Not an upstream symbol.
 func sunburstAsNumber(_ v: Any?) -> Double {
-    guard let v = v else { return Double.nan }
-    if v is NSNull { return Double.nan }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
     if let arr = v as? [Any] { return sunburstAsNumber(arr.first ?? nil) }
-    return Double.nan
+    return number.numberCoerce(v)
 }
 
 // export default SunburstSeriesModel;  -> `open class SunburstSeriesModel` above.

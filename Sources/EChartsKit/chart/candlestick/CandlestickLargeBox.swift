@@ -3,10 +3,7 @@
 // (`pipelineContext.large`), it is drawn NOT as one NormalBoxPath per candle but as THREE
 // `LargeBoxPath`s — one per sign (up +1 / down -1 / doji 0) — each stroking every matching candle as a
 // single vertical low→high line over the flat `largePoints` buffer (`[sign, x, yLow, yHigh, ...]`,
-// produced by candlestickLayout.swift's `largeProgress`). This is the SAME representation echarts'
-// canvas large mode paints (thin high-low lines, not full bodies), so the native pane now matches the
-// web pane's large render. The port previously stubbed `createLarge` to a no-op; once updateStreamModes
-// activates `pipelineContext.large`, that stub left the candles blank — this file replaces it.
+// produced by candlestickLayout.swift's `largeProgress`).
 import Foundation
 import ZRenderKit
 
@@ -53,11 +50,16 @@ public final class LargeBoxPath: Path {
     //   stroke); `boostLineWidth` is the line/rect width. Always boostable (a candle line is a rect).
     public var boostLineWidth: Double = 1
 
+    // upstream strokes all lines as one path.
+    public override var largeRectsAreCompound: Bool { true }
+
     public override func largeSymbolBoostRects() -> [Double]? {
         guard let shape = self.shape as? LargeBoxPathShape else { return nil }
         let points = shape.points
         guard !points.isEmpty else { return nil }
-        let w = boostLineWidth <= 0 ? 1 : boostLineWidth
+        let w = boostLineWidth
+        // A line without a width is not stroked.
+        guard w > 0 else { return [] }
         let hw = w / 2
         var out = [Double]()
         out.reserveCapacity(points.count)   // ~1 rect (4 numbers) per 4-number candle
@@ -97,8 +99,7 @@ func candlestickCreateLarge(_ seriesModel: CandlestickSeriesModel, _ group: ZRen
 }
 
 // upstream: function setLargeStyle(sign, el, seriesModel, data) — stroke = borderColor (fallback color),
-//   fill = null. Here the color also feeds the fill-boost (`boostFill`), and `borderWidth` drives both
-//   the stroke width and the boost rect width.
+//   fill = null. Here the color feeds the fill-boost, and `borderWidth` is the width of its rects.
 private func candlestickSetLargeStyle(_ sign: Double, _ el: LargeBoxPath, _ seriesModel: CandlestickSeriesModel) {
     // upstream: borderColor = getBorderColor(sign) || getColor(sign). getBorderColor can return a JS
     //   `null` — bridged here as NSNull, which Swift's `??` would NOT treat as nil — so normalize it.
@@ -107,15 +108,14 @@ private func candlestickSetLargeStyle(_ sign: Double, _ el: LargeBoxPath, _ seri
     // The boost fills each candle line as a rect, so the color must live on `fill` (upstream strokes it;
     //   here fill == stroke color, stroke stays nil — a 1px line and a 1px-wide filled rect are identical).
     let fill = zrPaintFromStyleValue(borderColorVal)
-    let itemStyleModel = seriesModel.getModel("itemStyle")
-    let lineWidth = (itemStyleModel.get("borderWidth") as? Double) ?? 1
-    let opacity = (itemStyleModel.get("opacity") as? Double) ?? 1
+    // Color must be excluded.
+    // Because symbol provide setColor individually to set fill and stroke
+    let itemStyle = seriesModel.getModel("itemStyle").getItemStyle(SKIP_PROPS)
 
-    var style = PathStyleProps()
+    // TODO: `itemStyle.borderType` has no effect, the boost draws solid lines only.
+    var style = barStyleFromDict(itemStyle)
     style.fill = fill
     style.stroke = nil
-    style.lineWidth = lineWidth
-    style.opacity = opacity
     el.useStyle(style)
-    el.boostLineWidth = lineWidth
+    el.boostLineWidth = style.lineWidth ?? 1
 }

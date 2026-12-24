@@ -136,6 +136,38 @@ final class PieTransitionTests: XCTestCase {
         }
     }
 
+    func test_corner_radius_and_direction_of_a_later_option() {
+        for animation in [false, true] {
+            let ec = ECharts(width: 400, height: 400)
+            ec.setOption(option(animation))
+            func finish() {
+                var sectors: [Sector] = []
+                allSectors(ec.getRoot(), into: &sectors)
+                for animator in sectors.flatMap({ $0.animators }) {
+                    if let clip = animator.getClip() {
+                        _ = clip.step(0, 0)
+                        if clip.step(10_000, 10_000) { clip.ondestroy() }
+                    }
+                }
+            }
+            func shapes() -> [SectorShape] {
+                var sectors: [Sector] = []
+                allSectors(ec.getRoot(), into: &sectors)
+                return sectors.compactMap { $0.shape as? SectorShape }
+            }
+            finish()
+            for (radius, expected) in [(5.0, [5, 5, 5, 5]), ([10.0, 2.0], [10, 2]), (0.0, [0, 0, 0, 0])] as [(Any, [Double])] {
+                ec.setOption(["series": [["itemStyle": ["borderRadius": radius]]]])
+                finish()
+                XCTAssertEqual(shapes().map { $0.cornerRadius }, [.array(expected), .array(expected)], "animation: \(animation)")
+            }
+            XCTAssertEqual(shapes().map { $0.clockwise }, [true, true])
+            ec.setOption(["series": [["clockwise": false]]])
+            finish()
+            XCTAssertEqual(shapes().map { $0.clockwise }, [false, false])
+        }
+    }
+
     func test_label_animation_is_disabled_with_series_animation() {
         let ec = ECharts(width: 400, height: 400)
         ec.setOption(option(false))

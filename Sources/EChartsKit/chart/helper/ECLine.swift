@@ -32,11 +32,8 @@ import ZRenderKit
 //   import {getLabelStatesModels, setLabelStyle} from '../../label/labelStyle';
 //   import {round} from '../../util/number';   -> `number.round`.
 //
-// note (beforeUpdate): upstream places the from/to symbols + label along the line EVERY frame in
-//   `Element#beforeUpdate`. `beforeUpdate` is `public` (not `open`) in ZRenderKit and cannot be
-//   overridden from this module, so `_positionEndsAndLabel` is driven from the `initProps`/`updateProps`
-//   `during` callbacks instead. This preserves the enter GROW effect and keeps symbols/labels attached
-//   to a reused line while its coordinates tween during relayout.
+// the body of upstream's `beforeUpdate` is `_positionEndsAndLabel`. It also runs when the line
+//   is built or updated, so that the label has its place before the first refresh (`labelLayout` reads it).
 
 // upstream: const SYMBOL_CATEGORIES = ['fromSymbol', 'toSymbol'];  — these are the VISUAL-key prefixes
 //   (getItemVisual(idx, 'fromSymbol' / 'fromSymbolSize' / …), matching upstream + the markLine visuals).
@@ -60,6 +57,9 @@ public struct LineDrawSeriesScope {
     public var focus: InnerFocus?
     public var blurScope: BlurScope?
     public var emphasisDisabled: Bool = false
+    // not in upstream. Maps a layout point to pixels for a view whose group does not carry the
+    //   transform of its coordinate system (GraphView).
+    public var toPixel: (([Double]) -> [Double])?
     public init() {}
 }
 
@@ -80,18 +80,18 @@ private func makeSymbolTypeValue(_ name: String, _ lineData: SeriesData, _ idx: 
         + "\(eclineNumStr(symbolRotate))\(eclineBoolStr(symbolKeepAspect))"
 }
 
-// upstream: function createSymbol(name, lineData, idx) — build the from/to end symbol Path (centered at
+// upstream: function createSymbol(name, lineData, idx) — build the from/to end symbol (centered at
 //   origin so the rotation pivots on the endpoint). Returns (nil, nil) for symbol type 'none'/absent.
 //   The second tuple member is upstream's `__specifiedRotation` (radians): a user-set symbolRotate that
 //   compulsively overrides the tangent rotation (fix #12388); nil/NaN → follow the tangent.
-private func makeSymbol(_ name: String, _ lineData: SeriesData, _ idx: Int) -> (Path?, Double?) {
+private func makeSymbol(_ name: String, _ lineData: SeriesData, _ idx: Int) -> (Displayable?, Double?) {
     let symbolType = lineData.getItemVisual(idx, name) as? String
     guard let symbolType = symbolType, symbolType != "none" else { return (nil, nil) }
 
     let symbolSize = lineData.getItemVisual(idx, name + "Size") ?? 0
     let symbolRotate = lineData.getItemVisual(idx, name + "Rotate")
     let symbolOffset = lineData.getItemVisual(idx, name + "Offset")
-    let symbolKeepAspect = lineData.getItemVisual(idx, name + "KeepAspect") as? Bool
+    let symbolKeepAspect = number.jsTruthy(lineData.getItemVisual(idx, name + "KeepAspect"))
 
     let symbolSizeArr = symbol.normalizeSymbolSize(symbolSize)
     let symbolOffsetArr = symbol.normalizeSymbolOffset(symbolOffset ?? 0, [symbolSizeArr.0, symbolSizeArr.1]) ?? (0, 0)
@@ -107,11 +107,12 @@ private func makeSymbol(_ name: String, _ lineData: SeriesData, _ idx: Int) -> (
     )
 
     var specifiedRotation: Double? = nil
-    if let r = eclineToNumber(symbolRotate), !r.isNaN {
+    if let r = number.optionNumber(symbolRotate), !r.isNaN {
         specifiedRotation = r * Double.pi / 180
     }
 
-    guard let path = symbolPath as? Path else { return (nil, nil) }
+    // A path, or an image for `image://`.
+    guard let path = symbolPath as? Displayable else { return (nil, nil) }
     path.name = shortSymbolName(name)
     return (path, specifiedRotation)
 }
@@ -129,6 +130,7 @@ private func createLine(_ points: [[Double]]) -> Path {
     }
     let line = Line()
     line.name = "line"
+    line.subPixelOptimize = true
     var shape = LineShape()
     setLineShapePoints(&shape, points)
     line.setShape(shape)
@@ -168,7 +170,7 @@ private func setCurveShapePoints(_ shape: inout BezierCurveShape, _ points: [[Do
 // upstream: class Line extends graphic.Group  — the per-edge line ELEMENT (Group holding the "line"
 //   child + fromSymbol/toSymbol + a textContent label). Renamed `ECLine` in the port so it does not
 //   collide with the `Line` SHAPE (ZRenderKit/Graphic/Shape/Line.swift), which is the drawn child here.
-public final class ECLine: Group {
+public final class ECLine: Group, LineLike {
 
     private var _fromSymbolType: String?
     private var _toSymbolType: String?
@@ -181,10 +183,9 @@ public final class ECLine: Group {
     // Label placement state (upstream stores these as `label.__position` / `__labelDistance` /
     //   `__align` / `__verticalAlign`; there is exactly one label per ECLine, so they live here).
     private var _labelPosition: String?
-    private var _labelDistance: [Double] = [5, 5]
+    private var _labelDistance: [Double] = [0, 0]
     private var _labelAlign: TextAlign?
     private var _labelVerticalAlign: TextVerticalAlign?
-    private var _linePoints: [[Double]] = []
 
     // upstream: constructor(lineData, idx, seriesScope?) { super(); this._createLine(...); }
     public init(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
@@ -195,18 +196,14 @@ public final class ECLine: Group {
     // upstream: _createLine(lineData, idx, seriesScope?)
     private func _createLine(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         let seriesModel = lineData.hostModel
-        let linePoints = eclinePoints(lineData.getItemLayout(idx))
-        self._linePoints = linePoints
-        let z2 = eclineToNumber(lineData.getItemVisual(idx, "z2"))
+        let linePoints = eclinePoints(lineData, idx, seriesScope?.toPixel)
+        let z2 = number.optionNumber(lineData.getItemVisual(idx, "z2"))
         let line = createLine(linePoints)
         // line.shape.percent = 0 — grow from x1,y1 toward x2,y2.
         setChildPercent(line, 0)
         line.z2 = z2 ?? 0
         // graphic.initProps(line, { z2, shape: { percent: 1 } }, seriesModel, idx)
-        let during: (Double) -> Void = { [weak self] percent in
-            self?._growEnds(line, percent)
-        }
-        initProps(line, ["shape": ["percent": 1.0] as [String: Any]], seriesModel, idx, nil, during)
+        initProps(line, ["shape": ["percent": 1.0] as [String: Any]], seriesModel, idx)
 
         _ = self.add(line)
 
@@ -219,23 +216,13 @@ public final class ECLine: Group {
         }
 
         self._updateCommonStl(lineData, idx, seriesScope)
-        self._positionEndsAndLabel(linePoints)
-
-        // Enter grow (Line.ts: `line.shape.percent = 0` + initProps to 1). Symbols scale in from 0; the
-        //   `to` symbol rides the growing line. If animation is disabled, initProps already snapped
-        //   percent to 1 — finalize immediately.
-        if childPercent(line) >= 1 {
-            _growEnds(line, 1)
-        } else {
-            _growEnds(line, 0)
-        }
+        self._positionEndsAndLabel()
     }
 
     // upstream: updateData(lineData, idx, seriesScope)
     public func updateData(_ lineData: SeriesData, _ idx: Int, _ seriesScope: LineDrawSeriesScope?) {
         let seriesModel = lineData.hostModel
-        let linePoints = eclinePoints(lineData.getItemLayout(idx))
-        self._linePoints = linePoints
+        let linePoints = eclinePoints(lineData, idx, seriesScope?.toPixel)
 
         var line = self.childOfName("line") as? Path
         let needCurve = pointsAreCurved(linePoints)
@@ -245,10 +232,9 @@ public final class ECLine: Group {
             // Element TYPE changed (straight <-> curved). Distinct ZRenderKit shapes cannot morph
             //   between each other, so drop the old child and build a fresh one (no tween). For the
             //   ported consumers a given line keeps its curveness, so this branch is effectively cold.
-            if let old = line { _ = self.remove(old) }
             let fresh = createLine(linePoints)
-            fresh.z2 = eclineToNumber(lineData.getItemVisual(idx, "z2")) ?? 0
-            _ = self.add(fresh)
+            fresh.z2 = number.optionNumber(lineData.getItemVisual(idx, "z2")) ?? 0
+            if let old = line { _ = self.replace(old, fresh) } else { _ = self.add(fresh) }
             line = fresh
         } else if let line = line {
             // graphic.updateProps(line, { shape: target }, seriesModel, idx) — MORPH the shape.
@@ -263,15 +249,8 @@ public final class ECLine: Group {
                 setLineShapePoints(&shape, linePoints)
                 target = ["x1": shape.x1, "y1": shape.y1, "x2": shape.x2, "y2": shape.y2, "percent": 1.0]
             }
-            // Upstream `Line.beforeUpdate` repositions both end symbols and the label from the
-            // line's LIVE shape on every animation frame. Mirror that hook through updateProps'
-            // `during` callback so a legend-driven axis relayout cannot leave the arrow at the
-            // target endpoint while the line itself is still tweening from the old layout.
-            let during: (Double) -> Void = { [weak self, weak line] _ in
-                guard let self, let line else { return }
-                self._growEnds(line, childPercent(line))
-            }
-            updateProps(line, ["shape": target], seriesModel, idx, nil, during)
+            // `beforeUpdate` keeps the end symbols and the label on the line while it moves.
+            updateProps(line, ["shape": target], seriesModel, idx)
         }
 
         for symbolCategory in SYMBOL_CATEGORIES {
@@ -287,10 +266,7 @@ public final class ECLine: Group {
         }
 
         self._updateCommonStl(lineData, idx, seriesScope)
-        self._positionEndsAndLabel(linePoints)
-        // Keep the synchronous final state expected after `setToFinal`; the update `during` callback
-        // rewinds these dependants to the live line shape as soon as the animation starts.
-        _growEnds(self.childOfName("line") as? Path, 1)
+        self._positionEndsAndLabel()
     }
 
     // upstream: getLinePath() { return this.childAt(0); }
@@ -318,14 +294,14 @@ public final class ECLine: Group {
             emphasisLineStyle = emphasisModel.getModel("lineStyle").getLineStyle()
             blurLineStyle = itemModel.getModel(["blur", "lineStyle"]).getLineStyle()
             selectLineStyle = itemModel.getModel(["select", "lineStyle"]).getLineStyle()
-            emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+            emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
             focus = emphasisModel.get("focus")
             blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
             labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
         }
 
         let lineStyleVisual = lineData.getItemVisual(idx, "style") as? [String: Any]
-        let visualColor = eclineColorString(lineStyleVisual?["stroke"])
+        let visualColor = zrPaintFromStyleValue(lineStyleVisual?["stroke"])
 
         // line.useStyle(lineStyle); line.style.fill = null; line.style.strokeNoScale = true;
         line.useStyle(barStyleFromDict(lineStyleVisual))
@@ -338,12 +314,12 @@ public final class ECLine: Group {
 
         // Share opacity + color with the end symbols; propagate per-state stroke/opacity.
         for symbolCategory in SYMBOL_CATEGORIES {
-            guard let sym = self.childOfName(shortSymbolName(symbolCategory)) as? Path else { continue }
+            guard let sym = self.childOfName(shortSymbolName(symbolCategory)) as? Displayable else { continue }
             if let visualColor = visualColor {
-                (sym as? ECSymbol)?.setColor(.string(visualColor), nil)
+                (sym as? ECSymbol)?.setColor(visualColor, nil)
             }
             if let opacity = lineStyleVisual?["opacity"] as? Double {
-                sym.pathStyle.opacity = opacity
+                sym.setStyle("opacity", opacity)
             }
             for stateName in EChartsKit.states.SPECIAL_STATES {
                 guard let lineState = line.getState(stateName), let lineStateStyle = lineState.style else { continue }
@@ -369,9 +345,14 @@ public final class ECLine: Group {
         labelOpt.labelDataIndex = Double(idx)
         // labelFetcher: only a DataFormatMixin host (a real SeriesModel) can format labels. The markLine
         //   host (MarkerModel) is not one — its default text is the stashed value / name instead.
-        labelOpt.labelFetcher = seriesModel as? DataFormatMixin
+        if let seriesModel = seriesModel as? DataFormatMixin {
+            let dataType = lineData.dataType
+            labelOpt.labelFetcher = LabelFetcherFn { dataIndex, stateName, _, labelDimIndex, formatter, extendParams in
+                seriesModel.getFormattedLabel(dataIndex, stateName, dataType, labelDimIndex, formatter, extendParams)
+            }
+        }
         // upstream: inheritColor: visualColor as ColorString || tokens.color.neutral99
-        labelOpt.inheritColor = visualColor ?? tokens.color.neutral99
+        labelOpt.inheritColor = visualColor ?? .string(tokens.color.neutral99)
         labelOpt.defaultOpacity = lineStyleVisual?["opacity"] as? Double
         labelOpt.defaultText = eclineDefaultText(rawVal, lineData, idx)
 
@@ -384,21 +365,22 @@ public final class ECLine: Group {
             _labelPosition = (labelNormalModel?.get("position") as? String) ?? "middle"
             let distance = labelNormalModel?.get("distance")
             if let arr = distance as? [Any] {
-                let ds = arr.map { eclineToNumber($0) ?? 0 }
-                _labelDistance = ds.count >= 2 ? [ds[0], ds[1]] : [ds.first ?? 5, ds.first ?? 5]
-            } else if let d = eclineToNumber(distance) {
+                let ds = arr.map { number.optionNumber($0) ?? 0 }
+                _labelDistance = ds.count >= 2 ? [ds[0], ds[1]] : [ds.first ?? 0, ds.first ?? 0]
+            } else if let d = number.optionNumber(distance) {
                 _labelDistance = [d, d]
             } else {
-                _labelDistance = [5, 5]
+                // The series that want 5 have it in their default option.
+                _labelDistance = [0, 0]
             }
         }
 
         // Can't be inside for a stroke element.
-        var tc = ElementTextConfig()
+        var tc = self.textConfig ?? ElementTextConfig()
         tc.position = nil
         tc.local = true
         tc.inside = false
-        self.setTextConfig(tc)
+        self.textConfig = tc
 
         EChartsKit.states.toggleHoverEmphasis(self, focus, blurScope, emphasisDisabled)
     }
@@ -409,13 +391,10 @@ public final class ECLine: Group {
     public func downplay() { EChartsKit.states.leaveEmphasis(self) }
 
     // upstream: updateLayout(lineData, idx) { this.childOfName('line').stopAnimation(); this.setLinePoints(...); }
-    public func updateLayout(_ lineData: SeriesData, _ idx: Int) {
+    public func updateLayout(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) {
         _ = self.childOfName("line")?.stopAnimation()
-        let points = eclinePoints(lineData.getItemLayout(idx))
-        self._linePoints = points
-        self.setLinePoints(points)
-        self._positionEndsAndLabel(points)
-        _growEnds(self.childOfName("line") as? Path, 1)
+        self.setLinePoints(eclinePoints(lineData, idx, toPixel))
+        self._positionEndsAndLabel()
     }
 
     // upstream: setLinePoints(points) { setLinePoints(linePath.shape, points); linePath.dirty(); }
@@ -433,22 +412,30 @@ public final class ECLine: Group {
         linePath.dirty()
     }
 
-    // ── positioning (upstream `beforeUpdate`, computed at build/update time here) ──────────────────
+    // upstream: beforeUpdate()
+    public override func beforeUpdate() {
+        // If line not changed
+        // FIXME Parent scale changed
+        guard self.__dirty != 0 || self.childOfName("line")?.__dirty != 0 else { return }
+        self._positionEndsAndLabel()
+    }
 
     // Position the symbols and label on the currently revealed portion of the line.
-    private func _positionEndsAndLabel(_ points: [[Double]], _ percent: Double = 1) {
-        let symbolFrom = self.childOfName("from") as? Path
-        let symbolTo = self.childOfName("to") as? Path
+    private func _positionEndsAndLabel() {
+        let symbolFrom = self.childOfName("from")
+        let symbolTo = self.childOfName("to")
         let label = self.getTextContent()
+        // Quick reject
         if symbolFrom == nil && symbolTo == nil && (label == nil || label!.ignore) {
             return
         }
+        guard let line = self.childOfName("line") as? Path else { return }
 
         let invScale = self._invScale()
-        let lineChild = self.childOfName("line") as? Path
 
-        let fromPos = lineChild.map { pointAtOf($0, 0) } ?? points[0]
-        let toPos = lineChild.map { pointAtOf($0, percent) } ?? points[1]
+        let percent = childPercent(line)
+        let fromPos = pointAtOf(line, 0)
+        let toPos = pointAtOf(line, percent)
         var d = [toPos[0] - fromPos[0], toPos[1] - fromPos[1]]
         let dlen = (d[0] * d[0] + d[1] * d[1]).squareRoot()
         if dlen > 0 { d = [d[0] / dlen, d[1] / dlen] }
@@ -458,7 +445,7 @@ public final class ECLine: Group {
         //   line tangentAt is constant (the chord); for a curve the two ends differ.
         if let symbolFrom = symbolFrom {
             symbolFrom.setPosition(fromPos)
-            let t = lineChild.map { tangentAtOf($0, 0) } ?? d
+            let t = tangentAtOf(line, 0)
             symbolFrom.rotation = _fromSpecifiedRotation ?? (Double.pi / 2 - atan2(t[1], t[0]))
             symbolFrom.scaleX = invScale * percent
             symbolFrom.scaleY = invScale * percent
@@ -466,7 +453,7 @@ public final class ECLine: Group {
         }
         if let symbolTo = symbolTo {
             symbolTo.setPosition(toPos)
-            let t = lineChild.map { tangentAtOf($0, 1) } ?? d
+            let t = tangentAtOf(line, 1)
             symbolTo.rotation = _toSpecifiedRotation ?? (-Double.pi / 2 - atan2(t[1], t[0]))
             symbolTo.scaleX = invScale * percent
             symbolTo.scaleY = invScale * percent
@@ -482,14 +469,9 @@ public final class ECLine: Group {
 
         let distanceX = _labelDistance[0] * invScale
         let distanceY = _labelDistance[1] * invScale
-        // upstream: halfPercent = percent / 2; the label follows the currently revealed portion.
-        //   tangent = line.tangentAt(halfPercent). Works for both the straight `Line` and quadratic
-        //   `BezierCurve` children (helpers below dispatch on the child type). Falls back to the chord
-        //   midpoint/direction only if the line child is missing.
         let halfPercent = percent / 2
-        let cp: [Double] = lineChild.map { pointAtOf($0, halfPercent) }
-            ?? [(fromPos[0] + toPos[0]) / 2, (fromPos[1] + toPos[1]) / 2]
-        let tangent = lineChild.map { tangentAtOf($0, halfPercent) } ?? d
+        let cp = pointAtOf(line, halfPercent)
+        let tangent = tangentAtOf(line, halfPercent)
         let dir = tangent[0] < 0 ? -1.0 : 1.0
         let position = _labelPosition ?? "middle"
 
@@ -546,14 +528,6 @@ public final class ECLine: Group {
         label.textStyle.verticalAlign = _labelVerticalAlign ?? textVerticalAlign
         label.textStyle.align = _labelAlign ?? textAlign
         label.dirty()
-    }
-
-    // The entrance grow (Line.ts beforeUpdate `symbol.scaleX = invScale * percent`): scale the end
-    //   symbols by `percent` and ride the `to` symbol along the growing line. Called by the initProps
-    //   `during` and once at the end of build/update.
-    private func _growEnds(_ line: Path?, _ percent: Double) {
-        guard line != nil, self._linePoints.count >= 2 else { return }
-        self._positionEndsAndLabel(self._linePoints, percent)
     }
 
     // upstream: invScale = product of 1/parent.scaleX up the tree (parent scale compensation).
@@ -625,41 +599,27 @@ private func tangentAtOf(_ el: Path, _ t: Double) -> [Double] {
 
 // `edge.setLayout([...])` stores `[[x1,y1],[x2,y2]]` (straight) or `[[x1,y1],[x2,y2],[cpx,cpy]]` (curved),
 //   each sub-point as `[Double]` / `[Any]` / `[NSNumber]`. Coerce to `[[Double]]`.
-private func eclinePoints(_ v: Any?) -> [[Double]] {
-    guard let outer = v as? [Any] else {
-        if let dd = v as? [[Double]] { return dd }
+func eclinePoints(_ lineData: SeriesData, _ idx: Int, _ toPixel: (([Double]) -> [Double])?) -> [[Double]] {
+    let v = lineData.getItemLayout(idx)
+    guard let points = (v as? [[Double]]) ?? (v as? [Any])?.map({ eclineNumArray($0) }) else {
         return [[Double.nan, Double.nan], [Double.nan, Double.nan]]
     }
-    return outer.map { eclineNumArray($0) }
+    return toPixel.map { points.map($0) } ?? points
 }
 
 private func eclineNumArray(_ v: Any?) -> [Double] {
     if let d = v as? [Double] { return d }
-    if let arr = v as? [Any] { return arr.map { eclineToNumber($0) ?? Double.nan } }
+    if let arr = v as? [Any] { return arr.map { number.optionNumber($0) ?? Double.nan } }
     return []
 }
 
-private func eclineToNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 private func eclineNumStr(_ v: Any?) -> String {
-    if let d = eclineToNumber(v) { return "\(d)" }
-    return ""
+    return number.optionNumber(v).map(number.jsNumberString) ?? ""
 }
 
 private func eclineBoolStr(_ v: Any?) -> String {
     if let b = v as? Bool { return b ? "1" : "0" }
     return ""
-}
-
-private func eclineColorString(_ v: Any?) -> String? {
-    if let str = v as? String { return str }
-    if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
 }
 
 // The line's raw value for the default label. A real SeriesModel host formats via getRawValue; the
@@ -673,7 +633,8 @@ private func eclineRawValue(_ hostModel: Model?, _ lineData: SeriesData, _ idx: 
         return lineData.getItemVisual(idx, "__labelValue")
     }
     if let series = hostModel as? DataFormatMixin {
-        let v = series.getRawValue(Double(idx), lineData.dataType)
+        // Without a data type, as upstream: an edge of a graph shows the value of the node with its index.
+        let v = series.getRawValue(Double(idx))
         if v != nil { return v }
     }
     return lineData.getItemVisual(idx, "__labelValue")
@@ -682,13 +643,12 @@ private func eclineRawValue(_ hostModel: Model?, _ lineData: SeriesData, _ idx: 
 // upstream: defaultText = rawVal == null ? lineData.getName(idx)
 //                        : isFinite(rawVal) ? round(rawVal, 10) : rawVal, cast to string.
 private func eclineDefaultText(_ rawVal: Any?, _ lineData: SeriesData, _ idx: Int) -> Any? {
-    guard let rawVal = rawVal else {
+    guard let rawVal = rawVal, !(rawVal is NSNull) else {
         let name = lineData.getName(idx)
-        return name.isEmpty ? nil : name
+        return name
     }
-    if let n = eclineToNumber(rawVal) {
+    if let n = number.optionNumber(rawVal) {
         if n.isFinite { return number.jsString(number.round(n, 10)) }
-        return number.jsString(n)
     }
-    return "\(rawVal)"
+    return number.jsString(rawVal)
 }

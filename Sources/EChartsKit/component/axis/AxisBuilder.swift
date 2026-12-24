@@ -25,20 +25,16 @@ import ZRenderKit
 //   import { retrieve, defaults, extend, each, isObject, isString, isNumber, isFunction, retrieve2,
 //       assert, map, retrieve3, filter } from 'zrender/src/core/util';    → `util.*` (ZRenderKit)
 //   import * as graphic from '../../util/graphic';
-//     → note: `graphic.Group/Line/Text/Rect` are the ZRenderKit scene-graph types used directly
+//     → `graphic.Group/Line/Text/Rect` are the ZRenderKit scene-graph types used directly
 //       (`Group`, `Line`, `ZRText`, `Rect`); `graphic.subPixelOptimizeLine`
-//       → `subPixelOptimizeNS.subPixelOptimizeLine`; `graphic.setTooltipConfig` is deferred (see the
-//       setTooltipConfig notes at the axisName / axisLabel call sites).
-//   import {getECData} from '../../util/innerStore';                    → `innerStore.getECData` (deferred; event wiring)
+//       → `subPixelOptimizeNS.subPixelOptimizeLine`.
+//   import {getECData} from '../../util/innerStore';                    → `innerStore.getECData`
 //   import {createTextStyle} from '../../label/labelStyle';
-//     → `label/labelStyle.swift` IS ported (`LabelStyle.createTextStyle`, labelStyle.swift:417). AxisBuilder
-//       still uses a local keyword-arg convenience shim `createTextStyle` (bottom of file) whose fields map
-//       1:1 to the two AxisLabel call sites. Deferred cleanup: rewire those to the ported `opt`-dict signature.
+//     → the keyword-argument `createTextStyle` at the bottom of this file, not `labelStyle.createTextStyle`.
 //   import Model from '../../model/Model';                              → `Model`
 //   import {isRadianAroundZero, remRadian} from '../../util/number';    → `number.isRadianAroundZero` / `number.remRadian`
 //   import {createSymbol, normalizeSymbolOffset} from '../../util/symbol';
-//     → `symbol.createSymbol` / `symbol.normalizeSymbolOffset` (util/symbol.swift). Wired for the
-//       axisLine arrow symbols (see the `axisLine` builder).
+//     → `symbol.createSymbol` / `symbol.normalizeSymbolOffset` (util/symbol.swift)
 //   import * as matrixUtil from 'zrender/src/core/matrix';              → `matrix.*` (ZRenderKit)
 //   import {applyTransform as v2ApplyTransform} from 'zrender/src/core/vector';  → `vector.applyTransform`
 //   import { getTickValueOutermost, isNameLocationCenter, shouldShowAllLabels } from '../../coord/axisHelper';
@@ -52,18 +48,16 @@ import ZRenderKit
 //   import { hideOverlap, LabelLayoutWithGeometry, labelIntersect, LabelGeometry, computeLabelGeometry2,
 //       ensureLabelLayoutWithGeometry, labelLayoutApplyTranslation, setLabelLayoutDirty,
 //       newLabelLayoutWithGeometry, LabelLayoutData } from '../../label/labelLayoutHelper';
-//     → note: `label/labelLayoutHelper` is ported (labelLayoutHelper.swift). The real OBB-carrying
-//       `LabelLayoutData` + `ensureLabelLayoutWithGeometry` landed in the L2c pass; the axis label path
-//       now calls the real sibling directly (see the bottom-of-file note). `LabelGeometry` /
-//       `LabelLayoutWithGeometry` both collapse to `LabelLayoutData` in this port.
+//     → `labelLayoutHelper.*`. `LabelGeometry` / `LabelLayoutWithGeometry` both collapse to
+//       `LabelLayoutData` in this port.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                 → `ExtensionAPI`
 //   import { makeInner } from '../../util/model';                       → `model.makeInner` (util/modelUtil.swift)
 //   import { getAxisBreakHelper } from './axisBreakHelper';             → `getAxisBreakHelper()`
 //     (axisModelCreator.swift): the optional break-helper module is not installed, so it returns nil.
 //   import { AXIS_BREAK_EXPAND_ACTION_TYPE, BaseAxisBreakPayload } from './axisAction';
-//     → TODO: requires the `axisAction` module (break-expand action), not ported.
+//     → TODO: component/axis/axisAction.ts (expand, collapse and toggle of axis breaks) is not ported.
 //   import { getScaleBreakHelper, hasBreaks } from '../../scale/break';  → `scale/break.swift`
-//     (getScaleBreakHelper / hasBreaks are ported; `hasBreaks` gates the break-marker glyph below).
+//     (`hasBreaks` gates the break-marker glyph below).
 //   import BoundingRect from 'zrender/src/core/BoundingRect';           → `BoundingRect` (ZRenderKit; the
 //     `stOccupiedRect` label-rect union in `resetOverlapRecordToShared`)
 //   import Point from 'zrender/src/core/Point';                        → `Point` (ZRenderKit)
@@ -72,7 +66,7 @@ import ZRenderKit
 //       createAxisLabelsComputingContext } from '../../coord/axisTickLabelBuilder';  → `coord/axisTickLabelBuilder`
 //   import { AxisTickCoord } from '../../coord/Axis';                   → `AxisTickCoord`
 //   import { isOrdinalScale, isTimeScale } from '../../scale/helper';   → `helper.isOrdinalScale` /
-//     `helper.isTimeScale` (scale/helper.swift, ported); used by the tick-label "notNice/offInterval" gate.
+//     `helper.isTimeScale` (scale/helper.swift); used by the tick-label "notNice/offInterval" gate.
 
 private let PI = Double.pi
 
@@ -89,12 +83,11 @@ private let DEFAULT_ENDS_NAME_MARGIN_LEVELS: [[Double]] =
 
 // upstream: type AxisEventData = { componentType, componentIndex, targetType, name?, value?,
 //   dataIndex?, tickIndex? } & { break? } & { [key in AxisIndexKey]?: number }
-//   Modeled as a dynamic bag ([String: Any]) since it is only consumed by the (deferred) event/tooltip wiring.
+//   Modeled as a dynamic bag ([String: Any]).
 public typealias AxisEventData = [String: Any]
 
 // type AxisLabelText = graphic.Text & { __fullText, __truncatedText } & ECElement;
-//   TODO: the `__fullText`/`__truncatedText`/ECElement decorations are used only by
-//   tooltip/truncation wiring (not ported). Use `ZRText` directly.
+//   The two extra properties are not modeled: nothing reads them upstream.
 public typealias AxisLabelText = ZRText
 
 // upstream: export const getLabelInner = makeInner<{ labelInfo; layoutRotation }, graphic.Text>();
@@ -518,7 +511,8 @@ public func moveIfOverlapByLinearLabels(
 // upstream: class AxisBuilder — instantiated helper (not the scene graph), holds a `group`.
 public final class AxisBuilder {
 
-    private var _axisModel: AxisBaseModel
+    // note (ownership, PORTING §17): weak. `Axis2D.axisBuilder` keeps this builder, and the model owns the axis.
+    private weak var _axisModel: AxisBaseModel!
 
     private var _cfg: AxisBuilderCfgDetermined!
     private var _local: AxisBuilderLocalContext
@@ -528,7 +522,8 @@ public final class AxisBuilder {
 
     /// `_transformGroup.transform` is ready to visit. (but be `nil` if no transform.)
     private var _transformGroup: Group!
-    private var _api: ExtensionAPI
+    // note (ownership, PORTING §17): weak, like `_axisModel`. The ECharts instance owns the api.
+    private weak var _api: ExtensionAPI!
 
     /**
      * [CAUTION]: axisModel.axis.extent/scale must be ready to use.
@@ -569,7 +564,7 @@ public final class AxisBuilder {
     }
 
     private func _resetCfgDetermined(_ raw: AxisBuilderCfg) {
-        let axisModel = self._axisModel
+        let axisModel = self._axisModel!
 
         // FIXME: (see upstream comment on defaulting null/undefined options).
         let axisModelDefaultOption = (axisModel.getDefaultOption() as? [String: Any]) ?? [:]
@@ -594,8 +589,8 @@ public final class AxisBuilder {
             axisName: axisName,
             nameLocation: (axisModel.get("nameLocation") as? String)
                 ?? (axisModelDefaultOption["nameLocation"] as? String) ?? "end",
-            shouldNameMoveOverlap: hasAxisName(axisName) && truthy(nameMoveOverlapOption),
-            showMinorTicks: truthy(axisModel.get(["minorTick", "show"])),
+            shouldNameMoveOverlap: hasAxisName(axisName) && number.jsTruthy(nameMoveOverlapOption),
+            showMinorTicks: number.jsTruthy(axisModel.get(["minorTick", "show"])),
             optionHideOverlap: axisModel.get(["axisLabel", "hideOverlap"])
         )
         self._cfg = cfg
@@ -682,10 +677,10 @@ public final class AxisBuilder {
     public static func isLabelSilent(_ axisModel: AxisBaseModel) -> Bool {
         let tooltipOpt = axisModel.get("tooltip")
         // upstream: axisModel.get('silent') || !(axisModel.get('triggerEvent') || (tooltipOpt && tooltipOpt.show))
-        return truthy(axisModel.get("silent"))
+        return number.jsTruthy(axisModel.get("silent"))
             || !(
-                truthy(axisModel.get("triggerEvent"))
-                    || truthy((tooltipOpt as? [String: Any])?["show"])
+                number.jsTruthy(axisModel.get("triggerEvent"))
+                    || number.jsTruthy((tooltipOpt as? [String: Any])?["show"])
             )
     }
 }
@@ -733,7 +728,7 @@ let builders: [String: AxisElementsBuilder] = [
                 shown = cfg.raw.axisLineAutoShow!
             }
         }
-        if !truthy(shown) {
+        if !number.jsTruthy(shown) {
             return
         }
 
@@ -742,7 +737,7 @@ let builders: [String: AxisElementsBuilder] = [
         let matrixArr = transformGroup.transform
         var pt1 = VectorArray(extent[0], 0)
         var pt2 = VectorArray(extent[1], 0)
-        // upstream: const inverse = pt1[0] > pt2[0];  (computed in the arrow-symbol block below)
+        let inverse = pt1[0] > pt2[0]
         if let m = matrixArr {
             pt1 = vector.applyTransform(pt1, m)
             pt2 = vector.applyTransform(pt2, m)
@@ -751,13 +746,12 @@ let builders: [String: AxisElementsBuilder] = [
         // upstream: extend({ lineCap: 'round' }, axisModel.getModel(['axisLine', 'lineStyle']).getLineStyle())
         var lineStyleDict = axisModel.getModel(["axisLine", "lineStyle"]).getLineStyle()
         lineStyleDict["lineCap"] = "round"
-        let lineStyle = pathStyleFromLineStyleDict(lineStyleDict)
+        let lineStyle = barStyleFromDict(lineStyleDict)
 
         // upstream: pathBaseProp: PathProps = { strokeContainThreshold, silent: true, z2: 1, style: lineStyle }
         // upstream: if (axisModel.get(['axisLine', 'breakLine']) && hasBreaks(axisModel.axis.scale)) { ... }
-        //   TODO: the broken axis-line rendering needs the optional axisBreakHelper
-        //   break-line builder (getAxisBreakHelper() is nil in this port), so the else branch (the
-        //   plain axis Line) is always taken. The core break-marker glyph is drawn below.
+        //   TODO: `axisBreakHelper.buildAxisBreakLine` (`axisLine.breakLine`: gaps in the axis line at the
+        //   breaks) is not ported. The whole line is drawn, with the marker glyph below.
         let line = Line([
             "shape": lineShapeOf(pt1[0], pt1[1], pt2[0], pt2[1]),
             "style": lineStyle,
@@ -775,11 +769,8 @@ let builders: [String: AxisElementsBuilder] = [
         line.anid = "line"
         _ = group.add(line)
 
-        // PORT-ADDITION (minimal, guarded by hasBreaks): draw the value-axis break marker glyph at
-        //   each break position on the axis line. Upstream's full break-area zigzag rendering is
-        //   deferred (see axisBreakMarker.swift); this is the CORE marker. Non-broken axes are
-        //   unaffected (buildAxisBreakMarker early-returns when the scale has no breaks).
-        let breakMarkerAmplitude = axisBreakStyleNumber(axisModel.get(["breakArea", "zigzagAmplitude"]))
+        // Not in upstream: a zigzag glyph on the axis line at each break (see axisBreakMarker.swift).
+        let breakMarkerAmplitude = number.optionNumber(axisModel.get(["breakArea", "zigzagAmplitude"]))
             ?? AXIS_BREAK_MARKER_AMPLITUDE
         buildAxisBreakMarker(
             axisModel.axis as! Axis,
@@ -832,7 +823,6 @@ let builders: [String: AxisElementsBuilder] = [
 
             let symbolWidth = arrowSize[0]
             let symbolHeight = arrowSize[1]
-            let inverse = pt1[0] > pt2[0]
 
             let dx = pt1[0] - pt2[0]
             let dy = pt1[1] - pt2[1]
@@ -925,7 +915,7 @@ let builders: [String: AxisElementsBuilder] = [
         let nameLocation = cfg.nameLocation
         let nameDirection = cfg.nameDirection
         let textStyleModel = axisModel.getModel("nameTextStyle")
-        let gap = axisOptionDouble(axisModel.get("nameGap")) ?? 0
+        let gap = number.optionNumber(axisModel.get("nameGap")) ?? 0
 
         let axis = axisModel.axis as! Axis
         let extent = axis.getExtent()
@@ -1019,13 +1009,16 @@ let builders: [String: AxisElementsBuilder] = [
             "z2": Double(1)
         ])
 
-        // TODO: graphic.setTooltipConfig (util/graphic.swift is ported, but the axis-name
-        //   tooltip params/wiring are out of this render-focused scope).
-        // TODO: textEl.__fullText = name — the truncation-tooltip decoration is not wired.
+        setTooltipConfig(
+            el: textEl,
+            componentModel: axisModel,
+            itemName: nameStr
+        )
+
         // Id for animation
         textEl.anid = "name"
 
-        if truthy(axisModel.get("triggerEvent")) {
+        if number.jsTruthy(axisModel.get("triggerEvent")) {
             var eventData = AxisBuilder.makeAxisEventDataBase(axisModel)
             eventData["targetType"] = "axisName"
             eventData["name"] = nameStr
@@ -1093,7 +1086,7 @@ func layOutAxisTickLabel(
     //   inner neighbour. Must run before `hideOverlap` so the latter filters the labels it ignores.
     fixMinMaxLabelShow(axisModel, labelLayoutList, optionHideOverlap)
 
-    if truthy(optionHideOverlap) {
+    if number.jsTruthy(optionHideOverlap) {
         // This bit fixes the label overlap issue for the time chart and dense category axes.
         // See https://github.com/apache/echarts/issues/14266 for more.
         labelLayoutHelper.hideOverlap(
@@ -1154,9 +1147,8 @@ func adjustBreakLabels(
 // upstream: function adjustBreakLabelPair(axisInverse, axisRotation, layoutPair)  (axisBreakHelperImpl.ts)
 //   `layoutPair` is `[break_min_label, break_max_label]`. If they overlap (OBB test with the minimum
 //   translation vector `mtv` along the axis), distribute `mtv` between them by a ratio `k` chosen to keep
-//   the text gap centered on the break, then translate each label. note: upstream reaches this via
-//   `getAxisBreakHelper()!.adjustBreakLabelPair`; that registry accessor is a nil stub in this port
-//   (component-side axisBreakHelper is otherwise unported), so it is called directly.
+//   the text gap centered on the break, then translate each label. Upstream reaches this via
+//   `getAxisBreakHelper()!.adjustBreakLabelPair`; here it is called directly.
 private func adjustBreakLabelPair(
     _ axisInverse: Bool,
     _ axisRotation: Double,
@@ -1304,7 +1296,7 @@ func fixMinMaxLabelShow(
             return
         }
         if showMinMaxLabelOption == nil || showMinMaxLabelOption is NSNull {
-            if !truthy(optionHideOverlap) && truthy(customValuesOption) {
+            if !number.jsTruthy(optionHideOverlap) && number.jsTruthy(customValuesOption) {
                 // In this case, users are unlikely to expect labels to be hidden.
                 return
             }
@@ -1339,7 +1331,7 @@ func fixMinMaxLabelShow(
         // This treatment is for backward compatibility. And `!optionHideOverlap` implies that
         // the user accepts the visual touch between adjacent labels, thus "hide min/max label"
         // should be conservative, since the space might be sufficient in this case.
-        if !truthy(optionHideOverlap) {
+        if !number.jsTruthy(optionHideOverlap) {
             let marginForce: [Double?] = [0, 0, 0, 0]
             // Make a copy to apply `ignoreMargin`.
             outmostLabelLayout = labelLayoutHelper.newLabelLayoutWithGeometry(
@@ -1353,7 +1345,7 @@ func fixMinMaxLabelShow(
             outmostLabelLayout, innerLabelLayout, nil,
             BoundingRectIntersectOpt(touchThreshold: touchThreshold)
         ) {
-            if truthy(showMinMaxLabelOption) {
+            if number.jsTruthy(showMinMaxLabelOption) {
                 ignoreEl(innerLabelLayout?.label)
             }
             else {
@@ -1468,12 +1460,12 @@ func buildAxisMajorTicks(
             shown = cfg.raw.axisTickAutoShow!
         }
     }
-    if !truthy(shown) || axis.scale.isBlank() {
+    if !number.jsTruthy(shown) || axis.scale.isBlank() {
         return []
     }
 
     let lineStyleModel = tickModel.getModel("lineStyle")
-    let tickEndCoord = cfg.tickDirection * (axisOptionDouble(tickModel.get("length")) ?? 0)
+    let tickEndCoord = cfg.tickDirection * (number.optionNumber(tickModel.get("length")) ?? 0)
 
     let ticksCoords = axis.getTicksCoords()
 
@@ -1483,7 +1475,7 @@ func buildAxisMajorTicks(
         tickLineStyleDict["stroke"] = axisModel.get(["axisLine", "lineStyle", "color"])
     }
     let ticksEls = createTicks(ticksCoords, transformGroup.transform, tickEndCoord,
-        pathStyleFromLineStyleDict(tickLineStyleDict), "ticks")
+        barStyleFromDict(tickLineStyleDict), "ticks")
 
     for i in 0..<ticksEls.count {
         _ = group.add(ticksEls[i])
@@ -1513,7 +1505,7 @@ func buildAxisMinorTicks(
     }
 
     let lineStyleModel = minorTickModel.getModel("lineStyle")
-    let tickEndCoord = tickDirection * (axisOptionDouble(minorTickModel.get("length")) ?? 0)
+    let tickEndCoord = tickDirection * (number.optionNumber(minorTickModel.get("length")) ?? 0)
 
     // upstream: defaults(lineStyleModel.getLineStyle(), defaults(axisModel.getModel('axisTick').getLineStyle(),
     //   { stroke: axisModel.get(['axisLine','lineStyle','color']) }))
@@ -1525,7 +1517,7 @@ func buildAxisMinorTicks(
     if minorTickLineStyleDict["stroke"] == nil {
         minorTickLineStyleDict["stroke"] = axisModel.get(["axisLine", "lineStyle", "color"])
     }
-    let minorTickLineStyle = pathStyleFromLineStyleDict(minorTickLineStyleDict)
+    let minorTickLineStyle = barStyleFromDict(minorTickLineStyleDict)
 
     for i in 0..<minorTicksCoords.count {
         let minorTicksEls = createTicks(
@@ -1581,7 +1573,7 @@ func buildAxisLabel(
     _ = group.add(labelGroup)
     let axisLabelCreationCtx = createAxisLabelsComputingContext(kind)
 
-    if !truthy(showAny) || axis.scale.isBlank() {
+    if !number.jsTruthy(showAny) || axis.scale.isBlank() {
         axisLabelBuildResultSet(local, [], labelGroup, axisLabelCreationCtx)
         return
     }
@@ -1599,7 +1591,7 @@ func buildAxisLabel(
     let rawCategoryData = axisModel.getCategories(true)
 
     var labelEls: [ZRText] = []
-    let triggerEvent = truthy(axisModel.get("triggerEvent"))
+    let triggerEvent = number.jsTruthy(axisModel.get("triggerEvent"))
     var z2Min = Double.infinity
     var z2Max = -Double.infinity
 
@@ -1617,8 +1609,8 @@ func buildAxisLabel(
         //   }
         // }
         if let rawCategoryData = rawCategoryData {
-            let tvIdx = Int(tickValue)
-            if tvIdx >= 0 && tvIdx < rawCategoryData.count {
+            // `exactly`, because a value axis with `data` can have a tick that is no index at all.
+            if let tvIdx = Int(exactly: tickValue), tvIdx >= 0 && tvIdx < rawCategoryData.count {
                 let rawCategoryItem = rawCategoryData[tvIdx]
                 if util.isObject(rawCategoryItem),
                    let textStyle = (rawCategoryItem as? [String: Any])?["textStyle"] {
@@ -1628,10 +1620,26 @@ func buildAxisLabel(
         }
 
         // upstream: itemLabelModel.getTextColor() || axisModel.get(['axisLine', 'lineStyle', 'color'])
-        // POTENTIAL-BUG: upstream `textColor` may be a function (per-label color callback). `ColorString`
-        //   is `String` in this port, so the `isFunction(textColor)` branch is not representable — a
-        //   function-form color is silently dropped and the plain string color is used.
-        let textColor = itemLabelModel.getTextColor()
+        let getTextColor = axisHelper.resolveLabelFormatterFunction(
+            itemLabelModel.getShallow("color"), "axisLabel.color"
+        )
+        let textColor = getTextColor?(
+            // (1) In category axis with data zoom, tick is not the original
+            // index of axis.data. So tick should not be exposed to user
+            // in category axis.
+            // (2) Compatible with previous version, which always use formatted label as
+            // input. But in interval scale the formatted label is like '223,445', which
+            // maked user replace ','. So we modify it to return original val but remain
+            // it as 'string' to avoid error in replacing.
+            axis.type == "category"
+                ? rawLabel as Any
+                : axis.type == "value"
+                ? number.jsNumberString(tickValue) as Any
+                : tickValue as Any,
+            Double(index),
+            nil
+        )
+            ?? itemLabelModel.getTextColor()
             ?? (axisModel.get(["axisLine", "lineStyle", "color"]) as? ColorString)
 
         let align = (itemLabelModel.getShallow("align", true) as? String).flatMap { TextAlign(rawValue: $0) }
@@ -1682,7 +1690,16 @@ func buildAxisLabel(
         inner.labelInfo = labelItem
         inner.layoutRotation = labelLayout.rotation
 
-        // TODO: graphic.setTooltipConfig (tooltip + truncation params) not wired on axis labels.
+        setTooltipConfig(
+            el: textEl,
+            componentModel: axisModel,
+            itemName: formattedLabel,
+            formatterParamsExtra: [
+                "isTruncated": { [weak textEl] () -> Bool in textEl?.isTruncated ?? false } as () -> Bool,
+                "value": rawLabel,
+                "tickIndex": index
+            ]
+        )
 
         // Pack data for mouse event
         if triggerEvent {
@@ -1701,8 +1718,8 @@ func buildAxisLabel(
                 eventData["dataIndex"] = tickValue
             }
             innerStore.getECData(textEl).eventData = eventData
-            // TODO: addBreakEventHandler (break-expand click → dispatchAction
-            //   AXIS_BREAK_EXPAND) requires the unported `axisAction` module.
+            // TODO: addBreakEventHandler (a click on a break label expands the break) is not ported, it
+            //   requires component/axis/axisAction.ts.
         }
 
         labelEls.append(textEl)
@@ -1744,10 +1761,7 @@ func updateAxisLabelChangableProps(
     _ labelLayoutList: [LabelLayoutData]?,
     _ transformGroup: Group
 ) {
-    // Dynamic option numbers may be boxed as either Int or Double. The default axis option uses
-    // the integer literal `margin: 8`, so a Double-only cast silently collapsed the default margin
-    // to zero and placed every cartesian axis label directly against its axis line.
-    let labelMargin = axisOptionDouble(axisModel.get(["axisLabel", "margin"])) ?? 0
+    let labelMargin = number.optionNumber(axisModel.get(["axisLabel", "margin"])) ?? 0
     util.each(labelLayoutList, { layout, _ in
         guard let geometry = labelLayoutHelper.ensureLabelLayoutWithGeometry(layout) else {
             return
@@ -1789,44 +1803,12 @@ func hasAxisName(_ axisName: String?) -> Bool {
     return axisName != nil && !axisName!.isEmpty
 }
 
-// TODO: `addBreakEventHandler` (click → dispatchAction AXIS_BREAK_EXPAND) requires the
-//   `axisAction` module (break-expand action, not ported).
-
-// TODO: `adjustBreakLabels` requires the optional `axisBreakHelper` break renderer
-//   (adjustBreakLabelPair; getAxisBreakHelper() is nil in this port), atop the ported `scale/break`.
-
 // upstream: export default AxisBuilder;  -> `public final class AxisBuilder` above.
 
 
 // ============================================================================
-// note helpers — NOT part of AxisBuilder.ts upstream. These reproduce the
-// out-of-phase sibling APIs referenced above so line+ticks+labels compile and
-// render. Delete each when its real sibling lands and call the sibling directly.
+// Helpers that are NOT part of AxisBuilder.ts upstream.
 // ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!x` on `get(...)` results).
-/// (CONVENTIONS §6: replicate JS truthiness explicitly for numbers/strings.)
-private func truthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }   // JS `null` is falsy (option defaults box null as NSNull).
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// Numeric coercion for values read from the dynamic option bag.
-///
-/// Swift preserves the concrete type of numeric literals stored in `[String: Any]`, unlike
-/// JavaScript's single Number type. Accept the representations produced by defaults, callers and
-/// JSON deserialization so layout values do not disappear solely because of their boxing.
-private func axisOptionDouble(_ value: Any?) -> Double? {
-    if let value = value as? Double { return value }
-    if let value = value as? Int { return Double(value) }
-    if let value = value as? NSNumber { return value.doubleValue }
-    return nil
-}
 
 /// Build the ZRenderKit `LineShape` (graphic shape) from x1/y1/x2/y2.
 func lineShapeOf(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> LineShape {
@@ -1835,50 +1817,7 @@ func lineShapeOf(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> Line
     return s
 }
 
-/// note (deferred cleanup): the generic `util/graphic` `useStyle` dict→style bridge is not used
-///   here. Maps the dynamic `getLineStyle()`/`defaults(...)` style bag ([String: Any], keys per
-///   LINE_STYLE_KEY_MAP) onto the typed `PathStyleProps`. Delete when the graphic style bridge lands.
-func pathStyleFromLineStyleDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    if let stroke = dict["stroke"] as? String { s.stroke = .string(stroke) }
-    if let lineWidth = dict["lineWidth"] as? Double { s.lineWidth = lineWidth }
-    if let lineCap = dict["lineCap"] as? String { s.lineCap = lineCap }
-    if let lineJoin = dict["lineJoin"] as? String { s.lineJoin = lineJoin }
-    if let opacity = dict["opacity"] as? Double { s.opacity = opacity }
-    if let shadowBlur = dict["shadowBlur"] as? Double { s.shadowBlur = shadowBlur }
-    if let shadowOffsetX = dict["shadowOffsetX"] as? Double { s.shadowOffsetX = shadowOffsetX }
-    if let shadowOffsetY = dict["shadowOffsetY"] as? Double { s.shadowOffsetY = shadowOffsetY }
-    if let shadowColor = dict["shadowColor"] as? String { s.shadowColor = shadowColor }
-    if let lineDashOffset = dict["lineDashOffset"] as? Double { s.lineDashOffset = lineDashOffset }
-    if let miterLimit = dict["miterLimit"] as? Double { s.miterLimit = miterLimit }
-    // upstream `lineDash?: false | number[] | 'solid' | 'dashed' | 'dotted'` → the `LineDash` enum.
-    if let dash = dict["lineDash"] {
-        if let arr = dash as? [Double] {
-            s.lineDash = .values(arr)
-        }
-        else if let arr = dash as? [Any] {
-            s.lineDash = .values(arr.compactMap { $0 as? Double })
-        }
-        else if let b = dash as? Bool, b == false {
-            s.lineDash = .`false`
-        }
-        else if let str = dash as? String {
-            switch str {
-            case "solid": s.lineDash = .solid
-            case "dashed": s.lineDash = .dashed
-            case "dotted": s.lineDash = .dotted
-            default: break
-            }
-        }
-    }
-    return s
-}
-
-/// Local keyword-arg convenience shim mirroring the subset of `label/labelStyle.createTextStyle` AxisBuilder
-///   needs. Only text/font/align/verticalAlign/fill/overflow/width/ellipsis are populated; the full
-///   rich-text / state / ecModel-driven behavior lives in `LabelStyle.createTextStyle` (labelStyle.swift:417,
-///   now ported). Deferred cleanup: rewire the two axis call sites to the ported `opt`-dict signature and drop
-///   this shim.
+/// Keyword-argument form of `labelStyle.createTextStyle` for the axis name and the axis labels.
 func createTextStyle(
     _ textStyleModel: Model,
     text: String? = nil,
@@ -1899,15 +1838,12 @@ func createTextStyle(
     if let fill = fill { style.fill = fill }
     if let align = align { style.align = align }
     if let verticalAlign = verticalAlign { style.verticalAlign = verticalAlign }
-    style.overflow = overflow
-    style.width = width   // TextStyleProps.width is narrowed to Double? in this port
-    style.ellipsis = ellipsis
+    // Only the axis name passes `overflow`, with a `width` and an `ellipsis` that replace the ones of
+    //   `nameTextStyle` even when they are nil. An axis label keeps what `axisLabel` says.
+    if let overflow = overflow {
+        style.overflow = overflow
+        style.width = width   // TextStyleProps.width is narrowed to Double? in this port
+        style.ellipsis = ellipsis
+    }
     return style
 }
-
-// `LabelLayoutData` now lives in `label/labelLayoutHelper.swift` (the real OBB-carrying type landed
-//   in the L2c pass). The axis label path now calls the REAL `labelLayoutHelper.ensureLabelLayoutWithGeometry`
-//   directly (see `updateAxisLabelChangableProps` / `layOutAxisTickLabel`): geometry is computed with
-//   the initial transform, then re-dirtied + recomputed after `copyTransform` sets the final transform,
-//   so the `hideOverlap` overlap-resolution pass reads accurate global rects / OBBs. The old identity
-//   shim was removed.

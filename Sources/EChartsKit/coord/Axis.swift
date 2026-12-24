@@ -28,14 +28,6 @@ import ZRenderKit
 //     AxisLabelsComputingContext, AxisTickLabelComputingKind,
 //     createAxisLabelsComputingContext, AxisLabelInfoDetermined,
 // } from './axisTickLabelBuilder';                                     -> top-level free funcs/types (coord/axisTickLabelBuilder.swift)
-//   coord/axisTickLabelBuilder.swift is a sibling (mutually recursive with
-//   this file). This file references its public API:
-//     - createAxisTicks(_ axis: Axis, _ axisModel: AxisBaseModel, _ opt: CreateAxisTicksOpt?) -> (ticks: [ScaleTick], ...)
-//     - createAxisLabels(_ axis: Axis, _ ctx: AxisLabelsComputingContext) -> (labels: [AxisLabelInfoDetermined], ...)
-//     - calculateCategoryInterval(_ axis: Axis, _ ctx: AxisLabelsComputingContext) -> Double
-//     - createAxisLabelsComputingContext(_ kind: AxisTickLabelComputingKind) -> AxisLabelsComputingContext
-//     - types AxisLabelsComputingContext / AxisTickLabelComputingKind (`.determine`) / AxisLabelInfoDetermined
-//   Reconcile the exact shapes once that sibling lands.
 // import Scale, { ScaleGetTicksOpt } from '../scale/Scale';           -> Scale / ScaleGetTicksOpt (scale/Scale.swift)
 // import { DimensionName, NullUndefined, ScaleDataValue, ScaleTick } from '../util/types';
 //                                                                     -> util/types.swift (DimensionName / ScaleDataValue / ScaleTick; NullUndefined -> nil, CONVENTIONS §6)
@@ -45,22 +37,12 @@ import ZRenderKit
 //     AxisBaseOption, AxisTickOptionUnion, CategoryAxisBaseOption,
 //     CategoryTickLabelSplitBuildingOption, OptionAxisType
 // } from './axisCommonTypes';                                         -> coord/axisCommonTypes.swift
-//   axisCommonTypes.swift currently only exports `AxisScaleType`; the option interfaces
-//   (AxisBaseOption / AxisTickOptionUnion / CategoryAxisBaseOption / CategoryTickLabelSplitBuildingOption)
-//   land with the axis-option layer. Per CONVENTIONS §2 the generic `Model<Opt>` slots collapse to the
-//   dynamic `Model` bag, so those option types are only needed as generic params (dropped) — except
-//   `OptionAxisType`, referenced below by the `type` property (upstream: 'value'|'category'|'time'|'log').
+//   Per CONVENTIONS §2 the generic `Model<Opt>` slots collapse to the dynamic `Model` bag, so the option
+//   interfaces are dropped; `OptionAxisType` is a String alias in axisHelper.swift.
 // import { AxisBaseModel } from './AxisBaseModel';                    -> AxisBaseModel (coord/AxisBaseModel.swift — open class : ComponentModel)
 // import { isOrdinalScale } from '../scale/helper';                   -> helper.isOrdinalScale (scale/helper.swift)
 // import { calcBandWidth } from './axisBand';                         -> calcBandWidth (coord/axisBand.swift, top-level free func)
-// import { getTickValueOutermost } from './axisHelper';               -> getTickValueOutermost (coord/axisHelper.swift, top-level free func)
-//   coord/axisHelper.swift is a sibling; API:
-//     getTickValueOutermost(_ scale: Scale, _ tick: ScaleTick) -> Double
-//
-// note (NAME CLASH — resolved): coord/axisStatistics.swift previously owned a shared
-//   `public protocol Axis` placeholder; it was removed when this real `class Axis` landed, so
-//   `calcBandWidth(_ axis: Axis)` / axisStatistics now bind to this class
-//   (which supplies `model`/`scale`/`dim`/`onBand`/`getExtent`).
+// import { getTickValueOutermost } from './axisHelper';               -> axisHelper.getTickValueOutermost (coord/axisHelper.swift)
 
 // upstream: const NORMALIZED_EXTENT = [0, 1] as [number, number];
 private let NORMALIZED_EXTENT = SIMD2<Double>(0, 1)
@@ -148,7 +130,8 @@ open class Axis {
 
     // Injected outside
     // upstream: model: AxisBaseModel;
-    public var model: AxisBaseModel!
+    // note (ownership, PORTING §17): weak. The model owns its axis (`AxisBaseModel.axis`).
+    public weak var model: AxisBaseModel!
     // NOTICE: Must ensure `true` is only available on 'category' axis.
     // upstream: onBand: CategoryAxisBaseOption['boundaryGap'] = false;
     public var onBand: Bool = false
@@ -159,7 +142,8 @@ open class Axis {
 
     // To be injected outside. May change - do not use it outside of echarts.
     // upstream: __alignTo: Axis | NullUndefined;
-    public var __alignTo: Axis?
+    // note (ownership, PORTING §17): weak. The coordinate system owns both axes.
+    public weak var __alignTo: Axis?
 
 
     // upstream: constructor(dim: DimensionName, scale: Scale, extent: [number, number])
@@ -251,7 +235,7 @@ open class Axis {
         }
 
         // upstream: (tickModel as Model<CategoryAxisBaseOption['axisTick']>).get('alignWithLabel')
-        let alignWithLabel = (tickModel.get("alignWithLabel") as? Bool) ?? false
+        let alignWithLabel = number.jsTruthy(tickModel.get("alignWithLabel"))
 
         let onBandModified = fixOnBandTicksCoords(
             self,

@@ -8,9 +8,13 @@ import XCTest
 // wired too, so their legends auto-enumerate the data-item / category names.
 final class LegendVisualProviderWiringTests: XCTestCase {
 
+    // Keeps the charts of a test alive: a chart owns its models, they do not keep it alive.
+    private var charts: [ECharts] = []
+
     private func provider(_ opt: [String: Any]) -> LegendVisualProviderLike? {
         let ec = ECharts(width: 320, height: 220)
         ec.setOption(opt)
+        charts.append(ec)
         return ec.getModel()?.getSeriesByIndex(0)?.legendVisualProvider as? LegendVisualProviderLike
     }
 

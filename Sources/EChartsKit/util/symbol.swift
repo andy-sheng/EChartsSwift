@@ -2,23 +2,21 @@
 
 // Symbol factory
 
-// upstream imports (resolved to the ported modules):
+// upstream imports:
 // import { each, isArray, retrieve2 } from 'zrender/src/core/util';    -> `util.each` / `util.isArray` / `util.retrieve2` (ZRenderKit)
 // import * as graphic from './graphic';                                -> ZRenderKit shapes (Line/Rect/Circle) + Path
-// import BoundingRect from 'zrender/src/core/BoundingRect';            -> ZRenderKit.BoundingRect (image:// / path:// branches — note)
+// import BoundingRect from 'zrender/src/core/BoundingRect';            -> ZRenderKit.BoundingRect
 // import { calculateTextPosition } from 'zrender/src/contain/text';    -> ZRenderKit.text.calculateTextPosition
 // import { Dictionary } from 'zrender/src/core/types';                 -> `[String: T]`
 // import { SymbolOptionMixin, ZRColor } from './types';                -> ZRColor is zrender's ZRColor (== ZRenderKit.ZRColor), the type the
 //                                                                         PathStyleProps fill/stroke fields carry (NOT EChartsKit.ZRColor); see NOTE below.
 // import { parsePercent } from './number';                             -> `number.parsePercent` (EChartsKit)
-// import tokens from '../visual/tokens';                               -> note: `tokens.color.neutral00` inlined verbatim below (visual/tokens.swift is ported).
+// import tokens from '../visual/tokens';                               -> `tokens.color.neutral00` is inlined below.
 
 import Foundation
 import ZRenderKit
 
-// `tokens.color.neutral00` is the neutral white
-//   used as the empty-brush inner fill; inlined verbatim (== "#fff"), the same way BarSeries inlined
-//   `tokens.color.primary`.
+// `tokens.color.neutral00` is the neutral white used as the empty-brush inner fill.
 private let tokensColorNeutral00 = "#fff"
 
 // NOTE (ZRColor divergence): upstream `ZRColor` re-exported from echarts `./types` is zrender's
@@ -35,9 +33,8 @@ private let tokensColorNeutral00 = "#fff"
 //       getColor: () => ZRColor
 //   };
 // TS intersection type `graphic.Path & { ... }` — Swift protocols cannot inherit a class,
-//   so `ECSymbol` is a plain protocol declaring only the three added members. `SymbolPath` (the
-//   `SymbolClz` conformer) is a real `Path` subclass AND conforms to `ECSymbol`; the image:// /
-//   path:// branches (which return `graphic.Image` / a `makePath` Path) are deferred.
+//   so `ECSymbol` is a plain protocol declaring only the three added members. `SymbolPath`,
+//   `ZRenderKit.SVGPath` (path://) and `ZRenderKit.ZRImage` (image://) conform to it.
 public protocol ECSymbol: AnyObject {
     var __isEmptyBrush: Bool { get set }
     func setColor(_ color: ZRenderKit.ZRColor, _ innerColor: ZRenderKit.ZRColor?)
@@ -361,7 +358,7 @@ public final class SymbolPath: Path, ECSymbol {
         //   settable hook (`Element.calculateTextPosition`), so wire it here.
         self.calculateTextPosition = { [unowned self] out, config, rect in
             var opts = CalculateTextPositionOpts()
-            opts.position = SymbolPath.textConfigPositionOpt(config.position)
+            opts.position = BuiltinTextPositionOrArray(config.position)
             opts.distance = config.distance
             let res = ZRenderKit.text.calculateTextPosition(out, opts, rect)
             let shape = self.shape as? SymbolShape
@@ -373,24 +370,6 @@ public final class SymbolPath: Path, ECSymbol {
             }
             return res
         }
-    }
-
-    // Convert `textConfig.position` (the `Any?` union) into the typed opts contain/text takes.
-    //   (Mirrors Element's private `_textConfigPositionOpt`, which is not accessible from here.)
-    private static func textConfigPositionOpt(_ pos: Any?) -> BuiltinTextPositionOrArray? {
-        if let bp = pos as? BuiltinTextPosition { return .position(bp) }
-        if let s = pos as? String, let bp = BuiltinTextPosition(rawValue: s) { return .position(bp) }
-        // upstream `position: (number | string)[]` — percent strings must reach `parsePercent`, so carry
-        //   them through as `.string` instead of dropping the whole array (kept in sync with Element).
-        if let arr = pos as? [Any] {
-            return .array(arr.map { v in
-                if let d = v as? Double { return NumberOrString.number(d) }
-                if let i = v as? Int { return NumberOrString.number(Double(i)) }
-                if let n = v as? NSNumber { return NumberOrString.number(n.doubleValue) }
-                return NumberOrString.string(v as? String ?? "")
-            })
-        }
-        return nil
     }
 
     public override func getDefaultShape() -> PathShape {
@@ -417,7 +396,7 @@ public final class SymbolPath: Path, ECSymbol {
     // Provide setColor helper method to avoid determine if set the fill or stroke outside
     // upstream: function symbolPathSetColor(this: ECSymbol, color, innerColor?) { ... }
     //   Assigned dynamically onto the returned symbol in createSymbol; here it is a native method on
-    //   the `SymbolClz` conformer (the image:// / path:// conformers are deferred).
+    //   each conformer of `ECSymbol`.
     public func setColor(_ color: ZRenderKit.ZRColor, _ innerColor: ZRenderKit.ZRColor? = nil) {
         if self.type != "image" {
             // upstream: const symbolStyle = this.style; (== our `self.pathStyle`)
@@ -641,8 +620,7 @@ public enum symbol {
 
         if symbolType.hasPrefix("image://") {
             // upstream: `graphic.makeImage(symbolType.slice(8), new BoundingRect(x,y,w,h),
-            //   keepAspect ? 'center' : 'cover')`. `makeImage` + `ZRImage` (ECSymbol conformer above) are
-            //   ported; the returned ZRImage renders via the painter's drawZRImage.
+            //   keepAspect ? 'center' : 'cover')`.
             let src = String(symbolType.dropFirst("image://".count))
             symbolPath = ZRenderKit.makeImage(
                 src, BoundingRect(x, y, w, h), (keepAspect ?? false) ? "center" : "cover"
@@ -651,7 +629,7 @@ public enum symbol {
         else if symbolType.hasPrefix("path://") {
             // upstream: `graphic.makePath(symbolType.slice(7), {}, new BoundingRect(x,y,w,h),
             //   keepAspect ? 'center' : 'cover')`. The SVG parser + resize live in ZRenderKit
-            //   (ToolPath.makePath); the returned SVGPath conforms to ECSymbol via the extension below.
+            //   (ToolPath.makePath); the returned SVGPath conforms to ECSymbol (above).
             let pathData = String(symbolType.dropFirst("path://".count))
             symbolPath = ZRenderKit.makePath(
                 pathData, nil, BoundingRect(x, y, w, h), (keepAspect ?? false) ? "center" : "cover"
@@ -680,17 +658,6 @@ public enum symbol {
         return symbolPath
     }
 
-    // Fallback builder for the deferred image:// / path:// branches (see createSymbol notes).
-    private static func makeFallbackSymbol(_ symbolType: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> ECSymbol {
-        var shape = SymbolShape()
-        shape.symbolType = symbolType
-        shape.x = x
-        shape.y = y
-        shape.width = w
-        shape.height = h
-        return SymbolPath(["shape": shape])
-    }
-
     // upstream: export function normalizeSymbolSize(symbolSize: number | number[]): [number, number]
     public static func normalizeSymbolSize(_ symbolSize: Any) -> (Double, Double) {
         var arr: [Any]
@@ -702,7 +669,8 @@ public enum symbol {
             arr = symbolSize as! [Any]
         }
         // upstream: return [symbolSize[0] || 0, symbolSize[1] || 0];
-        return (orZero(toNumber(arr[0])), orZero(toNumber(arr[1])))
+        let pair = number.optionPair(arr)
+        return (orZero(number.numberCoerce(pair[0])), orZero(number.numberCoerce(pair[1])))
     }
 
     // upstream: export function normalizeSymbolOffset(symbolOffset: SymbolOptionMixin['symbolOffset'],
@@ -725,22 +693,15 @@ public enum symbol {
         //       parsePercent(symbolOffset[0], symbolSize[0]) || 0,
         //       parsePercent(retrieve2(symbolOffset[1], symbolOffset[0]), symbolSize[1]) || 0
         //   ];
+        let pair = number.optionPair(offset)
         return (
-            orZero(number.parsePercent(offset[0], symbolSize[0])),
-            orZero(number.parsePercent(util.retrieve2(offset[1], offset[0]), symbolSize[1]))
+            orZero(number.parsePercent(pair[0], symbolSize[0])),
+            orZero(number.parsePercent(util.isNull(pair[1]) ? pair[0] : pair[1], symbolSize[1]))
         )
     }
 }
 
 // ---- faithful helpers ----
-
-// JS `+value` numeric coercion (number → itself, numeric string → parsed, else NaN).
-private func toNumber(_ v: Any) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
-}
 
 // JS `x || 0` for a numeric value: falsy (0 or NaN) → 0, else x.
 private func orZero(_ x: Double) -> Double {

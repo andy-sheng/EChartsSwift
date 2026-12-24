@@ -1,32 +1,16 @@
 // Ported from zrender/src/graphic/Displayable.ts — keep in sync with upstream
-//
-// PHASE-1 (render-only) PORT. `Displayable extends Element`. The display surface needed to
-// build & render a STATIC scene graph is translated faithfully:
-//   - CommonStyleProps (modeled as a Swift struct per CONVENTIONS §4) + DEFAULT_COMMON_STYLE
-//   - z / z2 / zlevel z-order; invisible; culling; cursor; rectHover; incremental
-//   - the `style` stored property + useStyle / createStyle / setStyle / isStyleObject
-//   - dirtyStyle / styleChanged / styleUpdated (STYLE_CHANGED_BIT from graphic/constants)
-//   - getBoundingRect (inherited hook) / contain / rectContain / shouldBePainted / getPaintRect
-//   - beforeBrush / afterBrush / innerBeforeBrush / innerAfterBrush hooks (no-ops)
-//
-// STUBBED — inherited from Element's animation/states surface. note: the states-machinery
-//   overrides below are not the live path (state application routes through Element's
-//   `useState(s)`→`_stateApply`/`animateTo`, see Element.useState note); the painter caches
-//   remain a renderer seam (§9):
-//   - the states machinery (_innerSaveToNormal / _applyStateObj / _mergeStates / DisplayableState)
-//   - the animation surface (animate('style') / animateStyle / getAnimationStyleProps)
-//   - the canvas/svg painter caches (__canvasFillGradient / __svgEl / ...) — renderer seam §9.
+// TODO: the hover layer is not ported.
 
 import Foundation
 
-// upstream imports (resolved to ported modules):
+// upstream imports:
 // import Element, {ElementProps, ElementStatePropNames, ElementAnimateConfig, ElementCommonState,
 //   IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE} from '../Element';
 // import BoundingRect from '../core/BoundingRect';
 // import { PropType, Dictionary, MapToType, IncrementalIdCompat } from '../core/types';
-// import Path from './Path';                       → forward-declared placeholder in Element.swift
+// import Path from './Path';
 // import { keys, extend, createObject } from '../core/util';   → util.*
-// import Animator from '../animation/Animator';    → Phase-3 stub
+// import Animator from '../animation/Animator';
 // import { REDRAW_BIT, STYLE_CHANGED_BIT } from './constants';
 
 // upstream `STYLE_MAGIC_KEY = '__zr_style_' + Math.round(Math.random() * 10)` is a
@@ -57,50 +41,124 @@ public struct CommonStyleProps {
 
     public init() {}
 
-    // Keyed access for animateTo({style: {...}}) — exposes the animatable fields (mirrors the
+    // Keyed access for animateTo({style: {...}}) — exposes the fields by name (mirrors the
     //   shape side; see StyleAnimationAccessor below). The numeric fields tween directly; the
     //   color field `shadowColor` flows as a color string through the Animator's color-tween path
     //   (color.parse → interpolate → rgba2String), consistent with DEFAULT_COMMON_ANIMATION_PROPS.
-    // `blend` (composite-op String) is not tweened.
     public func animationGet(_ key: String) -> Any? {
+        return commonStyleGet(key)
+    }
+
+    public mutating func animationSet(_ key: String, _ value: Any?) {
+        commonStyleSet(key, value)
+    }
+}
+
+// upstream `PathStyleProps`, `ImageStyleProps`, … extend `CommonStyleProps`. Swift structs
+//   cannot inherit, so each of them repeats these fields; this protocol is the shared base type.
+protocol CommonStylePropsLike {
+    var shadowBlur: Double? { get set }
+    var shadowOffsetX: Double? { get set }
+    var shadowOffsetY: Double? { get set }
+    var shadowColor: String? { get set }
+    var opacity: Double? { get set }
+    var blend: String? { get set }
+    var zrStyleMagic: Bool { get set }
+
+    func animationGet(_ key: String) -> Any?
+    mutating func animationSet(_ key: String, _ value: Any?)
+}
+
+extension CommonStyleProps: CommonStylePropsLike {}
+
+extension CommonStylePropsLike {
+    /// The CommonStyleProps part of a richer style.
+    var commonStyle: CommonStyleProps {
+        get {
+            var c = CommonStyleProps()
+            c.shadowBlur = shadowBlur
+            c.shadowOffsetX = shadowOffsetX
+            c.shadowOffsetY = shadowOffsetY
+            c.shadowColor = shadowColor
+            c.opacity = opacity
+            c.blend = blend
+            c.zrStyleMagic = zrStyleMagic
+            return c
+        }
+        set {
+            shadowBlur = newValue.shadowBlur
+            shadowOffsetX = newValue.shadowOffsetX
+            shadowOffsetY = newValue.shadowOffsetY
+            shadowColor = newValue.shadowColor
+            opacity = newValue.opacity
+            blend = newValue.blend
+            zrStyleMagic = newValue.zrStyleMagic
+        }
+    }
+
+    func commonStyleGet(_ key: String) -> Any? {
         switch key {
         case "opacity": return opacity
         case "shadowBlur": return shadowBlur
         case "shadowOffsetX": return shadowOffsetX
         case "shadowOffsetY": return shadowOffsetY
         case "shadowColor": return shadowColor
+        case "blend": return blend
         default: return nil
         }
     }
 
-    public mutating func animationSet(_ key: String, _ value: Any?) {
+    mutating func commonStyleSet(_ key: String, _ value: Any?) {
         switch key {
-        case "opacity": if let v = value as? Double { opacity = v }
-        case "shadowBlur": if let v = value as? Double { shadowBlur = v }
-        case "shadowOffsetX": if let v = value as? Double { shadowOffsetX = v }
-        case "shadowOffsetY": if let v = value as? Double { shadowOffsetY = v }
-        case "shadowColor": if let v = value as? String { shadowColor = v }
+        case "opacity": setStyleField(&opacity, value, util.numberValue)
+        case "shadowBlur": setStyleField(&shadowBlur, value, util.numberValue)
+        case "shadowOffsetX": setStyleField(&shadowOffsetX, value, util.numberValue)
+        case "shadowOffsetY": setStyleField(&shadowOffsetY, value, util.numberValue)
+        case "shadowColor": setStyleField(&shadowColor, value, styleString)
+        case "blend": setStyleField(&blend, value, styleString)
         default: break
         }
     }
 }
 
-// Reference bridge between the by-reference animation machinery and the by-value
-// `Displayable.style` struct — mirrors `ShapeAnimationAccessor` (Path.swift) for the style bag.
+/// upstream: `style[key] = value`. `null` clears the field. A value of the wrong type is ignored: the
+/// typed field cannot hold it, and keeping the old value is closer to upstream than clearing it.
+func setStyleField<T>(_ field: inout T?, _ value: Any?, _ parse: (Any?) -> T?) {
+    if let parsed = parse(value) {
+        field = parsed
+    }
+    else if util.isNull(value) {
+        field = nil
+    }
+}
+
+func styleString(_ value: Any?) -> String? { value as? String }
+func styleBool(_ value: Any?) -> Bool? { value as? Bool }
+
+// Reference bridge between the by-reference animation machinery and the by-value style struct of a
+// displayable — mirrors `ShapeAnimationAccessor` (Path.swift) for the style bag.
 // Upstream animates `style` (a plain object) in place; in Swift `style` is a value type, so
 // `Displayable.animationGet("style")` hands the Animator this accessor, whose keyed set writes back
-// into the live `displayable.style` and marks the style dirty (instead of dirtyShape).
+// into the live style and marks the style dirty (instead of dirtyShape).
+// It stands for one style object: `useStyle` puts another object in its place, and an animator that runs
+// then goes on with the previous one, until it is pointed at the new one (`Animator.changeTarget`).
 final class StyleAnimationAccessor: AnimationTarget {
-    unowned let displayable: Displayable
+    // Weak: an animator that is kept by its caller may run after the displayable is gone.
+    // It is nil too if the style object has been replaced.
+    weak var displayable: Displayable?
     init(_ displayable: Displayable) { self.displayable = displayable }
     func animationGet(_ key: String) -> Any? {
-        return displayable.style?.animationGet(key)
+        return displayable?._getStyleKV(key)
     }
     func animationSet(_ key: String, _ value: Any?) {
-        guard var s = displayable.style else { return }
-        s.animationSet(key, value)   // mutate local copy of the value-type struct
-        displayable.style = s        // write back to the live property
-        displayable.dirtyStyle()
+        displayable?._setStyleKV(key, value)
+        displayable?.dirtyStyle()
+    }
+    func animationNormalize(_ key: String, _ value: Any?) -> Any? {
+        // ElementState style bags may use the native enums, while upstream state bags contain
+        // plain color strings/gradient objects. Normalize the target before Track type inference so
+        // hover emphasis is a color tween rather than a discrete immediate assignment.
+        return styleValueToAnimValue(value)
     }
 }
 
@@ -118,7 +176,7 @@ public let DEFAULT_COMMON_STYLE: CommonStyleProps = {
 }()
 
 // upstream `MapToType<DisplayableProps, boolean>`; collapsed to a loose bag. Only read
-//   by `getAnimationStyleProps` (animation surface deferred, Phase 3).
+//   by `getAnimationStyleProps`.
 public let DEFAULT_COMMON_ANIMATION_PROPS: [String: Any] = [
     "style": [
         "shadowBlur": true,
@@ -137,7 +195,7 @@ public let DEFAULT_COMMON_ANIMATION_PROPS: [String: Any] = [
 public typealias DisplayableProps = ElementProps
 
 // DisplayableStatePropNames / DisplayableState — `Pick<DisplayableProps, ...>` utility
-//   types for the states machinery (Phase 2). Collapsed onto Element's ElementState.
+//   types for the states machinery. Collapsed onto Element's ElementState.
 public typealias DisplayableState = ElementState
 
 fileprivate let PRIMARY_STATES_KEYS: [String] = ["z", "z2", "invisible"]
@@ -152,7 +210,7 @@ public struct BeforeBrushParam {
 
 // upstream: interface Displayable<Props> { animate / getState / ensureState / states / stateProxy }
 //   — declaration-merging of the animation + states surface. Element already provides getState /
-//   ensureState / states / stateProxy (with ElementState); not redeclared (note Phase 2/3).
+//   ensureState / states / stateProxy (with ElementState); not redeclared.
 
 open class Displayable: Element {
 
@@ -191,11 +249,44 @@ open class Displayable: Element {
     // upstream `style: Dictionary<any>` (dynamic bag). Modeled as the CommonStyleProps
     //   struct (CONVENTIONS §4). Implicitly-unwrapped to faithfully mirror upstream, where `style`
     //   is `undefined` until `useStyle` runs (see `_init` / `attrKV`'s `if (!this.style)` guards).
+    // upstream has one `this.style` per element. A subclass with a richer style struct keeps
+    //   that one (`pathStyle`, `textStyle`, …) and overrides `style` as a view of its common part, so
+    //   there is never a second copy that can go stale.
     public var style: CommonStyleProps!
+
+    // `this.style.opacity` without a copy of the style. Read for every element on every paint.
+    internal var _styleOpacity: Double? {
+        return self.style?.opacity
+    }
+
+    // `this.style.blend` without a copy of the style. Setting it does not mark the element dirty.
+    public var styleBlend: String? {
+        get { return self.style?.blend }
+        set { self.style?.blend = newValue }
+    }
+
+    // `this.style` as a whole, whatever its type is. Overridden together with `style`.
+    internal var _styleObject: CommonStylePropsLike? {
+        get { return self.style }
+        set {
+            if let newValue = newValue as? CommonStyleProps { self.style = newValue }
+        }
+    }
+
+    // upstream: `this.style[key]`. Overridden together with `style`, so that `attr`, `setStyle(key, …)`,
+    //   animations and states all reach every field of the one style.
+    internal func _getStyleKV(_ key: String) -> Any? {
+        return self.style?.animationGet(key)
+    }
+
+    // upstream: `this.style[key] = value` (the caller marks the style dirty).
+    internal func _setStyleKV(_ key: String, _ value: Any?) {
+        self.style?.animationSet(key, value)
+    }
 
     // upstream re-declares `protected _normalState: DisplayableState` to narrow the type.
     //   Swift can't redeclare an inherited stored property; we reuse Element's `_normalState`
-    //   (typed ElementState; DisplayableState is a typealias to it). States are stubbed (Phase 2).
+    //   (typed ElementState; DisplayableState is a typealias to it).
 
     internal var _rect: BoundingRect?       // upstream: protected
     internal var _paintRect: BoundingRect?  // upstream: protected
@@ -236,8 +327,8 @@ open class Displayable: Element {
                     self.useStyle(s)
                 }
                 else {
-                    // non-CommonStyleProps `style` value — fall back to empty style.
                     self.useStyle(CommonStyleProps())
+                    self._setStyleObj(props?[key])
                 }
             }
             else {
@@ -271,7 +362,7 @@ open class Displayable: Element {
             // Ignore invisible element
             || self.invisible
             // Ignore transparent element
-            || self.style.opacity == 0
+            || self._styleOpacity == 0
             // Ignore culled element
             || (self.culling
                 && isDisplayableCulled(self, viewWidth, viewHeight)
@@ -407,15 +498,24 @@ open class Displayable: Element {
         }
     }
 
-    // One reusable accessor per Displayable (holds an unowned back-ref — no retain cycle).
-    private lazy var _styleAnimationAccessor = StyleAnimationAccessor(self)
+    // One accessor per style object (holds a weak back-ref — no retain cycle).
+    private var _styleAnimationAccessor: StyleAnimationAccessor?
+
+    // To be called when `this.style` becomes another object.
+    internal func _detachStyleAnimators() {
+        self._styleAnimationAccessor?.displayable = nil
+        self._styleAnimationAccessor = nil
+    }
 
     // Expose the `style` sub-bag to the animation machinery — mirrors Path's `shape` exposure.
     // `animationGet("style")` returns the reference accessor so animateToShallow can recurse into
     // the style's keys (e.g. {style: {opacity: 0.5}}). Other keys fall through to Element.
     public override func animationGet(_ key: String) -> Any? {
         if key == "style" {
-            return _styleAnimationAccessor
+            if self._styleAnimationAccessor == nil {
+                self._styleAnimationAccessor = StyleAnimationAccessor(self)
+            }
+            return self._styleAnimationAccessor
         }
         // Displayable owns these properties (Element's keyed accessor cannot see them). State entry
         // snapshots a property's current value through animationGet before animationSet applies the
@@ -443,12 +543,13 @@ open class Displayable: Element {
                 self.style = s
                 self.dirtyStyle()
             }
+            else {
+                self._setStyleObj(value)
+            }
             return
         }
         // Displayable's own props (z2/z/zlevel/culling/...) are handled by `attrKV`, NOT by Element's
-        //   `_setKnownKV` (which only knows the base Element props). Route through `attrKV` so an animated
-        //   or state-jumped `z2` (the emphasis z-lift) actually applies — Element.animationSet's
-        //   `_setKnownKV("z2", ...)` was a silent no-op, leaving hovered elements un-lifted.
+        //   `_setKnownKV` (which only knows the base Element props).
         self.attrKV(key, value)
     }
 
@@ -458,14 +559,14 @@ open class Displayable: Element {
             //   dynamically via `(this as any)[key] = value`. Swift has no dynamic assignment, so
             //   Displayable's own props are switched here before falling back to Element's setter.
             switch key {
-            case "zlevel": if let v = value as? Double { self.zlevel = v }
-            case "z": if let v = value as? Double { self.z = v }
-            case "z2": if let v = value as? Double { self.z2 = v }
+            case "zlevel": if let v = util.numberValue(value) { self.zlevel = v }
+            case "z": if let v = util.numberValue(value) { self.z = v }
+            case "z2": if let v = util.numberValue(value) { self.z2 = v }
             case "culling": if let v = value as? Bool { self.culling = v }
             case "cursor": if let v = value as? String { self.cursor = v }
             case "rectHover": if let v = value as? Bool { self.rectHover = v }
             case "invisible": if let v = value as? Bool { self.invisible = v }
-            case "incremental": if let v = value as? Double { self.incremental = v }
+            case "incremental": if let v = util.numberValue(value) { self.incremental = v }
             case "ignoreCoarsePointer": if let v = value as? Bool { self.ignoreCoarsePointer = v }
             default: super.attrKV(key, value)
             }
@@ -474,9 +575,21 @@ open class Displayable: Element {
             if self.style == nil {
                 self.useStyle((value as? CommonStyleProps) ?? CommonStyleProps())
             }
-            else {
-                _ = self.setStyle((value as? CommonStyleProps) ?? CommonStyleProps())
+            self._setStyleObj(value)
+        }
+    }
+
+    // `setStyle(obj)` for an untyped style object: a `[String: Any]` bag sets the keys it has, a style
+    //   struct sets its non-nil fields. Overridden by the classes with their own style struct.
+    internal func _setStyleObj(_ value: Any?) {
+        if let bag = value as? [String: Any] {
+            for (key, val) in bag {
+                self._setStyleKV(key, val)
             }
+            self.dirtyStyle()
+        }
+        else if let s = value as? CommonStyleProps {
+            self.setStyle(s)
         }
     }
 
@@ -493,17 +606,7 @@ open class Displayable: Element {
     @discardableResult
     public func setStyle(_ key: String, _ value: Any?) -> Self {
         // upstream: this.style[key] = value
-        var s = self.style!
-        switch key {
-        case "shadowBlur": s.shadowBlur = value as? Double
-        case "shadowOffsetX": s.shadowOffsetX = value as? Double
-        case "shadowOffsetY": s.shadowOffsetY = value as? Double
-        case "shadowColor": s.shadowColor = value as? String
-        case "opacity": s.opacity = value as? Double
-        case "blend": s.blend = value as? String
-        default: break  // unknown style key (subclass style field). Ignored.
-        }
-        self.style = s
+        self._setStyleKV(key, value)
         self.dirtyStyle()
         return self
     }
@@ -552,6 +655,7 @@ open class Displayable: Element {
             obj = self.createStyle(obj)
         }
         // See the comment `HOVER_LAYER_CONSTRAINTS` for `hoverStyle` case.
+        self._detachStyleAnimators()
         self.style = obj
         self.dirtyStyle()
     }
@@ -568,35 +672,145 @@ open class Displayable: Element {
 
     internal override func _innerSaveToNormal(_ toState: ElementState) {  // upstream: protected
         super._innerSaveToNormal(toState)
-        // not the live path — state save/apply routes through Element's
-        //   `useState(s)`→`_stateApply`/`animateTo` (see Element.useState note). Upstream's
-        //   faithful body clones the style into `_normalState.style` (via
-        //   `_mergeStyle(createStyle(), this.style)`) and saves the PRIMARY_STATES_KEYS (z / z2 / invisible).
+
+        let normalState = self._normalState!
+        if self._hasStyle(toState) && normalState.normalStyle == nil {
+            // Clone style object.
+            // TODO: Only save changed style.
+            normalState.normalStyle = self._styleObject
+        }
+
+        self._savePrimaryToNormal(toState, normalState, PRIMARY_STATES_KEYS)
     }
 
     internal override func _applyStateObj(  // upstream: protected
         _ stateName: String,
         _ state: ElementState?,
-        _ normalState: ElementState?,
+        _ normalState: ElementState,
         _ keepCurrentStates: Bool,
         _ transition: Bool,
         _ animationCfg: ElementAnimateConfig?
     ) {
         super._applyStateObj(stateName, state, normalState, keepCurrentStates, transition, animationCfg)
-        // not the live path (see the `useState` routing note above). Upstream's faithful
-        //   body merges/animates the target style (with the IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE /
-        //   hover-layer branches) and applies PRIMARY_STATES_KEYS / PRIMARY_STATES_KEYS_IN_HOVER_LAYER.
-        _ = PRIMARY_STATES_KEYS
-        _ = PRIMARY_STATES_KEYS_IN_HOVER_LAYER
-        _ = IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE
+
+        let needsRestoreToNormal = !(state != nil && keepCurrentStates)
+
+        // The styles here are complete: they also have the default values, which upstream has in the
+        //   prototype. So a field that only the previous state has set gets its default value again.
+        var targetStyle: CommonStylePropsLike?
+        if let state = state, self._hasStyle(state) {
+            // Only animate changed properties.
+            if transition && keepCurrentStates {
+                // upstream: targetStyle = state.style
+                self._transitionState(
+                    stateName,
+                    ["style": self._getStatePart(state, "style") ?? [:]],
+                    animationCfg,
+                    self.getAnimationStyleProps()
+                )
+            }
+            else {
+                targetStyle = keepCurrentStates ? self._styleObject : normalState.normalStyle
+                if targetStyle != nil {
+                    self._mergeStateStyle(&targetStyle!, state)
+                }
+            }
+        }
+        else if needsRestoreToNormal {
+            targetStyle = normalState.normalStyle
+        }
+
+        if let targetStyle = targetStyle {
+            if transition {
+                self._transitionStyle(stateName, targetStyle, animationCfg)
+            }
+            else {
+                self._detachStyleAnimators()
+                self._styleObject = targetStyle
+                self.dirtyStyle()
+            }
+        }
+
+        for i in 0..<PRIMARY_STATES_KEYS.count {
+            let key = PRIMARY_STATES_KEYS[i]
+            if let value = state?.props[key], !util.isNull(value) {
+                // Replace if it exist in target state
+                self.animationSet(key, value)
+            }
+            else if needsRestoreToNormal {
+                // Restore to normal state
+                if let value = normalState.props[key] {
+                    self.animationSet(key, value)
+                }
+            }
+        }
+    }
+
+    // The part of upstream's `_applyStateObj` that goes to a style with a transition. The new style object
+    //   has the target values, except for the properties that are animated: these start with the current
+    //   value.
+    private func _transitionStyle(
+        _ stateName: String, _ targetStyle: CommonStylePropsLike, _ animationCfg: ElementAnimateConfig?
+    ) {
+        // Clone a new style. Not affect the original one.
+        guard let sourceStyle = self._styleObject else { return }
+        let animationProps = self.getAnimationStyleProps()
+
+        var style = targetStyle
+        var target: [String: Any] = [:]
+        for key in util.keys(animationProps["style"] as? [String: Any] ?? [:]) {
+            let sourceValue = sourceStyle.animationGet(key)
+            let targetValue = targetStyle.animationGet(key)
+            if sourceValue != nil && targetValue != nil && !isValueSame(targetValue, sourceValue) {
+                style.animationSet(key, sourceValue)
+                target[key] = targetValue
+            }
+        }
+        // The transition also takes over the properties that are being animated.
+        for animator in self.animators where animator.targetName == "style" {
+            for track in animator.getTracks() where !track.isFinished() && target[track.propName] == nil {
+                let key = track.propName
+                style.animationSet(key, sourceStyle.animationGet(key) ?? NSNull())
+                target[key] = targetStyle.animationGet(key) ?? NSNull()
+            }
+        }
+
+        self._detachStyleAnimators()
+        self._styleObject = style
+        self.dirtyStyle()
+
+        // `animateTo` would only call `done`.
+        if target.isEmpty && !(animationCfg?.force ?? false) {
+            animationCfg?.done?()
+            return
+        }
+        self._transitionState(stateName, ["style": target], animationCfg, animationProps)
+    }
+
+    // upstream: `!!state.style`. The style of a text can also be typed.
+    internal func _hasStyle(_ state: ElementState) -> Bool {
+        return !util.isNull(state.props["style"])
+    }
+
+    // upstream: `this._mergeStyle(targetStyle, state.style)`
+    internal func _mergeStateStyle(_ targetStyle: inout CommonStylePropsLike, _ state: ElementState) {
+        for (key, value) in state.style ?? [:] {
+            targetStyle.animationSet(key, value)
+        }
     }
 
     internal override func _mergeStates(_ states: [ElementState]) -> ElementState {  // upstream: protected
         let mergedState = super._mergeStates(states)
-        // the style-merge here is not wired — state application routes through Element's
-        //   `useState(s)`→`_stateApply`/`animateTo` (see Element.useState note). Upstream's
-        //   faithful body merges each state's `style` into a single `mergedStyle` via `_mergeStyle`
-        //   and assigns it onto `mergedState`.
+        var mergedStyle: [String: Any]?
+        for i in 0..<states.count {
+            let state = states[i]
+            if let style = state.style {
+                mergedStyle = mergedStyle?.merging(style) { $1 } ?? style
+            }
+        }
+        if mergedStyle != nil {
+            mergedState.style = mergedStyle
+        }
         return mergedState
     }
 

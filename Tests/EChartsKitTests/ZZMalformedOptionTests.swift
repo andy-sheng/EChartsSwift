@@ -27,8 +27,9 @@ final class ZZMalformedOptionTests: XCTestCase {
     }
 
     // categoryFilter: a numeric `category` that is not an index of `categories`, with a legend.
-    //   Upstream resolves it to `undefined`, which no legend has deselected: the node stays.
-    func testGraphNodeCategoryOutsideCategoriesKeepsTheNode() {
+    //   Upstream resolves it to `undefined`. That is not one of the names that the legend knows, so
+    //   `LegendModel.isSelected` is false and the node is filtered out (checked with echarts.js 6.1.0).
+    func testGraphNodeCategoryOutsideCategories() {
         let ec = ECharts(width: 400, height: 300)
         ec.setOption([
             "animation": false,
@@ -45,7 +46,7 @@ final class ZZMalformedOptionTests: XCTestCase {
             ] as [String: Any]]
         ])
         let data = ec.getModel()!.getSeriesByIndex(0)!.getData()
-        XCTAssertEqual(data.count(), 3, "nodes whose category is not one of the categories are not filtered out")
+        XCTAssertEqual(data.count(), 1, "nodes whose category is not one of the categories are filtered out")
     }
 
     // realtimeSort with fewer bars than categories: the tick past the sorted bars differs from the
@@ -201,11 +202,12 @@ final class ZZMalformedOptionTests: XCTestCase {
 
     // An axis label formatter closure of the other axis kind's type: a category formatter takes a
     //   value axis's numbers (its first parameter is `Any`, as in JS); a value formatter on a category
-    //   axis, or a closure of any other type, keeps the default labels instead of trapping on the cast.
+    //   axis whose names are no numbers, or a closure of a type that is not supported, keeps the default
+    //   labels instead of trapping on the cast.
     func testAxisLabelFormatterOfTheOtherAxisType() {
         let categoryFormatter: AxisLabelCategoryFormatter = { value, _, _ in "c:\(value)" }
         let valueFormatter: AxisLabelValueFormatter = { value, _, _ in "v:\(value)" }
-        let otherFormatter: (Double) -> String = { "o:\($0)" }
+        let otherFormatter: (Date) -> String = { "o:\($0)" }
 
         let ec = ECharts(width: 400, height: 300)
         ec.setOption([
@@ -225,5 +227,53 @@ final class ZZMalformedOptionTests: XCTestCase {
         labels = texts(ec.getRoot())
         XCTAssertTrue(labels.contains("Mon"), "\(labels)")
         XCTAssertFalse(labels.contains { $0.hasPrefix("o:") }, "\(labels)")
+    }
+
+    // An empty array where a list or a pair of values is expected. Upstream reads `undefined` past the
+    //   end and carries on, so the rest of the chart is laid out as without the option.
+    func testEmptyArraysAsOptionValues() {
+        let empty: [Any] = []
+        func labels(_ option: [String: Any]) -> [String] {
+            let ec = ECharts(width: 600, height: 400)
+            ec.setOption(option.merging(["animation": false]) { a, _ in a })
+            return texts(ec.getRoot()).sorted()
+        }
+        func bars(xAxis: [String: Any] = [:], yAxis: [String: Any] = [:]) -> [String] {
+            return labels([
+                "xAxis": xAxis.merging(["type": "category", "data": ["a", "b", "c"]]) { a, _ in a },
+                "yAxis": yAxis,
+                "series": [["type": "bar", "data": [1.0, 25.0, 2.0]] as [String: Any]]
+            ])
+        }
+        let plain = bars()
+        XCTAssertTrue(plain.contains("b"), "\(plain)")
+
+        let noColor: [String: Any] = ["show": true, "lineStyle": ["color": empty]]
+        XCTAssertEqual(bars(xAxis: ["splitLine": noColor], yAxis: ["splitLine": noColor]), plain)
+        XCTAssertEqual(bars(yAxis: ["boundaryGap": empty]), plain)
+        XCTAssertEqual(bars(yAxis: ["boundaryGap": ["0%"]]), plain)
+        // `Number([])` is 0, so this one breaks the axis at 0…20.
+        XCTAssertTrue(bars(yAxis: ["breaks": [["start": empty, "end": 20.0]]]).contains("c"))
+        // A bound that is no number: the break is left out.
+        XCTAssertEqual(bars(yAxis: ["breaks": [["start": "abc", "end": 20.0]]]), plain)
+
+        let radar = labels([
+            "radar": [
+                "indicator": [["name": "A", "max": 10.0], ["name": "B", "max": 10.0], ["name": "C", "max": 10.0]],
+                "splitArea": ["areaStyle": ["color": empty]], "splitLine": ["lineStyle": ["color": empty]]
+            ] as [String: Any],
+            "series": [["type": "radar", "data": [["value": [1.0, 2.0, 3.0]]]] as [String: Any]]
+        ])
+        XCTAssertEqual(radar, ["A", "B", "C"])
+
+        let calendar: ([String: Any]) -> [String] = { cellSize in
+            labels([
+                "calendar": ["range": ["2017-01-02", "2017-03-15"]].merging(cellSize) { a, _ in a } as [String: Any],
+                "visualMap": ["show": false, "min": 0.0, "max": 100.0] as [String: Any],
+                "series": [["type": "heatmap", "coordinateSystem": "calendar",
+                            "data": [["2017-01-03", 10.0]]] as [String: Any]]
+            ])
+        }
+        XCTAssertEqual(calendar(["cellSize": empty]), calendar([:]))
     }
 }

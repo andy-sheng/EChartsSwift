@@ -25,7 +25,7 @@ public struct ArcShape: PathShape {
     public init() {}
 
     // Keyed access for animateTo({shape: {...}}) — exposes the animatable numeric fields
-    //   (mirrors RectShape). `clockwise` (Bool) is not tweened.
+    //   (mirrors RectShape). `clockwise` (Bool) is set, but not tweened.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "cx": return cx
@@ -33,11 +33,16 @@ public struct ArcShape: PathShape {
         case "r": return r
         case "startAngle": return startAngle
         case "endAngle": return endAngle
+        case "clockwise": return clockwise
         default: return nil
         }
     }
 
     public mutating func animationSet(_ key: String, _ value: Any?) {
+        if key == "clockwise" {
+            if let v = value as? Bool { clockwise = v }
+            return
+        }
         guard let v = value as? Double else { return }
         switch key {
         case "cx": cx = v

@@ -1,42 +1,16 @@
 // Ported from zrender/src/Element.ts — keep in sync with upstream
-//
-// PHASE-1 (render-only) PORT. This is the keystone of the scene graph. The parts needed
-// to build and render a STATIC scene graph are translated faithfully; the rest is STUBBED
-// with `// note` (faithful signatures, deferred to later phases) so it compiles.
-//
-// TRANSLATED (render-only):
-//   - class Element extends Transformable (+ Eventful composed via forwarding)
-//   - id / name / type; the __dirty bit machinery (REDRAW_BIT from graphic/constants)
-//   - parent / __zr / __hostTarget hierarchy; addSelfToZr / removeSelfFromZr plumbing
-//   - clipPath: getClipPath / setClipPath / removeClipPath / _clipPath / _attachComponent
-//   - getBoundingRect / getPaintRect; drift / update / beforeUpdate / afterUpdate
-//   - attr / attrKV setter machinery; hide / show; markRedraw / dirty
-//   - ignore / silent / ignoreHostSilent / isGroup / draggable / dragging / ignoreClip
-//   - isSilent; the inside/outside text-color hooks (canBeInsideText / getInside*/getOutside*)
-//   - text-content / text-guide attach plumbing (setTextContent / setTextGuideLine / ...)
-//
-// STUBBED AT FIRST PORT (note: all now ported in later phases):
-//   - the animation surface (animate / addAnimator / animateTo / animateFrom / stopAnimation /
-//     _transitionState and the module-level animateTo / animateToShallow / copyValue family)
-//     — Animator is a Phase-3 stub.
-//   - updateInnerText / ZRText (Text) integration — graphic/Text.ts is Phase 2.
-//   - the states / emphasis / blur / select machinery (saveCurrentToNormalState / useState /
-//     useStates / _applyStateObj / _mergeStates / ...) — Phase 2.
-//
-// NOTE: z / z2 / zlevel / invisible / cursor mentioned in the task brief live on
-// `graphic/Displayable.ts` (the next file), NOT on `Element` — they are intentionally absent here.
 
 import Foundation
 
-// upstream imports (resolved to the ported Core/graphic modules):
+// upstream imports:
 // import Transformable, {TRANSFORMABLE_PROPS, TransformProp} from './core/Transformable';
-// import Animator, {cloneValue} from './animation/Animator';  (Phase-3 stub)
+// import Animator, {cloneValue} from './animation/Animator';
 // import { AnimationEasing } from './animation/easing';
-// import { ZRenderType } from './zrender';  → real type: `typealias ZRenderType = ZRender` (ZRender.swift)
-// import Path from './graphic/Path';                     → ported: ZRenderKit Graphic/Path.swift
-// import ZRText, { DefaultTextStyle } from './graphic/Text';  → forward-declared placeholder (Phase 2)
-// import Polyline from './graphic/shape/Polyline';       → ported: ZRenderKit Graphic/Shape/Polyline.swift
-// import Group from './graphic/Group';                   → ported: ZRenderKit Graphic/Group.swift
+// import { ZRenderType } from './zrender';  → `typealias ZRenderType = ZRender` (ZRender.swift)
+// import Path from './graphic/Path';
+// import ZRText, { DefaultTextStyle } from './graphic/Text';
+// import Polyline from './graphic/shape/Polyline';
+// import Group from './graphic/Group';
 // import BoundingRect, { RectLike } from './core/BoundingRect';
 // import Eventful from './core/Eventful';
 // import Point from './core/Point';
@@ -47,7 +21,7 @@ import Foundation
 // import { guid, isObject, keys, extend, indexOf, logError, mixin, isArrayLike,
 //          isTypedArray, isGradientObject, filter, reduce } from './core/util';  → util.*
 // import { calculateTextPosition, TextPositionCalculationResult, parsePercent } from './contain/text';
-//   → note: contain/text.ts is ported (ZRenderKit Contain/ContainText.swift).
+//   → Contain/ContainText.swift
 
 public struct ElementAnimateConfig {
     public var duration: Double?
@@ -70,12 +44,16 @@ public struct ElementAnimateConfig {
     /// If set to final state before animation started. (Only available in animateTo)
     public var setToFinal: Bool?
 
+    /// The order of the nested objects (`shape`, `style`, …) in the target of `animateTo` and `animateFrom`, as a
+    ///   Swift dictionary has none. `during` belongs to the first of them that is animated. The others follow in
+    ///   alphabetical order.
+    public var keyOrder: [String] = []
+
     public init() {}
 }
 
 public struct ElementTextConfig {
-    // faithful data bag for the ZRText integration (Phase 2). The union-typed
-    // fields (`position`, `origin`) are typed `Any?` until contain/text.ts lands.
+    // The union-typed fields (`position`, `origin`) are typed `Any?`.
 
     /// Position relative to the element bounding rect. @default 'inside'
     /// upstream: BuiltinTextPosition | (number | string)[]
@@ -110,6 +88,9 @@ public struct ElementTextConfig {
     /// Auto calculate overflow area by `textConfig.layoutRect` (if any) or `host.boundingRect`.
     public var autoOverflowArea: Bool?
 
+    /// The names of the fields that upstream would have as `null`: merging this config resets them.
+    public var nullKeys: [String] = []
+
     public init() {}
 }
 
@@ -129,9 +110,6 @@ public struct ElementTextGuideLineConfig {
 //   dispatch loop (`Handler.dispatchToElement`) re-reads after each `el.trigger`, so stopPropagation
 //   works. (A struct would hand each listener a copy, leaving the loop's packet untouched.)
 public final class ElementEvent {
-    // ElementEvent references ZRRawEvent and the gesture/touch fields, which belong
-    // to the native event-dispatch seam (CONVENTIONS §9), not the render-only milestone. Minimal
-    // placeholder so `drift`'s optional `e` param keeps a faithful type.
     public var type: ElementEventName?
     public var target: Element?
     public var topTarget: Element?
@@ -157,8 +135,8 @@ public final class ElementEvent {
 
 // ElementEventCallback / CbThis<Ctx, Impl> — `this`-bound event callback typing.
 //   Collapses to the `EventCallback` defined in Core/Eventful.swift (event seam, CONVENTIONS §9).
-// interface ElementEventHandlerProps — the `onclick`/`ondrag`/... handler-prop set.
-//   These are the native event seam; not modeled in render-only Phase 1.
+// TODO: interface ElementEventHandlerProps — the `onclick`/`ondrag`/... handler props are not ported;
+//   use `on("click", ...)`.
 
 // interface ElementProps extends Partial<ElementEventHandlerProps> & Partial<Pick<
 //   Transformable, TransformProp>>. For the `attr` setter machinery, the props bag is modeled
@@ -195,11 +173,11 @@ public final class ElementState {
 
     // Convenience accessors so a state reads like upstream (`state.x = 200`, `state.shape = {...}`).
     // All are stored in `props` (the generic bag the state machinery operates on).
-    public var x: Double? { get { props["x"] as? Double } set { props["x"] = newValue } }
-    public var y: Double? { get { props["y"] as? Double } set { props["y"] = newValue } }
-    public var rotation: Double? { get { props["rotation"] as? Double } set { props["rotation"] = newValue } }
-    public var scaleX: Double? { get { props["scaleX"] as? Double } set { props["scaleX"] = newValue } }
-    public var scaleY: Double? { get { props["scaleY"] as? Double } set { props["scaleY"] = newValue } }
+    public var x: Double? { get { util.numberValue(props["x"]) } set { props["x"] = newValue } }
+    public var y: Double? { get { util.numberValue(props["y"]) } set { props["y"] = newValue } }
+    public var rotation: Double? { get { util.numberValue(props["rotation"]) } set { props["rotation"] = newValue } }
+    public var scaleX: Double? { get { util.numberValue(props["scaleX"]) } set { props["scaleX"] = newValue } }
+    public var scaleY: Double? { get { util.numberValue(props["scaleY"]) } set { props["scaleY"] = newValue } }
     /// A partial shape override, as shape-key → value (e.g. `["width": 200]`).
     public var shape: [String: Any]? { get { props["shape"] as? [String: Any] } set { props["shape"] = newValue } }
     /// A partial style override, as style-key → value (e.g. `["fill": ZRColor.string("green")]`).
@@ -217,32 +195,63 @@ public final class ElementState {
     // no faithful way to carry a typed `TextStyleProps` for `label/labelStyle.swift`'s
     // `setLabelStyle`/`setLabelText` (`stateObj.style = createTextStyle(...)` upstream). This mirrors
     // the existing `textConfig: ElementTextConfig?` precedent just above (also a typed field bolted
-    // onto the generic bag for the same reason). The live emphasis/blur/select state-APPLICATION path
-    // for `ZRText` (reading this field back out when `useState`/`useStates` runs) is not wired yet —
-    // (the store/apply seam is noted at the `attrKV` note) — so this is currently a faithful STORE
-    // with an application seam left for the interaction-layer phase that lands it.
+    // onto the generic bag for the same reason). See `ZRText._mergeStateStyle`.
     public var textStyle: TextStyleProps?
+
+    // upstream: `normalState.style` and `normalState.shape`, the whole style and the whole shape that an
+    //   element had before it entered a state. A style and a shape are typed values here, so they are kept
+    //   as such and not in `props`.
+    var normalStyle: CommonStylePropsLike?
+    var normalShape: PathShape?
+
+    // upstream: `extend({}, state)`
+    public func clone() -> ElementState {
+        let state = ElementState()
+        state.props = self.props
+        state.textConfig = self.textConfig
+        state.hoverLayer = self.hoverLayer
+        state.textStyle = self.textStyle
+        state.normalStyle = self.normalStyle
+        state.normalShape = self.normalShape
+        return state
+    }
 }
 
 // upstream `saveCurrentToNormalState` writes a running animator's FINAL value into the normal state
 //   via `animator.saveTo(target)`, where `target` is either the normal state itself (top-level
-//   transform props) or `normalState[targetName]` (a `shape` / `style` sub-bag). `saveTo` routes
+//   transform props) or `normalState[targetName]` (its `shape` / `style`). `saveTo` routes
 //   through the dynamic `(target as any)[key] = value`, which the port models as `AnimationTarget`.
-//   `ElementState` (top-level, backed by `props`) and `_RefBag` (a sub-bag write-back wrapper)
-//   provide that reference-typed keyed set.
+//   `ElementState` (top-level, backed by `props`) and `_NormalStatePart` provide that keyed set.
 extension ElementState: AnimationTarget {
     public func animationGet(_ key: String) -> Any? { return self.props[key] }
     public func animationSet(_ key: String, _ value: Any?) { self.props[key] = value }
 }
 
-// A reference-typed wrapper over a value-type `[String: Any]` sub-bag, so `Animator.saveTo` can
-//   write the animation's final sub-bag values through `AnimationTarget`; the caller reads `.dict`
-//   back out and stores it into the normal state's sub-bag (`normalState.props[targetName]`).
-fileprivate final class _RefBag: AnimationTarget {
-    var dict: [String: Any]
-    init(_ dict: [String: Any]) { self.dict = dict }
-    func animationGet(_ key: String) -> Any? { return self.dict[key] }
-    func animationSet(_ key: String, _ value: Any?) { self.dict[key] = value }
+/// `normalState[targetName]` as the target of `Animator.saveTo`.
+private final class _NormalStatePart: AnimationTarget {
+    let state: ElementState
+    let targetName: String
+    init?(_ state: ElementState, _ targetName: String) {
+        switch targetName {
+        case "style": if state.normalStyle == nil { return nil }
+        case "shape": if state.normalShape == nil { return nil }
+        default: return nil
+        }
+        self.state = state
+        self.targetName = targetName
+    }
+    func animationGet(_ key: String) -> Any? {
+        return self.targetName == "style"
+            ? self.state.normalStyle?.animationGet(key) : self.state.normalShape?.animationGet(key)
+    }
+    func animationSet(_ key: String, _ value: Any?) {
+        if self.targetName == "style" {
+            self.state.normalStyle?.animationSet(key, value)
+        }
+        else if self.state.normalShape != nil {
+            setShapeValue(&self.state.normalShape!, key, value)
+        }
+    }
 }
 
 /// Reference view over `Element.extra`, matching zrender's ordinary mutable `el.extra` object.
@@ -260,7 +269,6 @@ fileprivate final class _ElementExtraAnimationAccessor: AnimationTarget {
     }
 }
 
-// TextPositionCalculationResult is now ported in Contain/text.swift; the opaque stub is removed.
 public typealias ElementCalculateTextPosition = (
     _ out: TextPositionCalculationResult,
     _ style: ElementTextConfig,
@@ -268,7 +276,6 @@ public typealias ElementCalculateTextPosition = (
 ) -> TextPositionCalculationResult
 
 // Module scratch buffers (upstream module-level consts).
-// tmpTextPosCalcRes / tmpInnerTextTrans support `updateInnerText` (ported, Phase 2 text).
 fileprivate let tmpBoundingRect = BoundingRect(0, 0, 0, 0)
 fileprivate var tmpInnerTextTrans: [Double] = []
 
@@ -300,9 +307,8 @@ public enum ElementDraggable: Equatable {
 // AnimationTarget: upstream the animator reads/writes props via the dynamic `(this as any)[key]`.
 //   Swift has no dynamic member access, so `Element` conforms to `AnimationTarget` (Animator.swift)
 //   to expose the keyed get/set the animate machinery needs. The base covers Element / Transformable
-//   primary props (TRANSFORMABLE_PROPS + `ignore`). note: subclasses (Displayable/Path) now
-//   override `animationGet`/`animationSet` to expose the value-type `style`/`shape` bags via keyed
-//   accessors, so nested-bag animation is wired.
+//   primary props (TRANSFORMABLE_PROPS + `ignore`). Subclasses (Displayable/Path) override
+//   `animationGet`/`animationSet` to expose the value-type `style`/`shape` bags via keyed accessors.
 open class Element: Transformable, AnimationTarget {
 
     public var id: Double = util.guid()
@@ -354,7 +360,9 @@ open class Element: Transformable, AnimationTarget {
     public var ignoreClip: Bool = false
 
     /// If element is used as a component of other element.
-    public var __hostTarget: Element?
+    // note (ownership, PORTING §17): weak. The host owns its attachments (`_textContent`,
+    //   `_clipPath`, `_textGuide`), so a strong back pointer would be a cycle that upstream leaves to the GC.
+    public weak var __hostTarget: Element?
 
     /// ZRender instance will be assigned when element is associated with zrender
     public var __zr: ZRenderType?
@@ -427,15 +435,14 @@ open class Element: Transformable, AnimationTarget {
     //   surface (`on`/`off`/`trigger`/`triggerWithContext`) is forwarded below, so `Element`
     //   behaves as `extends Eventful` for the Handler dispatch path
     //   (`el.trigger(eventName, eventPacket)`).
-    // POTENTIAL-BUG: retain cycle — once a listener is bound, the inner Eventful stores `ctx = self`
-    //   (the Element, to keep the handler's `this` faithful), and Element strongly holds
-    //   `_eventful`, forming a cycle. Upstream relies on JS GC; here it is broken when callers
-    //   `off()` (which drops the handler list). Listener closures should still capture
-    //   `[weak self]` where a real cycle exists (CONVENTIONS §8).
+    //   The handler's default `this` (the Element) is held weakly through `Eventful._owner`, so binding
+    //   a listener does not make the Element retain itself. Listener closures should still capture
+    //   `[weak self]` where they refer back to the Element (CONVENTIONS §8).
     private let _eventful = Eventful()
 
     public init(_ props: ElementProps? = nil) {
         super.init()
+        self._eventful._owner = self
         self._init(props)
     }
 
@@ -484,7 +491,7 @@ open class Element: Transformable, AnimationTarget {
     // assignable, so expose the equivalent hook while retaining the upstream lifecycle entry point.
     public var beforeUpdateCallback: (() -> Void)?
 
-    public func beforeUpdate() {
+    open func beforeUpdate() {
         self.beforeUpdateCallback?()
     }
     /// Hook after update
@@ -501,13 +508,7 @@ open class Element: Transformable, AnimationTarget {
     /// Lay out the attached `_textContent`: position it from `textConfig` (position / rotation /
     /// offset / origin) via contain/text `calculateTextPosition`, written into the text's
     /// `innerTransformable` (which `ZRText.getLocalTransform` renders from), and resolve inside/outside
-    /// fill+stroke into the text's default style. Storage already adds the attached text to the
-    /// display list, so this is what makes `setTextContent` + `textConfig.position` actually render.
-    ///
-    /// the `autoOverflowArea` / `overflowRect` inverse-transform clamp IS ported (the
-    /// overflow area is computed in the text's local coord by inverse-transforming the host-space
-    /// layoutRect); the downstream `parseText` overflow/ellipsis engine that consumes `overflowRect`
-    /// lives in Text.swift's `calcInnerTextOverflowArea`.
+    /// fill+stroke into the text's default style.
     public func updateInnerText(_ forceUpdate: Bool? = nil) {
         guard let textEl = self._textContent, (!textEl.ignore || (forceUpdate ?? false)) else { return }
         if self.textConfig == nil { self.textConfig = ElementTextConfig() }
@@ -548,7 +549,7 @@ open class Element: Transformable, AnimationTarget {
         // Force-set the attached text's position if `position` is in config.
         if hasPosition, let layoutRect = layoutRect {
             var opts = CalculateTextPositionOpts()
-            opts.position = _textConfigPositionOpt(textConfig.position)
+            opts.position = BuiltinTextPositionOrArray(textConfig.position)
             opts.distance = textConfig.distance
             let res: TextPositionCalculationResult
             if let calculateTextPosition = self.calculateTextPosition {
@@ -571,9 +572,9 @@ open class Element: Transformable, AnimationTarget {
                     relOriginX = layoutRect.width * 0.5
                     relOriginY = layoutRect.height * 0.5
                 }
-                else if let arr = origin as? [Double], arr.count >= 2 {
-                    relOriginX = ZRenderKit.text.parsePercent(.number(arr[0]), layoutRect.width)
-                    relOriginY = ZRenderKit.text.parsePercent(.number(arr[1]), layoutRect.height)
+                else if let arr = origin as? [Any], arr.count >= 2 {
+                    relOriginX = ZRenderKit.text.parsePercent(numberOrString(arr[0]), layoutRect.width)
+                    relOriginY = ZRenderKit.text.parsePercent(numberOrString(arr[1]), layoutRect.height)
                 }
                 innerOrigin = true
                 innerTransformable.originX = -innerTransformable.x + relOriginX + (isLocal ? 0 : layoutRect.x)
@@ -680,26 +681,6 @@ open class Element: Transformable, AnimationTarget {
         }
     }
 
-    /// Convert `textConfig.position` (the `Any?` union — a `BuiltinTextPosition` string, or upstream's
-    /// `(number | string)[]`, where a string entry is a percent like `"29.3%"`) into the typed opts the
-    /// contain/text `calculateTextPosition` takes. `calculateTextPosition`'s `.array` branch routes each
-    /// entry through `parsePercent`, so percent strings must be carried through as `.string` rather than
-    /// dropped — a `[String]` position (MapDraw.resetLabelForRegion) previously fell through to `nil`
-    /// here and silently defaulted the label to `.inside` (region bbox centre, not the projected centroid).
-    private func _textConfigPositionOpt(_ pos: Any?) -> BuiltinTextPositionOrArray? {
-        if let bp = pos as? BuiltinTextPosition { return .position(bp) }
-        if let s = pos as? String, let bp = BuiltinTextPosition(rawValue: s) { return .position(bp) }
-        if let arr = pos as? [Any] {
-            return .array(arr.map { v in
-                if let d = v as? Double { return NumberOrString.number(d) }
-                if let i = v as? Int { return NumberOrString.number(Double(i)) }
-                if let n = v as? NSNumber { return NumberOrString.number(n.doubleValue) }
-                return NumberOrString.string(v as? String ?? "")
-            })
-        }
-        return nil
-    }
-
     internal func canBeInsideText() -> Bool {  // upstream: protected
         return true
     }
@@ -789,19 +770,19 @@ open class Element: Transformable, AnimationTarget {
             }
         case "anid": if let v = value as? String { self.anid = v }
         case "extra": if let v = value as? [String: Any] { self.extra = v }
-        case "globalScaleRatio": if let v = value as? Double { self.globalScaleRatio = v }
+        case "globalScaleRatio": if let v = util.numberValue(value) { self.globalScaleRatio = v }
         // Transformable props (TRANSFORMABLE_PROPS)
-        case "x": if let v = value as? Double { self.x = v }
-        case "y": if let v = value as? Double { self.y = v }
-        case "originX": if let v = value as? Double { self.originX = v }
-        case "originY": if let v = value as? Double { self.originY = v }
-        case "anchorX": if let v = value as? Double { self.anchorX = v }
-        case "anchorY": if let v = value as? Double { self.anchorY = v }
-        case "rotation": if let v = value as? Double { self.rotation = v }
-        case "scaleX": if let v = value as? Double { self.scaleX = v }
-        case "scaleY": if let v = value as? Double { self.scaleY = v }
-        case "skewX": if let v = value as? Double { self.skewX = v }
-        case "skewY": if let v = value as? Double { self.skewY = v }
+        case "x": if let v = util.numberValue(value) { self.x = v }
+        case "y": if let v = util.numberValue(value) { self.y = v }
+        case "originX": if let v = util.numberValue(value) { self.originX = v }
+        case "originY": if let v = util.numberValue(value) { self.originY = v }
+        case "anchorX": if let v = util.numberValue(value) { self.anchorX = v }
+        case "anchorY": if let v = util.numberValue(value) { self.anchorY = v }
+        case "rotation": if let v = util.numberValue(value) { self.rotation = v }
+        case "scaleX": if let v = util.numberValue(value) { self.scaleX = v }
+        case "scaleY": if let v = util.numberValue(value) { self.scaleY = v }
+        case "skewX": if let v = util.numberValue(value) { self.skewX = v }
+        case "skewY": if let v = util.numberValue(value) { self.skewY = v }
         default:
             // unknown prop key — handled by subclass `attrKV` override or ignored.
             break
@@ -814,8 +795,8 @@ open class Element: Transformable, AnimationTarget {
     //   routes keyed read/write through `AnimationTarget` (Animator.swift). The base exposes the
     //   Element / Transformable primary props; `animationSet` reuses `_setKnownKV` (plain assign,
     //   NOT markRedraw — repaint is driven by `updateDuringAnimation` in the during callback,
-    //   matching upstream `target[propName] = value`). note: Displayable/Path now override
-    //   these to expose the value-type `style`/`shape` bags (wired — see class note).
+    //   matching upstream `target[propName] = value`). Displayable/Path override these to expose the
+    //   value-type `style`/`shape` bags.
     public func animationGet(_ key: String) -> Any? {
         if key == "extra" { return _ElementExtraAnimationAccessor(self) }
         return self._getKnownKV(key)
@@ -897,194 +878,57 @@ open class Element: Transformable, AnimationTarget {
     public func saveCurrentToNormalState(_ toState: ElementState) {
         self._innerSaveToNormal(toState)
 
-        // If we are switching from normal to other state during animation, we need to save the FINAL
-        //   value of the animation to the normal state (not the interpolated value) so that removing
-        //   the state restores to where the animation was heading. Loop animators and state-transition
-        //   animators (except normal) are ignored.
-        guard let normalState = self._normalState else { return }
+        // If we are switching from normal to other state during animation.
+        // We need to save final value of animation to the normal state. Not interpolated value.
+        let normalState = self._normalState!
         for i in 0..<self.animators.count {
             let animator = self.animators[i]
             let fromStateTransition = animator.__fromStateTransition
+            // Ignore animation from state transition(except normal).
+            // Ignore loop animation.
             if animator.getLoop()
                 || (fromStateTransition != nil && fromStateTransition != PRESERVED_NORMAL_STATE) {
                 continue
             }
-            let targetName = animator.targetName
-            // Respecting the order of animation if multiple animators animate on the same property
-            //   (if additive animation is used). Sub-bag (`shape`/`style`) targets are written through
-            //   a reference wrapper and stored back into the value-type normal-state sub-bag.
-            if let tn = targetName, !tn.isEmpty {
-                let wrapper = _RefBag((normalState.props[tn] as? [String: Any]) ?? [:])
-                animator.saveTo(wrapper)
-                normalState.props[tn] = wrapper.dict
-            }
-            else {
-                animator.saveTo(normalState)
-            }
+
+            let targetName = animator.targetName ?? ""
+            // Respecting the order of animation if multiple animator is
+            // animating on the same property(If additive animation is used)
+            let target: AnimationTarget? = !targetName.isEmpty
+                ? _NormalStatePart(normalState, targetName) : normalState
+            // Only save keys that are changed by the states.
+            animator.saveTo(target)
         }
     }
 
-    // Save the CURRENT value of every prop a target state will change — once — so it can be restored
-    // when that state is removed. Sub-bag props (`shape` / `style`) are saved key-by-key, read through
-    // the element's keyed animation accessor (which mirrors the subclass's value-type bag).
     internal func _innerSaveToNormal(_ toState: ElementState) {  // upstream: protected
         if self._normalState == nil {
+            // Clear previous stored normal states when switching from normalState to otherState.
             self._normalState = ElementState()
         }
         let normalState = self._normalState!
         if toState.textConfig != nil && normalState.textConfig == nil {
-            normalState.textConfig = self.textConfig
+            // upstream saves `undefined` if there is no text config, and then keeps the one of the state
+            //   for ever. An empty config is the same as none.
+            normalState.textConfig = self.textConfig ?? ElementTextConfig()
         }
-        for key in util.keys(toState.props) {
-            if let subDict = toState.props[key] as? [String: Any] {
-                let accessor = self.animationGet(key) as? AnimationTarget
-                var normalSub = (normalState.props[key] as? [String: Any]) ?? [:]
-                for subKey in util.keys(subDict) where normalSub[subKey] == nil {
-                    normalSub[subKey] = accessor?.animationGet(subKey)
-                }
-                normalState.props[key] = normalSub
-            }
-            else if normalState.props[key] == nil {
+
+        self._savePrimaryToNormal(toState, normalState, PRIMARY_STATES_KEYS)
+    }
+
+    internal func _savePrimaryToNormal(  // upstream: protected
+        _ toState: ElementState, _ normalState: ElementState, _ primaryKeys: [String]
+    ) {
+        if toState.props.isEmpty { return }
+        for i in 0..<primaryKeys.count {
+            let key = primaryKeys[i]
+            // Only save property that will be changed by toState
+            // and has not been saved to normalState yet.
+            if !util.isNull(toState.props[key]) && normalState.props[key] == nil {
                 normalState.props[key] = self.animationGet(key)
             }
         }
     }
-
-    // Deep-merge `from` into `into` (recursing one level into shape/style sub-bags).
-    private func _deepMergeProps(_ into: inout [String: Any], _ from: [String: Any]) {
-        for key in util.keys(from) {
-            if let vDict = from[key] as? [String: Any],
-               let existing = into[key] as? [String: Any] {
-                var merged = existing
-                self._deepMergeProps(&merged, vDict)
-                into[key] = merged
-            }
-            else {
-                into[key] = from[key]
-            }
-        }
-    }
-
-    // The apply target for a set of active states. Only properties touched by either the previous or
-    // the next active states participate. `_normalState` can also contain the FINAL values of unrelated
-    // in-flight animations (saved by `saveCurrentToNormalState`); including every normal key here would
-    // make a style-only highlight write an updating shape to its final frame and abort its animator.
-    //
-    // Within shape/style bags the same rule is applied per sub-key: restore keys dropped by the old
-    // state, apply keys owned by the new state, and leave every unrelated animated key alone.
-    private func _computeRestoreTarget(_ stateObjects: [ElementState]) -> [String: Any] {
-        var merged: [String: Any] = [:]
-        for s in stateObjects {
-            self._deepMergeProps(&merged, s.props)
-        }
-        var previous: [String: Any] = [:]
-        for stateName in self.currentStates {
-            var stateObj: ElementState?
-            if let proxy = self.stateProxy {
-                stateObj = proxy(stateName, self.currentStates)
-            }
-            if stateObj == nil {
-                stateObj = self.states[stateName]
-            }
-            if let stateObj = stateObj {
-                self._deepMergeProps(&previous, stateObj.props)
-            }
-        }
-        let normal = self._normalState?.props ?? [:]
-        var target: [String: Any] = [:]
-        var allKeys = Set(previous.keys)
-        allKeys.formUnion(merged.keys)
-        for key in allKeys {
-            if let mv = merged[key] {
-                if let mDict = mv as? [String: Any] {
-                    let nDict = normal[key] as? [String: Any] ?? [:]
-                    let pDict = previous[key] as? [String: Any] ?? [:]
-                    var sub: [String: Any] = [:]
-                    var subKeys = Set(pDict.keys)
-                    subKeys.formUnion(mDict.keys)
-                    for subKey in subKeys {
-                        if let value = mDict[subKey] {
-                            sub[subKey] = value
-                        }
-                        else if let value = nDict[subKey] {
-                            sub[subKey] = value
-                        }
-                    }
-                    target[key] = sub
-                }
-                else {
-                    target[key] = mv
-                }
-            }
-            else if let nv = normal[key] {
-                target[key] = nv                          // dropped by all active states → restore normal
-            }
-        }
-        return target
-    }
-
-    // `textConfig` lives outside the generic `props` bag, so it cannot participate in
-    // `_computeRestoreTarget`. Track whether the states being replaced own it, which lets the
-    // state paths restore the saved normal config without erasing an unrelated live config.
-    private func _statesTouchTextConfig(_ stateNames: [String]) -> Bool {
-        for stateName in stateNames {
-            var stateObj: ElementState?
-            if let proxy = self.stateProxy {
-                stateObj = proxy(stateName, stateNames)
-            }
-            if stateObj == nil {
-                stateObj = self.states[stateName]
-            }
-            if stateObj?.textConfig != nil {
-                return true
-            }
-        }
-        return false
-    }
-
-    // Upstream state text configs are partial objects and are extended over the saved normal
-    // config. Assigning the Swift struct wholesale drops fields such as `local` and `layoutRect`,
-    // which makes an emphasized attached label fall back to canvas coordinates.
-    private func _mergeTextConfig(
-        _ base: ElementTextConfig?,
-        _ overlay: ElementTextConfig
-    ) -> ElementTextConfig {
-        var result = base ?? ElementTextConfig()
-        if let value = overlay.position { result.position = value }
-        if let value = overlay.rotation { result.rotation = value }
-        if let value = overlay.layoutRect { result.layoutRect = value }
-        if let value = overlay.offset { result.offset = value }
-        if let value = overlay.origin { result.origin = value }
-        if let value = overlay.distance { result.distance = value }
-        if let value = overlay.local { result.local = value }
-        if let value = overlay.insideFill { result.insideFill = value }
-        if let value = overlay.insideStroke { result.insideStroke = value }
-        if let value = overlay.outsideFill { result.outsideFill = value }
-        if let value = overlay.outsideStroke { result.outsideStroke = value }
-        if let value = overlay.inside { result.inside = value }
-        if let value = overlay.autoOverflowArea { result.autoOverflowArea = value }
-        return result
-    }
-
-    // Apply a state target. With a transition it animates (tagging the animators with the state name,
-    // exactly like `_transitionState`); otherwise it jumps via a duration-0 transition.
-    private func _stateApply(_ stateName: String, _ target: [String: Any], _ transition: Bool) {
-        if target.isEmpty { return }
-        if transition {
-            self._transitionState(stateName, target, self.stateTransition)
-        }
-        else {
-            var cfg = self.stateTransition ?? ElementAnimateConfig()
-            cfg.duration = 0
-            self._transitionState(stateName, target, cfg)
-        }
-    }
-
-    // upstream splits out `_savePrimaryToNormal(toState, normalState, PRIMARY_STATES_KEYS)`
-    //   to copy the transformable/primary keys. This port's `_innerSaveToNormal` (above) instead
-    //   iterates ALL of `toState.props` (a superset of PRIMARY_STATES_KEYS) and copies each via
-    //   `self.animationGet(key)`, subsuming the primary-key case — so the separate helper is dead and
-    //   is not ported.
 
     /// If has any state.
     public func hasState() -> Bool {
@@ -1112,13 +956,12 @@ open class Element: Transformable, AnimationTarget {
     }
 
     /// Use state. State is a collection of properties.
+    /// Will return current state object if state exists and stateName has been changed.
     ///
-    /// upstream routes application through `_applyStateObj` (per-class, with a transform /
-    /// style / shape split + hover-layer branches). This port instead computes the full target prop
-    /// bag and applies it via `animateTo` (`_stateApply`), which already drives transform / shape /
-    /// style uniformly — same observable result (animated transition to the active states, restoring
-    /// dropped props to normal). Hover-layer (`shouldUseHoverLayer`) is a no-op for non-text elements
-    /// and is omitted; `_applyStateObj` is left unused.
+    /// - stateName: State name to be switched to
+    /// - keepCurrentStates: If keep current states.
+    ///   If not, it will inherit from the normal state.
+    // TODO: the hover layer (`shouldUseHoverLayer`, `forceUseHoverLayer`) is not ported.
     @discardableResult
     public func useState(
         _ stateName: String,
@@ -1126,70 +969,55 @@ open class Element: Transformable, AnimationTarget {
         _ noAnimation: Bool? = nil,
         _ forceUseHoverLayer: Bool? = nil
     ) -> ElementState? {
-        let toNormalState = (stateName == PRESERVED_NORMAL_STATE)
+        // Use preserved word __normal__
+        // TODO: Only restore changed properties when restore to normal???
+        let toNormalState = stateName == PRESERVED_NORMAL_STATE
         let hasStates = self.hasState()
-        let keep = keepCurrentStates ?? false
-        let previousStatesTouchTextConfig = self._statesTouchTextConfig(self.currentStates)
+        let keepCurrentStates = keepCurrentStates ?? false
 
-        // Switching from normal to normal — nothing to do.
         if !hasStates && toNormalState {
+            // If switched from normal to normal.
             return nil
         }
 
-        // No need to change: keeping current states and it's already applied, or it's the only state.
-        if util.indexOf(self.currentStates, stateName) >= 0 && (keep || self.currentStates.count == 1) {
+        let currentStates = self.currentStates
+        let animationCfg = self.stateTransition
+
+        // No need to change in following cases:
+        // 1. Keep current states. and already being applied before.
+        // 2. Don't keep current states. And new state is same with the only one exists state.
+        if util.indexOf(currentStates, stateName) >= 0 && (keepCurrentStates || currentStates.count == 1) {
             return nil
         }
 
         var state: ElementState?
-        if let proxy = self.stateProxy, !toNormalState {
-            state = proxy(stateName, nil)
+        if let stateProxy = self.stateProxy, !toNormalState {
+            state = stateProxy(stateName, nil)
         }
+
         if state == nil {
             state = self.states[stateName]
         }
+
         if state == nil && !toNormalState {
             util.logError("State \(stateName) not exists.")
             return nil
         }
 
-        if !toNormalState, let st = state {
-            self.saveCurrentToNormalState(st)
+        if !toNormalState {
+            self.saveCurrentToNormalState(state!)
         }
 
-        let canTransition = !(noAnimation ?? false) && (self.stateTransition?.duration ?? 0) > 0
+        self._applyStateObj(
+            stateName,
+            state,
+            self._normalState ?? ElementState(),
+            keepCurrentStates,
+            canTransition(self, noAnimation, animationCfg),
+            animationCfg
+        )
 
-        let target: [String: Any]
-        if toNormalState {
-            target = self._computeRestoreTarget([])           // restore only props owned by old states
-        }
-        else if keep {
-            target = state!.props                              // additive: lay this state over current
-        }
-        else {
-            target = self._computeRestoreTarget([state!])      // sole state: over normal, restore others
-        }
-        self._stateApply(stateName, target, canTransition)
-
-        if toNormalState {
-            if previousStatesTouchTextConfig {
-                self.textConfig = self._normalState?.textConfig
-            }
-        }
-        else if let stateTextConfig = state?.textConfig {
-            self.textConfig = self._mergeTextConfig(self._normalState?.textConfig, stateTextConfig)
-        }
-        else if !keep && previousStatesTouchTextConfig {
-            self.textConfig = self._normalState?.textConfig
-        }
-
-        // upstream Element.useState (Element.ts:1006-1014): propagate the state to the attached
-        //   `textContent` (and `textGuide`) so a labeled element's LABEL restyles per its
-        //   emphasis/blur/select `label` model when the host enters/leaves a state. This is the seam
-        //   that makes hover-to-highlight also recolor/resize/re-weight the attached label text
-        //   (`label/labelStyle.swift` writes the per-state textStyle onto `textContent.states[name]`;
-        //   `ZRText.useState`/`useStates` read it back — see the override there). Hover-layer is
-        //   dropped in this port (see the `useState` note), so `forceUseHoverLayer` is `false`.
+        // Also set text content.
         if let textContent = self._textContent {
             _ = textContent.useState(stateName, keepCurrentStates, noAnimation, false)
         }
@@ -1198,73 +1026,85 @@ open class Element: Transformable, AnimationTarget {
         }
 
         if toNormalState {
+            // Clear state
             self.currentStates = []
+            // Reset normal state.
             self._normalState = ElementState()
         }
-        else if !keep {
-            self.currentStates = [stateName]
-        }
         else {
-            self.currentStates.append(stateName)
+            if !keepCurrentStates {
+                self.currentStates = [stateName]
+            }
+            else {
+                self.currentStates.append(stateName)
+            }
         }
 
+        // Update animating target to the new object after state changed.
         self._updateAnimationTargets()
+
         self.markRedraw()
+
+        // Return used state.
         return state
     }
 
-    /// Apply multiple states (the merged union of them; props no longer covered restore to normal).
+    /// Apply multiple states.
+    /// - states: States list.
     public func useStates(
         _ states: [String],
         _ noAnimation: Bool? = nil,
         _ forceUseHoverLayer: Bool? = nil
     ) {
         if states.isEmpty {
-            self.clearStates(noAnimation)
+            self.clearStates()
             return
         }
 
-        // No change if the requested list equals the current one (same order).
-        if states.count == self.currentStates.count {
-            var notChange = true
-            for i in 0..<states.count where states[i] != self.currentStates[i] {
-                notChange = false
-                break
+        var stateObjects: [ElementState] = []
+        let currentStates = self.currentStates
+        let len = states.count
+        var notChange = len == currentStates.count
+        if notChange {
+            for i in 0..<len {
+                if states[i] != currentStates[i] {
+                    notChange = false
+                    break
+                }
             }
-            if notChange { return }
+        }
+        if notChange {
+            return
         }
 
-        var stateObjects: [ElementState] = []
-        for stateName in states {
+        for i in 0..<len {
+            let stateName = states[i]
             var stateObj: ElementState?
-            if let proxy = self.stateProxy {
-                stateObj = proxy(stateName, states)
+            if let stateProxy = self.stateProxy {
+                stateObj = stateProxy(stateName, states)
             }
             if stateObj == nil {
                 stateObj = self.states[stateName]
             }
-            if let s = stateObj {
-                stateObjects.append(s)
+            if let stateObj = stateObj {
+                stateObjects.append(stateObj)
             }
         }
 
         let mergedState = self._mergeStates(stateObjects)
-        let canTransition = !(noAnimation ?? false) && (self.stateTransition?.duration ?? 0) > 0
-        let previousStatesTouchTextConfig = self._statesTouchTextConfig(self.currentStates)
+        let animationCfg = self.stateTransition
 
         self.saveCurrentToNormalState(mergedState)
-        let target = self._computeRestoreTarget(stateObjects)
-        self._stateApply(states.joined(separator: ","), target, canTransition)
-        if let stateTextConfig = mergedState.textConfig {
-            self.textConfig = self._mergeTextConfig(self._normalState?.textConfig, stateTextConfig)
-        }
-        else if previousStatesTouchTextConfig {
-            self.textConfig = self._normalState?.textConfig
-        }
 
-        // upstream Element.useStates (Element.ts:1113-1119): propagate to the attached text content /
-        //   guide (same seam as `useState` above — this is the primary path the interaction layer hits,
-        //   since `states.applyElementStates` drives emphasis/blur/select via `useStates`).
+        self._applyStateObj(
+            states.joined(separator: ","),
+            mergedState,
+            self._normalState!,
+            false,
+            canTransition(self, noAnimation, animationCfg),
+            animationCfg
+        )
+
         if let textContent = self._textContent {
             textContent.useStates(states, noAnimation, false)
         }
@@ -1273,6 +1113,8 @@ open class Element: Transformable, AnimationTarget {
         }
 
         self._updateAnimationTargets()
+
+        // Create a copy
         self.currentStates = states
         self.markRedraw()
     }
@@ -1297,12 +1139,13 @@ open class Element: Transformable, AnimationTarget {
         return false
     }
 
-    /// Update animation targets when reference is changed (re-point each sub-bag animator at the
-    /// element's current accessor after a state swap).
+    /// Update animation targets when reference is changed.
     private func _updateAnimationTargets() {
-        for animator in self.animators {
-            if let targetName = animator.targetName, let newTarget = self.animationGet(targetName) {
-                animator.changeTarget(newTarget)
+        for i in 0..<self.animators.count {
+            let animator = self.animators[i]
+            if let targetName = animator.targetName, !targetName.isEmpty,
+               let target = self.animationGet(targetName) {
+                animator.changeTarget(target)
             }
         }
     }
@@ -1351,28 +1194,142 @@ open class Element: Transformable, AnimationTarget {
     internal func _mergeStates(_ states: [ElementState]) -> ElementState {  // upstream: protected
         let mergedState = ElementState()
         var mergedTextConfig: ElementTextConfig?
-        for state in states {
-            self._deepMergeProps(&mergedState.props, state.props)
-            if let tc = state.textConfig {
-                mergedTextConfig = self._mergeTextConfig(mergedTextConfig, tc)
+        for i in 0..<states.count {
+            let state = states[i]
+            mergedState.props.merge(state.props) { $1 }
+            if state.hoverLayer != nil { mergedState.hoverLayer = state.hoverLayer }
+
+            if let textConfig = state.textConfig {
+                mergedTextConfig = extendTextConfig(mergedTextConfig, textConfig)
             }
         }
-        mergedState.textConfig = mergedTextConfig
+        if mergedTextConfig != nil {
+            mergedState.textConfig = mergedTextConfig
+        }
+
         return mergedState
     }
 
-    // upstream `_applyStateObj` (per-class transform/style/shape split + hover-layer
-    //   branches) is intentionally not the live path. This port computes the full target prop bag and
-    //   applies it via `animateTo` (`_stateApply`) — see the `useState` note above — yielding the
-    //   same observable result. The empty base is kept so `Displayable`/`Path` can override it.
     internal func _applyStateObj(  // upstream: protected
         _ stateName: String,
         _ state: ElementState?,
-        _ normalState: ElementState?,
+        _ normalState: ElementState,
         _ keepCurrentStates: Bool,
         _ transition: Bool,
         _ animationCfg: ElementAnimateConfig?
     ) {
+        let needsRestoreToNormal = !(state != nil && keepCurrentStates)
+        // TODO: Save current state to normal?
+        // TODO: Animation
+        if let textConfig = state?.textConfig {
+            // Inherit from current state or normal state.
+            self.textConfig = extendTextConfig(
+                keepCurrentStates ? self.textConfig : normalState.textConfig,
+                textConfig
+            )
+        }
+        else if needsRestoreToNormal {
+            if normalState.textConfig != nil {   // Only restore if changed and saved.
+                self.textConfig = normalState.textConfig
+            }
+        }
+
+        var transitionTarget: [String: Any] = [:]
+        var hasTransition = false
+
+        for i in 0..<PRIMARY_STATES_KEYS.count {
+            let key = PRIMARY_STATES_KEYS[i]
+            let propNeedsTransition = transition && DEFAULT_ANIMATABLE_MAP[key]!
+
+            if let value = state?.props[key], !util.isNull(value) {
+                if propNeedsTransition {
+                    hasTransition = true
+                    transitionTarget[key] = value
+                }
+                else {
+                    // Replace if it exist in target state
+                    self.animationSet(key, value)
+                }
+            }
+            else if needsRestoreToNormal {
+                if let value = normalState.props[key] {
+                    if propNeedsTransition {
+                        hasTransition = true
+                        transitionTarget[key] = value
+                    }
+                    else {
+                        // Restore to normal state
+                        self.animationSet(key, value)
+                    }
+                }
+            }
+        }
+
+        if !transition {
+            // Keep the running animation to the new values after states changed.
+            // Not simply stop animation. Or it may have jump effect.
+            for i in 0..<self.animators.count {
+                let animator = self.animators[i]
+                let targetName = animator.targetName ?? ""
+                // Ignore loop animation
+                if !animator.getLoop() {
+                    if !targetName.isEmpty {
+                        self._changeFinalValueOfPart(animator, targetName, state, normalState)
+                    }
+                    else {
+                        animator.__changeFinalValue((state ?? normalState).props.filter { !util.isNull($0.value) })
+                    }
+                }
+            }
+        }
+
+        if hasTransition {
+            self._transitionState(
+                stateName,
+                transitionTarget,
+                animationCfg
+            )
+        }
+    }
+
+    // upstream: `animator.__changeFinalValue((state || normalState)[targetName])`
+    private func _changeFinalValueOfPart(
+        _ animator: Animator<Any>, _ targetName: String, _ state: ElementState?, _ normalState: ElementState
+    ) {
+        if let state = state {
+            guard let part = self._getStatePart(state, targetName) else { return }
+            let target = self.animationGet(targetName) as? AnimationTarget
+            var finalProps: [String: Any] = [:]
+            for (key, value) in part where !util.isNull(value) {
+                finalProps[key] = target?.animationNormalize(key, value) ?? value
+            }
+            animator.__changeFinalValue(finalProps)
+        }
+        else if let part = _NormalStatePart(normalState, targetName) {
+            // upstream's normal style has only the fields that were set. An animation of another field, that
+            //   a state has started, goes on to the value of that state and leaves it in the normal style.
+            //   The normal style is complete here, so such an animation ends with the default value too. It
+            //   is stopped if there is none.
+            var finalProps: [String: Any] = [:]
+            var keysWithoutValue: [String] = []
+            for track in animator.getTracks() {
+                if let value = part.animationGet(track.propName) {
+                    finalProps[track.propName] = value
+                }
+                else {
+                    keysWithoutValue.append(track.propName)
+                }
+            }
+            animator.__changeFinalValue(finalProps)
+            for key in keysWithoutValue {
+                animator.getTrack(key)?.setFinished()
+            }
+        }
+    }
+
+    // upstream: `state[targetName]`
+    internal func _getStatePart(_ state: ElementState, _ targetName: String) -> [String: Any]? {
+        return state.props[targetName] as? [String: Any]
     }
 
     /// Component is some elements attached on this element for specific purpose.
@@ -1466,15 +1423,9 @@ open class Element: Transformable, AnimationTarget {
     public func setTextConfig(_ cfg: ElementTextConfig?) {
         guard let cfg = cfg else { return }
         // TODO hide cfg property?
-        if self.textConfig == nil {
-            self.textConfig = ElementTextConfig()
-        }
-        // upstream `extend(this.textConfig, cfg)` field-merges, but a Swift Optional cannot
-        //   distinguish "field absent on cfg" from "field explicitly nil"; callers (pieLabelLayout /
-        //   themeRiver) build a fresh config with position == nil to RESET the position, which a
-        //   field-merge would silently keep. So we assign `cfg` wholesale, which preserves the
-        //   reset-on-nil semantics the layout stages depend on.
-        self.textConfig = cfg
+        // A field that is nil is one that `cfg` does not have. To reset a field, as upstream does with `null`,
+        //   name it in `nullKeys` or set it to nil in `textConfig` itself.
+        self.textConfig = extendTextConfig(self.textConfig, cfg)
         self.markRedraw()
     }
 
@@ -1520,6 +1471,22 @@ open class Element: Transformable, AnimationTarget {
             self._textGuide = nil
             self.markRedraw()
         }
+    }
+
+    /// Whether this element currently acts as a CONTAINER, and if so the children to descend into.
+    ///
+    /// Upstream duck-types `(el as GroupLike).childrenRef` — truthy whenever a `childrenRef` method is
+    /// present on the instance: `Group` and `ZRText` always have it; a `Path` acquires a monkey-patched
+    /// one ONLY while combine-morphing (`__morphChildrenRef` set by `combineMorph`). Returns the
+    /// children for a container, or `nil` for a leaf `Displayable`. The containers override it.
+    ///
+    /// This is the SINGLE source of truth for that decision so every traversal (`Storage`, the painter's
+    /// `flattenDisplayList`) duck-types identically. Narrowing it to a concrete type — `as? GroupLike`
+    /// alone (misses the combine-morph `Path`) or `isGroup` (also misses `ZRText`) — silently drops
+    /// rich-text spans or combine-morph sub-paths from the display list. Matches upstream Storage.ts.
+    /// A failing `as? GroupLike` is also slow, and this runs for every element on every frame.
+    open func activeChildrenRef() -> [Element]? {
+        return nil
     }
 
     /// Mark element needs to be repainted
@@ -1604,6 +1571,18 @@ open class Element: Transformable, AnimationTarget {
         self.__morphRemoveSelfFromZrAfter?(zr)
     }
 
+    /// Drop every animator without running its callbacks. Used when the owning zrender instance is
+    /// disposed.
+    // note (ownership, PORTING §17): no upstream counterpart. An animator that never finishes keeps
+    //   its `done`/`during` closures, and those usually capture the element that holds the animator. The GC
+    //   collects that upstream; here the disposing host has to cut it.
+    public func __releaseAnimators() {
+        self.animators = []
+        self._clipPath?.__releaseAnimators()
+        self._textContent?.__releaseAnimators()
+        self._textGuide?.__releaseAnimators()
+    }
+
     /// 动画
     /// - path: The key to fetch value from object. Mostly style or shape.
     /// - loop: Whether to loop animation.
@@ -1611,12 +1590,10 @@ open class Element: Transformable, AnimationTarget {
     @discardableResult
     public func animate(_ key: String? = nil, _ loop: Bool? = nil, _ allowDiscreteAnimation: Bool? = nil) -> Animator<Any> {
         // upstream: let target = key ? (this as any)[key] : this;
-        // dynamic `(this as any)[key]` fetch of a sub-bag (e.g. 'style'/'shape') is not
-        //   available on `Element` base — those bags are value-type structs on Displayable/Path
-        //   (no shared identity). The target is `self` (an AnimationTarget); `targetName = key`
-        //   still routes keyed get/set through `self`, which Displayable/Path override to expose the
-        //   `style`/`shape` bags. The dev-mode `if (!target) logError(...)` existence check is dropped.
-        let target: Any = self
+        // `style` / `shape` / `extra` are value types, so `animationGet` returns the reference
+        //   accessor that writes back into the live one. The dev-mode `if (!target) logError(...)`
+        //   existence check is dropped; an unknown key animates the element itself.
+        let target: Any = key.flatMap { self.animationGet($0) as? AnimationTarget } ?? self
 
         let animator = Animator<Any>(target, loop ?? false, allowDiscreteAnimation)
         if let key = key {
@@ -1728,9 +1705,9 @@ open class Element: Transformable, AnimationTarget {
     // ---- Eventful mixin forwarding (upstream `mixin(Element, Eventful)`; see `_eventful` above) ----
     //
     // Forwards Eventful's public event surface to the composed `_eventful`. The handler `ctx`
-    // defaults to the Element (`context ?? self`), matching upstream where the mixed-in Eventful's
+    // defaults to the Element (`Eventful._owner`), matching upstream where the mixed-in Eventful's
     // `this` IS the Element (`ctx: context || this`) — NOT the inner object. This is what makes the
-    // Handler dispatch path real: `el.trigger(eventName, eventPacket)` now reaches bound listeners.
+    // Handler dispatch path (`el.trigger(eventName, eventPacket)`) reach bound listeners.
     //
     // NOTE: upstream Eventful exposes `isSilent(eventName)`, but Element defines its own no-arg
     //   `isSilent()` (the ancestor-silent cascade, above), which fully shadows the mixed-in one in
@@ -1739,7 +1716,7 @@ open class Element: Transformable, AnimationTarget {
 
     @discardableResult
     public func on(_ event: String, _ handler: @escaping EventCallback, _ context: AnyObject? = nil) -> Self {
-        self._eventful.on(event, handler, context ?? self)
+        self._eventful.on(event, handler, context)
         return self
     }
 
@@ -1751,7 +1728,7 @@ open class Element: Transformable, AnimationTarget {
         _ handler: @escaping EventCallback,
         _ context: AnyObject? = nil
     ) -> Self {
-        self._eventful.on(event, query, handler, context ?? self)
+        self._eventful.on(event, query, handler, context)
         return self
     }
 
@@ -1811,6 +1788,44 @@ open class Element: Transformable, AnimationTarget {
 //   by Element's own no-arg `isSilent()`, matching upstream; `one` does not exist upstream.)
 
 // ---- module-level helpers ----
+
+// upstream: `extend(extend({}, target), source)` of two text configs.
+private func extendTextConfig(_ target: ElementTextConfig?, _ source: ElementTextConfig) -> ElementTextConfig {
+    var result = target ?? ElementTextConfig()
+    for key in source.nullKeys {
+        switch key {
+        case "position": result.position = nil
+        case "rotation": result.rotation = nil
+        case "layoutRect": result.layoutRect = nil
+        case "offset": result.offset = nil
+        case "origin": result.origin = nil
+        case "distance": result.distance = nil
+        case "local": result.local = nil
+        case "insideFill": result.insideFill = nil
+        case "insideStroke": result.insideStroke = nil
+        case "outsideFill": result.outsideFill = nil
+        case "outsideStroke": result.outsideStroke = nil
+        case "inside": result.inside = nil
+        case "autoOverflowArea": result.autoOverflowArea = nil
+        default: continue
+        }
+        if !result.nullKeys.contains(key) { result.nullKeys.append(key) }
+    }
+    if let value = source.position { result.position = value }
+    if let value = source.rotation { result.rotation = value }
+    if let value = source.layoutRect { result.layoutRect = value }
+    if let value = source.offset { result.offset = value }
+    if let value = source.origin { result.origin = value }
+    if let value = source.distance { result.distance = value }
+    if let value = source.local { result.local = value }
+    if let value = source.insideFill { result.insideFill = value }
+    if let value = source.insideStroke { result.insideStroke = value }
+    if let value = source.outsideFill { result.outsideFill = value }
+    if let value = source.outsideStroke { result.outsideStroke = value }
+    if let value = source.inside { result.inside = value }
+    if let value = source.autoOverflowArea { result.autoOverflowArea = value }
+    return result
+}
 
 @discardableResult
 func animateTo(
@@ -1895,17 +1910,6 @@ func animateTo(
     return animators
 }
 
-fileprivate func copyArrShallow(_ source: inout [Double], _ target: [Double], _ len: Int) {
-    for i in 0..<len {
-        if i < source.count {
-            source[i] = target[i]
-        }
-        else {
-            source.append(target[i])
-        }
-    }
-}
-
 fileprivate func is2DArray(_ value: Any?) -> Bool {
     // upstream: isArrayLike(value[0]). `[Double]`/`[[Double]]` both bridge to `[Any]`.
     if let arr = value as? [Any] {
@@ -1926,12 +1930,13 @@ fileprivate func copyValue(_ target: Any, _ source: [String: Any], _ key: String
             // number[] | Float32Array typed-array branch — no typed arrays natively;
             //   falls through to the plain value-copy below (CONVENTIONS §1).
         }
+        // The array is passed on as it is: the setter reads the numbers of any type in it.
         if is2DArray(srcVal) {
             // NOTE: each item should have same length
-            t?.animationSet(key, srcVal as? [[Double]] ?? [])   // Array.prototype.slice — value copy
+            t?.animationSet(key, srcVal)   // Array.prototype.slice — value copy
         }
         else {
-            t?.animationSet(key, srcVal as? [Double] ?? [])     // copyArrShallow — value copy
+            t?.animationSet(key, srcVal)   // upstream copyArrShallow
         }
     }
     else {
@@ -1939,7 +1944,8 @@ fileprivate func copyValue(_ target: Any, _ source: [String: Any], _ key: String
     }
 }
 
-fileprivate func isValueSame(_ val1: Any?, _ val2: Any?) -> Bool {
+func isValueSame(_ val1: Any?, _ val2: Any?) -> Bool {
+    if util.isNull(val1) && util.isNull(val2) { return true }
     return anyStrictEqual(val1, val2)
         // Only check 1 dimension array
         || (util.isArrayLike(val1) && util.isArrayLike(val2) && is1DArraySame(val1, val2))
@@ -1979,7 +1985,12 @@ func animateToShallow(
             target[key] = normalizer.animationNormalize(key, target[key])
         }
     }
-    let targetKeys = util.keys(target)
+    var targetKeys = util.keys(target)
+    // The first animator gets `cfg.during`, see `ElementAnimateConfig.keyOrder`.
+    if cfg.during != nil && topKey.isEmpty {
+        func rank(_ key: String) -> Int { cfg.keyOrder.firstIndex(of: key) ?? cfg.keyOrder.count }
+        targetKeys.sort { (rank($0), $0) < (rank($1), $1) }
+    }
     let duration = cfg.duration
     let delay = cfg.delay
     let additive = cfg.additive
@@ -1988,10 +1999,12 @@ func animateToShallow(
     // Find last animator animating same prop.
     let existsAnimators = animatable.animators
 
+    var assignedKeys: Set<String> = []
     var animationKeys: [String] = []
     for k in 0..<targetKeys.count {
         let innerKey = targetKeys[k]
-        let targetVal = target[innerKey]
+        // `null` in upstream: it is assigned directly below, which clears the field.
+        let targetVal = util.isNull(target[innerKey]) ? nil : target[innerKey]
         let animObjVal = animObjGet(animateObj, innerKey)
 
         if targetVal != nil && animObjVal != nil
@@ -2026,11 +2039,14 @@ func animateToShallow(
         }
         else if !reverse {
             // Assign target value directly.
-            animObjSet(animateObj, innerKey, targetVal)
+            animObjSet(animateObj, innerKey, target[innerKey])
             animatable.updateDuringAnimation(topKey)
             // Previous animation will be stopped on the changed keys.
             // So direct assign is also included.
             animationKeys.append(innerKey)
+            if !existsAnimators.contains(where: { $0.targetName == topKey && $0.getTrack(innerKey) != nil }) {
+                assignedKeys.insert(innerKey)
+            }
         }
     }
 
@@ -2039,6 +2055,8 @@ func animateToShallow(
     if !(additive ?? false) && keyLen > 0 {
         // Stop exists animation on specific tracks. Only one animator available for each property.
         // TODO Should invoke previous animation callback?
+        // Upstream loops over the array it removes the animators from, so it skips the one after a
+        //   removed animator, which then goes on and undoes the new value. All of them are stopped here.
         for i in 0..<existsAnimators.count {
             let animator = existsAnimators[i]
             if animator.targetName == topKey {
@@ -2060,7 +2078,7 @@ func animateToShallow(
     // and make sure the value to compare is using initial frame if animation is not started yet when setToFinal is used.
     if !(cfg.force ?? false) {
         animationKeys = util.filter(animationKeys) { key, _ in
-            !isValueSame(target[key], animObjGet(animateObj, key))
+            !assignedKeys.contains(key) && !isValueSame(target[key], animObjGet(animateObj, key))
         }
         keyLen = animationKeys.count
     }
@@ -2182,7 +2200,7 @@ fileprivate func anyStrictEqual(_ a: Any?, _ b: Any?) -> Bool {
     if a == nil || b == nil {
         return false
     }
-    if let x = a as? Double, let y = b as? Double {
+    if let x = util.numberValue(a), let y = util.numberValue(b) {
         return x == y
     }
     if let x = a as? String, let y = b as? String {
@@ -2191,26 +2209,20 @@ fileprivate func anyStrictEqual(_ a: Any?, _ b: Any?) -> Bool {
     if let x = a as? Bool, let y = b as? Bool {
         return x == y
     }
-    // upstream unions that Swift models as tagged enums (e.g. `cornerRadius:
-    //   number | number[]` -> `CornerRadius`) box to a FRESH AnyObject on every bridge, so the
-    //   identity fallback below would report "changed" for two identical values and defeat
-    //   `animateToShallow`'s unchanged-value filter (an animator per element per update).
-    //   Compare them by value instead.
-    if let x = a as? CornerRadius, let y = b as? CornerRadius {
-        return x == y
-    }
     return (a as AnyObject) === (b as AnyObject)
 }
 
 /// `value as ArrayLike<number>` → `[Double]` (best-effort element coercion).
 fileprivate func asNumberArray(_ v: Any?) -> [Double] {
-    if let a = v as? [Double] {
-        return a
+    return util.numberArrayValue(v) ?? []
+}
+
+/// An entry of upstream's `(number | string)[]` (a string is a percent like `"29.3%"`).
+func numberOrString(_ v: Any) -> NumberOrString {
+    if let n = util.numberValue(v) {
+        return .number(n)
     }
-    if let a = v as? [Any] {
-        return a.map { ($0 as? Double) ?? Double.nan }
-    }
-    return []
+    return .string(v as? String ?? "")
 }
 
 func isTextRelatedEl(_ el: Element) -> Bool {
@@ -2234,55 +2246,9 @@ func shouldUseHoverLayer(
     _ nextState: ElementState?,
     _ forceUseHoverLayer: Bool?
 ) -> InHoverLayerKind {
-    // TODO: the hover-layer machinery (HOVER_LAYER_CONSTRAINTS_TEXT) is
-    //   intentionally dropped in this port (see the `useState` note) — emphasis/blur/select
-    //   apply directly rather than promoting elements to a separate hover layer. This always
-    //   reports "not in hover layer".
+    // TODO: the hover layer (HOVER_LAYER_CONSTRAINTS_TEXT) is not ported: emphasis/blur/select apply
+    //   directly to the element.
     return IN_HOVER_LAYER_KIND_NO
 }
 
 // upstream: export default Element;
-
-
-// ============================================================================
-// Forward-declaration placeholders (note: all removed — see the per-type NOTES below).
-//
-// These types were placeholders until later phases; they are now all ported (see NOTES below).
-// Their real locations:
-//   - Path     → graphic/Path.ts          (Phase 1, 4a)
-//   - Group    → graphic/Group.ts         (Phase 1, 4a)
-//   - ZRText   → graphic/Text.ts          (Phase 2)
-//   - Polyline → graphic/shape/Polyline.ts (Phase 1, 4b)
-//   - ZRenderType → zrender.ts            (the ZRender instance interface)
-//   - DefaultTextStyle → graphic/Text.ts  (Phase 2)
-// ============================================================================
-
-// NOTE: `ZRenderType` is now the real type, ported in ZRender.swift as
-//   `public typealias ZRenderType = ZRender` (upstream `interface ZRenderType extends ZRender`).
-//   The forward-declared placeholder protocol previously here has been removed; `Element.__zr` is
-//   the real `ZRender` (refresh / refreshHover / wakeUp / isDarkMode / getBackgroundColor / storage /
-//   animation all resolve on it). Animation registration is wired in addSelfToZr / removeSelfFromZr
-//   below (Animation is a Phase-3 type-surface stub — see ZRender.swift).
-
-// NOTE: `Path` is now ported for real in graphic/Path.swift (extends Displayable extends Element);
-//   the forward-declaration placeholder previously here (`public class Path: Element {}`) has been
-//   removed. `Element`'s `__clipPaths` / `_clipPath` / `setClipPath` / `getClipPath` references
-//   resolve to the real `Path` (still an `Element` subclass).
-
-// NOTE: `Group` is now ported for real in graphic/Group.swift (extends Element); the
-//   forward-declaration placeholder previously here has been removed.
-
-// NOTE: `ZRText` is now ported for real in graphic/Text.swift (extends Displayable extends Element,
-//   implements GroupLike); the forward-declaration placeholder previously here
-//   (`public final class ZRText: Element { var innerTransformable }`) has been removed. `Element`'s
-//   `_textContent` / `getTextContent` / `setTextContent` / `innerTransformable` references resolve to
-//   the real `ZRText`.
-
-// NOTE: `Polyline` is now ported for real in graphic/Shape/Polyline.swift (extends Path extends
-//   Displayable extends Element); the forward-declaration placeholder previously here
-//   (`public final class Polyline: Element {}`) has been removed. `Element`'s `_textGuide` /
-//   `getTextGuideLine` / `setTextGuideLine` references resolve to the real `Polyline`.
-
-// NOTE: `DefaultTextStyle` is now ported for real in graphic/Text.swift (the inside-text default-style
-//   bag: fill/stroke/align/verticalAlign/autoStroke/overflowRect); the placeholder empty struct
-//   previously here has been removed.

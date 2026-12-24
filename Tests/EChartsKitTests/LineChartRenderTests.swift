@@ -9,8 +9,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class LineChartRenderTests: XCTestCase {
-    // Re-register the real line model (global registry may hold doubles from other suites).
-    override func setUp() { super.setUp(); ComponentModel.registerClass(LineSeriesModel.self) }
 
     func testLineChartRendersPolyline() {
         let width = 400.0, height = 300.0

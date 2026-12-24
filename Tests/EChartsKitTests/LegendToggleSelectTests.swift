@@ -106,25 +106,52 @@ final class LegendToggleSelectTests: XCTestCase {
                         "itemStyle": ["color": "#ff0000"] as [String: Any],
                         "data": [[1.0, 2.0], [3.0, 4.0]] as [Any]] as [String: Any]]
         ])
-        let series = ec.getModel()!.getSeriesByIndex(0)!
+        var off = Payload(type: "legendToggleSelect"); off.other["name"] = "S"
+        ec.dispatchAction(off)
 
-        // What LegendView passes for an UNSELECTED item: itemStyle.fill forced to the grey inactiveColor.
-        let grey = "#cfd2d7"
-        let params = LegendIconParams(itemWidth: 25, itemHeight: 14, icon: "circle",
-                                      iconRotate: 0, itemStyle: ["fill": grey], lineStyle: [:],
-                                      symbolKeepAspect: nil)
-        guard let icon = series.getLegendIcon(params) else { XCTFail("scatter getLegendIcon returned nil"); return }
+        let fills = legendIconPaths(ec).compactMap { path -> String? in
+            guard case let .string(color)? = path.pathStyle.fill, color != "transparent" else { return nil }
+            return color
+        }
+        XCTAssertEqual(fills, [tokens.color.disabled], "the icon of a hidden scatter series is grey, not missing")
+    }
 
-        // Find the symbol path and assert it is filled with the grey (not nil → not invisible).
-        var iconFill: ZRenderKit.ZRColor?
-        _ = (icon as? Group)?.traverse { el in
-            if let p = el as? Path, iconFill == nil { iconFill = p.pathStyle.fill }
-            return false
+    func testScatterLegendIconFillsTheItem() {
+        let ec = ECharts(width: 400, height: 300)
+        ec.setOption([
+            "legend": ["data": ["S", "I"]] as [String: Any],
+            "xAxis": [:] as [String: Any],
+            "yAxis": [:] as [String: Any],
+            "series": [
+                ["name": "S", "type": "scatter", "symbol": "rect", "data": [[1.0, 2.0]]] as [String: Any],
+                ["name": "I", "type": "scatter", "symbol": "image://a.png", "itemStyle": ["opacity": 0.5],
+                 "data": [[1.0, 2.0]]] as [String: Any]
+            ]
+        ])
+        let icons = legendIcons(ec)
+        XCTAssertEqual(icons.count, 2)
+        XCTAssertEqual(icons.first?.getBoundingRect()?.width, 25)
+        let image = icons.last as? ZRImage
+        XCTAssertEqual(image?.getBoundingRect()?.width, 25)
+        XCTAssertEqual(image?.imageStyle.opacity, 0.5)
+    }
+
+    /// The first element of every legend item.
+    private func legendIcons(_ ec: ECharts) -> [Element] {
+        guard let view = ec._componentsViews.compactMap({ $0 as? LegendView }).first else { return [] }
+        return view.getContentGroup().children().compactMap { ($0 as? Group)?.childAt(0) }
+    }
+
+    private func legendIconPaths(_ ec: ECharts) -> [Path] {
+        var paths: [Path] = []
+        for icon in legendIcons(ec) {
+            if let path = icon as? Path { paths.append(path) }
+            _ = (icon as? Group)?.traverse { el in
+                if let path = el as? Path { paths.append(path) }
+                return false
+            }
         }
-        guard case let .string(hex)? = iconFill else {
-            XCTFail("unselected scatter legend icon has no fill (vanished) — got \(String(describing: iconFill))"); return
-        }
-        XCTAssertEqual(hex.lowercased(), grey, "unselected scatter legend icon must be the grey inactiveColor")
+        return paths
     }
 
     func testLineLegendIconHonorsZeroLineWidth() {
@@ -158,22 +185,8 @@ final class LegendToggleSelectTests: XCTestCase {
 
     func testLineLegendIconRecoversAutoWidthForVisibleSeriesLine() {
         let ec = makeTwoSeriesWithLegend()
-        guard let series = ec.getModel()?.getSeriesByIndex(0) as? LineSeriesModel else {
-            return XCTFail("expected a line series")
-        }
-        // LegendView currently receives no `legendLineStyle` visual and therefore resolves the
-        // default auto width to zero. A normal positive-width series must still draw the side bars.
-        let params = LegendIconParams(
-            itemWidth: 25, itemHeight: 14, icon: "emptyCircle", iconRotate: 0,
-            itemStyle: ["fill": "#5470c6"],
-            lineStyle: ["stroke": "#5470c6", "lineWidth": 0.0],
-            symbolKeepAspect: nil
-        )
-        guard let group = series.getLegendIcon(params) as? Group,
-              let line = group.childAt(0) as? Path else {
-            return XCTFail("line legend icon must contain its line path")
-        }
-        XCTAssertEqual(line.pathStyle.lineWidth, 2,
+        let widths = legendIconPaths(ec).map(\.pathStyle.lineWidth)
+        XCTAssertEqual(widths, [2, 2, 2, 2],
                        "auto legend width for a visible line series must render the normal side bars")
     }
 }

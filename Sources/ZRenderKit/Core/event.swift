@@ -21,9 +21,9 @@ import Foundation
 // ---------------------------------------------------------------------------
 // Native-bridge seam types (DOM stand-ins).
 // ---------------------------------------------------------------------------
-// These model the shape of the DOM objects that upstream's math reads. On iOS the concrete
-// instances are produced by the hand-written UIKit bridge (the replacement for
-// dom/HandlerProxy.ts) and fed into these helpers.
+// These model the shape of the DOM objects that upstream's math reads. The host builds the
+// `ZRRawEvent`s (NativePainter/NativeInputAdapter.swift, the replacement for dom/HandlerProxy.ts)
+// and sets `zrX`/`zrY` itself, so `normalizeEvent` and `clientToLocal` have no caller.
 
 // provided by the native UIKit bridge.
 // upstream type union `ZRRawEvent | FirefoxMouseEvent | Touch` — the common set of
@@ -74,11 +74,9 @@ public struct ClientRect {
 }
 
 // upstream: `ZRRawEvent` (= MouseEvent|TouchEvent|PointerEvent & ZREventProperties).
-// The native UIKit bridge populates one of these per gesture and passes it through
-// `normalizeEvent`. The `zr*` fields are the zrender-extended properties (see types.ts
-// `ZREventProperties`); they are Optional here so the `e.zrX != null` short-circuit in
-// `normalizeEvent` ports faithfully.
-// provided by the native UIKit bridge.
+// The host builds one of these per input event. The `zr*` fields are the zrender-extended
+// properties (see types.ts `ZREventProperties`); they are Optional here so the `e.zrX != null`
+// short-circuit in `normalizeEvent` ports faithfully.
 public final class ZRRawEvent: PointerLike {
     // raw event identity
     public var type: String?
@@ -304,10 +302,8 @@ public enum eventTool {   // upstream alias: `import * as eventTool from './core
         return el.nodeName.uppercased() == "CANVAS"
     }
 
-    // from zrender/src/core/dom.ts (CSS-transform viewport mapping) — provided by
-    // the native UIKit bridge. Upstream writes into `out` and returns a Bool; here it is
-    // value-returning (returns the `[x, y]` pair, or nil when transform is unavailable —
-    // equivalent to upstream returning `false`).
+    // from zrender/src/core/dom.ts (CSS-transform viewport mapping). There is no CSS transform here,
+    // so it returns nil, which is upstream returning `false`.
     static func transformCoordWithViewport(_ el: HTMLElement, _ inX: Double, _ inY: Double) -> [Double]? {
         return nil
     }

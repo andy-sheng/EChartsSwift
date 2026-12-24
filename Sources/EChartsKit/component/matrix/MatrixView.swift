@@ -43,21 +43,16 @@ import ZRenderKit
 //   import { subPixelOptimize } from 'zrender/src/graphic/helper/subPixelOptimize';
 //     → `subPixelOptimizeNS.subPixelOptimize`.
 //   import { Group, Text, Rect, Line, XY, setTooltipConfig, expandOrShrinkRect } from '../../util/graphic';
-//     → `Group` / `Rect` / `Line` are the ZRenderKit scene-graph types used directly (the sanctioned DRAWING
-//       deviation, cf. CalendarView / SingleAxisView); `Text` → ZRenderKit `ZRText`. `XY` has NOT landed in
-//       util/graphic.swift yet — it is reproduced as the file-private `XY` constant at the bottom of this file
-//       (see its note there); delete that and import the shared sibling once it lands.
-//       `setTooltipConfig` → the file-scope `setTooltipConfig(...)` in util/graphic.swift. `expandOrShrinkRect`
-//       (util/graphic.swift) is used only by the deferred text-overflow clip path.
+//     → `Group` / `Rect` / `Line` are the ZRenderKit scene-graph types used directly; `Text` → ZRenderKit
+//       `ZRText`; `XY` → the constant at the bottom of this file; `setTooltipConfig` → util/graphic.swift.
 //   import { clearTmpModel, ListIterator } from '../../util/model';
 //     → `model.clearTmpModel` (util/modelUtil.swift `enum model`) + top-level `ListIterator` (modelUtil.swift).
-//   import { getECData } from '../../util/innerStore';           → `innerStore.getECData` (eventData wiring
-//     is live below; see the `triggerEvent` block in `createMatrixCell`).
+//   import { getECData } from '../../util/innerStore';           → `innerStore.getECData`.
 //   import { clone, retrieve2, isFunction, isString } from 'zrender/src/core/util';
 //     → `retrieve2(a, b)` == `a != null ? a : b` (inlined `?? default` on the numeric reads);
-//       `util.isFunction` / `util.isString`; `clone` used only by the deferred clip path.
+//       `util.isFunction` / `util.isString`.
 //   import { formatTplSimple } from '../../util/format';         → `format.formatTplSimple`.
-//   import { invert } from 'zrender/src/core/matrix';            → used only by the deferred clip path.
+//   import { invert } from 'zrender/src/core/matrix';            → `matrix.invert`.
 //   import { MatrixBodyCorner, MatrixBodyOrCornerKind } from '../../coord/matrix/MatrixBodyCorner';
 //     → `MatrixBodyCorner` (coord/matrix sibling). note: upstream is generic over the string-literal
 //       `MatrixBodyOrCornerKind` ('body' | 'corner'); Swift has no string-literal generics, so the kind is a
@@ -66,39 +61,6 @@ import ZRenderKit
 //     → `label/labelStyle.swift`. Cell labels are attached to their rect via setLabelStyle, including
 //       inside positioning and the matrix cell's auto-overflow/layoutRect constraints.
 //   import GlobalModel from '../../model/Global';                → `GlobalModel`.
-//
-//   The sibling coord/matrix types (assumed API, mirroring upstream MatrixDim.ts / MatrixBodyCorner.ts /
-//   MatrixModel.ts / Matrix.ts — landed by the matrix-coord phase):
-//     final class Matrix: CoordinateSystemMaster { func getRect() -> LayoutRect }
-//     open class MatrixModel: ComponentModel {
-//         var coordinateSystem: CoordinateSystemMaster!    // downcast to `Matrix`
-//         func getDimensionModel(_ dim: String) -> MatrixDimensionModel   // 'x' | 'y'
-//         func getBody() -> MatrixBodyCorner
-//         func getCorner() -> MatrixBodyCorner
-//         // inherits getShallow / get / getModel / componentIndex
-//     }
-//     open class MatrixDimensionModel: Model { var dim: MatrixDim }
-//     final class MatrixDim {
-//         var dim: String                 // 'x' | 'y'
-//         var dimIdx: Int                 // 0 | 1
-//         func shouldShow() -> Bool
-//         func getUnitLayoutInfo(_ dimIdx: Int, _ locator: Double) -> MatrixCellLayoutInfo?
-//         func getLayout(_ outRect: RectLike, _ dimIdx: Int, _ locator: Double)   // mutates outRect in place
-//         func resetCellIterator(_ it: ListIterator<MatrixDimensionCell>?) -> ListIterator<MatrixDimensionCell>
-//         func resetLayoutIterator(_ it: ListIterator<MatrixCellLayoutInfo>?, _ dimIdx: Int,
-//                                  _ startLocator: Double?, _ count: Double?) -> ListIterator<MatrixCellLayoutInfo>
-//     }
-//     class MatrixCellLayoutInfo { var id: Point; var xy: Double; var wh: Double; var dim: MatrixDim; ... }
-//     final class MatrixDimensionCell: MatrixCellLayoutInfo {
-//         var span: Point; var option: [String: Any]; var rect: RectLike; ...
-//     }
-//     final class MatrixBodyCorner {
-//         func getCell(_ xy: [Double]) -> MatrixBodyCornerCell?
-//     }
-//     final class MatrixBodyCornerCell {   // reference type — `inSpanOf` identity compared
-//         var id: Point; var option: [String: Any]?; var inSpanOf: MatrixBodyCornerCell?;
-//         var span: Point?; var spanRect: RectLike?; ...
-//     }
 
 // upstream: const round = Math.round;
 // JS `Math.round` rounds half toward +Infinity; replicated here with `floor(x + 0.5)` (CONVENTIONS §5).
@@ -166,9 +128,9 @@ public final class MatrixView: ComponentView {
 
         // upstream: const borderZ2Option = matrixModel.getShallow('borderZ2', true);
         //           const outerBorderZ2 = retrieve2(borderZ2Option, Z2_OUTER_BORDER);
-        //   Read with `numOpt` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS
+        //   Read with `number.optionNumber` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS
         //   trap #1); `retrieve2(a, b)` == `a != null ? a : b` → `?? default`.
-        let outerBorderZ2 = numOpt(matrixModel.getShallow("borderZ2", true)) ?? Z2_OUTER_BORDER
+        let outerBorderZ2 = number.optionNumber(matrixModel.getShallow("borderZ2", true)) ?? Z2_OUTER_BORDER
         let dividerLineZ2 = outerBorderZ2 - 1
 
         // Outer border and overall background. Use separate elements because of z-order:
@@ -390,12 +352,12 @@ private func createMatrixCell(
     // Use different z2 because special border may be defined in itemStyle.
     // upstream: const z2 = retrieve2(_tmpCellModel.getShallow('z2'),
     //     (cellOption && cellOption.itemStyle) ? zrCellDefault.special : zrCellDefault.normal);
-    let z2 = numOpt(_tmpCellModel.getShallow("z2"))
+    let z2 = number.optionNumber(_tmpCellModel.getShallow("z2"))
         ?? ((cellOption != nil && cellOption!["itemStyle"] != nil) ? zrCellDefault.special : zrCellDefault.normal)
     // upstream: const tooltipOptionShow = tooltipOption && tooltipOption.show;
     //   `tooltipOption` is the dynamic `[String: Any]` bag; read `.show` with JS-truthiness. Used below to
     //   decide the attached label's `silent`.
-    let tooltipOptionShow = jsTruthy((tooltipOption as? [String: Any])?["show"])
+    let tooltipOptionShow = number.jsTruthy((tooltipOption as? [String: Any])?["show"])
 
     let cellRect = createMatrixRect(shape, _tmpCellItemStyleModel.getItemStyle(), z2)
     _ = group.add(cellRect)
@@ -417,7 +379,7 @@ private func createMatrixCell(
         _tmpCellLabelModel.ecModel = ecModel
 
         let formatter = _tmpCellLabelModel.getShallow("formatter")
-        if jsTruthy(formatter) {
+        if number.jsTruthy(formatter) {
             let params: [String: Any] = [
                 "componentType": "matrix",
                 "componentIndex": matrixModel.componentIndex,
@@ -444,6 +406,25 @@ private func createMatrixCell(
         cellText = cellRect.getTextContent()
         if let cellText = cellText {
             cellText.z2 = z2 + 1
+
+            let style: TextStyleProps = cellText.textStyle
+            if number.jsTruthy(style.overflow), style.overflow != "none", number.jsTruthy(style.lineOverflow) {
+                // `overflow: 'break'/'breakAll'/'truncate'` does not guarantee prevention of overflow
+                // when space is insufficient. Use a `clipPath` in such case.
+                let clipShape = BoundingRect(shape.x, shape.y, shape.width, shape.height)
+                // `lineWidth` is half outside half inside the bounding rect.
+                expandOrShrinkRect(clipShape, (cellRect.pathStyle.lineWidth ?? 0) / 2, true, true)
+                cellRect.updateInnerText()
+                if let innerTextTransInv = matrix.invert(cellText.getLocalTransform()) {
+                    BoundingRect.applyTransform(clipShape, clipShape, innerTextTransInv)
+                }
+                var clipRectShape = RectShape()
+                clipRectShape.x = clipShape.x
+                clipRectShape.y = clipShape.y
+                clipRectShape.width = clipShape.width
+                clipRectShape.height = clipShape.height
+                cellText.setClipPath(Rect(["shape": clipRectShape as PathShape]))
+            }
         }
 
         // upstream: setTooltipConfig({ // At least for text overflow.
@@ -469,24 +450,24 @@ private func createMatrixCell(
 
     // Set silent
     // upstream: const triggerEvent = matrixModel.get('triggerEvent', true);
-    let triggerEvent = jsTruthy(matrixModel.get("triggerEvent", true))
+    let triggerEvent = number.jsTruthy(matrixModel.get("triggerEvent", true))
 
     // upstream: if (cellText) { let labelSilent = _tmpCellLabelModel.get('silent');
     //     if (labelSilent == null) { labelSilent = !(triggerEvent || tooltipOptionShow); }
     //     cellText.silent = labelSilent; cellText.ignoreHostSilent = true; }
     //   By default, silent: false is needed for triggerEvent or tooltip interaction.
     if let cellText = cellText {
-        var labelSilent = _tmpCellLabelModel.get("silent") as? Bool
-        if labelSilent == nil {
-            labelSilent = !(triggerEvent || tooltipOptionShow)
-        }
-        cellText.silent = labelSilent!
+        let labelSilent = _tmpCellLabelModel.get("silent")
+        cellText.silent = util.isNull(labelSilent)
+            ? !(triggerEvent || tooltipOptionShow)
+            : number.jsTruthy(labelSilent)
         cellText.ignoreHostSilent = true
     }
 
     // upstream: let rectSilent = _tmpCellModel.get('silent'); if (rectSilent == null) { rectSilent = (
     //     !cellRect.style || cellRect.style.fill === 'none' || !cellRect.style.fill); }
-    var rectSilent = _tmpCellModel.get("silent") as? Bool
+    let rectSilentOption = _tmpCellModel.get("silent")
+    var rectSilent: Bool? = util.isNull(rectSilentOption) ? nil : number.jsTruthy(rectSilentOption)
     if rectSilent == nil {
         // If no background color in cell, set `rect.silent: false` will cause that only
         // the border response to mouse hovering, which is probably weird.
@@ -543,10 +524,10 @@ private func createMatrixCell(
 }
 // upstream: const _tmpCellModel = new Model(); const _tmpCellItemStyleModel = new Model();
 //           const _tmpCellLabelModel = new Model(); const _tmpInnerTextTrans: number[] = [];
+//   `_tmpInnerTextTrans` is a local in `createMatrixCell`.
 private let _tmpCellModel = Model()
 private let _tmpCellItemStyleModel = Model()
 private let _tmpCellLabelModel = Model()
-// `_tmpInnerTextTrans` is used only by the deferred text-overflow clip path — omitted.
 
 // FIXME: move all of the subpixel process to Matrix.ts resize, otherwise the result of
 // `dataToLayout` is not consistent with this rendering, and the caller (like heatmap) can
@@ -555,13 +536,13 @@ private let _tmpCellLabelModel = Model()
 //   `shape` is passed as a `RectLike` (BoundingRect) here; upstream mutates it in place (subpixel), then
 //   `new Rect({shape})`. The in-place mutation is preserved (BoundingRect is a reference type) so the caller
 //   reads the optimized rect (also used as the attached label's layoutRect). `style` is the dynamic `[String: Any]`
-//   itemStyle bag, bridged to `PathStyleProps` via `matrixPathStyleFromDict`.
+//   itemStyle bag, bridged to `PathStyleProps` via `barStyleFromDict`.
 private func createMatrixRect(_ shape: RectLike, _ style: [String: Any], _ z2: Double) -> Rect {
     // Currently `subPixelOptimizeRect` can not be used here because it will break rect alignment.
     // Optimize line and rect with the same direction.
     // upstream: const lineWidth = style.lineWidth;
-    //   Read with `numOpt` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS trap #1).
-    let lineWidth = numOpt(style["lineWidth"])
+    //   Read with `number.optionNumber` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap (CONVENTIONS trap #1).
+    let lineWidth = number.optionNumber(style["lineWidth"])
     if let lw = lineWidth, lw != 0 {
         let x2Original = shape.x + shape.width
         let y2Original = shape.y + shape.height
@@ -576,7 +557,7 @@ private func createMatrixRect(_ shape: RectLike, _ style: [String: Any], _ z2: D
     rectShape.width = shape.width
     rectShape.height = shape.height
     let rect = Rect(["shape": rectShape as PathShape])
-    rect.useStyle(matrixPathStyleFromDict(style))
+    rect.useStyle(barStyleFromDict(style))
     rect.z2 = z2
     return rect
 }
@@ -585,7 +566,7 @@ private func createMatrixRect(_ shape: RectLike, _ style: [String: Any], _ z2: D
 private func createMatrixLine(_ shapeIn: LineShape, _ style: [String: Any], _ z2: Double) -> Line {
     var shape = shapeIn
     // upstream: const lineWidth = style.lineWidth;
-    let lineWidth = numOpt(style["lineWidth"])
+    let lineWidth = number.optionNumber(style["lineWidth"])
     if let lw = lineWidth, lw != 0 {
         if round(shape.x1 * 2) == round(shape.x2 * 2) {
             let v = subPixelOptimizeNS.subPixelOptimize(shape.x1, lw, true)
@@ -598,95 +579,26 @@ private func createMatrixLine(_ shapeIn: LineShape, _ style: [String: Any], _ z2
             shape.y2 = v
         }
     }
-    let line = Line([
+    return Line([
         "shape": shape as PathShape,
-        "silent": true
+        "style": barStyleFromDict(style),
+        "silent": true,
+        "z2": z2
     ])
-    line.useStyle(matrixPathStyleFromDict(style))
-    line.z2 = z2
-    return line
 }
 
 // export default MatrixView;  → `public final class MatrixView` above.
 
 
 // ============================================================================
-// note helpers — NOT part of MatrixView.ts upstream. They reproduce the
-// `XY` util/graphic sibling, the dynamic-option-read coercions, the JS `+x`
-// stringify, and the `util/graphic` style-bag → PathStyleProps bridge referenced
-// above so the table cells / dividers are actually drawn. Delete each when its
-// real sibling lands (util/graphic `XY` + `useStyle(dict)` bridge, label/labelStyle)
-// and call it directly. (Mirrors the file-private helpers in CalendarView /
-// SingleAxisView.)
+// Helpers that are NOT part of MatrixView.ts upstream.
 // ============================================================================
 
-// upstream: import { XY } from '../../util/graphic';  (== ['x', 'y'])
-//   TODO: requires shared `util/graphic.XY` (== ['x','y']), not yet in util/graphic.swift.
-//   Referenced here as a file-private constant until it lands, then delete this and import it.
+// `XY` of upstream util/graphic.
 private let XY: [String] = ["x", "y"]
-
-/// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]` defaultOption
-/// literals use (e.g. a bare `"borderWidth": 1`). A bare `as? Double` returns nil on an Int, silently
-/// dropping the value — the recurring Int-vs-Double option-read trap (CONVENTIONS trap #1).
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (formatter)` on `getShallow(...)` results); mirrors the
-/// same file-private helper in CalendarView/SingleAxisView (CONVENTIONS §6).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
-}
 
 /// Reproduce JS `value + ''` stringification for a cell's `value` (a String in normal matrix option, but
 /// tolerating numbers from series-collected ordinals). Mirrors the `textValue + ''` upstream.
 private func stringify(_ v: Any) -> String {
-    // A series-auto-collected matrix category can be a BOXED Swift Optional (`Any` wrapping `String?`),
-    //   so a plain `v as? String` misses and the value stringifies as `Optional("amount")`. Unwrap first
-    //   (same fix as Ordinal.getLabel's `ordinalUnwrapAny`).
-    let v = ordinalUnwrapAny(v)
-    if let s = v as? String { return s }
-    if let d = v as? Double {
-        // JS number→string: integral doubles print without a trailing ".0".
-        if d == d.rounded() && d.isFinite { return String(Int(d)) }
-        return String(d)
-    }
-    if let i = v as? Int { return String(i) }
-    if let b = v as? Bool { return b ? "true" : "false" }
-    return "\(v)"
-}
-
-/// TODO: requires `util/graphic`'s `useStyle(dict)` bridge, not ported. Map the dynamic style bag
-///   ([String: Any] — the `getItemStyle()` / `getLineStyle()` result) onto the typed `PathStyleProps`.
-///   Same deviation as CalendarView.calendarPathStyleFromDict / SingleAxisView.pathStyleFromDict; numbers are
-///   read via `numOpt` (Int|Double|NSNumber) to avoid the Int-drop trap. Delete when the graphic bridge lands.
-private func matrixPathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    // `fill`/`stroke` may be a solid string, an EChartsKit `ZRColor`, or a gradient dict; the shared
-    //   `zrPaintFromStyleValue` bridges all three (the sentinel 'none' stays a no-paint string).
-    if let v = zrPaintFromStyleValue(dict["fill"]) { s.fill = v }
-    if let v = zrPaintFromStyleValue(dict["stroke"]) { s.stroke = v }
-    if let v = numOpt(dict["lineWidth"]) { s.lineWidth = v }
-    if let v = dict["lineCap"] as? String { s.lineCap = v }
-    if let v = dict["lineJoin"] as? String { s.lineJoin = v }
-    if let v = numOpt(dict["miterLimit"]) { s.miterLimit = v }
-    if let v = numOpt(dict["opacity"]) { s.opacity = v }
-    if let v = numOpt(dict["fillOpacity"]) { s.fillOpacity = v }
-    if let v = numOpt(dict["strokeOpacity"]) { s.strokeOpacity = v }
-    if let v = numOpt(dict["shadowBlur"]) { s.shadowBlur = v }
-    if let v = dict["shadowColor"] as? String { s.shadowColor = v }
-    if let v = numOpt(dict["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = numOpt(dict["shadowOffsetY"]) { s.shadowOffsetY = v }
-    if let v = numOpt(dict["lineDashOffset"]) { s.lineDashOffset = v }
-    // TODO: `lineDash` (number[] | false) / `decal` mapping deferred.
-    return s
+    return number.jsString(ordinalUnwrapAny(v))
 }

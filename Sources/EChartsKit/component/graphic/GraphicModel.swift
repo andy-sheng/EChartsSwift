@@ -33,14 +33,13 @@ import ZRenderKit
 //     ImageProps } ...; import { TextStyleProps, TextProps } ...;  -> ZRenderKit graphic props.
 //   import GlobalModel from '../../model/Global';                  -> `GlobalModel`.
 //   import { copyLayoutParams, mergeLayoutParam } from '../../util/layout';
-//     -> `layout.copyLayoutParams` / `layout.mergeLayoutParam` (util/layout.swift; ported — see call
-//        sites below).
+//     -> `layout.copyLayoutParams` / `layout.mergeLayoutParam` (util/layout.swift).
 //   import { TransitionOptionMixin } from '../../animation/customGraphicTransition';
 //   import { ElementKeyframeAnimationOption } from '../../animation/customGraphicKeyframeAnimation';
 //   import { GroupProps } from 'zrender/src/graphic/Group';
 //   import { TransformProp } from 'zrender/src/core/Transformable';
 //   import { ElementEventNameWithOn } from 'zrender/src/core/types';
-//     -> DEFERRED (animation/transition/keyframe/event typings; static-render port).
+//     -> typings only; the option is a dynamic bag.
 
 // ------------------------------------------------------------------------------------------------
 // upstream option interfaces:
@@ -138,7 +137,7 @@ public final class GraphicComponentElementOption: MappingExistingItem {
         get { return option["height"] }
         set { option["height"] = newValue }
     }
-    // upstream: `transition?` (root-level; consumed by the deferred transition system + `_relocate`).
+    // upstream: `transition?` (root-level; consumed by the transition system + `_relocate`).
     public var transition: Any? {
         get { return option["transition"] }
         set { option["transition"] = newValue }
@@ -235,16 +234,12 @@ func mergeNewElOptionToExist(
 
             // Rigid body, use ignoreSize.
             // mergeLayoutParam(existElOption, newElOptCopy, { ignoreSize: true });
-            // `layout.mergeLayoutParam` (util/layout.swift) is ported and called below;
-            //   operates on the `.option` bags in place.
             var mergeTarget = existElOption.option
             layout.mergeLayoutParam(&mergeTarget, newElOptCopy.option, ["ignoreSize": true])
             existElOption.option = mergeTarget
 
             // Will be used in render.
             // copyLayoutParams(newElOption, existElOption);
-            // `layout.copyLayoutParams` (util/layout.swift) is ported and called below;
-            //   copies LOCATION_PARAMS from source bag onto target bag.
             newElOption.option = layout.copyLayoutParams(newElOption.option, existElOption.option)
 
             // Copy transition info to new option so it can be used in the transition.

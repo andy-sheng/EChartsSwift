@@ -24,20 +24,13 @@ import ZRenderKit
 // upstream imports:
 //   import GlobalModel from '../../model/Global';                     -> `GlobalModel`
 //   import { findEffectedDataZooms } from './helper';                 -> dataZoomHelper.swift
-//   import { EChartsExtensionInstallRegisters } from '../../extension'; -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift stub)
+//   import { EChartsExtensionInstallRegisters } from '../../extension'; -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift)
 //   import { each } from 'zrender/src/core/util';                     -> `util.each`
-
-// ============================================================================
-// TASK 1 (DataZoomModel) SURFACE additionally consumed here:
-//   - dataZoomModel.setRawRange(start:end:startValue:endValue:)
-// ============================================================================
 
 // upstream: export default function installDataZoomAction(registers: EChartsExtensionInstallRegisters)
 //   registers.registerAction('dataZoom', handler)
-// the `EChartsExtensionInstallRegisters` stub (coord/axisStatistics.swift) does not yet model
-//   `registerAction`, so this calls the Phase-29 module-level `registerAction(type, action)` directly.
-//   The integrator wires this from `installCommon` (like the visualMap action). `registers` is retained
-//   in the signature to mirror upstream and for when the registrar gains `registerAction`.
+// calls the module-level `registerAction(type, action)` (core/action.swift), which
+//   `registers.registerAction` forwards to as well.
 public func installDataZoomAction(_ registers: EChartsExtensionInstallRegisters) {
     _ = registers
     registerAction("dataZoom") { payload, ecModel, _ in
@@ -50,8 +43,8 @@ public func installDataZoomAction(_ registers: EChartsExtensionInstallRegisters)
             //   `startValue`/`endValue` are raw values (number|string|Date) passed through.
             //   `setRawRange(_ opt:)` reads fields via `!= null`, so omit absent keys.
             var rangeOpt: [String: Any] = [:]
-            if let s = dzActionCoerceNumber(payload.other["start"]) { rangeOpt["start"] = s }
-            if let e = dzActionCoerceNumber(payload.other["end"]) { rangeOpt["end"] = e }
+            if let s = number.optionNumber(payload.other["start"]) { rangeOpt["start"] = s }
+            if let e = number.optionNumber(payload.other["end"]) { rangeOpt["end"] = e }
             if let sv = payload.other["startValue"], !(sv is NSNull) { rangeOpt["startValue"] = sv }
             if let ev = payload.other["endValue"], !(ev is NSNull) { rangeOpt["endValue"] = ev }
             dataZoomModel.setRawRange(rangeOpt)
@@ -59,13 +52,4 @@ public func installDataZoomAction(_ registers: EChartsExtensionInstallRegisters)
 
         return nil   // upstream returns void
     }
-}
-
-// Int-vs-Double payload-read trap: coerce a numeric payload field to `Double?` (nil for absent/non-numeric).
-private func dzActionCoerceNumber(_ v: Any?) -> Double? {
-    if v == nil || v is NSNull { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? CGFloat { return Double(f) }
-    return nil
 }

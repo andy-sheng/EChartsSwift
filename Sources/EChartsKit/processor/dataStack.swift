@@ -34,16 +34,6 @@ private struct StackInfo {
     var seriesModel: SeriesModel
 }
 
-// JS numeric coercion of a store value (ParsedValue = Any). nil/non-numeric → NaN.
-private func stackNum(_ v: Any?) -> Double {
-    guard let v = v else { return .nan }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? .nan }
-    return .nan
-}
-
 // export const dataStackStageHandler = createSimpleOverallStageHandler2(dataStack);
 // (1) [Caution]: the logic is correct based on the premises: data processing stage is blocked in stream.
 // (2) Only register once when import repeatedly. Should be executed after series is filtered and before
@@ -56,7 +46,7 @@ public func dataStack(_ ecModel: GlobalModel) {
         let stack = seriesModel.get("stack", false)
         // Compatible: when `stack` is set as '', do not stack.
         guard stackTruthy(stack) else { return }
-        let stackKey = "\(stackUnwrap(stack))"
+        let stackKey = number.jsString(stackUnwrap(stack))
 
         let data = seriesModel.getData()
 
@@ -126,8 +116,8 @@ private func calculateStack(_ stackInfoList: [StackInfo]) {
         // Should not write on raw data, because stack series model list changes depending on legend
         // selection. `modify` passes [v0, v1, dataIndex] — dataIndex is the trailing element.
         targetData.modify(dims) { (args: [ParsedValue]) -> ParsedValue? in
-            let dataIndex = Int(stackNum(args.last))
-            var sum = stackNum(targetData.get(stackedDim, dataIndex))
+            let dataIndex = Int(number.numberCoerce(args.last))
+            var sum = number.numberCoerce(targetData.get(stackedDim, dataIndex))
 
             // Consider `connectNulls` of line area, if value is NaN, stackedOver should also be NaN,
             // to draw a appropriate belt area.
@@ -140,7 +130,7 @@ private func calculateStack(_ stackInfoList: [StackInfo]) {
                 stackedDataRawIndex = targetData.getRawIndex(dataIndex)
             }
             else {
-                byValue = stackNum(targetData.get(stackedByDim, dataIndex))
+                byValue = number.numberCoerce(targetData.get(stackedByDim, dataIndex))
             }
 
             // If stackOver is NaN, chart view will render point on value start.
@@ -156,7 +146,7 @@ private func calculateStack(_ stackInfoList: [StackInfo]) {
                 }
 
                 if stackedDataRawIndex >= 0 {
-                    let val = stackNum(stackInfo.data.getByRawIndex(stackInfo.stackResultDimension ?? "", stackedDataRawIndex))
+                    let val = number.numberCoerce(stackInfo.data.getByRawIndex(stackInfo.stackResultDimension ?? "", stackedDataRawIndex))
 
                     // Considering positive stack, negative stack and empty data
                     if stackStrategy == "all" // single stack group

@@ -36,12 +36,12 @@ import ZRenderKit
 //   import { isOrdinalScale } from '../scale/helper';                      -> `helper.isOrdinalScale`
 //   import { isCartesian2DInjectedAsDataCoordSys } from '../coord/cartesian/cartesianAxisHelper';
 //     -> `cartesianAxisHelper.isCartesian2DInjectedAsDataCoordSys`
-//   import type BaseBarSeriesModel from '../chart/bar/BaseBarSeries';      -> SeriesModel (BaseBarSeries not ported; bar-only scope)
+//   import type BaseBarSeriesModel from '../chart/bar/BaseBarSeries';      -> SeriesModel (only `get`/`seriesIndex` are read)
 //   import type BarSeriesModel from '../chart/bar/BarSeries';              -> SeriesModel
 //   import { AxisContainShapeHandler, registerAxisContainShapeHandler } from '../coord/scaleRawExtentInfo';
 //     -> AxisContainShapeHandler / registerAxisContainShapeHandler (coord/scaleRawExtentInfo.swift)
 //   import { EChartsExtensionInstallRegisters } from '../extension';
-//     -> EChartsExtensionInstallRegisters (stub registrar currently hosted by coord/axisStatistics.swift; Phase 6b)
+//     -> EChartsExtensionInstallRegisters (coord/axisStatistics.swift)
 //   import { eachAxisOnKey, eachSeriesOnAxisOnKey } from '../coord/axisStatistics';
 //     -> eachAxisOnKey / eachSeriesOnAxisOnKey (top-level free funcs)
 //   import { AxisBandWidthResult, calcBandWidth } from '../coord/axisBand';
@@ -50,9 +50,7 @@ import ZRenderKit
 //     -> BaseBarSeriesSubType / getStartValue / requireAxisStatisticsForBaseBar (layout/barCommon.swift)
 //   import { COORD_SYS_TYPE_CARTESIAN_2D } from '../coord/cartesian/GridModel';   -> COORD_SYS_TYPE_CARTESIAN_2D
 //   import { createBandWidthBasedAxisContainShapeHandler, makeAxisStatKey2 } from '../chart/helper/axisSnippets';
-//     -> TODO: chart/helper/axisSnippets.ts NOT yet ported (PREREQ). The stubs at the
-//        bottom mirror the upstream one-liners so this file compiles; remove them and import the real
-//        symbols once chart/helper/axisSnippets.swift lands.
+//     -> chart/helper/axisSnippets.swift.
 
 
 // `makeCallOnlyOnce()` is generic (`<Host: AnyObject>`); specialize to the registrar type,
@@ -61,12 +59,12 @@ private let callOnlyOnce: (EChartsExtensionInstallRegisters, () -> Void) -> Void
 
 private let STACK_PREFIX = "__ec_stack_"
 
-// `getSeriesStackId(seriesModel: BaseBarSeriesModel)`; `BaseBarSeries`/`BarSeries` are not
-//   ported (bar-only scope), so `SeriesModel` is used directly — it exposes `get`/`seriesIndex`.
+// upstream: `getSeriesStackId(seriesModel: BaseBarSeriesModel)`
 private func getSeriesStackId(_ seriesModel: SeriesModel) -> StackId {
     // ((seriesModel as BarSeriesModel).get('stack') || STACK_PREFIX + seriesModel.seriesIndex) as StackId
-    if let stack = seriesModel.get("stack") as? String, !stack.isEmpty {
-        return stack
+    let stack = seriesModel.get("stack")
+    if number.jsTruthy(stack) {
+        return number.jsString(stack)
     }
     return STACK_PREFIX + "\(Int(seriesModel.seriesIndex))"
 }
@@ -337,10 +335,8 @@ private func calcBarWidthAndOffset(
         var barWidth = seriesInfo.barWidth
         // upstream: `if (barWidth && !stackItem.width)`. `barWidth`/`barMaxWidth`/`barMinWidth` come from
         //   `parsePercent(seriesModel.get(...), bandWidth)`, which returns NaN when the option is absent.
-        //   JS `if (barWidth)` treats NaN (and 0) as falsy; the previous `barWidth != 0` treated NaN as
-        //   TRUTHY, which poisoned `stackItem.width`/`remainedWidth`/`autoWidth` to NaN (→ NaN bar width).
-        //   `barGridTruthy` replicates JS number truthiness (0/NaN → false).
-        if barGridTruthy(barWidth) && stackItem!.width == 0 {
+        //   JS `if (barWidth)` treats NaN (and 0) as falsy, as `number.jsTruthy` does.
+        if number.jsTruthy(barWidth) && stackItem!.width == 0 {
             // See #6312, do not restrict width.
             stackItem!.width = barWidth
             barWidth = number.mathMin(remainedWidth, barWidth)
@@ -348,9 +344,9 @@ private func calcBarWidthAndOffset(
         }
 
         let barMaxWidth = seriesInfo.barMaxWidth
-        if barGridTruthy(barMaxWidth) { stackItem!.maxWidth = barMaxWidth }
+        if number.jsTruthy(barMaxWidth) { stackItem!.maxWidth = barMaxWidth }
         let barMinWidth = seriesInfo.barMinWidth
-        if barGridTruthy(barMinWidth) { stackItem!.minWidth = barMinWidth }
+        if number.jsTruthy(barMinWidth) { stackItem!.minWidth = barMinWidth }
         let barGap = seriesInfo.barGap
         if barGap != nil { barGapOption = barGap }
         let barCategoryGap = seriesInfo.barCategoryGap
@@ -504,16 +500,14 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
         let cartesian = seriesModel.coordinateSystem as! Cartesian2D
         let baseAxis = cartesian.getBaseAxis()
         let valueAxis = cartesian.getOtherAxis(baseAxis)
-        // POTENTIAL-BUG: `mapDimension` returns `String?`; for a bar's value/base axis the mapped dim is
-        //   always present, so it is force-unwrapped (upstream passes it straight into `getDimensionIndex`).
-        //   A nil map (malformed dataset) would SIGTRAP here rather than degrade like JS `undefined`.
-        let valueDimIdx = data.getDimensionIndex(data.mapDimension(valueAxis.dim)!)
-        let baseDimIdx = data.getDimensionIndex(data.mapDimension(baseAxis.dim)!)
-        let drawBackground = (seriesModel.get("showBackground", true) as? Bool) ?? false
+        // A dimension is missing when `encode` does not map it, its index is -1 then and its values are NaN.
+        let valueDimIdx = data.mapDimension(valueAxis.dim).map { data.getDimensionIndex($0) } ?? -1
+        let baseDimIdx = data.mapDimension(baseAxis.dim).map { data.getDimensionIndex($0) } ?? -1
+        let drawBackground = number.jsTruthy(seriesModel.get("showBackground", true))
         let valueDim = data.mapDimension(valueAxis.dim)
         let stackResultDim = data.getCalculationInfo("stackResultDimension") as? String
-        let stacked = isDimensionStacked(data, valueDim!)
-            && barGridTruthy(data.getCalculationInfo("stackedOnSeries"))
+        let stacked = valueDim != nil && isDimensionStacked(data, valueDim!)
+            && number.jsTruthy(data.getCalculationInfo("stackedOnSeries"))
         let isValueAxisH = valueAxis.isHorizontal()
 
         let valueAxisStart = valueAxis.toGlobalCoord(valueAxis.dataToCoord(getStartValue(valueAxis)))
@@ -522,7 +516,7 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
         let barMinHeight = (seriesModel.get("barMinHeight") as? Double) ?? 0
 
         // stackedDimIdx = stackResultDim && data.getDimensionIndex(stackResultDim)
-        let stackedDimIdx: Double? = barGridTruthy(stackResultDim)
+        let stackedDimIdx: Double? = number.jsTruthy(stackResultDim)
             ? data.getDimensionIndex(stackResultDim!) : nil
 
         // Layout info.
@@ -532,18 +526,13 @@ public func createProgressiveLayout(_ seriesType: String) -> StageHandler {
         var exec = StageHandlerProgressExecutor()
         exec.progress = { params, data in
             let count = params.count
-            // large mode is simplified — arrays are always materialized (empty when
-            //   inactive) rather than JS's `isLarge && createFloat32Array(...)` short-circuit; stacking
-            //   is not supported in large mode (per upstream TODO).
+            // arrays are always materialized (empty when inactive) rather than JS's
+            //   `isLarge && createFloat32Array(...)` short-circuit; stacking is not supported in large mode
+            //   (per upstream TODO).
             var largePoints = isLarge ? vendor.createFloat32Array(count * 3) : []
             var largeBackgroundPoints = (isLarge && drawBackground) ? vendor.createFloat32Array(count * 3) : []
             var largeDataIndices = isLarge ? vendor.createFloat32Array(count) : []
             // upstream: `const coordLayout = cartesian.master.getRect();` (master is `Grid`).
-            // PORT: `Cartesian2D.master` is typed `CoordinateSystemMaster?`, whose optional
-            //   `getRect(): RectLike?` requirement is NOT witnessed by `Grid.getRect(): LayoutRect`
-            //   (so the protocol default nil is used → a nil unwrap crash here). Narrow to the concrete
-            //   `Grid` — the same pattern every other `getRect` caller uses (installSimple.swift,
-            //   CartesianAxisView.swift).
             let coordLayout = (cartesian.master as! Grid).getRect()
             let bgSize = isValueAxisH ? coordLayout.width : coordLayout.height
 
@@ -721,53 +710,4 @@ public func registerBarGridAxisHandlers(_ registers: EChartsExtensionInstallRegi
         register("bar")
         register("pictorialBar")
     })
-}
-
-
-// ============================================================================
-// local port helpers (NOT in upstream barGrid.ts).
-// ============================================================================
-
-// `store.get(...)` returns `ParsedValue` (Any); numeric bar data is stored as `Double`. Mirrors the
-//   upstream `+value` / `as number` numeric coercions in `createProgressiveLayout`'s `progress`.
-private func barGridToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}
-
-// JS truthiness for the dynamic option-bag values read via `getCalculationInfo` (`!!x`, `x && ...`).
-private func barGridTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-
-// ============================================================================
-// TODO: stubs for `chart/helper/axisSnippets.ts` (PREREQ, not yet ported). Mirror the
-//   upstream one-liners so this file compiles; remove them and import the real symbols from
-//   chart/helper/axisSnippets.swift when it lands (as barCommon.swift does for its stub).
-//
-//   export function createBandWidthBasedAxisContainShapeHandler(axisStatKey): AxisContainShapeHandler
-//   export function makeAxisStatKey2(seriesType, coordSysType): AxisStatKey
-// ============================================================================
-
-private func createBandWidthBasedAxisContainShapeHandler(_ axisStatKey: AxisStatKey) -> AxisContainShapeHandler {
-    // [AXIS_CONTAIN_SHAPE_COMMON_STRATEGY]: expand `Scale` extent by half bandWidth.
-    return { axis, ecModel in
-        let bandWidthResult = calcBandWidth(axis, CalculateBandWidthOpt(fromStat: CalculateBandWidthOpt.FromStat(key: axisStatKey)))
-        if number.isNullableNumberFinite(bandWidthResult.w2) {
-            return [-bandWidthResult.w2 / 2, bandWidthResult.w2 / 2]
-        }
-        return nil
-    }
-}
-
-private func makeAxisStatKey2(_ seriesType: ComponentSubType, _ coordSysType: String) -> AxisStatKey {
-    return seriesType + AXIS_STAT_KEY_DELIMITER + coordSysType
 }

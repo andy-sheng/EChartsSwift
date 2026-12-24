@@ -28,8 +28,8 @@ public struct TrochoidShape: PathShape {
     public var location: String = "out"
     public init() {}
 
-    // Keyed access for animateTo({shape: {...}}) — exposes the animatable numeric fields
-    //   (mirrors RectShape). `location` (String) is not tweened.
+    // Keyed access for animateTo({shape: {...}}) (mirrors RectShape). `location` is a string, which the
+    //   Animator changes at once.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "cx": return cx
@@ -37,11 +37,16 @@ public struct TrochoidShape: PathShape {
         case "r": return r
         case "r0": return r0
         case "d": return d
+        case "location": return location
         default: return nil
         }
     }
 
     public mutating func animationSet(_ key: String, _ value: Any?) {
+        if key == "location" {
+            if let v = value as? String { location = v }
+            return
+        }
         guard let v = value as? Double else { return }
         switch key {
         case "cx": cx = v

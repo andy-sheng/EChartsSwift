@@ -55,9 +55,9 @@ public func sankeyLayout(
         // upstream typed callback param `seriesModel: SankeySeriesModel`.
         let seriesModel = seriesModelBase as! SankeySeriesModel
 
-        // nodeWidth / nodeGap are Int-boxed defaults (20 / 8) — read via sankeyNum, never bare `as? Double`.
-        let nodeWidth = sankeyNum(seriesModel.get("nodeWidth")) ?? Double.nan
-        let nodeGap = sankeyNum(seriesModel.get("nodeGap")) ?? Double.nan
+        // nodeWidth / nodeGap are Int-boxed defaults (20 / 8) — read via number.optionNumber, never bare `as? Double`.
+        let nodeWidth = number.optionNumber(seriesModel.get("nodeWidth")) ?? Double.nan
+        let nodeGap = number.optionNumber(seriesModel.get("nodeGap")) ?? Double.nan
 
         let refContainer = layout.createBoxLayoutReference(seriesModel, api).refContainer
         let layoutInfo = layout.getLayoutRect(seriesModel.getBoxLayoutParams(), refContainer)
@@ -79,20 +79,24 @@ public func sankeyLayout(
         }
 
         // filteredNodes.length !== 0 ? 0 : seriesModel.get('layoutIterations')
-        // `layoutIterations` is an Int-boxed default (32) — read via sankeyNum.
+        // `layoutIterations` is an Int-boxed default (32) — read via number.optionNumber.
         let iterations: Double = filteredNodes.count != 0
             ? 0
-            : (sankeyNum(seriesModel.get("layoutIterations")) ?? Double.nan)
+            : (number.optionNumber(seriesModel.get("layoutIterations")) ?? Double.nan)
 
         let orient = (seriesModel.get("orient") as? String) ?? ""
 
         let nodeAlign = seriesModel.get("nodeAlign")
         let sort = seriesModel.get("sort")
 
-        layoutSankey(nodes, edges, nodeWidth, nodeGap, width, height, iterations, orient, nodeAlign, sort)
+        if !layoutSankey(nodes, edges, nodeWidth, nodeGap, width, height, iterations, orient, nodeAlign, sort) {
+            // The view draws nothing without it.
+            seriesModel.layoutInfo = nil
+        }
     }
 }
 
+/// Returns false if there is no layout, because the links form a cycle.
 private func layoutSankey(
     _ nodes: [GraphNode],
     _ edges: [GraphEdge],
@@ -104,10 +108,13 @@ private func layoutSankey(
     _ orient: String,
     _ nodeAlign: Any?,
     _ sort: Any?
-) {
-    computeNodeBreadths(nodes, edges, nodeWidth, width, height, orient, nodeAlign)
+) -> Bool {
+    if !computeNodeBreadths(nodes, edges, nodeWidth, width, height, orient, nodeAlign) {
+        return false
+    }
     computeNodeDepths(nodes, edges, height, width, nodeGap, iterations, orient, sort)
     computeEdgeDepths(nodes, orient)
+    return true
 }
 
 /**
@@ -138,7 +145,7 @@ private func computeNodeBreadths(
     _ height: Double,
     _ orient: String,
     _ nodeAlign: Any?
-) {
+) -> Bool {
     // Used to mark whether the edge is deleted. if it is deleted,
     // the value is 0, otherwise it is 1.
     var remainEdges: [Int] = []
@@ -197,15 +204,15 @@ private func computeNodeBreadths(
 
     for i in 0..<remainEdges.count {
         if remainEdges[i] == 1 {
-            // upstream: `throw new Error('Sankey is a DAG, the original data has cycle!');`
-            // the layout stage handler closure is non-throwing, so the unrecoverable upstream
-            //   throw is mirrored with a fatalError (cyclic input is invalid data) — semantically equivalent.
-            fatalError("Sankey is a DAG, the original data has cycle!")
+            // upstream throws an Error with this text. Here the series is reported and left out,
+            //   see PORTING.md §15.
+            log.error("Sankey is a DAG, the original data has cycle!")
+            return false
         }
     }
 
     let maxDepth = maxNodeDepth > x - 1 ? maxNodeDepth : x - 1
-    if jsTruthy(nodeAlign) && (nodeAlign as? String) != "left" {
+    if number.jsTruthy(nodeAlign) && (nodeAlign as? String) != "left" {
         adjustNodeWithNodeAlign(nodes, nodeAlign, orient, Double(maxDepth))
     }
     let kx = orient == "vertical"
@@ -213,6 +220,7 @@ private func computeNodeBreadths(
         : (width - nodeWidth) / Double(maxDepth)
 
     scaleNodeBreadths(nodes, kx, orient)
+    return true
 }
 
 private func isNodeDepth(_ node: GraphNode) -> Bool {
@@ -318,7 +326,8 @@ private func computeNodeDepths(
     resolveCollisions(&nodesByBreadth, nodeGap, height, width, orient, sort)
 
     var alpha = 1.0
-    var iterations = iterations
+    // not limited upstream. After so many iterations `alpha` is too small to move a node.
+    var iterations = Swift.min(iterations, 1e3)
     while iterations > 0 {
         // 0.99 is a experience parameter, ensure that each iterations of
         // changes as small as possible.
@@ -389,7 +398,7 @@ private func initializeNodeDepth(
 
     util.each(edges) { edge, _ in
         // +edge.getValue() * minKy
-        let edgeDy = jsNum(edge.getValue()) * minKy
+        let edgeDy = number.numberCoerce(edge.getValue()) * minKy
         edge.setLayout(["dy": edgeDy], true)
     }
 }
@@ -498,14 +507,14 @@ private func relaxRightToLeft(
 }
 
 private func weightedTarget(_ edge: GraphEdge, _ orient: String?) -> Double {
-    return center(edge.node2, orient ?? "") * jsNum(edge.getValue())
+    return center(edge.node2, orient ?? "") * number.numberCoerce(edge.getValue())
 }
 private func centerTarget(_ edge: GraphEdge, _ orient: String?) -> Double {
     return center(edge.node2, orient ?? "")
 }
 
 private func weightedSource(_ edge: GraphEdge, _ orient: String?) -> Double {
-    return center(edge.node1, orient ?? "") * jsNum(edge.getValue())
+    return center(edge.node1, orient ?? "") * number.numberCoerce(edge.getValue())
 }
 private func centerSource(_ edge: GraphEdge, _ orient: String?) -> Double {
     return center(edge.node1, orient ?? "")
@@ -518,7 +527,7 @@ private func center(_ node: GraphNode, _ orient: String) -> Double {
 }
 
 private func getEdgeValue(_ edge: GraphEdge, _ orient: String?) -> Double {
-    return jsNum(edge.getValue())
+    return number.numberCoerce(edge.getValue())
 }
 
 // upstream `sum<T>(array, cb, orient?)`: sums `+cb(item, orient)` skipping NaN results.
@@ -598,21 +607,11 @@ private func computeEdgeDepths(_ nodes: [GraphNode], _ orient: String) {
 
 // ─── JS coercion / option-read shims (not upstream symbols) ───────────────────────────────────────
 
-// TRAP (1): `[String: Any]` defaultOptions store numbers as bare Int literals (nodeWidth: 20, nodeGap: 8,
-//   layoutIterations: 32, ...). `as? Double` returns nil on an Int and SILENTLY DROPS the value.
-//   Read EVERY numeric option through this helper (Int | Double | NSNumber -> Double).
-private func sankeyNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 // Reads a numeric field out of a node/edge layout dict (`node.getLayout().<key>`). JS `undefined`
 //   participating in arithmetic yields NaN, so a missing key returns NaN to match.
 private func lget(_ layout: Any?, _ key: String) -> Double {
     guard let dict = layout as? [String: Any] else { return Double.nan }
-    return sankeyNum(dict[key]) ?? Double.nan
+    return number.optionNumber(dict[key]) ?? Double.nan
 }
 
 // Reads `item.depth` off a raw data item (`getRawDataItem(...) as SankeyNodeItemOption`); nil when the
@@ -621,33 +620,13 @@ private func rawDepth(_ item: Any?) -> Double? {
     guard let dict = item as? [String: Any] else { return nil }
     let d = dict["depth"]
     if d == nil || d is NSNull { return nil }
-    return sankeyNum(d)
-}
-
-// JS unary `+x` numeric coercion for edge values (returns NaN when not a number).
-private func jsNum(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
+    return number.optionNumber(d)
 }
 
 // Models `node.getValue() as number || 0`: JS falsy (0 / NaN / null / undefined) -> 0.
 private func jsNumOr0(_ v: Any?) -> Double {
-    let d = jsNum(v)
+    let d = number.numberCoerce(v)
     return (d != 0 && !d.isNaN) ? d : 0
-}
-
-// Mirrors JS `x || y` truthiness for `nodeAlign && nodeAlign !== 'left'` (nil / NSNull / "" -> falsy).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }
 
 // Identity-based `zrUtil.indexOf` for reference-type node/edge arrays (upstream compares by reference).

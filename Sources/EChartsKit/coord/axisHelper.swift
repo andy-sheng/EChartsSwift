@@ -30,17 +30,16 @@ import ZRenderKit
 //   import Model from '../model/Model';                        -> model/Model.swift (`Model`)
 //   import { AxisBaseModel } from './AxisBaseModel';           -> coord/AxisBaseModel.swift (`AxisBaseModel`)
 //   import LogScale from '../scale/Log';                       -> scale/LogScale.swift (`LogScale`)
-//   import type Axis from './Axis';                            -> coord/axisStatistics.swift shared `Axis` placeholder (Phase 6b)
+//   import type Axis from './Axis';                            -> coord/Axis.swift (`Axis`)
 //   import { AxisBaseOption, CategoryAxisBaseOption, LogAxisBaseOption, TimeAxisLabelFormatterOption,
 //            AxisBaseOptionCommon, AxisLabelCategoryFormatter, AxisLabelValueFormatter,
 //            AxisLabelFormatterExtraParams, OptionAxisType, AXIS_TYPES,
 //            CategoryTickLabelSplitBuildingOption } from './axisCommonTypes';
-//       -> coord/axisCommonTypes.swift is a minimal stub (only `AxisScaleType`); the option interfaces
-//          are not yet ported (Phase 6b). The option-shape generics that only param-type the `model`
+//       -> the option-shape generics that only param-type the `model`
 //          (AxisBaseOption / CategoryAxisBaseOption / LogAxisBaseOption / AxisBaseOptionCommon /
 //          CategoryTickLabelSplitBuildingOption) collapse because `Model`/`AxisBaseModel` are
 //          non-generic in the port. `OptionAxisType`, `AXIS_TYPES`, `AxisLabelCategoryFormatter`,
-//          `AxisLabelValueFormatter` are forward-declared placeholders below. `TimeAxisLabelFormatterOption`
+//          `AxisLabelValueFormatter` are declared below. `TimeAxisLabelFormatterOption`
 //          is reused from util/time.swift; `AxisLabelFormatterExtraParams` from scale/break.swift.
 //   import SeriesData from '../data/SeriesData';               -> data/SeriesData.swift (`SeriesData`)
 //   import { getStackedDimension } from '../data/helper/dataStackHelper';  -> top-level `getStackedDimension`
@@ -53,25 +52,16 @@ import ZRenderKit
 //   import { error } from '../util/log';                        -> util/log.swift (`log.error`)
 //   import { extentDiffers, isLogScale, isOrdinalScale } from '../scale/helper';
 //       -> scale/helper.swift caseless enum `helper` (`helper.extentDiffers`/`helper.isLogScale`/`helper.isOrdinalScale`)
-//   import { AxisModelExtendedInCreator } from './axisModelCreator';  -> forward-declared placeholder below (Phase 6b)
+//   import { AxisModelExtendedInCreator } from './axisModelCreator';  -> coord/axisModelCreator.swift
 //   import { initExtentForUnion, isValidBoundsForExtent, makeInner } from '../util/model';
 //       -> util/modelUtil.swift caseless enum `model` (`model.initExtentForUnion`/`model.isValidBoundsForExtent`/`model.makeInner`)
 //   import { getScaleExtentForMappingUnsafe, SCALE_EXTENT_KIND_EFFECTIVE, SCALE_MAPPER_DEPTH_OUT_OF_BREAK }
 //       from '../scale/scaleMapper';  -> scale/scaleMapper.swift top-level free funcs / constants
 //   import ComponentModel from '../model/Component';           -> model/Component.swift (`ComponentModel`)
 
-// ============================================================================
-// FORWARD-REFERENCE PLACEHOLDERS
-// Upstream `axisHelper.ts` imports these from sibling files that are NOT yet ported in
-// this phase (coord/axisCommonTypes option interfaces, coord/axisModelCreator). They are
-// declared here as minimal placeholders so this hub file compiles. The agent that ports
-// the corresponding source file MUST remove the placeholder here and replace it with the
-// real, fully-ported type/API.
-// ============================================================================
-
 // './axisCommonTypes' — OptionAxisType = AxisBaseOption['type'] (= 'value' | 'category' | 'time' | 'log').
-//   No string unions in Swift → `String` alias (mirrors the `AxisScaleType` stub already in
-//   axisCommonTypes.swift). note: belongs to coord/axisCommonTypes.
+//   No string unions in Swift → `String` alias (as `AxisScaleType` in axisCommonTypes.swift).
+//   note: belongs to coord/axisCommonTypes.
 public typealias OptionAxisType = String
 
 // './axisCommonTypes' — const AXIS_TYPES = {value: 1, category: 1, time: 1, log: 1} as const.
@@ -85,11 +75,6 @@ public typealias AxisLabelCategoryFormatter = (Any, Double, Any?) -> String
 // './axisCommonTypes' — AxisLabelValueFormatter = (value: number, index, extra?) => string.
 //   belongs to coord/axisCommonTypes.
 public typealias AxisLabelValueFormatter = (Double, Double, AxisLabelFormatterExtraParams?) -> String
-
-// './axisModelCreator' — AxisModelExtendedInCreator: the axis-model methods mixed in by
-//   `axisModelCreator`. Now REAL: the forward-reference placeholder has been removed; the canonical
-//   protocol is declared in coord/axisModelCreator.swift (its true upstream home, exported from
-//   axisModelCreator.ts). `createScaleByModel` reads `getOrdinalMeta()` off it below.
 
 // upstream inline `makeInner<{ noOnMyZero: boolean }, Axis>()` record type. Not a standalone upstream
 //   symbol; `makeInner` requires a class store (CONVENTIONS §8 — makeInner keys by object identity).
@@ -177,7 +162,7 @@ public enum axisHelper {
             return TimeScale(TimeScaleSetting(
                 locale: model.ecModel!.getLocaleModel(),
                 // upstream passes `model.ecModel.get('useUTC')` (typed boolean); coerced from the dynamic bag.
-                useUTC: (model.ecModel!.get("useUTC") as? Bool) ?? false,  // option-bag coercion
+                useUTC: number.jsTruthy(model.ecModel!.get("useUTC")),  // option-bag coercion
                 breakOption: breakOption
             ))
         case "log":
@@ -186,7 +171,7 @@ public enum axisHelper {
                 // `logBase` defaults to the Int literal `10` in axisDefault; a bare
                 //   `as? Double` returns nil on an Int-boxed option and would silently drop it (the
                 //   Int-vs-Double option-read trap), so coerce Int/NSNumber → Double.
-                logBase: axisHelperNumOpt(model.get("logBase")),
+                logBase: number.optionNumber(model.get("logBase")),
                 breakOption: breakOption
             ))
         case "value":
@@ -196,11 +181,8 @@ public enum axisHelper {
         default:
             // case others.
             // upstream: return new (Scale.getClass(type) || IntervalScale)({});
-            // note (platform): `Scale.getClass(type)` returns a `Constructor` (= `ClassManageable.Type`)
-            //   metatype; unlike JS, Swift cannot `new Ctor({})` on an arbitrary registered metatype (there is
-            //   no uniform init-from-untyped-settings requirement), so this falls back to `IntervalScale`. Only
-            //   the 4 built-in scale types (category/time/log/value) are reachable; no non-builtin scale type is
-            //   registered in the core port, so the fallback is never hit in practice.
+            // TODO: a scale type registered by the user is not constructed; Swift cannot `new Ctor({})`
+            //   on the metatype that `Scale.getClass(type)` returns, so this falls back to `IntervalScale`.
             return IntervalScale()
         }
     }
@@ -245,6 +227,14 @@ public enum axisHelper {
         let labelFormatter = axis.getLabelModel().get("formatter")
 
         if axis.type == "time" {
+            // The formatter types of the other axes work here, too.
+            if util.isFunction(labelFormatter), !(labelFormatter is AxisLabelTimeFormatter) {
+                let callFormatter = resolveLabelFormatterFunction(labelFormatter)
+                return { tick, idx in
+                    let extra = getScaleBreakHelper()?.makeAxisLabelFormatterParamBreak(nil, tick.break)
+                    return callFormatter?(tick.value, idx ?? 0, extra) ?? axis.scale.getLabel(tick)
+                }
+            }
             // `Model.get` returns `Any?`. Casting that optional directly to the `Any` formatter alias
             // boxes it as `Optional<Any>`; dictionary casts happen to unwrap, but `isFunction` then sees
             // the Optional type instead of the closure and silently falls back to the default formatter.
@@ -264,19 +254,12 @@ public enum axisHelper {
                 let label = axis.scale.getLabel(tick)
                 // upstream: labelFormatter.replace('{value}', label != null ? label : '')
                 //   `label` is a non-optional `String` in the port (base `getLabel` never returns nil).
-                // JS `String.prototype.replace(string, ...)` replaces the FIRST match only;
-                //   `replacingOccurrences` replaces all (rare for a single `{value}` placeholder).
+                // TODO: JS `replace(string, ...)` replaces the FIRST `{value}` only; this replaces all.
                 let text = labelFormatter.replacingOccurrences(of: "{value}", with: label)
                 return text
             }
         }
-        else if util.isFunction(labelFormatter) {
-            // A JS formatter takes whatever it is handed; a Swift closure has one exact type, and a
-            //   forced cast to the other one traps. Each branch takes the closure type it calls, also
-            //   the other one where its arguments carry over (a category formatter's `Any` value
-            //   takes a number), and otherwise keeps the default label.
-            let categoryFormatter = labelFormatter as? AxisLabelCategoryFormatter
-            let valueFormatter = labelFormatter as? AxisLabelValueFormatter
+        else if let callFormatter = resolveLabelFormatterFunction(labelFormatter) {
             if axis.type == "category" {
                 return { tick, _ in
                     // The original intention of `idx` is "the index of the tick in all ticks".
@@ -285,19 +268,11 @@ public enum axisHelper {
                     // `1`, then the ticks "name5", "name7", "name9" are displayed, where the
                     // corresponding `idx` are `0`, `2`, `4`, but not `0`, `1`, `2`. So we keep
                     // the definition here for back compatibility.
-                    let rawValue = getAxisRawValue(axis, tick)
-                    let idx = tick.value - axis.scale.getExtent()[0]
-                    if let categoryFormatter = categoryFormatter {
-                        return categoryFormatter(
-                            rawValue,
-                            idx,
-                            nil // Using `null` just for backward compat.
-                        )
-                    }
-                    if let valueFormatter = valueFormatter, let value = rawValue as? Double {
-                        return valueFormatter(value, idx, nil)
-                    }
-                    return axis.scale.getLabel(tick)
+                    return callFormatter(
+                        getAxisRawValue(axis, tick),
+                        tick.value - axis.scale.getExtent()[0],
+                        nil // Using `null` just for backward compat.
+                    ) ?? axis.scale.getLabel(tick)
                 }
             }
             let scaleBreakHelper = getScaleBreakHelper()
@@ -309,25 +284,67 @@ public enum axisHelper {
                 if let scaleBreakHelper = scaleBreakHelper {
                     extra = scaleBreakHelper.makeAxisLabelFormatterParamBreak(extra, tick.break)
                 }
-                let rawValue = getAxisRawValue(axis, tick)
-                if let valueFormatter = valueFormatter {
-                    return valueFormatter(
-                        // `getAxisRawValue<false>` returns `number`; cast from `Any`.
-                        (rawValue as? Double) ?? tick.value,
-                        idx ?? Double.nan,  // returned type widens `idx` to optional
-                        extra
-                    )
-                }
-                if let categoryFormatter = categoryFormatter {
-                    return categoryFormatter(rawValue, idx ?? Double.nan, extra)
-                }
-                return axis.scale.getLabel(tick)
+                return callFormatter(
+                    getAxisRawValue(axis, tick),
+                    idx ?? Double.nan,  // returned type widens `idx` to optional
+                    extra
+                ) ?? axis.scale.getLabel(tick)
             }
         }
         else {
             return { tick, _ in
                 return axis.scale.getLabel(tick)
             }
+        }
+    }
+
+    // not in upstream. A JS function can be called with any arguments, whereas a Swift closure in an
+    //   option has exactly one type and `as?` does not convert it. So the types that a user is likely to write
+    //   are accepted: `AxisLabelCategoryFormatter` and `AxisLabelValueFormatter` on every axis, and shorter ones
+    //   without the last parameters. The value is converted to what the closure takes. If that is not possible,
+    //   such as the name of a category for a closure that takes a number, the result is nil: the default label.
+    //   Returns nil if `formatter` is no function, and if it is one of another type (with a message).
+    //   Also used for a function as `axisLabel.color`, which gets the same arguments.
+    static func resolveLabelFormatterFunction(
+        _ formatter: Any?,
+        _ optionName: String = "axisLabel.formatter"
+    ) -> ((_ rawValue: Any, _ idx: Double, _ extra: AxisLabelFormatterExtraParams?) -> String?)? {
+        guard let formatter = formatter, util.isFunction(formatter) else { return nil }
+
+        if let f = formatter as? AxisLabelCategoryFormatter { return { v, idx, extra in f(v, idx, extra) } }
+        if let f = formatter as? AxisLabelValueFormatter {
+            return { v, idx, extra in toNumber(v).map { f($0, idx, extra) } }
+        }
+        if let f = formatter as? (Any) -> String { return { v, _, _ in f(v) } }
+        if let f = formatter as? (Any?) -> String { return { v, _, _ in f(v) } }
+        if let f = formatter as? (Any, Double) -> String { return { v, idx, _ in f(v, idx) } }
+        if let f = formatter as? (Any?, Double) -> String { return { v, idx, _ in f(v, idx) } }
+        if let f = formatter as? (Any, Int) -> String { return { v, idx, _ in f(v, toInt(idx)) } }
+        if let f = formatter as? (Any?, Int) -> String { return { v, idx, _ in f(v, toInt(idx)) } }
+        if let f = formatter as? (Double) -> String { return { v, _, _ in toNumber(v).map { f($0) } } }
+        if let f = formatter as? (Double, Double) -> String {
+            return { v, idx, _ in toNumber(v).map { f($0, idx) } }
+        }
+        if let f = formatter as? (Double, Int) -> String {
+            return { v, idx, _ in toNumber(v).map { f($0, toInt(idx)) } }
+        }
+        if let f = formatter as? (String) -> String { return { v, _, _ in f(number.jsString(v)) } }
+        if let f = formatter as? (String, Double) -> String { return { v, idx, _ in f(number.jsString(v), idx) } }
+        if let f = formatter as? (String, Int) -> String {
+            return { v, idx, _ in f(number.jsString(v), toInt(idx)) }
+        }
+
+        log.error(
+            "\(optionName) is ignored, because a function of the type \(type(of: formatter)) is not"
+                + " supported. Use for example (Any, Double) -> String.",
+            true
+        )
+        return nil
+
+        func toInt(_ idx: Double) -> Int { return Int(exactly: idx.rounded()) ?? -1 }
+        func toNumber(_ value: Any) -> Double? {
+            let value = number.numberCoerce(value)
+            return value.isNaN ? nil : value
         }
     }
 
@@ -340,17 +357,6 @@ public enum axisHelper {
         // in category axis.
         let scale = axis.scale
         return helper.isOrdinalScale(scale) ? scale.getLabel(tick) : tick.value
-    }
-
-    // JS truthiness for the dynamic `axisLabel.show` option value (nil/false/0/""/NaN are falsy).
-    private static func unionRectTruthy(_ v: Any?) -> Bool {
-        guard let v = v else { return false }
-        if v is NSNull { return false }
-        if let b = v as? Bool { return b }
-        if let d = v as? Double { return d != 0 && !d.isNaN }
-        if let i = v as? Int { return i != 0 }
-        if let s = v as? String { return !s.isEmpty }
-        return true
     }
 
     // upstream: function rotateTextRect(textRect: RectLike, rotate: number)
@@ -376,7 +382,7 @@ public enum axisHelper {
         let scale = axis.scale
 
         // upstream: if (!axisModel.get(['axisLabel', 'show']) || scale.isBlank()) { return; }
-        if !unionRectTruthy(axisModel.get(["axisLabel", "show"])) || scale.isBlank() {
+        if !number.jsTruthy(axisModel.get(["axisLabel", "show"])) || scale.isBlank() {
             return nil
         }
 
@@ -470,7 +476,7 @@ public enum axisHelper {
 
     public static func shouldAxisShow(_ axisModel: AxisBaseModel) -> Bool {
         // `getShallow` returns the dynamic option bag (`Any?`); coerced to Bool.
-        return (axisModel.getShallow("show") as? Bool) ?? false
+        return number.jsTruthy(axisModel.getShallow("show"))
     }
 
     public static func retrieveAxisBreaksOption(
@@ -498,9 +504,9 @@ public enum axisHelper {
                 return nil
             }
             // upstream returns `axisModel.get('breaks')` directly as `AxisBreakOption[]`. In the port
-            //   the dynamic option bag stores each break as a raw dictionary (the axis-option struct
-            //   parser is not ported), so convert the raw `[{start,end,gap?,isExpanded?}]` entries into
-            //   `AxisBreakOption` structs here. Non-dict / malformed entries are skipped.
+            //   the dynamic option bag stores each break as a raw dictionary, so convert the raw
+            //   `[{start,end,gap?,isExpanded?}]` entries into `AxisBreakOption` structs here.
+            //   Non-dict / malformed entries are skipped.
             if let rawList = option as? [Any] {
                 var result: [AxisBreakOption] = []
                 for raw in rawList {
@@ -510,7 +516,7 @@ public enum axisHelper {
                         start: start,
                         end: end,
                         gap: dict["gap"],
-                        isExpanded: dict["isExpanded"] as? Bool
+                        isExpanded: number.jsTruthy(dict["isExpanded"])
                     ))
                 }
                 return result
@@ -576,18 +582,8 @@ public enum axisHelper {
     public static func isAxisOnBand(_ scale: Scale, _ axisModel: AxisBaseModel) -> Bool {
         // upstream: isOrdinalScale(scale) && !!(axisModel as AxisBaseModel<CategoryAxisBaseOption>).get('boundaryGap')
         // `boundaryGap` on a category axis is a boolean; coerced with `!!` truthiness.
-        return helper.isOrdinalScale(scale) && ((axisModel.get("boundaryGap") as? Bool) ?? false)
+        return helper.isOrdinalScale(scale) && number.jsTruthy(axisModel.get("boundaryGap"))
     }
-}
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]`
-// defaultOption literals use (e.g. `"logBase": 10`). A bare `as? Double` returns nil on an Int,
-// silently dropping the value — the recurring Int-vs-Double option-read trap.
-private func axisHelperNumOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }
 
 // upstream: export type ScaleValuePositionKind = ... ; export const SCALE_VALUE_POSITION_KIND_* = ...;

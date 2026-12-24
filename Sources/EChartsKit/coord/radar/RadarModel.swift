@@ -33,7 +33,7 @@ import ZRenderKit
 // import { AxisBaseOption, CategoryAxisBaseOption, ValueAxisBaseOption } from '../axisCommonTypes';
 //                                                                     -> option interfaces dropped (dynamic option bag, CONVENTIONS §2)
 // import { AxisBaseModel } from '../AxisBaseModel';                   -> AxisBaseModel (coord/AxisBaseModel.swift — open class : ComponentModel, AxisModelCommonMixin)
-// import type Radar from './Radar';                                  -> Radar (coord/radar/Radar.swift — NOT yet ported; the coord-sys master. Typed via `CoordinateSystemMaster?` below.)
+// import type Radar from './Radar';                                  -> Radar (coord/radar/Radar.swift — the coord-sys master. Typed via `CoordinateSystemMaster?` below.)
 // import {CoordinateSystemHostModel} from '../../coord/CoordinateSystem'; -> CoordinateSystemHostModel (coord/CoordinateSystem.swift)
 // import tokens from '../../visual/tokens';                           -> note: `tokens.color.*` values are inlined verbatim here as resolved constants (visual/tokens.swift is ported).
 //                                                                        tokens.color.neutral20 = '#cfd2d7'; tokens.color.axisLabel = '#54555a' (= color.neutral70)
@@ -152,11 +152,11 @@ public final class RadarModel: ComponentModel, CoordinateSystemHostModel {
 
             // PENDING
             // if (indicatorOpt.max != null && indicatorOpt.max > 0 && !indicatorOpt.min) { indicatorOpt.min = 0; }
-            if let maxV = radarNumOpt(indicatorOpt["max"]), maxV > 0, !isTruthy(indicatorOpt["min"]) {
+            if let maxV = number.optionNumber(indicatorOpt["max"]), maxV > 0, !number.jsTruthy(indicatorOpt["min"]) {
                 indicatorOpt["min"] = 0.0
             }
             // else if (indicatorOpt.min != null && indicatorOpt.min < 0 && !indicatorOpt.max) { indicatorOpt.max = 0; }
-            else if let minV = radarNumOpt(indicatorOpt["min"]), minV < 0, !isTruthy(indicatorOpt["max"]) {
+            else if let minV = number.optionNumber(indicatorOpt["min"]), minV < 0, !number.jsTruthy(indicatorOpt["max"]) {
                 indicatorOpt["max"] = 0.0
             }
             // Write the in-place mutation back into the option array (upstream mutates `indicatorOpt` by ref).
@@ -318,29 +318,6 @@ public final class RadarModel: ComponentModel, CoordinateSystemHostModel {
             "indicator": []
         ] as [String: Any]
     }
-}
-
-// JS truthiness for a dynamic option value (used where upstream relies on `!x` / `if (x)`).
-// falsy = nil / NSNull / false / 0 / "" / NaN (CONVENTIONS §6). Mirrors Grid.swift's helper.
-private func isTruthy(_ value: Any?) -> Bool {
-    switch value {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}
-
-// Coerce a dynamic option number tolerating Int boxing (e.g. `max: 100` as an Int literal); a bare
-// `as? Double` returns nil on an Int and silently drops the value.
-private func radarNumOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
 }
 
 // export default RadarModel;  -> `public final class RadarModel` above.

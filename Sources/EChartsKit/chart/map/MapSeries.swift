@@ -41,14 +41,14 @@ import ZRenderKit
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
 //       -> createTooltipMarkup (component/tooltip/tooltipMarkup.swift); used in `formatTooltip` below.
 //   import {createSymbol, ECSymbol} from '../../util/symbol';
-//       -> createSymbol / ECSymbol (util/symbol.swift). Consumed by getLegendIcon (still a stub, see below).
+//       -> createSymbol / ECSymbol (util/symbol.swift). Consumed by getLegendIcon.
 //   import {LegendIconParams} from '../../component/legend/LegendModel';  -> LegendIconParams (component/legend/LegendView.swift).
 //   import {Group} from '../../util/graphic';                      -> ZRenderKit.Group.
 //   import { COORD_SYS_USAGE_KIND_BOX, decideCoordSysUsageKind } from '../../core/CoordinateSystem';
 //       -> `COORD_SYS_USAGE_KIND_BOX` + `decideCoordSysUsageKind` (core/CoordinateSystemManager.swift).
 //   import { GeoJSONRegion } from '../../coord/geo/Region';        -> GeoJSONRegion (coord/geo/Region.swift).
 //   import tokens from '../../visual/tokens';
-//       -> note: tokens (visual/tokens.swift) is ported; consumed color values are inlined verbatim below.
+//       -> tokens (visual/tokens.swift); the consumed color values are inlined verbatim below.
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel (model/Global.swift).
 
 // ============================================================================
@@ -74,11 +74,22 @@ public typealias MapValueCalculationType = String
 // CONVENTIONS §2/§4: this record is MUTATED in place (`group.f.push(...)` / `group.r.push(...)` in
 //   `buildAllMapSeriesGroups`), so it is a reference type (`final class`) — a value struct would not
 //   accumulate pushes through the `allMapSeriesGroups[key]` dictionary slot.
+// note (ownership, PORTING §17): weak elements. The group hangs on each of its own members
+//   (`MapSeries.seriesGroup`); the GlobalModel owns the series.
 public final class MapSeriesGroup {
+    private struct Member { weak var series: MapSeriesModel? }
+    private var _r: [Member] = []
+    private var _f: [Member] = []
     // Raw (a group of series before series filtering). Never be empty.
-    public var r: [MapSeriesModel] = []
+    public var r: [MapSeriesModel] {
+        get { return self._r.compactMap { $0.series } }
+        set { self._r = newValue.map { Member(series: $0) } }
+    }
     // Filtered (a group of series after series filtering). If `getMainMapSeries` is falsy, `f` is empty.
-    public var f: [MapSeriesModel] = []
+    public var f: [MapSeriesModel] {
+        get { return self._f.compactMap { $0.series } }
+        set { self._f = newValue.map { Member(series: $0) } }
+    }
     public init() {}
 }
 public typealias AllMapSeriesGroups = [String: MapSeriesGroup]
@@ -88,7 +99,7 @@ public let SERIES_TYPE_MAP = "map"
 
 // upstream: class MapSeries extends SeriesModel<MapSeriesOption> implements RoamHostModel
 //   (The port class is named `MapSeriesModel`, consistent with the other series ports, e.g. PieSeriesModel.)
-open class MapSeriesModel: SeriesModel {
+open class MapSeriesModel: SeriesModel, RoamHostModel {
 
     // upstream: static readonly type = 'series.' + SERIES_TYPE_MAP;  /  readonly type = MapSeries.type;
     //   The static drives the instance `type` (inherited `var type { Self.type }` from ComponentModel).
@@ -363,24 +374,14 @@ open class MapSeriesModel: SeriesModel {
     }
 
     // upstream: __ownRoamView() { return mapSeriesNeedsDrawMap(this) ? this.coordinateSystem.view : null; }
-    //   `RoamHostModel.__ownRoamView` returns the geo View that this series owns (drives roam ownership).
-    //   Typed `Any?` (mirrors GeoModel.__ownRoamView / SankeySeries) since the `RoamHostModel` conformance —
-    //   whose closure `__ownRoamView` returns `View?` — is not declared on this class yet; the live roam
-    //   pipeline (RoamController) is deferred, but the ownership predicate + owning `View` are available here.
-    public func __ownRoamView() -> Any? {
+    public func __ownRoamView() -> View? {
         // return mapSeriesNeedsDrawMap(this) ? this.coordinateSystem.view : null;
         return mapSeriesNeedsDrawMap(self) ? (self.coordinateSystem as? Geo)?.view : nil
     }
 
-    // TODO: requires roam — the shared-geo `center`/`zoom` state (`setCenter`/`getCenter`/`getZoom`)
-    //   is NOT declared on `MapSeries` in this ECharts version — it lives on the roam View / `RoamHostView`
-    //   surface (component/helper/RoamController + coord/View), which is deferred with roam. The map series
-    //   reads its initial `center`/`zoom`/`scaleLimit` options only (see `defaultOption`); the geo it shares
-    //   owns the live view transform. Wire these through the geo View when roam lands.
-
     // upstream: static defaultOption: MapSeriesOption = { ... }
     //   LOAD-BEARING: `coordinateSystem: 'geo'` (resolved to a Geo by geoCreator's map-series-group path).
-    //   `tokens.color.*` are inlined as resolved constants (visual/tokens.ts NOT ported):
+    //   `tokens.color.*` are inlined as resolved constants (visual/tokens.swift):
     //     tokens.color.tertiary  = color.neutral60 = '#6d6e73'
     //     tokens.color.border    = color.neutral30 = '#b7b9be'
     //     tokens.color.background = color.neutral05 = '#f4f7fd'

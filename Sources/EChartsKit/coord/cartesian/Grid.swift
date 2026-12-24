@@ -32,10 +32,8 @@ import ZRenderKit
 //       -> ZRenderKit caseless enum `util` (`util.isObject` / `util.each` / `util.indexOf` / ...). `hasOwn`
 //          on a `HashMap` is always true for enumerated keys, so it is dropped where iterating keys.
 //   import {BoxLayoutReferenceResult, createBoxLayoutReference, getLayoutRect, LayoutRect} from '../../util/layout';
-//       -> util/layout.swift (SIBLING). Referenced by its conventional public API:
-//          free-function module -> caseless enum `layout` (`layout.createBoxLayoutReference` /
+//       -> util/layout.swift: caseless enum `layout` (`layout.createBoxLayoutReference` /
 //          `layout.getLayoutRect`); the types `LayoutRect` / `BoxLayoutReferenceResult` stay top-level.
-//          util/layout.swift is landed; namespacing follows the caseless-enum convention above.
 //   import {
 //       createScaleByModel, getScaleValuePositionKind, isNameLocationCenter, shouldAxisShow,
 //       retrieveAxisBreaksOption, determineAxisType, isOnAxisZeroDiscouraged,
@@ -43,17 +41,17 @@ import ZRenderKit
 //   } from '../../coord/axisHelper';
 //       -> coord/axisHelper.swift caseless enum `axisHelper` (+ top-level `SCALE_VALUE_POSITION_KIND_OUTSIDE`).
 //   import Cartesian2D, {cartesian2DDimensions} from './Cartesian2D';
-//       -> coord/cartesian/Cartesian2D.swift (SIBLING — NOT yet landed). Conventional API: `Cartesian2D`
+//       -> coord/cartesian/Cartesian2D.swift: `Cartesian2D`
 //          (open class : Cartesian<Axis2D>, CoordinateSystem) with `master`/`model`/`addAxis`/`getAxis`/
 //          `getBaseAxis`/`getOtherAxis`/`dataToPoint`/`pointToData`/`containPoint`/`calcAffineTransform`;
 //          plus top-level `cartesian2DDimensions: [DimensionName]`.
-//   import Axis2D from './Axis2D';                                          -> coord/cartesian/Axis2D.swift (landed)
+//   import Axis2D from './Axis2D';                                          -> coord/cartesian/Axis2D.swift
 //   import {ParsedModelFinder, ParsedModelFinderKnown, SINGLE_REFERRING} from '../../util/model';
 //       -> util/modelUtil.swift: `ParsedModelFinder`/`ParsedModelFinderKnown` = [String: Any];
 //          `SINGLE_REFERRING` = `model.SINGLE_REFERRING`.
 //   import GridModel, {COORD_SYS_TYPE_CARTESIAN_2D, GridOption, OUTER_BOUNDS_CLAMP_DEFAULT, OUTER_BOUNDS_DEFAULT}
-//       from './GridModel';                                                 -> coord/cartesian/GridModel.swift (landed)
-//   import CartesianAxisModel from './AxisModel';                           -> coord/cartesian/AxisModel.swift (landed)
+//       from './GridModel';                                                 -> coord/cartesian/GridModel.swift
+//   import CartesianAxisModel from './AxisModel';                           -> coord/cartesian/AxisModel.swift
 //   import GlobalModel from '../../model/Global';                           -> GlobalModel (model/Global.swift)
 //   import ExtensionAPI from '../../core/ExtensionAPI';                     -> ExtensionAPI (core/ExtensionAPI.swift)
 //   import { Dictionary } from 'zrender/src/core/types';                    -> `[String: T]` (CONVENTIONS §1)
@@ -61,9 +59,7 @@ import ZRenderKit
 //   import { NullUndefined, ScaleDataValue } from '../../util/types';       -> util/types.swift (NullUndefined -> Optional §6)
 //   import {findAxisModels, createCartesianAxisViewCommonPartBuilder, updateCartesianAxisViewCommonPartBuilder}
 //       from './cartesianAxisHelper';
-//       -> coord/cartesian/cartesianAxisHelper.swift (SIBLING — NOT yet landed). `findAxisModels(seriesModel)`
-//          returns `{xAxisModel, yAxisModel}`; the two `*CommonPartBuilder` builders belong to the AxisBuilder
-//          (component/axis) label path that is stubbed here (see below).
+//       -> coord/cartesian/cartesianAxisHelper.swift.
 //   import { AxisBaseOptionCommon, NumericAxisBaseOptionCommon } from '../axisCommonTypes';
 //       -> option interfaces dropped (dynamic option bag, CONVENTIONS §2).
 //   import { AxisBaseModel } from '../AxisBaseModel';                       -> coord/AxisBaseModel.swift
@@ -72,12 +68,10 @@ import ZRenderKit
 //   import IntervalScale from '../../scale/Interval';                       -> IntervalScale (scale/Interval.swift)
 //   import LogScale from '../../scale/Log';                                 -> LogScale (scale/LogScale.swift)
 //   import { BoundingRect, expandOrShrinkRect, WH, XY } from '../../util/graphic';
-//       -> BoundingRect (ZRenderKit); `expandOrShrinkRect`/`WH`/`XY` (util/graphic.swift SIBLING) are used
-//          only in the stubbed AxisBuilder label-overlap path below.
+//       -> BoundingRect (ZRenderKit); `expandOrShrinkRect` (util/graphic.swift).
 //   import {AxisBuilderSharedContext, resolveAxisNameOverlapDefault, moveIfOverlapByLinearLabels, getLabelInner}
 //       from '../../component/axis/AxisBuilder';
-//       -> component/axis/AxisBuilder.swift (ported). Axis-elements building and the cross-axis
-//          name-overlap resolver are wired; only the outerBounds-shrink remains deferred (see below).
+//       -> component/axis/AxisBuilder.swift.
 //   import { error, log } from '../../util/log';                            -> `log.error` / `log.log` (util/log.swift)
 //   import { AxisTickLabelComputingKind } from '../axisTickLabelBuilder';   -> coord/axisTickLabelBuilder.swift
 //   import { injectCoordSysByOption } from '../../core/CoordinateSystem';
@@ -90,20 +84,6 @@ import ZRenderKit
 //       scaleRawExtentInfoCreate} from '../scaleRawExtentInfo';             -> coord/scaleRawExtentInfo.swift
 //   import { hasBreaks } from '../../scale/break';                          -> top-level `hasBreaks` (scale/break.swift)
 //   import { associateSeriesWithAxis } from '../axisStatistics';            -> `associateSeriesWithAxis` (coord/axisStatistics.swift)
-//
-// ============================================================================
-// note (CROSS-SIBLING HIERARCHY): Upstream `CartesianAxisModel implements AxisBaseModel<...>`, i.e. it
-//   IS an `AxisBaseModel`. The Swift port matches this: `CartesianAxisModel: AxisBaseModel`
-//   (coord/cartesian/AxisModel.swift). Grid relies on the relation in two places:
-//     - `axis.model = axisModel` (base `Axis.model: AxisBaseModel!`), and
-//     - `axisHelper.isAxisOnBand(axis.scale, axisModel)` (param typed `AxisBaseModel`).
-//   Both type-check against the aligned hierarchy.
-// ============================================================================
-//
-// note (AXIS NAME CLASH): the former placeholder `public protocol Axis` in coord/axisStatistics.swift
-//   was removed once the real `open class Axis` (coord/Axis.swift) landed. This file still uses the concrete
-//   `Axis2D` for local axis references and names `Axis` only where the `CoordinateSystemMaster` protocol requires it.
-
 
 // upstream: type Cartesian2DDimensionName = 'x' | 'y';  (no string union -> String alias)
 public typealias Cartesian2DDimensionName = String
@@ -157,16 +137,11 @@ public final class Grid: CoordinateSystemMaster {
     private var _rect: LayoutRect!
 
     // upstream: readonly model: GridModel;
-    //   PROTOCOL-WITNESS FIX: a stored `let model: GridModel` does NOT witness the protocol requirement
-    //   `CoordinateSystemMaster.model: ComponentModel? { get set }` (narrower type + `let` vs settable
-    //   `var`), so `coordSys.model` dispatched through the `CoordinateSystemMaster` existential would hit
-    //   the nil-returning default extension — which silently broke axisPointer `modelHelper.collect`
-    //   (`guard let coordSysModel = coordSys.model` always failed → empty `coordSysAxesInfo` → no axis
-    //   tooltip). Mirror Cartesian2D: store the concrete GridModel privately and expose a settable
-    //   `var model: ComponentModel?` that actually witnesses the requirement (`gridModel` keeps the
-    //   concrete accessor for internal use — resize etc.). Upstream `model` is readonly; the protocol
-    //   setter is a no-op.
-    private let _gridModel: GridModel
+    //   `gridModel` keeps the concrete type; `model` is the settable `ComponentModel?` that the protocol
+    //   `CoordinateSystemMaster` asks for (its setter is a no-op, upstream `model` is readonly). A stored
+    //   `let model: GridModel` would not witness it, and a caller that has only the protocol would get nil.
+    // note (ownership, PORTING §17): weak. `GridModel.coordinateSystem` owns the grid.
+    private weak var _gridModel: GridModel!
     public var model: ComponentModel? {
         get { return _gridModel }
         set { }
@@ -202,14 +177,16 @@ public final class Grid: CoordinateSystemMaster {
     }
 
     // upstream: getRect(): LayoutRect
-    //   upstream returns the concrete `LayoutRect`; return-type covariance means
-    //   `getRect() -> LayoutRect` does NOT witness the optional protocol requirement
-    //   `CoordinateSystemMaster.getRect(): RectLike?`, which resolves to its nil default through the
-    //   protocol. All current callers (cartesian2dPrepareCustom, EChartsView, barGrid) deliberately
-    //   downcast `master as? Grid` to reach this concrete method, so the gap is not exercised.
-    //   Reconcile the protocol signature if a protocol-typed caller (e.g. axisPointer) ever needs it.
     public func getRect() -> LayoutRect {
         return self._rect
+    }
+
+    // `CoordinateSystemMaster.getRect` for a caller that does not know the class. Swift does not accept
+    //   the method above for it, because the type of its result is not optional.
+    @_disfavoredOverload
+    public func getRect() -> RectLike? {
+        let rect: LayoutRect = self.getRect()
+        return rect
     }
 
     public func update(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
@@ -241,8 +218,8 @@ public final class Grid: CoordinateSystemMaster {
                     axisNeedsAlign.append(axis)
                 }
                 else {
-                    // upstream `scaleCalcNice(axis)`; the landed `scaleCalcNice` takes a
-                    //   `ScaleCalcNiceAxisLike` (its own `axis` is re-derived from `model.axis` internally).
+                    // `scaleCalcNice` takes a `ScaleCalcNiceAxisLike` (its own `axis` is re-derived from
+                    //   `model.axis` internally).
                     scaleCalcNice(ScaleCalcNiceAxisLike(scale: axis.scale, model: axis.model))
                 }
                 i -= 1
@@ -316,7 +293,7 @@ public final class Grid: CoordinateSystemMaster {
 
             var noPxChange: Bool = false  // upstream: `let noPxChange: boolean;` (may stay undefined)
             // JS truthiness of the dynamic `containLabel` option.
-            let optionContainLabelTruthy = (optionContainLabel as? Bool) ?? false
+            let optionContainLabelTruthy = number.jsTruthy(optionContainLabel)
             if optionContainLabelTruthy {
                 if legacyLayOutGridByContainLabel != nil {
                     // console.time('legacyLayOutGridByContainLabel');
@@ -570,10 +547,8 @@ public final class Grid: CoordinateSystemMaster {
                     axisPosition
                 )
 
-                // note (CROSS-SIBLING): `isAxisOnBand` / `axis.model = axisModel` rely on
-                //   `CartesianAxisModel: AxisBaseModel`, which the port now satisfies (see file header).
                 axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel)
-                axis.inverse = (axisModel.get("inverse") as? Bool) ?? false
+                axis.inverse = number.jsTruthy(axisModel.get("inverse"))
 
                 // Inject axis into axisModel
                 axisModel.axis = axis
@@ -600,6 +575,10 @@ public final class Grid: CoordinateSystemMaster {
 
         if axesCount["x"]! == 0 || axesCount["y"]! == 0 {
             // Roll back when there no either x or y axis
+            // Upstream leaves `axisModel.axis` and then throws in the view of the axis, see `hasAxis`.
+            for axis in self._axesList {
+                axis.model?.clearAxis()
+            }
             self._axesMap = AxesMap()  // {} as AxesMap
             self._axesList = []
             return
@@ -677,7 +656,7 @@ public final class Grid: CoordinateSystemMaster {
 
             util.each(grid._axesList) { axis, _ in
                 // upstream: scaleRawExtentInfoEnableBoxCoordSysUsage(axis, Grid.dimIdxMap)
-                //   The landed impl takes `(scale, dim, coordSysDimIdxMap)`.
+                //   The port takes `(scale, dim, coordSysDimIdxMap)`.
                 scaleRawExtentInfoEnableBoxCoordSysUsage(axis.scale, axis.dim, Grid.dimIdxMap)
             }
         })
@@ -688,7 +667,7 @@ public final class Grid: CoordinateSystemMaster {
             var yAxis: Axis2D?
 
             let coordSysProvider: CoordSysInjectionProvider = { _, _ in
-                let axesModelMap = cartesianAxisHelper.findAxisModels(seriesModel)
+                guard let axesModelMap = cartesianAxisHelper.findAxisModels(seriesModel) else { return nil }
                 let xAxisModel = axesModelMap.xAxisModel
                 let yAxisModel = axesModelMap.yAxisModel
                 xAxis = xAxisModel.axis as? Axis2D
@@ -761,7 +740,9 @@ func fixAxisOnZero(
     // 2. When no axis is cross 0 point.
     let otherAxes = axesMap[otherAxisDim]
 
-    var otherAxisOnZeroOf: Axis2D?
+    // note (ownership, PORTING §17): weak. The closure below is stored on `axis`; two value axes that sit on each
+    //   other's zero would otherwise retain each other. The grid owns both.
+    weak var otherAxisOnZeroOf: Axis2D?
 
     axis.getAxesOnZeroOf = {
         // TODO: onZero of multiple axes.
@@ -776,7 +757,7 @@ func fixAxisOnZero(
     // while leaving `axisLine.onZero` unspecified causes "on zero". This inconsistency goes
     // against common sense, but is preserved for backward compatibility.
     // upstream: if (!onZero) return;  (JS falsy: undefined/null/false/0/'')
-    if !isTruthy(onZero) {
+    if !number.jsTruthy(onZero) {
         return
     }
 
@@ -874,7 +855,7 @@ func prepareAlignToInCoordSysCreate(_ axes: HashMap<Axis2D>) {
             // NOTE: `scale.getTicks()` is not available at this moment. Check it later.
         {
             // Request `alignTicks`.
-            if isTruthy(axis.model.get("alignTicks"))
+            if number.jsTruthy(axis.model.get("alignTicks"))
                 && axis.model.get("interval") == nil
             {
                 axisNeedsAlign.append(axis)
@@ -1049,7 +1030,7 @@ func createAxisBiulders(
     // upstream: const axisBuilderSharedCtx = new AxisBuilderSharedContext(resolveAxisNameOverlapForGrid);
     let axisBuilderSharedCtx = AxisBuilderSharedContext(resolveAxisNameOverlapForGrid)
     // See `AxisBaseOptionCommon['nameMoveOverlap']`: default is `!containLabel`.
-    let defaultNameMoveOverlap = !((optionContainLabel as? Bool) ?? false)
+    let defaultNameMoveOverlap = !(number.jsTruthy(optionContainLabel))
     func buildFor(_ axis: Axis2D) {
         if axisHelper.shouldAxisShow(axis.model) {
             axis.axisBuilder = cartesianAxisHelper.createCartesianAxisViewCommonPartBuilder(
@@ -1147,7 +1128,7 @@ func prepareOuterBounds(
         // upstream: getLayoutRect(gridModel.get('outerBounds', true) || OUTER_BOUNDS_DEFAULT, layoutRef.refContainer)
         let outerBoundsOpt = gridModel.get("outerBounds", true)
         outerBoundsRect = layout.getLayoutRect(
-            isTruthy(outerBoundsOpt) ? outerBoundsOpt : OUTER_BOUNDS_DEFAULT, layoutRef.refContainer
+            number.jsTruthy(outerBoundsOpt) ? outerBoundsOpt : OUTER_BOUNDS_DEFAULT, layoutRef.refContainer
         )
     }
     else if optionOuterBoundsMode != "none" {
@@ -1207,20 +1188,6 @@ let resolveAxisNameOverlapForGrid: AxisBuilderSharedContext.ResolveAxisNameOverl
                 )
             }
         }
-    }
-}
-
-// JS truthiness for a dynamic option value (used where upstream relies on `if (x)` / `!x`).
-// falsy = nil / NSNull / false / 0 / "" / NaN (CONVENTIONS §6).
-private func isTruthy(_ value: Any?) -> Bool {
-    switch value {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
     }
 }
 

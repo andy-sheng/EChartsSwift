@@ -24,7 +24,7 @@ import ZRenderKit
 // upstream imports:
 //   import { ZRenderType } from 'zrender/src/zrender';   -> ZRenderKit `ZRender`.
 //   import * as echarts from '../../core/echarts';       -> registerAction (see note below).
-//   import { noop } from 'zrender/src/core/util';         -> unused (only fed to the deferred action).
+//   import { noop } from 'zrender/src/core/util';         -> unused (only for the action, see below).
 //   import { makeInner } from '../../util/model';         -> `model.makeInner` (util/modelUtil.swift).
 
 // upstream: `type InteractionMutexResource = { globalPan: string }`. The per-zr resource bag. Upstream
@@ -65,6 +65,4 @@ public enum interactionMutex {
 
 // upstream self-registers a `takeGlobalCursor` action (`echarts.registerAction(
 //   {type: 'takeGlobalCursor', event: 'globalCursorTaken', update: 'update'}, noop)`) at module load.
-//   The graph-roam path does not take the global cursor; the action is now registered by the ported
-//   toolbox DataZoom consumer (`component/toolbox/toolboxAction.swift`, `installToolboxActions`), which
-//   also records the `dataZoomSelect` arm state on the driver.
+//   `installToolboxActions` (component/toolbox/toolboxAction.swift) registers it here.

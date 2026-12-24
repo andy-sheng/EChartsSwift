@@ -27,9 +27,7 @@ import ZRenderKit
 
 // import * as zrUtil from 'zrender/src/core/util';   -> `util` (ZRenderKit).
 // import VisualMapping, { VisualMappingOption } from './VisualMapping';   -> visual/VisualMapping.swift.
-// import { getItemVisualFromData, setItemVisualFromData } from './helper';
-//   -> visual/helper.ts is not ported as a namespace; the two item-visual bridges are inlined at the
-//      bottom of this file (same convention as visualEncoding.swift's getVisualFromData).
+// import { getItemVisualFromData, setItemVisualFromData } from './helper';   -> visual/visualHelper.swift.
 
 // type VisualMappingCollection<VisualState> = { [state]?: { [visualType]?: VisualMapping } & { __alphaForOpacity?: VisualMapping } };
 //   Modeled as `[state: [visualType: VisualMapping]]`; the hidden `__alphaForOpacity` slot is stored under
@@ -283,50 +281,5 @@ enum visualSolution {
             }
         }
         return executor
-    }
-}
-
-// MARK: - Minimal faithful port of `visual/helper.ts#{getItemVisualFromData, setItemVisualFromData}`.
-//   (visual/helper.ts is not ported as a namespace; these two item-visual bridges are used by the
-//    incremental encoder above. Same convention as visualEncoding.swift's getVisualFromData.)
-
-// export function getItemVisualFromData(data, dataIndex, key)
-func getItemVisualFromData(_ data: SeriesData, _ dataIndex: Int, _ key: String) -> Any? {
-    switch key {
-    case "color":
-        // const style = data.getItemVisual(dataIndex, 'style'); return style[data.getVisual('drawType')];
-        let style = data.getItemVisual(dataIndex, "style") as? [String: Any]
-        let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-        return style?[drawType]
-    case "opacity":
-        return (data.getItemVisual(dataIndex, "style") as? [String: Any])?["opacity"]
-    case "symbol", "symbolSize", "liftZ":
-        return data.getItemVisual(dataIndex, key)
-    default:
-        return nil
-    }
-}
-
-// export function setItemVisualFromData(data, dataIndex, key, value)
-func setItemVisualFromData(_ data: SeriesData, _ dataIndex: Int, _ key: String, _ value: Any?) {
-    switch key {
-    case "color":
-        // Make sure not sharing style object.
-        _ = data.ensureUniqueItemVisual(dataIndex, "style")
-        var style = (data.getItemVisual(dataIndex, "style") as? [String: Any]) ?? [:]
-        let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-        style[drawType] = value
-        data.setItemVisual(dataIndex, "style", style)
-        // Mark the color has been changed, not from palette anymore
-        data.setItemVisual(dataIndex, "colorFromPalette", false)
-    case "opacity":
-        _ = data.ensureUniqueItemVisual(dataIndex, "style")
-        var style = (data.getItemVisual(dataIndex, "style") as? [String: Any]) ?? [:]
-        style["opacity"] = value
-        data.setItemVisual(dataIndex, "style", style)
-    case "symbol", "symbolSize", "liftZ":
-        data.setItemVisual(dataIndex, key, value)
-    default:
-        break
     }
 }

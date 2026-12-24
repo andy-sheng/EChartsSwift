@@ -270,11 +270,11 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_scatter_simple,                         // scatter
         EChartsDemoRegistry.official_scatter_anscombe_quartet,               // scatter
         EChartsDemoRegistry.official_scatter_clustering,                     // scatter
-        EChartsDemoRegistry.official_scatter_clustering_process,             // scatter   (native N/A)
-        EChartsDemoRegistry.official_scatter_exponential_regression,         // scatter   (native N/A)
+        EChartsDemoRegistry.official_scatter_clustering_process,             // scatter
+        EChartsDemoRegistry.official_scatter_exponential_regression,         // scatter
         EChartsDemoRegistry.official_scatter_effect,                         // scatter
-        EChartsDemoRegistry.official_scatter_linear_regression,              // scatter   (native N/A)
-        EChartsDemoRegistry.official_scatter_polynomial_regression,          // scatter   (native N/A)
+        EChartsDemoRegistry.official_scatter_linear_regression,              // scatter
+        EChartsDemoRegistry.official_scatter_polynomial_regression,          // scatter
         EChartsDemoRegistry.official_scatter_jitter,                         // scatter
         EChartsDemoRegistry.official_scatter_punchcard,                      // scatter
         EChartsDemoRegistry.official_scatter_single_axis,                    // scatter
@@ -294,7 +294,7 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_scatter_life_expectancy_timeline,       // scatter
         EChartsDemoRegistry.official_scatter_painter_choice,                 // scatter
         EChartsDemoRegistry.official_scatter_world_population,               // scatter
-        EChartsDemoRegistry.official_scatter_logarithmic_regression,         // scatter   (native N/A)
+        EChartsDemoRegistry.official_scatter_logarithmic_regression,         // scatter
         EChartsDemoRegistry.official_effectscatter_map,                      // scatter
         EChartsDemoRegistry.official_scatter_map,                            // scatter
         EChartsDemoRegistry.official_scatter_map_brush,                      // scatter
@@ -320,7 +320,7 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_intraday_breaks_1,                      // candlestick
         EChartsDemoRegistry.official_intraday_breaks_2,                      // candlestick
         EChartsDemoRegistry.official_candlestick_simple,                     // candlestick
-        EChartsDemoRegistry.official_custom_ohlc,                            // candlestick   (native N/A)
+        EChartsDemoRegistry.official_custom_ohlc,                            // candlestick
         EChartsDemoRegistry.official_candlestick_sh,                         // candlestick
         EChartsDemoRegistry.official_candlestick_large,                      // candlestick
         EChartsDemoRegistry.official_candlestick_touch,                      // candlestick
@@ -331,7 +331,7 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_radar_custom,                           // radar
         EChartsDemoRegistry.official_radar2,                                 // radar
         EChartsDemoRegistry.official_radar_multiple,                         // radar
-        EChartsDemoRegistry.official_data_transform_aggregate,               // boxplot   (native N/A)
+        EChartsDemoRegistry.official_data_transform_aggregate,               // boxplot
         EChartsDemoRegistry.official_boxplot_light_velocity,                 // boxplot
         EChartsDemoRegistry.official_boxplot_light_velocity2,                // boxplot
         EChartsDemoRegistry.official_boxplot_multi,                          // boxplot
@@ -340,6 +340,7 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_heatmap_large_piecewise,                // heatmap
         EChartsDemoRegistry.official_heatmap_map,                            // heatmap
         EChartsDemoRegistry.official_graph_force2,                           // graph
+        EChartsDemoRegistry.official_graph_force,                            // graph
         EChartsDemoRegistry.official_graph_grid,                             // graph
         EChartsDemoRegistry.official_graph_simple,                           // graph
         EChartsDemoRegistry.official_graph_label_overlap,                    // graph
@@ -348,18 +349,21 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_graph_life_expectancy,                  // graph
         EChartsDemoRegistry.official_graph_webkit_dep,                       // graph
         EChartsDemoRegistry.official_graph_npm,                              // graph
+        EChartsDemoRegistry.official_graph,                                  // graph
         EChartsDemoRegistry.official_tree_basic,                             // tree
         EChartsDemoRegistry.official_tree_legend,                            // tree
         EChartsDemoRegistry.official_tree_orient_bottom_top,                 // tree
         EChartsDemoRegistry.official_tree_orient_right_left,                 // tree
         EChartsDemoRegistry.official_tree_polyline,                          // tree
         EChartsDemoRegistry.official_tree_vertical,                          // tree
+        EChartsDemoRegistry.official_tree_radial,                            // tree
         EChartsDemoRegistry.official_treemap_sunburst_transition,            // treemap
         EChartsDemoRegistry.official_treemap_drill_down,                     // treemap
         EChartsDemoRegistry.official_treemap_show_parent,                    // treemap
         EChartsDemoRegistry.official_treemap_simple,                         // treemap
         EChartsDemoRegistry.official_treemap_visual,                         // treemap
         EChartsDemoRegistry.official_treemap_obama,                          // treemap
+        EChartsDemoRegistry.official_treemap_disk,                           // treemap
         EChartsDemoRegistry.official_sunburst_simple,                        // sunburst
         EChartsDemoRegistry.official_sunburst_borderradius,                  // sunburst
         EChartsDemoRegistry.official_sunburst_label_rotate,                  // sunburst
@@ -398,7 +402,7 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_pictorialbar_body_fill,                 // pictorialBar
         EChartsDemoRegistry.official_pictorialbar_dotted,                    // pictorialBar
         EChartsDemoRegistry.official_pictorialbar_forest,                    // pictorialBar
-        EChartsDemoRegistry.official_pictorialbar_hill,                      // pictorialBar   (native N/A)
+        EChartsDemoRegistry.official_pictorialbar_hill,                      // pictorialBar
         EChartsDemoRegistry.official_pictorialbar_spirit,                    // pictorialBar
         EChartsDemoRegistry.official_pictorialbar_vehicle,                   // pictorialBar
         EChartsDemoRegistry.official_pictorialbar_velocity,                  // pictorialBar
@@ -420,35 +424,37 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_matrix_covariance,                      // matrix
         EChartsDemoRegistry.official_matrix_graph,                           // matrix
         EChartsDemoRegistry.official_matrix_pie,                             // matrix
-        EChartsDemoRegistry.official_matrix_confusion,                       // matrix   (native N/A)
+        EChartsDemoRegistry.official_matrix_confusion,                       // matrix
         EChartsDemoRegistry.official_matrix_grid_layout,                     // matrix
-        EChartsDemoRegistry.official_matrix_periodic_table,                  // matrix   (native N/A)
-        EChartsDemoRegistry.official_matrix_mini_bar_data_collection,        // matrix   (native N/A)
+        EChartsDemoRegistry.official_matrix_periodic_table,                  // matrix
+        EChartsDemoRegistry.official_matrix_mini_bar_data_collection,        // matrix
         EChartsDemoRegistry.official_matrix_mbti,                            // matrix
+        EChartsDemoRegistry.official_matrix_correlation_heatmap,             // matrix
+        EChartsDemoRegistry.official_matrix_correlation_scatter,             // matrix
         EChartsDemoRegistry.official_chord_simple,                           // chord
         EChartsDemoRegistry.official_chord_minangle,                         // chord
         EChartsDemoRegistry.official_chord_linestyle_color,                  // chord
         EChartsDemoRegistry.official_chord_style,                            // chord
-        EChartsDemoRegistry.official_custom_hexbin,                          // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_calendar_icon,                   // custom   (native N/A)
-        EChartsDemoRegistry.official_bar_histogram,                          // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_profit,                          // custom   (native N/A)
+        EChartsDemoRegistry.official_custom_hexbin,                          // custom
+        EChartsDemoRegistry.official_custom_calendar_icon,                   // custom
+        EChartsDemoRegistry.official_bar_histogram,                          // custom
+        EChartsDemoRegistry.official_custom_profit,                          // custom
         EChartsDemoRegistry.official_custom_error_scatter,                   // custom
         EChartsDemoRegistry.official_custom_bar_trend,                       // custom
         EChartsDemoRegistry.official_custom_cartesian_polygon,               // custom
         EChartsDemoRegistry.official_custom_error_bar,                       // custom
-        EChartsDemoRegistry.official_custom_profile,                         // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_gantt_flight,                    // custom   (native N/A)
+        EChartsDemoRegistry.official_custom_profile,                         // custom
+        EChartsDemoRegistry.official_custom_gantt_flight,                    // custom
         EChartsDemoRegistry.official_custom_polar_heatmap,                   // custom
-        EChartsDemoRegistry.official_flame_graph,                            // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_wind,                            // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_gauge,                           // custom   (native N/A)
-        EChartsDemoRegistry.official_geo_svg_custom_effect,                  // custom   (native N/A)
+        EChartsDemoRegistry.official_flame_graph,                            // custom
+        EChartsDemoRegistry.official_custom_wind,                            // custom
+        EChartsDemoRegistry.official_custom_gauge,                           // custom
+        EChartsDemoRegistry.official_geo_svg_custom_effect,                  // custom
         EChartsDemoRegistry.official_pie_parliament_transition,              // custom
         EChartsDemoRegistry.official_circle_packing_with_d3,                 // custom
-        EChartsDemoRegistry.official_cycle_plot,                             // custom   (native N/A)
-        EChartsDemoRegistry.official_wind_barb,                              // custom   (native N/A)
-        EChartsDemoRegistry.official_custom_spiral_race,                     // custom   (native N/A)
+        EChartsDemoRegistry.official_cycle_plot,                             // custom
+        EChartsDemoRegistry.official_wind_barb,                              // custom
+        EChartsDemoRegistry.official_custom_spiral_race,                     // custom
         EChartsDemoRegistry.official_dataset_link,                           // dataset
         EChartsDemoRegistry.official_data_transform_sort_bar,                // dataset
         EChartsDemoRegistry.official_dataset_encode0,                        // dataset
@@ -459,8 +465,8 @@ extension EChartsDemoRegistry {
         EChartsDemoRegistry.official_dataset_default,                        // dataset
         EChartsDemoRegistry.official_dataset_encode1,                        // dataset
         EChartsDemoRegistry.official_area_simple,                            // dataZoom
-        EChartsDemoRegistry.official_line_graphic,                           // graphic   (native N/A)
-        EChartsDemoRegistry.official_graphic_stroke_animation,               // graphic   (native N/A)
+        EChartsDemoRegistry.official_line_graphic,                           // graphic
+        EChartsDemoRegistry.official_graphic_stroke_animation,               // graphic
         EChartsDemoRegistry.official_graphic_loading,                        // graphic
         EChartsDemoRegistry.official_graphic_wave_animation,                 // graphic
         EChartsDemoRegistry.official_pie_rich_text,                          // rich

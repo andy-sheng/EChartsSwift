@@ -1,25 +1,62 @@
 // Ported from echarts/test/ut/spec/model/componentMissing.test.ts — keep in sync with upstream
 //
-// Every case constructs a real chart via `init(el)` + `use([PieChart, TitleComponent, ...])`
-// and asserts on `console.error` calls emitted while resolving option components against the
-// installed (registered) chart/component set. This needs the full `echarts` façade (init/use,
-// the chart-view/component registry populated by `use`, and the setOption -> component-missing
-// diagnostics) — all Phase 6. Deferred; each upstream `it` kept as an XCTSkip.
+// upstream installs only `PieChart` and `TitleComponent` with `use([...])` and checks that the other
+//   components are reported. The port has no `use()`: `ECharts.installOnce` installs everything, so the
+//   'Should report grid / dataZoom / funnel ... missing error' cases can not happen. The test below checks
+//   what takes their place: nothing upstream offers is missing.
 
 import XCTest
 @testable import EChartsKit
 
 final class ComponentMissingUnitTests: XCTestCase {
 
-    private static let reason =
-        "Needs echarts init()/use() facade + chart/component registry + setOption component-missing diagnostics — Phase 6."
+    // upstream: BUITIN_COMPONENTS_MAP and BUILTIN_CHARTS_MAP in model/Global.ts
+    private let builtinComponents = [
+        "grid", "polar", "geo", "singleAxis", "parallel", "calendar", "matrix", "graphic", "toolbox", "tooltip",
+        "axisPointer", "brush", "title", "timeline", "markPoint", "markLine", "markArea", "legend", "dataZoom",
+        "visualMap", "xAxis", "yAxis", "angleAxis", "radiusAxis", "dataset"
+    ]
+    private let builtinCharts = [
+        "line", "bar", "pie", "scatter", "radar", "map", "tree", "treemap", "graph", "chord", "gauge", "funnel",
+        "parallel", "sankey", "boxplot", "candlestick", "effectScatter", "lines", "heatmap", "pictorialBar",
+        "themeRiver", "sunburst", "custom"
+    ]
 
-    private func skip() throws { throw XCTSkip(ComponentMissingUnitTests.reason) }
+    private func errors(_ option: [String: Any], theme: Any? = nil) -> String {
+        let chart = createChart(theme: theme)
+        defer { chart.dispose() }
+        return captureStandardOutput { chart.setOption(option) }
+    }
 
-    func test_shouldReportGridComponentMissing() throws { try skip() }
-    func test_shouldReportDataZoomComponentMissing() throws { try skip() }
-    func test_shouldNotReportTitleComponentMissing() throws { try skip() }
-    func test_shouldReportFunnelSeriesMissing() throws { try skip() }
-    func test_shouldNotReportPieSeriesMissing() throws { try skip() }
-    func test_shouldNotReportVisualMapMissingWhenUsingTheme() throws { try skip() }
+    func test_noBuiltinComponentIsMissing() {
+        ECharts.installOnce()
+        XCTAssertEqual(builtinComponents.filter { !ComponentModel.hasClass($0) }, [])
+        XCTAssertEqual(builtinCharts.filter { ComponentModel.getClass("series", $0, false) == nil }, [])
+        XCTAssertFalse(errors(["xAxis": [String: Any](), "yAxis": [String: Any](), "series": [Any]()])
+            .contains("is used but not imported"))
+        XCTAssertFalse(errors(["dataZoom": [String: Any]()]).contains("is used but not imported"))
+        XCTAssertFalse(errors(["series": [["type": "funnel"]]]).contains("is used but not imported"))
+    }
+
+    func test_shouldNotReportTitleComponentMissing() {
+        XCTAssertEqual(errors(["title": [String: Any](), "series": [Any]()]), "")
+    }
+
+    func test_shouldNotReportPieSeriesMissing() {
+        XCTAssertEqual(errors(["series": [["type": "pie"]]]), "")
+    }
+
+    func test_shouldNotReportVisualMapMissingWhenUsingTheme() {
+        XCTAssertEqual(errors([:], theme: ["visualMap": ["borderColor": "#71708A"]]), "")
+    }
+
+    /// The one kind of series that is missing here: a type that does not exist.
+    func test_unknownSeriesIsReportedOnceAndLeftOut() {
+        let option: [String: Any] = ["series": [["type": "componentMissingTest"], ["type": "pie", "data": [1]]]]
+        let first = errors(option)
+        #if DEBUG
+        XCTAssertTrue(first.contains("[ECharts] Unknown series componentMissingTest"), first)
+        #endif
+        XCTAssertEqual(errors(option), "", "Error message will be cached.")
+    }
 }

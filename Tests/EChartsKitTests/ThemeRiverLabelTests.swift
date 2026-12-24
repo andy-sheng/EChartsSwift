@@ -31,9 +31,9 @@ final class ThemeRiverLabelTests: XCTestCase {
                         ]] as [String: Any]]
         ])
 
-        var bands: [ThemeRiverBand] = []
+        var bands: [ECPolygon] = []
         _ = ec.getRoot().traverse { el in
-            if el.name == "item", let band = el as? ThemeRiverBand {
+            if el.name == "item", let band = el as? ECPolygon {
                 bands.append(band)
             }
             return false

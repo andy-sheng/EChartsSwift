@@ -70,7 +70,8 @@ func categoryVisual(_ ecModel: GlobalModel) {
             var style = itemModel.getModel("itemStyle").getItemStyle()
             if style["fill"] == nil {
                 // Get color from palette.
-                style["fill"] = seriesModel.getColorFromPalette(name, paletteScope)
+                // `undefined` (more items than colors) draws nothing.
+                style["fill"] = seriesModel.getColorFromPalette(name, paletteScope) ?? ZRColor.color("none")
             }
             categoriesData.setItemVisual(idx, "style", style)
 
@@ -90,7 +91,7 @@ func categoryVisual(_ ecModel: GlobalModel) {
                 let idx = Int(args[0] as! Double)
                 let itemModel = data.getItemModel(idx)
                 // let categoryIdx = model.getShallow('category'); (may be a name string or a number)
-                if let categoryIdxRaw = itemModel.getShallow("category") {
+                if let categoryIdxRaw = itemModel.getShallow("category"), !util.isNull(categoryIdxRaw) {
                     // Upstream reassigns `categoryIdx` in place (string name -> numeric index); split into
                     // raw + resolved here.
                     let categoryIdx: Int
@@ -98,7 +99,7 @@ func categoryVisual(_ ecModel: GlobalModel) {
                         categoryIdx = categoryNameIdxMap["ec-" + (categoryIdxRaw as! String)] ?? -1
                     }
                     else {
-                        categoryIdx = Int(toNumber(categoryIdxRaw))
+                        categoryIdx = graphCategoryIndex(categoryIdxRaw, categoriesData.count()) ?? -1
                     }
 
                     let categoryStyle = (categoriesData.getItemVisual(categoryIdx, "style") as? [String: Any]) ?? [:]
@@ -120,15 +121,5 @@ func categoryVisual(_ ecModel: GlobalModel) {
                 }
             }
         }
-    }
-}
-
-// upstream `+categoryIdx`-style numeric coercion for the non-string `category` value (number path).
-private func toNumber(_ value: Any?) -> Double {
-    switch value {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
     }
 }

@@ -25,28 +25,14 @@ import ZRenderKit
 //   import { each, isString, createHashMap, hasOwn } from 'zrender/src/core/util';
 //       -> `util.each` / `util.isString` / `createHashMap` (modelUtil.swift shim) / `dict[k] != nil`.
 //   import parseGeoJson from './parseGeoJson';                    -> `parseGeoJson` (sibling parseGeoJson.swift).
-//   import fixNanhai from './fix/nanhai';                         -> `fixNanhai` (sibling fix/nanhai.swift).
-//   import fixTextCoord from './fix/textCoord';                   -> `fixTextCoord` (sibling fix/textCoord.swift).
-//   import fixDiaoyuIsland from './fix/diaoyuIsland';             -> `fixDiaoyuIsland` (sibling fix/diaoyuIsland.swift).
+//   import fixNanhai from './fix/nanhai';                         -> `fixNanhai` (bottom of this file).
+//   import fixTextCoord from './fix/textCoord';                   -> `fixTextCoord` (bottom of this file).
+//   import fixDiaoyuIsland from './fix/diaoyuIsland';             -> TODO: not ported (see `_parseToRegions`).
 //   import BoundingRect from 'zrender/src/core/BoundingRect';     -> BoundingRect (ZRenderKit).
 //   import { GeoJSONRegion } from './Region';                     -> GeoJSONRegion / Region (sibling Region.swift).
 //   import { GeoJSON, GeoJSONCompressed, GeoJSONSourceInput, GeoResource, GeoSpecialAreas, NameMap }
 //       from './geoTypes';                                        -> geoTypes.swift sibling.
 
-// `geoTypes.swift` has landed and now OWNS the support types once staged here — `GeoResource`,
-//   `NameMap`, `GeoSpecialAreas`, and the GeoJSON source unions (shown commented below for reference).
-//   `GeoResourceLoadResult` (the object literal returned by `GeoResource['load']`) remains declared in
-//   this file, below. See integrationNotes.
-//
-//   public protocol GeoResource: AnyObject {
-//       var type: String { get }                         // 'geoJSON' | 'geoSVG'
-//       func load(_ nameMap: NameMap?, _ nameProperty: String?) -> GeoResourceLoadResult
-//   }
-//   public typealias NameMap = [String: String]
-//   public typealias GeoSpecialAreas = [String: GeoSpecialArea]
-//   public struct GeoSpecialArea { public var left, top: Double; public var width, height: Double? }
-//   public typealias GeoJSONSourceInput = Any    // string | GeoJSON | GeoJSONCompressed
-//
 // upstream: the object literal returned by `GeoResource['load']`.
 public struct GeoResourceLoadResult {
     public var boundingRect: BoundingRect
@@ -211,9 +197,8 @@ public final class GeoJSONResource: GeoResource {
             // fixTextCoord(mapName, region);
             fixTextCoord(mapName, region)
             // fixDiaoyuIsland(mapName, region);
-            // TODO: `fixDiaoyuIsland` PUSHES to `region.geometries`, but the ported
-            //   `GeoJSONRegion.geometries` is declared `let` (Region.swift). Wiring it faithfully needs
-            //   that field made `var` — a cross-file change, deferred to keep this lane self-contained.
+            // TODO: not ported. It pushes a polygon for 钓鱼岛 to `region.geometries` of 台湾, but
+            //   `GeoJSONRegion.geometries` is declared `let` (Region.swift).
             // fixDiaoyuIsland(mapName, region)
 
             // Some area like Alaska in USA map needs to be tansformed
@@ -289,8 +274,7 @@ private func parseInput(_ source: Any?) -> Any? {
 
 // ---------------------------------------------------------------------------
 // Ported from echarts/src/coord/geo/fix/nanhai.ts — Fix for 南海诸岛.
-// the upstream fix/*.ts modules are inlined here as file-private helpers (each is a single
-//   small function only consumed by `_parseToRegions`); logic/names/order mirror upstream.
+// the upstream fix/*.ts modules are inlined here as file-private helpers, except fix/diaoyuIsland.ts.
 // ---------------------------------------------------------------------------
 
 // const geoCoord = [126, 25];

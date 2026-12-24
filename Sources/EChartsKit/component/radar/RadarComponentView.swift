@@ -24,7 +24,6 @@
 */
 
 import Foundation
-import CoreGraphics
 import ZRenderKit
 
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
@@ -44,18 +43,7 @@ import ZRenderKit
 //   import { ZRColor } from '../../util/types';
 //     → `ZRColor` in this port is the ZRenderKit paint enum; the split colors are read as `Any`
 //       (String / gradient object) from the dynamic option bag and mapped to `ZRColor` on the fill/
-//       stroke boundary (see `pathStyleFromDict`).
-//
-// Assumed sibling coord/radar API (from the task brief — Radar coord + IndicatorAxis):
-//   Radar (CoordinateSystemMaster):
-//     func getIndicatorAxes() -> [IndicatorAxis]
-//     var cx: Double ; var cy: Double ; var r: Double
-//     func coordToPoint(_ value: Double, _ indicatorIndex: Int) -> [Double]   // upstream: number[]
-//   IndicatorAxis (open class IndicatorAxis: Axis):
-//     var model: AxisBaseModel          // the per-indicator AxisModel (IndicatorModel)
-//     var name: String
-//     var angle: Double                 // radian rotation of this indicator axis
-//     inherits `getTicksCoords() -> [AxisTickCoord]` from `Axis`.
+//       stroke boundary (see `barStyleFromDict`).
 
 // upstream: class RadarView extends ComponentView
 // CONVENTIONS §2/§4: reference type extending the reference `ComponentView` → `final class`.
@@ -92,7 +80,7 @@ public final class RadarComponentView: ComponentView {
         let indicatorAxes = radar.getIndicatorAxes()
         let axisBuilders = util.map(indicatorAxes, { indicatorAxis, _ -> AxisBuilder in
             // upstream: indicatorAxis.model.get('showName') ? indicatorAxis.name : ''  // hide name
-            let axisName = jsTruthy(indicatorAxis.model.get("showName"))
+            let axisName = number.jsTruthy(indicatorAxis.model.get("showName"))
                 ? indicatorAxis.name
                 : "" // hide name
             let axisBuilder = AxisBuilder(indicatorAxis.model, api, AxisBuilderCfg(
@@ -124,8 +112,6 @@ public final class RadarComponentView: ComponentView {
         let lineStyleModel = splitLineModel.getModel("lineStyle")
         let areaStyleModel = splitAreaModel.getModel("areaStyle")
 
-        let showSplitLine = jsTruthy(splitLineModel.get("show"))
-        let showSplitArea = jsTruthy(splitAreaModel.get("show"))
         let splitLineColors = lineStyleModel.get("color")
         let splitAreaColors = areaStyleModel.get("color")
 
@@ -136,6 +122,10 @@ public final class RadarComponentView: ComponentView {
         let splitAreaColorsArr: [Any] = util.isArray(splitAreaColors)
             ? (splitAreaColors as! [Any])
             : [splitAreaColors as Any]
+        // Guard `idx % colors.count` against an explicit empty `color: []` — Swift `%` by zero traps;
+        //   upstream's `colors[NaN]` is `undefined`, so nothing of it is painted either.
+        let showSplitLine = number.jsTruthy(splitLineModel.get("show")) && !splitLineColorsArr.isEmpty
+        let showSplitArea = number.jsTruthy(splitAreaModel.get("show")) && !splitAreaColorsArr.isEmpty
 
         // upstream: (graphic.Circle | graphic.Polyline)[][]  /  (graphic.Ring | graphic.Polygon)[][]
         //   Circle/Polyline/Ring/Polygon all subclass ZRenderKit `Path`; the shared element type is `Path`.
@@ -203,8 +193,9 @@ public final class RadarComponentView: ComponentView {
             })
 
             var prevPoints: [[Double]] = []
+            // -1 without a tick, e.g. for the `max` of an indicator that is almost 0.
             let rsn = Int(realSplitNumber!)
-            for i in 0...rsn {
+            for i in 0..<(rsn + 1) {
                 var points: [[Double]] = []
                 for j in 0..<indicatorAxes.count {
                     points.append(axesTicksPoints[j][i])
@@ -215,8 +206,9 @@ public final class RadarComponentView: ComponentView {
                     points.append(points[0])
                 }
                 else {
-                    // upstream `if (__DEV__) { console.error('Can\'t draw value axis ' + i); }`
-                    //   — dev-only diagnostic dropped.
+                    if __DEV__ {
+                        log.error("Can't draw value axis \(i)")
+                    }
                 }
 
                 if showSplitLine {
@@ -258,7 +250,7 @@ public final class RadarComponentView: ComponentView {
             _ = util.defaults(&styleDict, areaStyle)
             _ = self.group.add(mergePath(
                 splitAreas, [
-                    "style": pathStyleFromDict(styleDict),
+                    "style": barStyleFromDict(styleDict),
                     "silent": true
                 ]
             ))
@@ -273,7 +265,7 @@ public final class RadarComponentView: ComponentView {
             _ = util.defaults(&styleDict, lineStyle)
             _ = self.group.add(mergePath(
                 splitLines, [
-                    "style": pathStyleFromDict(styleDict),
+                    "style": barStyleFromDict(styleDict),
                     "silent": true
                 ]
             ))
@@ -282,155 +274,3 @@ public final class RadarComponentView: ComponentView {
 }
 
 // upstream: export default RadarView;  → `public final class RadarComponentView` above.
-
-
-// ============================================================================
-// note helpers — NOT part of RadarView.ts upstream. These reproduce the
-// out-of-phase sibling APIs / the `util/graphic` style bridge referenced above.
-// Delete each when its real sibling lands and call the sibling directly.
-// ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / ternary on `get(...)` results).
-/// (CONVENTIONS §6: replicate JS truthiness explicitly for numbers/strings.) Mirrors the same
-/// file-private helper in TitleView/AxisBuilder/etc.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// `util/graphic`'s `useStyle` dict bridge is not ported, so the dynamic style bag
-///   ([String: Any] — the `defaults(...)` merge of split colors over getLineStyle()/getAreaStyle())
-///   is mapped onto the typed `PathStyleProps` here. Same deviation as AxisBuilder.swift's
-///   `pathStyleFromLineStyleDict` (kept file-private there); mirrored here for both stroke (split
-///   lines) and fill (split areas). Delete when the graphic style bridge lands.
-// Coerce a dynamic style-bag number tolerating Int boxing (e.g. lineWidth: 2 as an Int literal);
-// a bare `as? Double` drops the value (the recurring Int-vs-Double option-read trap).
-private func styleNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// Bridge a dynamic split-color value (from `splitLine.lineStyle.color` / `splitArea.areaStyle.color`,
-///   possibly per-ring in an array) onto `ZRColor`. Upstream passes the raw JS value straight into the
-///   canvas `style.fill`/`style.stroke`, which zrender renders whether it is a color string, an
-///   `echarts.graphic.LinearGradient`/`RadialGradient`/`Pattern` instance, OR a plain gradient/pattern
-///   OPTION object (`{type:'linear', x,y,x2,y2, colorStops:[{offset,color}], global}` etc.). We mirror
-///   all of those arms so a raw gradient/pattern option dict is no longer dropped.
-private func zrColorFromOption(_ v: Any?) -> ZRenderKit.ZRColor? {
-    guard let v = v else { return nil }
-    // Already a bridged ZRColor (or a pre-built gradient/pattern instance) → pass through.
-    if let c = v as? ZRenderKit.ZRColor { return c }
-    if let g = v as? LinearGradient { return .linearGradient(g) }
-    if let g = v as? RadialGradient { return .radialGradient(g) }
-    if let p = v as? Pattern { return .pattern(p) }
-    // String form (incl. the sentinel 'none').
-    if let s = v as? String { return .string(s) }
-    // Raw gradient/pattern OPTION object (a JSON option dict).
-    if let dict = v as? [String: Any] {
-        let type = dict["type"] as? String
-        if type == "linear" {
-            return .linearGradient(LinearGradient(
-                styleNum(dict["x"]), styleNum(dict["y"]),
-                styleNum(dict["x2"]), styleNum(dict["y2"]),
-                colorStopsFromOption(dict["colorStops"]),
-                dict["global"] as? Bool
-            ))
-        }
-        if type == "radial" {
-            return .radialGradient(RadialGradient(
-                styleNum(dict["x"]), styleNum(dict["y"]), styleNum(dict["r"]),
-                colorStopsFromOption(dict["colorStops"]),
-                dict["global"] as? Bool
-            ))
-        }
-        // Pattern: `{image: <ImageLike | string>, repeat: ..., x, y, rotation, scaleX, scaleY}` —
-        //   both arms of the upstream `image` union are carried by `ImageSource` (a URL/path/
-        //   data-URI string, or an already-decoded native image resolved by the painter).
-        //   Malformed values (NSNull, numbers, nested dicts/arrays) fall through to nil so the
-        //   caller keeps the style default rather than rendering an unresolvable pattern.
-        //   Geometry fields mirror BarView.zrPatternFromDict / RadiusAxisView.radiusPatternFromDict.
-        if let image = dict["image"], let source = patternImageSource(image) {
-            let repeatMode = (dict["repeat"] as? String)
-                .flatMap { ImagePatternRepeat(rawValue: $0) } ?? .`repeat`
-            let pat = Pattern(source, repeatMode)
-            if let x = styleNum(dict["x"]) { pat.x = x }
-            if let y = styleNum(dict["y"]) { pat.y = y }
-            if let r = styleNum(dict["rotation"]) { pat.rotation = r }
-            if let sx = styleNum(dict["scaleX"]) { pat.scaleX = sx }
-            if let sy = styleNum(dict["scaleY"]) { pat.scaleY = sy }
-            return .pattern(pat)
-        }
-    }
-    return nil
-}
-
-/// Resolve the upstream `image: ImageLike | string` union of a pattern option into an `ImageSource`.
-///   - an already-built `ImageSource` passes through unwrapped (do NOT re-wrap in `.url(...)` —
-///     that would nest an ImageSource inside the String arm; cf. decal.swift's setPatternSource);
-///   - a non-empty String is the URL/path/`data:` URI arm;
-///   - a native image (a CoreFoundation `CGImage`, dispatched on the CFTypeID exactly as
-///     NativePainter's `asCGImage` does) is the `ImageLike` arm;
-///   - anything else (NSNull, numbers, nested option dicts/arrays) is NOT a usable image and
-///     returns nil so the caller leaves the style at its default.
-private func patternImageSource(_ value: Any) -> ImageSource? {
-    if let src = value as? ImageSource { return src }
-    if let s = value as? String { return s.isEmpty ? nil : .url(s) }
-    if value is NSNull || value is NSNumber || value is [String: Any] || value is [Any] { return nil }
-    if CFGetTypeID(value as CFTypeRef) == CGImage.typeID { return .image(value) }
-    return nil
-}
-
-/// Parse `colorStops: [{offset, color}]` (offset may be an Int-boxed literal like `0`/`1`).
-private func colorStopsFromOption(_ v: Any?) -> [GradientColorStop] {
-    guard let arr = v as? [Any] else { return [] }
-    return arr.compactMap { item -> GradientColorStop? in
-        guard let d = item as? [String: Any], let color = d["color"] as? String else { return nil }
-        return GradientColorStop(offset: styleNum(d["offset"]) ?? 0, color: color)
-    }
-}
-
-private func pathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    // fill/stroke bridge: color string, pre-built ZRColor/gradient/pattern instance, OR a raw
-    //   gradient/pattern option dict — see `zrColorFromOption`.
-    if let fill = zrColorFromOption(dict["fill"]) { s.fill = fill }
-    if let stroke = zrColorFromOption(dict["stroke"]) { s.stroke = stroke }
-    if let lineWidth = styleNum(dict["lineWidth"]) { s.lineWidth = lineWidth }
-    if let lineCap = dict["lineCap"] as? String { s.lineCap = lineCap }
-    if let lineJoin = dict["lineJoin"] as? String { s.lineJoin = lineJoin }
-    if let opacity = styleNum(dict["opacity"]) { s.opacity = opacity }
-    if let shadowBlur = styleNum(dict["shadowBlur"]) { s.shadowBlur = shadowBlur }
-    if let shadowOffsetX = styleNum(dict["shadowOffsetX"]) { s.shadowOffsetX = shadowOffsetX }
-    if let shadowOffsetY = styleNum(dict["shadowOffsetY"]) { s.shadowOffsetY = shadowOffsetY }
-    if let shadowColor = dict["shadowColor"] as? String { s.shadowColor = shadowColor }
-    if let lineDashOffset = styleNum(dict["lineDashOffset"]) { s.lineDashOffset = lineDashOffset }
-    if let miterLimit = styleNum(dict["miterLimit"]) { s.miterLimit = miterLimit }
-    // upstream `lineDash?: false | number[] | 'solid' | 'dashed' | 'dotted'` → the `LineDash` enum
-    //   (mirrors AxisBuilder.pathStyleFromLineStyleDict).
-    if let dash = dict["lineDash"] {
-        if let arr = dash as? [Double] {
-            s.lineDash = .values(arr)
-        }
-        else if let arr = dash as? [Any] {
-            s.lineDash = .values(arr.compactMap { styleNum($0) })
-        }
-        else if let b = dash as? Bool, b == false {
-            s.lineDash = .`false`
-        }
-        else if let str = dash as? String {
-            switch str {
-            case "solid": s.lineDash = .solid
-            case "dashed": s.lineDash = .dashed
-            case "dotted": s.lineDash = .dotted
-            default: break
-            }
-        }
-    }
-    return s
-}

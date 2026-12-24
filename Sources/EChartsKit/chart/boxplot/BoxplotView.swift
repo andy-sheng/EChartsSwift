@@ -23,7 +23,7 @@ import ZRenderKit
 
 // upstream imports:
 //   import ChartView from '../../view/Chart';                             -> ChartView (view/Chart.swift).
-//   import * as graphic from '../../util/graphic';                        -> initProps/updateProps (DEFERRED, see below).
+//   import * as graphic from '../../util/graphic';                        -> initProps/updateProps (animation/basicTransition.swift).
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
 //       -> util/states.swift (`states.setStatesStylesFromModel` / `states.toggleHoverEmphasis`), wired in setBoxCommon.
 //   import Path, { PathProps } from 'zrender/src/graphic/Path';           -> Path / PathProps (ZRenderKit).
@@ -34,7 +34,7 @@ import ZRenderKit
 //   import SeriesData from '../../data/SeriesData';                       -> SeriesData.
 //   import { BoxplotItemLayout } from './boxplotLayout';                  -> sibling boxplotLayout.swift.
 //   import { saveOldStyle } from '../../animation/basicTransition';       -> shared `saveOldStyle` (wired in update()).
-//   import { resolveNormalBoxClipping } from '../helper/whiskerBoxCommon';-> file-private `resolveNormalBoxClipping` below.
+//   import { resolveNormalBoxClipping } from '../helper/whiskerBoxCommon';-> chart/helper/whiskerBoxCommon.swift.
 //   import { createClipPath, SHAPE_CLIP_KIND_*, updateClipPath } from '../helper/createClipPathFromCoordSys';
 //       -> sibling `createClipPath` / `SHAPE_CLIP_KIND_*` / `updateClipPath` (wired in render()).
 //   import { map } from 'zrender/src/core/util';                         -> Swift Array.map (transInit).
@@ -68,11 +68,11 @@ open class BoxplotView: ChartView {
 
         let constDim = seriesModel.getWhiskerBoxesLayout() == "horizontal" ? 1 : 0
         // const needClip = seriesModel.get('clip', true);
-        let needClip = (seriesModel.get("clip", true) as? Bool) ?? true
+        let needClip = number.jsTruthy(seriesModel.get("clip", true))
         // const coordSys = seriesModel.coordinateSystem;
         let coordSys = seriesModel.coordinateSystem as? Cartesian2D
         // const clipArea = coordSys.getArea && coordSys.getArea();
-        let clipArea: Any? = coordSys?.getArea()
+        let clipArea = coordSys?.getArea()
         // const clipPath = needClip && createClipPath(coordSys, false, seriesModel);
         let clipPath: Path? = needClip
             ? createClipPath(seriesModel.coordinateSystem, false, seriesModel)
@@ -84,10 +84,11 @@ open class BoxplotView: ChartView {
         data.diff(oldData)
             .add({ newIdx in
                 if data.hasValue(newIdx) {
-                    let itemLayout = data.getItemLayout(newIdx) as! BoxplotItemLayout
+                    // There is no layout when `encode` maps too few dimensions to the value axis.
+                    guard let itemLayout = data.getItemLayout(newIdx) as? BoxplotItemLayout else { return }
 
-                    let clipKind = needClip
-                        ? resolveNormalBoxClipping(clipArea, itemLayout) : SHAPE_CLIP_KIND_NOT_CLIPPED
+                    let clipKind = needClip && clipArea != nil
+                        ? resolveNormalBoxClipping(clipArea!, itemLayout.ends) : SHAPE_CLIP_KIND_NOT_CLIPPED
                     if clipKind == SHAPE_CLIP_KIND_FULLY_CLIPPED {
                         return
                     }
@@ -112,10 +113,13 @@ open class BoxplotView: ChartView {
                     return
                 }
 
-                let itemLayout = data.getItemLayout(newIdx) as! BoxplotItemLayout
+                guard let itemLayout = data.getItemLayout(newIdx) as? BoxplotItemLayout else {
+                    if let symbolEl = symbolEl { _ = group.remove(symbolEl) }
+                    return
+                }
 
-                let clipKind = needClip
-                    ? resolveNormalBoxClipping(clipArea, itemLayout) : SHAPE_CLIP_KIND_NOT_CLIPPED
+                let clipKind = needClip && clipArea != nil
+                    ? resolveNormalBoxClipping(clipArea!, itemLayout.ends) : SHAPE_CLIP_KIND_NOT_CLIPPED
                 if clipKind == SHAPE_CLIP_KIND_FULLY_CLIPPED {
                     if let symbolEl = symbolEl { _ = group.remove(symbolEl) }
                     return
@@ -295,7 +299,7 @@ private func updateNormalBoxData(
     states.setStatesStylesFromModel(el, itemModel)
     let focus: InnerFocus? = emphasisModel.get("focus")
     let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+    let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
     states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
 }
 
@@ -306,29 +310,6 @@ private func transInit(_ points: [[Double]], _ dim: Int, _ itemLayout: BoxplotIt
         point[dim] = itemLayout.initBaseline
         return point
     }
-}
-
-// upstream: export function resolveNormalBoxClipping(clipArea, itemLayout): ShapeClipKind
-//   (chart/helper/whiskerBoxCommon.ts). The mixin file is folded per-client (see BoxplotSeries.swift);
-//   this is the faithful body — mirrors CandlestickView's. `clipArea` is a `CoordinateSystemClipArea`
-//   — here the Cartesian2DArea (a BoundingRect) produced by `coordSys.getArea()`, so cast + use `contain`.
-private func resolveNormalBoxClipping(_ clipArea: Any?, _ itemLayout: BoxplotItemLayout) -> ShapeClipKind {
-    guard let area = clipArea as? BoundingRect else {
-        return SHAPE_CLIP_KIND_NOT_CLIPPED
-    }
-    let ends = itemLayout.ends
-    let count = ends.count
-    var containCount = 0
-    for i in 0..<count {
-        // clip if any point is out of the area, otherwise the shape may partially
-        // out of the coord sys area and overlap with axis labels.
-        if ends[i].count >= 2 && area.contain(ends[i][0], ends[i][1]) {
-            containCount += 1
-        }
-    }
-    return containCount == 0 ? SHAPE_CLIP_KIND_FULLY_CLIPPED
-        : (containCount < count ? SHAPE_CLIP_KIND_PARTIALLY_CLIPPED
-        : SHAPE_CLIP_KIND_NOT_CLIPPED)
 }
 
 // export default BoxplotView;  -> `open class BoxplotView` above.

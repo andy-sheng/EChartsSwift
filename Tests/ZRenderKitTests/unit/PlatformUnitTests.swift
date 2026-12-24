@@ -73,4 +73,33 @@ final class PlatformUnitTests: XCTestCase {
     func test_measureText_should_return_correct_width() throws {
         XCTAssertEqual(platformApi.measureText("A", "normal normal 18px sans-serif").width, 12.06)
     }
+
+    // No upstream counterpart: a native painter can install its metrics after text was measured.
+    func testInstallingATextMeasurerDropsCachedWidths() {
+        let font = "12px sans-serif"
+        let before = text.measureWidth(text.ensureFontMeasureInfo(font), "abc")
+        let charBefore = text.measureCharWidth(text.ensureFontMeasureInfo(font), 65)
+        setPlatformAPI(PartialPlatformAPI(measureText: { text, _ in
+            TextMetrics(width: 100 * Double(text.utf16.count))
+        }))
+        XCTAssertNotEqual(before, 300)
+        XCTAssertNotEqual(charBefore, 100)
+        let info = text.ensureFontMeasureInfo(font)
+        XCTAssertEqual(text.measureWidth(info, "abc"), 300)
+        XCTAssertEqual(text.measureCharWidth(info, 65), 100)
+        XCTAssertEqual(info.stWideCharWidth, 100)
+    }
+
+    func testDefaultMeasurerFollowsTheFont() {
+        let api = DefaultPlatformAPI()
+        // Each font twice, so that a size kept from the previous call would show.
+        for _ in 0..<2 {
+            XCTAssertEqual(api.measureText("A", "18px sans-serif").width, 12.06)
+            XCTAssertEqual(api.measureText("A", "bold .5px sans-serif").width, 0.67 * 0.5)
+            XCTAssertEqual(api.measureText("A", "no size").width, 0.67 * 12)
+            XCTAssertEqual(api.measureText("A\u{56FD}\u{1F600}\n", "10px sans-serif").width, 6.7 + 40)
+            XCTAssertEqual(api.measureText("abc", "10px monospace").width, 30)
+            XCTAssertEqual(api.measureText("A", nil).width, 0.67 * 12)
+        }
+    }
 }

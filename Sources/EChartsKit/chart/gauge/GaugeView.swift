@@ -25,46 +25,32 @@ import ZRenderKit
 //   import PointerPath from './PointerPath';                          → sibling PointerPath.swift.
 //   import * as graphic from '../../util/graphic';
 //     → `Sector` / `Arc` / `Line` / `Circle` / `Text`(==ZRText) / `Group` are the ZRenderKit scene-graph
-//       shapes (used directly — the sanctioned DRAWING deviation; cf. PieView / AngleAxisView).
-//       `graphic.initProps` / `graphic.updateProps` are ported (animation/basicTransition.swift) and
-//       ARE now wired: `_renderPointer` diffs `_data` and enter-animates (initProps) the pointer rotation /
-//       progress endAngle on first appearance, then TWEENS (updateProps) them from their current value to the
-//       new value on refresh — the pointer/progress reset-on-update fix. The static parts (axisLine/ticks/
-//       splitLines/labels) are retained + reused across renders (see `_staticGroup`) rather than rebuilt.
+//       shapes. `graphic.initProps` / `graphic.updateProps` → animation/basicTransition.swift.
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//     → note: util/states.swift is ported; emphasis/blur/focus states just aren't wired here yet.
+//     → `states.*` (util/states.swift).
 //   import {createTextStyle, setLabelValueAnimation, animateLabelValue} from '../../label/labelStyle';
-//     → createTextStyle / setLabelValueAnimation / animateLabelValue are PORTED
-//       (label/labelStyle.swift:416 / :819 / :858) and now WIRED: the local `gaugeTextStyle` adapter below
-//       delegates to `labelStyle.createTextStyle` (restoring textBorder/shadow/rich styling), and the detail
-//       number roll-up (setLabelValueAnimation + animateLabelValue) is driven in `_renderTitleAndDetail`
-//       (gated on the detail's `valueAnimation` option and the series animation being enabled). The
-//       title/detail Text elements are also reused across renders (diffed against `_data`).
+//     → `labelStyle.*` (label/labelStyle.swift), see `gaugeTextStyle` below.
 //   import ChartView from '../../view/Chart';                         → ChartView (view/Chart.swift).
 //   import {parsePercent, round, linearMap, DEFAULT_PRECISION_FOR_ROUNDING_ERROR} from '../../util/number';
 //     → `number.parsePercent` / `number.round` / `number.linearMap` / `number.DEFAULT_PRECISION_FOR_ROUNDING_ERROR`.
 //   import GaugeSeriesModel, { GaugeDataItemOption } from './GaugeSeries';  → sibling GaugeSeries.swift.
 //   import GlobalModel from '../../model/Global';                     → GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';               → ExtensionAPI.
-//   import { ColorString, ECElement } from '../../util/types';        → ColorString(==String); ECElement deferred.
+//   import { ColorString, ECElement } from '../../util/types';        → ColorString(==String); ECElement →
+//     `states.getHighDownInner`.
 //   import SeriesData from '../../data/SeriesData';                   → SeriesData.
 //   import Sausage from '../../util/shape/sausage';
-//     → `SausagePath` / `SausageShape` (sibling Sausage.swift — location deviation from
-//       util/shape/sausage.ts: co-located with its gauge consumer rather than under util/shape; also
-//       consumed by chart/bar/BarView.swift's polar roundCap branch). The `roundCap ? Sausage : Sector`
-//       selection is wired at both sites here (axisLine bands, progress arcs).
+//     → `SausagePath` / `SausageShape` (sibling Sausage.swift, not under util/shape).
 //   import {createSymbol} from '../../util/symbol';                   → `symbol.createSymbol`.
 //   import ZRImage from 'zrender/src/graphic/Image';
-//     → TODO: ZRImage IS ported (ZRenderKit Graphic/Image.swift); only the
-//       `pointer instanceof ZRImage` styling branch (image:// pointer icon) is deferred.
+//     → `ZRImage` (ZRenderKit Graphic/Image.swift).
 //   import { extend, isFunction, isString, isNumber, each } from 'zrender/src/core/util';
 //     → `util.*` (ZRenderKit). `isString`/`isFunction`/`isNumber` used via the local helpers below.
 //   import {setCommonECData} from '../../util/innerStore';
-//     → `innerStore.setCommonECData` (ported).
+//     → `innerStore.setCommonECData`.
 //   import { normalizeArcAngles } from 'zrender/src/core/PathProxy';  → `normalizeArcAngles` (ZRenderKit, free func).
 
-// type ECSymbol = ReturnType<typeof createSymbol>;  → `ECSymbol` protocol (util/symbol.swift). Not needed as
-//   a distinct alias here; the created pointer/anchor are handled as `Path`.
+// type ECSymbol = ReturnType<typeof createSymbol>;  → `ECSymbol` protocol (util/symbol.swift).
 
 // upstream: interface PosInfo { cx: number; cy: number; r: number }
 //   A plain data bag (no identity) → `struct`.
@@ -92,9 +78,9 @@ private func parsePosition(_ seriesModel: GaugeSeriesModel, _ api: ExtensionAPI)
 // upstream: function formatLabel(value: number, labelFormatter: string | ((value: number) => string)): string
 private func formatLabel(_ value: Double?, _ labelFormatter: Any?) -> String {
     // let label = value == null ? '' : (value + '');
-    var label = value == nil ? "" : jsNumberToString(value!)
+    var label = value == nil ? "" : number.jsNumberString(value!)
     // if (labelFormatter) { ... }
-    if jsTruthy(labelFormatter) {
+    if number.jsTruthy(labelFormatter) {
         if isString(labelFormatter) {
             // label = labelFormatter.replace('{value}', label);
             label = (labelFormatter as! String).replacingOccurrences(of: "{value}", with: label)
@@ -133,18 +119,13 @@ open class GaugeView: ChartView {
     // upstream: private _detailEls: graphic.Text[];
     private var _detailEls: [ZRText] = []
 
-    // note (reuse machinery — NOT in upstream 1:1): upstream rebuilds the static parts
-    //   (axisLine sectors + ticks/splitLines/labels) from scratch on every render after a
-    //   `this.group.removeAll()`. That is fine for echarts.js (those parts carry no animation), but
-    //   here it (a) destroyed the pointer/progress element identities on every `setOption` refresh so
-    //   they replayed the enter animation from `startAngle` instead of TWEENING (the reset-on-update
-    //   bug), and (b) churned every element identity so nothing could be diffed/tweened. This port
-    //   therefore REUSES elements across renders: the static geometry lives in a retained sub-group
-    //   rebuilt only when its configuration signature changes; the pointer/progress/title/detail are
-    //   retained and `updateProps`-tweened (see _renderPointer / _renderTitleAndDetail below).
+    // note (not in upstream): upstream empties the group and rebuilds everything on every render. Here the
+    //   static parts (axisLine sectors, ticks, splitLines, labels) live in a retained sub-group that is
+    //   rebuilt only when its signature changes, and pointer/progress/title/detail are retained and
+    //   `updateProps`-tweened (see _renderPointer / _renderTitleAndDetail below).
     private var _staticGroup: Group?
     private var _staticSig: String?
-    private var _anchorEl: Path?
+    private var _anchorEl: Displayable?
     private var _contentGroup: Group?
 
     // upstream: render(seriesModel: GaugeSeriesModel, ecModel: GlobalModel, api: ExtensionAPI)
@@ -154,10 +135,7 @@ open class GaugeView: ChartView {
         // upstream typed `seriesModel: GaugeSeriesModel`; the base override is typed `SeriesModel`.
         let seriesModel = seriesModelBase as! GaugeSeriesModel
 
-        // PORT DEVIATION (reuse): upstream calls `this.group.removeAll()` here and rebuilds every element.
-        //   We do NOT wipe the group — the sub-renders below reuse the retained pointer/progress/title/
-        //   detail (so they tween instead of replaying the enter animation) and the retained static
-        //   sub-group. See the `_staticGroup` field note above.
+        // Upstream calls `this.group.removeAll()` here, see `_staticGroup`.
 
         // const colorList = seriesModel.get(['axisLine', 'lineStyle', 'color']);
         let colorList = gaugeColorList(seriesModel.get(["axisLine", "lineStyle", "color"]))
@@ -178,24 +156,24 @@ open class GaugeView: ChartView {
         _ seriesModel: GaugeSeriesModel,
         _ ecModel: GlobalModel,
         _ api: ExtensionAPI,
-        _ colorList: [(Double, String)],
+        _ colorList: [(Double, Any?)],
         _ posInfo: PosInfo
     ) {
         let group = self.group
-        let clockwise = jsTruthy(seriesModel.get("clockwise"))
+        let clockwise = number.jsTruthy(seriesModel.get("clockwise"))
         // let startAngle = -seriesModel.get('startAngle') / 180 * Math.PI;  (default 225 — an Int literal!)
-        var startAngle = -(gaugeNum(seriesModel.get("startAngle")) ?? 0) / 180 * Double.pi
+        var startAngle = -(number.optionNumber(seriesModel.get("startAngle")) ?? 0) / 180 * Double.pi
         // let endAngle = -seriesModel.get('endAngle') / 180 * Math.PI;      (default -45 — an Int literal!)
-        var endAngle = -(gaugeNum(seriesModel.get("endAngle")) ?? 0) / 180 * Double.pi
+        var endAngle = -(number.optionNumber(seriesModel.get("endAngle")) ?? 0) / 180 * Double.pi
         let axisLineModel = seriesModel.getModel("axisLine")
 
-        let roundCap = jsTruthy(axisLineModel.get("roundCap"))
+        let roundCap = number.jsTruthy(axisLineModel.get("roundCap"))
         // const MainPath = roundCap ? Sausage : graphic.Sector;
-        //   roundCap → the round-capped `SausagePath` (ported alongside GaugeView); else `Sector`.
+        //   roundCap → `SausagePath`; else `Sector`.
 
-        let showAxis = jsTruthy(axisLineModel.get("show"))
+        let showAxis = number.jsTruthy(axisLineModel.get("show"))
         let lineStyleModel = axisLineModel.getModel("lineStyle")
-        let axisLineWidth = gaugeNum(lineStyleModel.get("width")) ?? 0
+        let axisLineWidth = number.optionNumber(lineStyleModel.get("width")) ?? 0
 
         // const angles = [startAngle, endAngle]; normalizeArcAngles(angles, !clockwise);
         var angles = [startAngle, endAngle]
@@ -220,10 +198,12 @@ open class GaugeView: ChartView {
         }
 
         // const getColor = function (percent) { ... }
-        let getColor: (Double) -> String = { percent in
+        let getColor: (Double) -> Any? = { percent in
+            // upstream throws for an empty list. Nothing gets a colour from it here.
+            guard let first = colorList.first else { return nil }
             // Less than 0
             if percent <= 0 {
-                return colorList[0].1
+                return first.1
             }
             var i = 0
             while i < colorList.count {
@@ -306,8 +286,8 @@ open class GaugeView: ChartView {
                 // sector.setStyle({ fill: colorList[i][1] });
                 // sector.setStyle(lineStyleModel.getLineStyle(['color', 'width']));  (color/width excluded — arc
                 //   is simulated by a sector so the stroke props are useless). The fill (set first) survives.
-                var style = pathStyleFromDict(lineStyleModel.getLineStyle(["color", "width"]))
-                style.fill = .string(colorList[i].1)
+                var style = barStyleFromDict(lineStyleModel.getLineStyle(["color", "width"]))
+                style.fill = zrPaintFromStyleValue(colorList[i].1)
                 sector.useStyle(style)
 
                 sectors.append(sector)
@@ -367,8 +347,8 @@ open class GaugeView: ChartView {
     ]
 
     /// Deterministic string for a JSON-like option value (dictionaries emitted with sorted keys) so the
-    ///   same configuration always yields the same signature. Closures / opaque values fall back to a
-    ///   type marker (they never appear in the gauge demos' options).
+    ///   same configuration always yields the same signature. A closure, such as a formatter, cannot be
+    ///   compared, so it yields a new one each time and the static parts are built again.
     private static func stableDescribe(_ v: Any?) -> String {
         switch v {
         case nil, is NSNull:
@@ -388,8 +368,10 @@ open class GaugeView: ChartView {
             return String(i)
         case let dd as Double:
             return String(dd)
+        case let g as Gradient:
+            return "\(ObjectIdentifier(g))"
         default:
-            return "<\(String(describing: Swift.type(of: v!)))>"
+            return UUID().uuidString
         }
     }
 
@@ -401,7 +383,7 @@ open class GaugeView: ChartView {
         _ seriesModel: GaugeSeriesModel,
         _ ecModel: GlobalModel,
         _ api: ExtensionAPI,
-        _ getColor: (Double) -> String,
+        _ getColor: (Double) -> Any?,
         _ posInfo: PosInfo,
         _ startAngle: Double,
         _ endAngle: Double,
@@ -413,17 +395,18 @@ open class GaugeView: ChartView {
         let r = posInfo.r
 
         // const minVal = +seriesModel.get('min');  (default 0 — an Int literal!)
-        let minVal = gaugeNum(seriesModel.get("min")) ?? 0
+        let minVal = number.optionNumber(seriesModel.get("min")) ?? 0
         // const maxVal = +seriesModel.get('max');  (default 100 — an Int literal!)
-        let maxVal = gaugeNum(seriesModel.get("max")) ?? 0
+        let maxVal = number.optionNumber(seriesModel.get("max")) ?? 0
 
         let splitLineModel = seriesModel.getModel("splitLine")
         let tickModel = seriesModel.getModel("axisTick")
         let labelModel = seriesModel.getModel("axisLabel")
 
-        // const splitNumber = seriesModel.get('splitNumber');  (default 10 — an Int literal!)
-        let splitNumber = gaugeNum(seriesModel.get("splitNumber")) ?? 0
-        let subSplitNumber = gaugeNum(tickModel.get("splitNumber")) ?? 0
+        // const splitNumber = seriesModel.get('splitNumber');
+        // the limits keep a wrong number, which upstream would never finish, from hanging the app.
+        let splitNumber = Swift.min(number.optionNumber(seriesModel.get("splitNumber")) ?? 0, 1e4)
+        let subSplitNumber = Swift.min(number.optionNumber(tickModel.get("splitNumber")) ?? 0, 1e3)
 
         let splitLineLen = number.parsePercent(splitLineModel.get("length"), r)
         let tickLen = number.parsePercent(tickModel.get("length"), r)
@@ -436,19 +419,34 @@ open class GaugeView: ChartView {
         let tickLineStyleDict = tickModel.getModel("lineStyle").getLineStyle()
 
         // const splitLineDistance = splitLineModel.get('distance');
-        let splitLineDistance = gaugeNum(splitLineModel.get("distance")) ?? 0
+        let splitLineDistance = number.optionNumber(splitLineModel.get("distance")) ?? 0
 
         var unitX: Double
         var unitY: Double
 
+        // `style` of a constructor extends the default style of a line, which has no fill.
+        func createLine(_ shape: LineShape, _ styleDict: [String: Any], _ percent: Double) -> Line {
+            let line = Line([
+                "shape": shape as PathShape,
+                "silent": true
+            ])
+            var style = barStyleFromDict(styleDict)
+            // if (style.stroke === 'auto') { line.setStyle({ stroke: getColor(percent) }); }
+            if (styleDict["stroke"] as? String) == "auto" {
+                style.stroke = zrPaintFromStyleValue(getColor(percent))
+            }
+            line.useStyle(style)
+            line.pathStyle.fill = nil
+            return line
+        }
+
         // for (let i = 0; i <= splitNumber; i++)
-        let splitNumberInt = Int(splitNumber)
         var i = 0
-        while i <= splitNumberInt {
+        while Double(i) <= splitNumber {
             unitX = cos(angle)
             unitY = sin(angle)
             // Split line
-            if jsTruthy(splitLineModel.get("show")) {
+            if number.jsTruthy(splitLineModel.get("show")) {
                 // const distance = splitLineDistance ? splitLineDistance + axisLineWidth : axisLineWidth;
                 let distance = jsTruthyNum(splitLineDistance) ? splitLineDistance + axisLineWidth : axisLineWidth
                 var lineShape = LineShape()
@@ -456,24 +454,15 @@ open class GaugeView: ChartView {
                 lineShape.y1 = unitY * (r - distance) + cy
                 lineShape.x2 = unitX * (r - splitLineLen - distance) + cx
                 lineShape.y2 = unitY * (r - splitLineLen - distance) + cy
-                let splitLine = Line([
-                    "shape": lineShape as PathShape,
-                    "silent": true
-                ])
-                var splitLineStyle = pathStyleFromDict(splitLineStyleDict)
-                // if (splitLineStyle.stroke === 'auto') { splitLine.setStyle({ stroke: getColor(i/splitNumber) }); }
-                if (splitLineStyleDict["stroke"] as? String) == "auto" {
-                    splitLineStyle.stroke = .string(getColor(Double(i) / splitNumber))
-                }
-                splitLine.useStyle(splitLineStyle)
+                let splitLine = createLine(lineShape, splitLineStyleDict, Double(i) / splitNumber)
 
                 _ = group.add(splitLine)
             }
 
             // Label
-            if jsTruthy(labelModel.get("show")) {
+            if number.jsTruthy(labelModel.get("show")) {
                 // const distance = labelModel.get('distance') + splitLineDistance;
-                let distance = (gaugeNum(labelModel.get("distance")) ?? 0) + splitLineDistance
+                let distance = (number.optionNumber(labelModel.get("distance")) ?? 0) + splitLineDistance
 
                 let label = formatLabel(
                     // multiply firstly to avoid rounding error.
@@ -496,7 +485,7 @@ open class GaugeView: ChartView {
                     rotate = -angle - Double.pi / 2
                 }
                 else if isNumber(rotateType) {
-                    rotate = (gaugeNum(rotateType) ?? 0) * Double.pi / 180
+                    rotate = (number.optionNumber(rotateType) ?? 0) * Double.pi / 180
                 }
 
                 if rotate == 0 {
@@ -524,15 +513,14 @@ open class GaugeView: ChartView {
             }
 
             // Axis tick
-            if jsTruthy(tickModel.get("show")) && i != splitNumberInt {
+            if number.jsTruthy(tickModel.get("show")) && Double(i) != splitNumber {
                 // let distance = tickModel.get('distance'); distance = distance ? distance + axisLineWidth : axisLineWidth;
-                let tickDistanceRaw = gaugeNum(tickModel.get("distance")) ?? 0
+                let tickDistanceRaw = number.optionNumber(tickModel.get("distance")) ?? 0
                 let distance = jsTruthyNum(tickDistanceRaw) ? tickDistanceRaw + axisLineWidth : axisLineWidth
 
                 // for (let j = 0; j <= subSplitNumber; j++)
-                let subSplitNumberInt = Int(subSplitNumber)
                 var j = 0
-                while j <= subSplitNumberInt {
+                while Double(j) <= subSplitNumber {
                     unitX = cos(angle)
                     unitY = sin(angle)
                     var lineShape = LineShape()
@@ -540,16 +528,8 @@ open class GaugeView: ChartView {
                     lineShape.y1 = unitY * (r - distance) + cy
                     lineShape.x2 = unitX * (r - tickLen - distance) + cx
                     lineShape.y2 = unitY * (r - tickLen - distance) + cy
-                    let tickLine = Line([
-                        "shape": lineShape as PathShape,
-                        "silent": true
-                    ])
-
-                    var tickLineStyle = pathStyleFromDict(tickLineStyleDict)
-                    if (tickLineStyleDict["stroke"] as? String) == "auto" {
-                        tickLineStyle.stroke = .string(getColor((Double(i) + Double(j) / subSplitNumber) / splitNumber))
-                    }
-                    tickLine.useStyle(tickLineStyle)
+                    let tickLine = createLine(
+                        lineShape, tickLineStyleDict, (Double(i) + Double(j) / subSplitNumber) / splitNumber)
 
                     _ = group.add(tickLine)
                     angle += subStep
@@ -569,7 +549,7 @@ open class GaugeView: ChartView {
         _ seriesModel: GaugeSeriesModel,
         _ ecModel: GlobalModel,
         _ api: ExtensionAPI,
-        _ getColor: (Double) -> String,
+        _ getColor: (Double) -> Any?,
         _ posInfo: PosInfo,
         _ startAngle: Double,
         _ endAngle: Double,
@@ -581,21 +561,22 @@ open class GaugeView: ChartView {
         let oldData = self._data
         let oldProgressData = self._progressEls
 
-        let showPointer = jsTruthy(seriesModel.get(["pointer", "show"]))
+        let showPointer = number.jsTruthy(seriesModel.get(["pointer", "show"]))
         let progressModel = seriesModel.getModel("progress")
-        let showProgress = jsTruthy(progressModel.get("show"))
+        let showProgress = number.jsTruthy(progressModel.get("show"))
 
         let data = seriesModel.getData()
         let valueDim = data.mapDimension("value")
-        let minVal = gaugeNum(seriesModel.get("min")) ?? 0
-        let maxVal = gaugeNum(seriesModel.get("max")) ?? 0
+        let minVal = number.optionNumber(seriesModel.get("min")) ?? 0
+        let maxVal = number.optionNumber(seriesModel.get("max")) ?? 0
         let valueExtent = [minVal, maxVal]
         let angleExtent = [startAngle, endAngle]
 
         var progressList = [Path?](repeating: nil, count: data.count())
 
         // function createPointer(idx, angle)
-        func createPointer(_ idx: Int, _ angle: Double) -> Path {
+        //   A symbol may be an image, which is no Path.
+        func createPointer(_ idx: Int, _ angle: Double) -> Displayable {
             let itemModel = data.getItemModel(idx)
             let pointerModel = itemModel.getModel("pointer")
             let pointerWidth = number.parsePercent(pointerModel.get("width"), posInfo.r)
@@ -604,21 +585,20 @@ open class GaugeView: ChartView {
             let pointerOffset = (pointerModel.get("offsetCenter") as? [Any]) ?? []
             let pointerOffsetX = number.parsePercent(pointerOffset.count > 0 ? pointerOffset[0] : nil, posInfo.r)
             let pointerOffsetY = number.parsePercent(pointerOffset.count > 1 ? pointerOffset[1] : nil, posInfo.r)
-            let pointerKeepAspect = pointerModel.get("keepAspect") as? Bool
+            let pointerKeepAspect = number.jsTruthy(pointerModel.get("keepAspect"))
 
-            let pointer: Path
+            let pointer: Displayable
             // not exist icon type will be set 'rect'
-            if jsTruthy(pointerStr) {
-                // createSymbol returns ECSymbol; the concrete conformer is always a Path in this port.
+            if number.jsTruthy(pointerStr) {
                 pointer = symbol.createSymbol(
-                    pointerStr as! String,
+                    pointerStr as? String ?? "rect",
                     pointerOffsetX - pointerWidth / 2,
                     pointerOffsetY - pointerLength,
                     pointerWidth,
                     pointerLength,
                     nil,
                     pointerKeepAspect
-                ) as! Path
+                ) as! Displayable
             }
             else {
                 var shape = PointerShape()
@@ -637,12 +617,12 @@ open class GaugeView: ChartView {
 
         // function createProgress(idx, endAngle)
         func createProgress(_ idx: Int, _ endAngle: Double) -> Path {
-            let roundCap = jsTruthy(progressModel.get("roundCap"))
+            let roundCap = number.jsTruthy(progressModel.get("roundCap"))
             // const ProgressPath = roundCap ? Sausage : graphic.Sector;
             //   roundCap → the round-capped `SausagePath`; else `Sector`.
 
-            let isOverlap = jsTruthy(progressModel.get("overlap"))
-            let progressWidth = isOverlap ? (gaugeNum(progressModel.get("width")) ?? 0) : axisLineWidth / Double(data.count())
+            let isOverlap = number.jsTruthy(progressModel.get("overlap"))
+            let progressWidth = isOverlap ? (number.optionNumber(progressModel.get("width")) ?? 0) : axisLineWidth / Double(data.count())
             let r0 = isOverlap ? posInfo.r - progressWidth : posInfo.r - Double(idx + 1) * progressWidth
             let r = isOverlap ? posInfo.r : posInfo.r - Double(idx) * progressWidth
             let progress: Path
@@ -669,9 +649,18 @@ open class GaugeView: ChartView {
                 progress = Sector(["shape": shape as PathShape])
             }
             if isOverlap {
-                progress.z2 = number.linearMap(asDouble(data.get(valueDim!, idx)), [minVal, maxVal], [100, 0], true)
+                progress.z2 = number.linearMap(number.numberCoerce(data.get(valueDim!, idx)), [minVal, maxVal], [100, 0], true)
             }
             return progress
+        }
+
+        // Upstream empties the group before each render. Here the parts that are not shown any more go away.
+        if !showPointer {
+            oldData?.eachItemGraphicEl { el, _ in _ = group.remove(el) }
+        }
+        if !showProgress {
+            for case let progress? in oldProgressData { _ = group.remove(progress) }
+            self._progressEls = []
         }
 
         // upstream: data.diff(oldData).add(...).update(...).execute();
@@ -682,11 +671,12 @@ open class GaugeView: ChartView {
         //     recreates a fresh element pre-seeded at the previous rotation/endAngle, but here the group
         //     is not wiped, so reusing the SAME object both avoids a duplicate AND preserves its
         //     identity). `updateProps` then TWEENS from its CURRENT (mid-animation) rotation/endAngle to
-        //     the new value angle — this is the fix for the reset-on-update bug.
+            //     the new value angle. The rest of the geometry
+        //     comes from a fresh element, which replaces the old one if it is of another kind.
         if showProgress || showPointer {
             data.diff(oldData)
                 .add { idx in
-                    let val = asDouble(data.get(valueDim!, idx))
+                    let val = number.numberCoerce(data.get(valueDim!, idx))
                     if showPointer {
                         let finalAngle = val.isNaN ? angleExtent[0] : number.linearMap(val, valueExtent, angleExtent, true)
                         let pointer = createPointer(idx, startAngle)
@@ -695,7 +685,7 @@ open class GaugeView: ChartView {
                         data.setItemGraphicEl(idx, pointer)
                     }
                     if showProgress {
-                        let isClip = jsTruthy(progressModel.get("clip"))
+                        let isClip = number.jsTruthy(progressModel.get("clip"))
                         let valueEndAngle = number.linearMap(val, valueExtent, angleExtent, isClip)
                         let progress = createProgress(idx, startAngle)
                         initProps(progress, ["shape": ["endAngle": valueEndAngle]], seriesModel)
@@ -705,27 +695,42 @@ open class GaugeView: ChartView {
                     }
                 }
                 .update { newIdx, oldIdx in
-                    let val = asDouble(data.get(valueDim!, newIdx))
+                    let val = number.numberCoerce(data.get(valueDim!, newIdx))
                     if showPointer {
-                        // Reuse the retained pointer (already a child of `group`); if for any reason it is
-                        //   missing, fall back to a fresh one collapsed at startAngle.
-                        let pointer = (oldData?.getItemGraphicEl(oldIdx) as? Path) ?? {
-                            let p = createPointer(newIdx, startAngle)
-                            _ = group.add(p)
-                            return p
-                        }()
+                        let previousPointer = oldData?.getItemGraphicEl(oldIdx) as? Displayable
+                        let previousRotate = previousPointer?.rotation ?? startAngle
+                        var pointer = createPointer(newIdx, previousRotate)
+                        if let fresh = pointer as? PointerPath, let previous = previousPointer as? PointerPath {
+                            states.resetKeptElement(previous)
+                            _ = previous.setShape(fresh.shape)
+                            previous.x = fresh.x
+                            previous.y = fresh.y
+                            pointer = previous
+                        }
+                        else {
+                            pointer.rotation = previousRotate
+                            previousPointer.map { _ = group.remove($0) }
+                            _ = group.add(pointer)
+                        }
                         let finalAngle = val.isNaN ? angleExtent[0] : number.linearMap(val, valueExtent, angleExtent, true)
                         updateProps(pointer, ["rotation": -(finalAngle + Double.pi / 2)], seriesModel)
                         data.setItemGraphicEl(newIdx, pointer)
                     }
                     if showProgress {
                         let previousProgress = (oldIdx < oldProgressData.count) ? oldProgressData[oldIdx] : nil
-                        let progress = previousProgress ?? {
-                            let p = createProgress(newIdx, startAngle)
-                            _ = group.add(p)
-                            return p
-                        }()
-                        let isClip = jsTruthy(progressModel.get("clip"))
+                        let previousEndAngle = previousProgress.map { gaugeEndAngle($0) } ?? startAngle
+                        var progress = createProgress(newIdx, previousEndAngle)
+                        if let previous = previousProgress, Swift.type(of: previous) == Swift.type(of: progress) {
+                            states.resetKeptElement(previous)
+                            _ = previous.setShape(progress.shape)
+                            previous.z2 = progress.z2
+                            progress = previous
+                        }
+                        else {
+                            previousProgress.map { _ = group.remove($0) }
+                            _ = group.add(progress)
+                        }
+                        let isClip = number.jsTruthy(progressModel.get("clip"))
                         let valueEndAngle = number.linearMap(val, valueExtent, angleExtent, isClip)
                         updateProps(progress, ["shape": ["endAngle": valueEndAngle]], seriesModel)
                         innerStore.setCommonECData(seriesModel.seriesIndex, data.dataType ?? .main, Double(newIdx), progress)
@@ -748,27 +753,26 @@ open class GaugeView: ChartView {
                 let emphasisModel = itemModel.getModel(["emphasis"])
                 let focus: InnerFocus? = emphasisModel.get("focus")
                 let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-                let emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-                let autoColor = getColor(number.linearMap(asDouble(data.get(valueDim!, idx)), valueExtent, [0, 1], true))
+                let emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
+                let autoColor = getColor(number.linearMap(number.numberCoerce(data.get(valueDim!, idx)), valueExtent, [0, 1], true))
                 if showPointer {
-                    let pointer = data.getItemGraphicEl(idx) as? Path
+                    let pointer = data.getItemGraphicEl(idx) as? Displayable
                     let symbolStyle = data.getItemVisual(idx, "style")
-                    let visualColor = gaugeVisualFill(symbolStyle)
-                    // TODO: the `pointer instanceof ZRImage` branch (image:// icon) is deferred.
-                    //   pointer.useStyle(symbolStyle); then `pointer.type !== 'pointer' && pointer.setColor(visualColor)`;
-                    //   then setStyle(itemModel.getModel(['pointer','itemStyle']).getItemStyle()); then 'auto' fill.
-                    //   Static: merge the visual style + pointer itemStyle into one bag, resolve 'auto', useStyle.
-                    var styleDict = styleToDict(symbolStyle)
                     let pointerItemStyle = itemModel.getModel(["pointer", "itemStyle"]).getItemStyle()
-                    for (k, v) in pointerItemStyle { styleDict[k] = v }
-                    if let pointer = pointer, pointer.type != "pointer", let sym = pointer as? ECSymbol,
-                       let vc = visualColor {
-                        sym.setColor(.string(vc), nil)
+                    if let pointer = pointer as? ZRImage {
+                        let style = styleToDict(symbolStyle).merging(pointerItemStyle) { $1 }
+                        pointer.useStyle(symbolImageStyleFromDict(pointer.imageStyle, style))
                     }
-                    if (styleDict["fill"] as? String) == "auto" {
-                        styleDict["fill"] = autoColor
+                    else if let pointer = pointer as? Path {
+                        pointer.useStyle(barStyleFromDict(symbolStyle))
+                        if pointer.type != "pointer", let visualColor = zrPaintFromStyleValue(styleToDict(symbolStyle)["fill"]) {
+                            (pointer as? ECSymbol)?.setColor(visualColor, nil)
+                        }
+                        _ = pointer.setStyle(barStyleFromDict(pointerItemStyle))
+                        if case .string("auto")? = pointer.pathStyle.fill {
+                            pointer.pathStyle.fill = zrPaintFromStyleValue(autoColor)
+                        }
                     }
-                    pointer?.useStyle(barStyleFromDict(styleDict))
                     // upstream (GaugeView.ts:558-560): the pointer's hover wiring. `z2EmphasisLift = 0`
                     //   suppresses the default z2 bump (the visible effect is the emphasis itemStyle /
                     //   default fill lift).
@@ -820,12 +824,12 @@ open class GaugeView: ChartView {
             self._anchorEl = nil
         }
         let anchorModel = seriesModel.getModel("anchor")
-        let showAnchor = jsTruthy(anchorModel.get("show"))
+        let showAnchor = number.jsTruthy(anchorModel.get("show"))
         if showAnchor {
-            let anchorSize = gaugeNum(anchorModel.get("size")) ?? 0
+            let anchorSize = number.optionNumber(anchorModel.get("size")) ?? 0
             let anchorType = (anchorModel.get("icon") as? String) ?? ""
             let offsetCenter = (anchorModel.get("offsetCenter") as? [Any]) ?? []
-            let anchorKeepAspect = anchorModel.get("keepAspect") as? Bool
+            let anchorKeepAspect = number.jsTruthy(anchorModel.get("keepAspect"))
             let anchor = symbol.createSymbol(
                 anchorType,
                 posInfo.cx - anchorSize / 2 + number.parsePercent(offsetCenter.count > 0 ? offsetCenter[0] : nil, posInfo.r),
@@ -834,10 +838,20 @@ open class GaugeView: ChartView {
                 anchorSize,
                 nil,
                 anchorKeepAspect
-            ) as! Path
-            anchor.z2 = jsTruthy(anchorModel.get("showAbove")) ? 1 : 0
-            anchor.useStyle(barStyleFromDict(anchorModel.getModel("itemStyle").getItemStyle()))
-            _ = self.group.add(anchor)
+            ) as! Displayable
+            anchor.z2 = number.jsTruthy(anchorModel.get("showAbove")) ? 1 : 0
+            let anchorStyle = anchorModel.getModel("itemStyle").getItemStyle()
+            if let anchor = anchor as? ZRImage {
+                // an image has a style of its own here. Upstream replaces the whole style, which
+                //   removes the picture.
+                anchor.useStyle(symbolImageStyleFromDict(anchor.imageStyle, anchorStyle))
+            }
+            else {
+                (anchor as? Path)?.useStyle(barStyleFromDict(anchorStyle))
+            }
+            // Below the retained pointers and progress arcs, as where all elements are new.
+            let above = self.group.children().first { $0 !== self._staticGroup && $0 !== self._contentGroup }
+            _ = above == nil ? self.group.add(anchor) : self.group.addBefore(anchor, above)
             self._anchorEl = anchor
         }
     }
@@ -847,13 +861,13 @@ open class GaugeView: ChartView {
         _ seriesModel: GaugeSeriesModel,
         _ ecModel: GlobalModel,
         _ api: ExtensionAPI,
-        _ getColor: (Double) -> String,
+        _ getColor: (Double) -> Any?,
         _ posInfo: PosInfo
     ) {
         let data = seriesModel.getData()
         let valueDim = data.mapDimension("value")
-        let minVal = gaugeNum(seriesModel.get("min")) ?? 0
-        let maxVal = gaugeNum(seriesModel.get("max")) ?? 0
+        let minVal = number.optionNumber(seriesModel.get("min")) ?? 0
+        let maxVal = number.optionNumber(seriesModel.get("max")) ?? 0
 
         // note (reuse): upstream builds a fresh contentGroup each render (added to the just-wiped
         //   view group). Here the view group is NOT wiped, so the contentGroup is retained (identity
@@ -877,7 +891,7 @@ open class GaugeView: ChartView {
         //   Gates animateLabelValue (the detail number roll-up) in the per-datum loop below.
         let hasAnimation = seriesModel.isAnimationEnabled()
 
-        let showPointerAbove = jsTruthy(seriesModel.get(["pointer", "showAbove"]))
+        let showPointerAbove = number.jsTruthy(seriesModel.get(["pointer", "showAbove"]))
 
         // upstream: data.diff(this._data).add(reuse-new).update(reuse-old).execute() — decides only the
         //   ELEMENT IDENTITY per datum (create fresh vs. reuse the previous title/detail Text); the
@@ -901,14 +915,12 @@ open class GaugeView: ChartView {
         // data.each(function (idx) { ... })
         for idx in 0..<data.count() {
             let itemModel = data.getItemModel(idx)
-            let value = asDouble(data.get(valueDim!, idx))
+            let value = number.numberCoerce(data.get(valueDim!, idx))
             let itemGroup = Group()
-            let autoColor = getColor(
-                number.linearMap(value, [minVal, maxVal], [0, 1], true)
-            )
+            let autoColor = getColor(number.linearMap(value, [minVal, maxVal], [0, 1], true))
 
             let itemTitleModel = itemModel.getModel("title")
-            if jsTruthy(itemTitleModel.get("show")) {
+            if number.jsTruthy(itemTitleModel.get("show")) {
                 let titleOffsetCenter = (itemTitleModel.get("offsetCenter") as? [Any]) ?? []
                 let titleX = posInfo.cx + number.parsePercent(titleOffsetCenter.count > 0 ? titleOffsetCenter[0] : nil, posInfo.r)
                 let titleY = posInfo.cy + number.parsePercent(titleOffsetCenter.count > 1 ? titleOffsetCenter[1] : nil, posInfo.r)
@@ -926,15 +938,15 @@ open class GaugeView: ChartView {
             }
 
             let itemDetailModel = itemModel.getModel("detail")
-            if jsTruthy(itemDetailModel.get("show")) {
+            if number.jsTruthy(itemDetailModel.get("show")) {
                 let detailOffsetCenter = (itemDetailModel.get("offsetCenter") as? [Any]) ?? []
                 let detailX = posInfo.cx + number.parsePercent(detailOffsetCenter.count > 0 ? detailOffsetCenter[0] : nil, posInfo.r)
                 let detailY = posInfo.cy + number.parsePercent(detailOffsetCenter.count > 1 ? detailOffsetCenter[1] : nil, posInfo.r)
                 let width = number.parsePercent(itemDetailModel.get("width"), posInfo.r)
                 let height = number.parsePercent(itemDetailModel.get("height"), posInfo.r)
                 // const detailColor = seriesModel.get(['progress','show']) ? data.getItemVisual(idx,'style').fill : autoColor;
-                let detailColor: String? = jsTruthy(seriesModel.get(["progress", "show"]))
-                    ? gaugeVisualFill(data.getItemVisual(idx, "style"))
+                let detailColor: Any? = number.jsTruthy(seriesModel.get(["progress", "show"]))
+                    ? styleToDict(data.getItemVisual(idx, "style"))["fill"]
                     : autoColor
                 let labelEl = newDetailEls[idx]!
                 let formatter = itemDetailModel.get("formatter")
@@ -950,16 +962,11 @@ open class GaugeView: ChartView {
                 ts.height = height.isNaN ? nil : height
                 labelEl.useStyle(ts)
 
-                // setLabelValueAnimation / animateLabelValue (detail number roll-up) — ported
-                //   (label/labelStyle.swift:819 / :858) and now wired. `setLabelValueAnimation` snapshots
-                //   the new value + a default-text getter on the label; `animateLabelValue` then TWEENS the
-                //   displayed number from the previous value to the target (gated on the detail's
-                //   `valueAnimation` option, default false, and on the series animation being enabled).
                 labelStyle.setLabelValueAnimation(
                     labelEl,
                     [.normal: itemDetailModel],
                     value,
-                    { v in formatLabel(asDouble(v), formatter) }
+                    { v in formatLabel(number.numberCoerce(v), formatter) }
                 )
                 if hasAnimation == true {
                     // upstream passes a bespoke labelFetcher whose getFormattedLabel returns
@@ -986,46 +993,8 @@ open class GaugeView: ChartView {
 
 
 // ============================================================================
-// local helpers — NOT part of GaugeView.ts upstream. These reproduce the dynamic-option coercion,
-// the JS truthiness/number-stringification, the color-stop parsing, and a minimal `createTextStyle`.
-// Delete each when its real sibling (label/labelStyle, util/graphic style bridge) lands.
+// Local helpers that are not part of GaugeView.ts.
 // ============================================================================
-
-/// Int|Double|NSNumber → Double coercion for the `[String: Any]` option bag. The gauge default-option
-/// store keeps numbers as bare `Int` literals (startAngle: 225, endAngle: -45, splitNumber: 10, min: 0,
-/// max: 100, widths/offsets, fontSize …), so a bare `as? Double` SILENTLY DROPS them (CONVENTIONS:
-/// INT-vs-DOUBLE trap — this exact bug once rotated a whole radar 90°). Use this for EVERY numeric read.
-private func gaugeNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// ParsedValue (`Any?`) → Double for value-dimension reads (`data.get(valueDim, idx)`). NaN when absent
-/// (matches upstream `+val` → NaN for null/non-numeric, guarded by `isNaN(+val)` at the pointer angle).
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `model.get('show')`) — CONVENTIONS §6 (do NOT
-/// use Swift `??`). Mirrors the file-private helper across the polar/pie/funnel ports.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    // NSNull() is the [String: Any] bag's stand-in for JS `null` (e.g. defaultOption pointer.icon,
-    //   detail.height) — falsy, exactly like `if (null)` upstream. Without this, `pointer.icon`'s
-    //   NSNull default would enter the `pointerStr as! String` branch and crash.
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
 
 /// JS truthiness for an already-coerced number (`splitLineDistance ? ...`): non-zero and non-NaN.
 private func jsTruthyNum(_ v: Double) -> Bool {
@@ -1041,41 +1010,17 @@ private func isNumber(_ v: Any?) -> Bool {
     return false
 }
 
-/// JS `value + ''` for a number. Integers render without a decimal point (`20` → "20"); non-integers
-/// keep their shortest decimal form. note: not a full ECMAScript Number→String (no exponent form).
-private func jsNumberToString(_ v: Double) -> String {
-    if v.isNaN { return "NaN" }
-    if v == v.rounded() && Swift.abs(v) < 1e15 {
-        return String(Int(v))
-    }
-    return String(v)
-}
-
-/// Parse the `axisLine.lineStyle.color` color-stop list (`[[percent, color], ...]`) into `[(Double, String)]`.
-///   `percent` may be a bare Int literal (`1`) → coerced via gaugeNum; `color` is a solid string (or a
-///   ZRColor.color). TODO: gradient/pattern color values are not modeled (solid strings only).
-private func gaugeColorList(_ v: Any?) -> [(Double, String)] {
+/// Parse the `axisLine.lineStyle.color` list (`[[percent, color], ...]`). The colour can be a gradient too.
+private func gaugeColorList(_ v: Any?) -> [(Double, Any?)] {
     guard let arr = v as? [Any] else { return [] }
-    var out: [(Double, String)] = []
-    for item in arr {
-        guard let pair = item as? [Any], pair.count >= 2 else { continue }
-        let p = gaugeNum(pair[0]) ?? 0
-        let c: String
-        if let s = pair[1] as? String { c = s }
-        else if let zr = pair[1] as? EChartsKit.ZRColor, case let .color(str) = zr { c = str }
-        else { c = "" }
-        out.append((p, c))
+    return arr.compactMap { item in
+        guard let pair = item as? [Any], pair.count >= 2 else { return nil }
+        return (number.optionNumber(pair[0]) ?? 0, pair[1])
     }
-    return out
 }
 
-/// Extract the solid-color fill string from an item-visual 'style' bag (stored as an EChartsKit `ZRColor`
-///   or a raw String). Mirrors FunnelView.funnelVisualFill.
-private func gaugeVisualFill(_ style: Any?) -> String? {
-    guard let d = style as? [String: Any] else { return nil }
-    if let str = d["fill"] as? String { return str }
-    if let zr = d["fill"] as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
+private func gaugeEndAngle(_ progress: Path) -> Double {
+    return (progress.shape as? SectorShape)?.endAngle ?? (progress.shape as? SausageShape)?.endAngle ?? 0
 }
 
 /// Coerce an item-visual 'style' value (`Any?`) to a mutable `[String: Any]` bag so the pointer/progress
@@ -1084,17 +1029,12 @@ private func styleToDict(_ style: Any?) -> [String: Any] {
     return (style as? [String: Any]) ?? [:]
 }
 
-/// Thin adapter over the ported `label/labelStyle.createTextStyle(textStyleModel, specifiedTextStyle,
-///   {inheritColor})` (labelStyle.swift:416). Upstream builds every gauge title/detail/axisLabel text via
-///   `createTextStyle`, so this now delegates to it — restoring textBorder/shadow/rich styling that the
-///   former minimal (font/fill/align-only) stand-in dropped. The caller sets x/y (and width/height for the
-///   detail) on the returned struct, matching how those fields flow through upstream's specifiedTextStyle.
-///   `inheritColor` is upstream's `{ inheritColor }` opt (the segment auto-color / detail visual fill);
-///   `createTextStyle` resolves the final fill from the model's `color` (falling back to inheritColor).
+/// Adapter over `labelStyle.createTextStyle(textStyleModel, specifiedTextStyle, {inheritColor})`. The caller
+///   sets x/y (and width/height for the detail) on the returned struct.
 private func gaugeTextStyle(
     _ textStyleModel: Model,
     text: String?,
-    inheritColor: String?,
+    inheritColor: Any?,
     align: TextAlign?,
     verticalAlign: TextVerticalAlign?
 ) -> TextStyleProps {
@@ -1105,34 +1045,4 @@ private func gaugeTextStyle(
     return labelStyle.createTextStyle(
         textStyleModel, specified, TextCommonParams(inheritColor: inheritColor)
     )
-}
-
-/// `util/graphic` style-bag bridge for LINE styles (splitline/tick). `Model.getLineStyle()`
-///   returns the dynamic `[String: Any]` paint bag; ZRenderKit `Path.style` is a typed `PathStyleProps`.
-///   Maps the common stroke/line keys (stroke resolved elsewhere for the 'auto' sentinel). Mirrors
-///   AngleAxisView.pathStyleFromDict. `lineDash` is not bridged yet.
-private func gaugeStyleNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-private func pathStyleFromDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    // TODO: `fill`/`stroke` may be a gradient/pattern object; only the String form (incl. 'none'/'auto')
-    //   is mapped here. The 'auto' stroke sentinel is overridden by getColor at the call site.
-    if let fill = dict["fill"] as? String { s.fill = .string(fill) }
-    if let stroke = dict["stroke"] as? String { s.stroke = .string(stroke) }
-    if let lineWidth = gaugeStyleNum(dict["lineWidth"]) { s.lineWidth = lineWidth }
-    if let lineCap = dict["lineCap"] as? String { s.lineCap = lineCap }
-    if let lineJoin = dict["lineJoin"] as? String { s.lineJoin = lineJoin }
-    if let opacity = gaugeStyleNum(dict["opacity"]) { s.opacity = opacity }
-    if let shadowBlur = gaugeStyleNum(dict["shadowBlur"]) { s.shadowBlur = shadowBlur }
-    if let shadowOffsetX = gaugeStyleNum(dict["shadowOffsetX"]) { s.shadowOffsetX = shadowOffsetX }
-    if let shadowOffsetY = gaugeStyleNum(dict["shadowOffsetY"]) { s.shadowOffsetY = shadowOffsetY }
-    if let shadowColor = dict["shadowColor"] as? String { s.shadowColor = shadowColor }
-    if let lineDashOffset = gaugeStyleNum(dict["lineDashOffset"]) { s.lineDashOffset = lineDashOffset }
-    if let miterLimit = gaugeStyleNum(dict["miterLimit"]) { s.miterLimit = miterLimit }
-    return s
 }

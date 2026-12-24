@@ -57,7 +57,7 @@ public func simpleLayoutEdge(_ graph: Graph, _ seriesModel: GraphSeriesModel) {
         //     0
         // );
         let curveness: Double = util.retrieve3(
-            asNumberOpt(edge.getModel()?.get(["lineStyle", "curveness"])),
+            number.optionNumber(edge.getModel()?.get(["lineStyle", "curveness"])),
             -multipleGraphEdgeHelper.getCurvenessForEdge(edge, seriesModel, Double(index), true),
             0
         ) ?? 0
@@ -82,26 +82,9 @@ public func simpleLayoutEdge(_ graph: Graph, _ seriesModel: GraphSeriesModel) {
 // MARK: - Port helpers (not upstream symbols)
 
 // JS unary-plus coercion of a dynamic option value (`+model.get(...)`):
-//   undefined -> NaN, null -> 0, "" -> 0, numeric string -> its value, else NaN.
+//   missing or null -> NaN, "" -> 0, numeric string -> its value, else NaN.
 private func plus(_ v: Any?) -> Double {
-    guard let v = v else { return Double.nan }   // +undefined
-    if v is NSNull { return 0 }                  // +null
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let b = v as? Bool { return b ? 1 : 0 }
-    if let s = v as? String {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        if t.isEmpty { return 0 }                 // +"" === 0
-        return Double(t) ?? Double.nan
-    }
-    return Double.nan
-}
-
-// `edge.getModel().get([...])` returns a dynamic value; coerce numeric-or-nil for retrieve3.
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
+    return number.numberCoerce(v)
 }
 
 // A node/edge layout point is a JS `number[]` of length 2; read it back as [Double].

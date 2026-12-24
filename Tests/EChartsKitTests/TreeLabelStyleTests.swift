@@ -9,8 +9,7 @@
 // hand-rolled ZRText:
 //   - the item element carries a `getTextContent()` whose `textStyle.text` == the node NAME
 //     (the useNameLabel default text), and
-//   - `el.textConfig.position` reflects the tree's outward side ('left'/'right' per orientation)
-//     unless the label model pins a position, and
+//   - `el.textConfig.position` is the default of the core, and
 //   - the config was produced by the core's `createTextConfig` (it stamps `outsideFill`, which the
 //     old hand-rolled `ElementTextConfig()` never set) — the marker that the label went through the core.
 import XCTest
@@ -43,7 +42,7 @@ final class TreeLabelStyleTests: XCTestCase {
         var labelled: [(idx: Int, el: ZRenderKit.Path, text: String, position: String?)] = []
         for i in 0..<data.count() {
             // The node graphic el is a Symbol (Group); its "item"-named child Path carries the label.
-            guard let sym = data.getItemGraphicEl(i) as? Symbol, let el = sym.getSymbolPath() else { continue }
+            guard let sym = data.getItemGraphicEl(i) as? Symbol, let el = sym.getSymbolPath() as? ZRenderKit.Path else { continue }
             guard let tc = el.getTextContent() else { continue }
             let pos = el.textConfig?.position as? String
             labelled.append((i, el, tc.textStyle?.text ?? "<nil>", pos))
@@ -59,15 +58,8 @@ final class TreeLabelStyleTests: XCTestCase {
 
         XCTAssertGreaterThan(labelled.count, 0, "at least one tree node should carry a label")
 
-        // Default (no label.position pinned): outward side per LR orientation — leaves label 'right',
-        // internal nodes label 'left'. Assert both sides appear and every position is left/right.
-        let positions = Set(labelled.compactMap { $0.position })
-        for p in positions {
-            XCTAssertTrue(p == "left" || p == "right",
-                          "orthogonal LR tree label position should default to left/right, got \(p)")
-        }
-        // The tree has both internal nodes (root, A) and leaves (A1, A2, B), so both sides must occur.
-        XCTAssertTrue(positions.contains("left"), "internal nodes label on the inner (left) side")
-        XCTAssertTrue(positions.contains("right"), "leaves label on the outer (right) side")
+        // Without a `label.position` the position is the default of the label core. Only the radial layout
+        // chooses a side (TreeView.ts:429).
+        XCTAssertEqual(Set(labelled.compactMap { $0.position }), ["inside"])
     }
 }

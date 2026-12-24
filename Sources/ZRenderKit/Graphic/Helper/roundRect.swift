@@ -48,11 +48,15 @@ public enum roundRect {
                 r2 = ra[1]; r4 = ra[1]
                 r3 = ra[2]
             }
-            else {
+            else if ra.count >= 4 {
                 r1 = ra[0]
                 r2 = ra[1]
                 r3 = ra[2]
                 r4 = ra[3]
+            }
+            // the corners are `undefined` here upstream, and nothing is painted.
+            else {
+                r1 = 0; r2 = 0; r3 = 0; r4 = 0
             }
         case .none:
             r1 = 0; r2 = 0; r3 = 0; r4 = 0

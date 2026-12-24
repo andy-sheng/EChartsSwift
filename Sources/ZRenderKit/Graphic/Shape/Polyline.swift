@@ -31,12 +31,12 @@ public struct PolylineShape: PathShape, PolyBuildPathShape {
     //   interpolation consumes — see Animator.interpolate2DArray) and accepts `[[Double]]` or
     //   `[VectorArray]` on set. This is the line/area morph case. `percent` (draw-on) and `smooth`
     //   are numeric fields.
-    // `smoothConstraint` ([VectorArray]) is not exposed for keyed animation.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "points":
-            guard let pts = points else { return nil }
-            return pts.map { [$0.x, $0.y] }
+            return points?.map { [$0.x, $0.y] }
+        case "smoothConstraint":
+            return smoothConstraint?.map { [$0.x, $0.y] }
         case "percent": return percent
         case "smooth": return smooth
         default: return nil
@@ -46,18 +46,25 @@ public struct PolylineShape: PathShape, PolyBuildPathShape {
     public mutating func animationSet(_ key: String, _ value: Any?) {
         switch key {
         case "points":
-            if let arr = value as? [[Double]] {
-                points = arr.map { VectorArray($0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0) }
-            }
-            else if let arr = value as? [VectorArray] {
-                points = arr
-            }
+            if let pts = polyPointsFromValue(value) { points = pts }
+        case "smoothConstraint":
+            if let pts = polyPointsFromValue(value) { smoothConstraint = pts }
+            else if util.isNull(value) { smoothConstraint = nil }
         case "percent":
             if let v = value as? Double { percent = v }
         case "smooth":
             if let v = value as? Double { smooth = v }
         default: break
         }
+    }
+}
+
+/// The points of `PolylineShape` and `PolygonShape` given as `VectorArray[]` or `number[][]`.
+func polyPointsFromValue(_ value: Any?) -> [VectorArray]? {
+    if let arr = value as? [VectorArray] { return arr }
+    return (value as? [Any])?.map {
+        let p = util.numberArrayValue($0) ?? []
+        return VectorArray(p.count > 0 ? p[0] : 0, p.count > 1 ? p[1] : 0)
     }
 }
 

@@ -73,9 +73,7 @@ public func circularLayout(
     }
 
     // const rect = coordSys.getBoundingRect();
-    // Upstream dereferences `coordSys` unconditionally here; a graph series always carries a view
-    // coord sys once created, so we force-unwrap to mirror that assumption.
-    let rect = coordSys!.getBoundingRect()!
+    guard let coordSys = coordSys, let rect = coordSys.getBoundingRect() else { return }
 
     let nodeData = seriesModel.getData()
     let graph = nodeData.graph!
@@ -97,7 +95,7 @@ public func circularLayout(
 
     if let draggingNode = draggingNode {
         // const [tempX, tempY] = coordSys.pointToData(pointer) as [number, number];
-        let td = (coordSys!.pointToData(pointer!, nil) as? [Double]) ?? [0, 0]
+        let td = (coordSys.pointToData(pointer!, nil) as? [Double]) ?? [0, 0]
         let tempX = td[0]
         let tempY = td[1]
         // const v = [tempX - cx, tempY - cy];
@@ -107,7 +105,7 @@ public func circularLayout(
         v = toArr(vector.scale(toV(v), r))
         draggingNode.setLayout([cx + v[0], cy + v[1]], true)
 
-        let circularRotateLabel = (seriesModel.get(["circular", "rotateLabel"]) as? Bool) ?? false
+        let circularRotateLabel = number.jsTruthy(seriesModel.get(["circular", "rotateLabel"]))
         rotateNodeLabel(draggingNode, circularRotateLabel, cx, cy)
     }
 
@@ -120,7 +118,7 @@ public func circularLayout(
         //     0
         // );
         var curveness: Double = util.retrieve3(
-            asNumberOpt(edge.getModel()?.get(["lineStyle", "curveness"])),
+            number.optionNumber(edge.getModel()?.get(["lineStyle", "curveness"])),
             multipleGraphEdgeHelper.getCurvenessForEdge(edge, seriesModel, Double(index), false),
             0
         ) ?? 0
@@ -170,7 +168,7 @@ private let _layoutNodesBasedOn: [String: LayoutNode] = [
         let unitAngle = Double.pi * 2 / (sumTruthy ? sum : count)
 
         graph.eachNode { node, _ in
-            let value = asNumber(node.getValue("value"))
+            let value = number.numberOrNaN(node.getValue("value"))
             // const radianHalf = unitAngle * (sum ? value : 1) / 2;  — JS truthiness of `sum`.
             let radianHalf = unitAngle * (sumTruthy ? value : 1) / 2
 
@@ -261,7 +259,7 @@ public func rotateNodeLabel(
         }
         let textPosition: String = isLeft ? "left" : "right"
 
-        var tc = symbolPath?.textConfig ?? ElementTextConfig()
+        var tc = ElementTextConfig()
         tc.rotation = -rad
         tc.position = textPosition
         tc.origin = "center"
@@ -279,9 +277,7 @@ public func rotateNodeLabel(
     else {
         // symbolPath.setTextConfig({ rotation: labelRotate *= Math.PI / 180 });
         labelRotate *= Double.pi / 180
-        // `setTextConfig` assigns the value bag wholesale in this port. Preserve the position,
-        // distance and color config created by setLabelStyle while updating only rotation.
-        var tc = symbolPath?.textConfig ?? ElementTextConfig()
+        var tc = ElementTextConfig()
         tc.rotation = labelRotate
         symbolPath?.setTextConfig(tc)
     }
@@ -292,18 +288,6 @@ public func rotateNodeLabel(
 // Bridge a JS `number[]` 2-vector (<->) to `VectorArray` (SIMD2<Double>) for the vec2 math helpers.
 private func toV(_ p: [Double]) -> VectorArray { VectorArray(p[0], p[1]) }
 private func toArr(_ v: VectorArray) -> [Double] { [v[0], v[1]] }
-
-private func asNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return Double.nan
-}
-
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
-}
 
 private func asPoint(_ layout: Any?) -> [Double] {
     if let a = layout as? [Double] { return a }

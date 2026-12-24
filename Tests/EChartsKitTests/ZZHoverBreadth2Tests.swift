@@ -21,17 +21,6 @@ final class ZZHoverBreadth2Tests: XCTestCase {
         return found
     }
 
-    override func setUp() {
-        super.setUp()
-        // Series model classes (idempotent global registry). RadarModel (the radar coord host component)
-        // is auto-registered by ECharts, but re-registering is harmless.
-        ComponentModel.registerClass(CandlestickSeriesModel.self)
-        ComponentModel.registerClass(BoxplotSeriesModel.self)
-        ComponentModel.registerClass(FunnelSeriesModel.self)
-        ComponentModel.registerClass(RadarSeriesModel.self)
-        ComponentModel.registerClass(RadarModel.self)
-    }
-
     // Center of an element in viewport coordinates. Most per-item paths bake grid coordinates into
     // their shape, while radar vertex symbols use a local unit path plus x/y/scale transforms.
     private func boundingCenter(_ el: Element) -> (Double, Double)? {

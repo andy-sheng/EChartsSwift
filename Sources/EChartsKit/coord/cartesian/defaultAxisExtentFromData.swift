@@ -1,10 +1,8 @@
 // Ported from echarts/src/coord/cartesian/defaultAxisExtentFromData.ts — keep in sync with upstream
 //
 // This upstream file is a fully commented-out placeholder (marked @obsolete and
-//   "not used anywhere currently"). It registers a processor via `echarts.registerProcessor`,
-//   which is chart-orchestrator machinery landing in Phase 6b. Ported here as an empty
-//   namespace to preserve the module structure for mechanical re-sync. When upstream revives
-//   this processor (see #15050), fill in the body below faithfully.
+//   "not used anywhere currently"). Ported here as an empty namespace to preserve the module structure.
+//   When upstream revives this processor (see #15050), fill in the body below faithfully.
 
 import Foundation
 

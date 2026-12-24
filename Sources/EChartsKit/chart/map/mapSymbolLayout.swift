@@ -68,7 +68,7 @@ public func mapSymbolLayout(_ ecModel: GlobalModel) {
             let data: SeriesData = subMapSeries.originalData
 
             // upstream: if (subMapSeries.get('showLegendSymbol') && ecModel.getComponent('legend')) { ... }
-            if mapSymbolLayoutJsTruthy(subMapSeries.get("showLegendSymbol"))
+            if number.jsTruthy(subMapSeries.get("showLegendSymbol"))
                 && ecModel.getComponent("legend") != nil {
 
                 guard let valueDim = data.mapDimension("value") else {
@@ -77,7 +77,7 @@ public func mapSymbolLayout(_ ecModel: GlobalModel) {
                 // upstream: data.each(data.mapDimension('value'), function (value, idx) { ... })
                 data.each(valueDim as Any) { args in
                     // args == [value, idx]
-                    let value = mapSymbolLayoutToNumber(args[0]) ?? Double.nan
+                    let value = number.optionNumber(args[0]) ?? Double.nan
                     let idx = Int((args[1] as? Double) ?? -1)
 
                     // upstream: const name = data.getName(idx); const region = geo.getRegion(name);
@@ -136,22 +136,3 @@ public func mapSymbolLayout(_ ecModel: GlobalModel) {
 // ParsedValue coercions (CONVENTIONS trap #1 / §6). Delete when the shared
 // coercions land and call them directly.
 // ============================================================================
-
-/// Coerce a dynamic option / ParsedValue to Double, tolerating Int boxing.
-private func mapSymbolLayoutToNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)`).
-private func mapSymbolLayoutJsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
-}

@@ -13,12 +13,6 @@ import ZRenderKit
 
 final class SunburstEmphasisTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        // Canonical owner registration (idempotent; ECharts.installOnce also registers it).
-        ComponentModel.registerClass(SunburstSeriesModel.self)
-    }
-
     // The family-tree fixture shared with SunburstLabelTests, plus an `emphasis.focus` per test.
     private func option(focus: String) -> [String: Any] {
         [

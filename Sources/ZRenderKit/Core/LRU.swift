@@ -22,12 +22,7 @@ public enum LRUKey {
         case .string(let s):
             return s
         case .number(let n):
-            // Match JS `String(n)`: integral finite values print without a decimal
-            // point ("1", not "1.0"); everything else falls back to Swift's default.
-            if n.isFinite && n.rounded() == n && abs(n) < 1e21 {
-                return String(Int64(n))
-            }
-            return String(n)
+            return util.numberToString(n)
         }
     }
 }

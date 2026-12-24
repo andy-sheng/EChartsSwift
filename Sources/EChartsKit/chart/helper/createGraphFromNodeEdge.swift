@@ -52,15 +52,21 @@ public func createGraphFromNodeEdge(
     // ??? TODO
     // support dataset?
     let graph = Graph(directed)
+    // `addNode` refuses a node whose id or name is already taken. Upstream keeps it in the data
+    //   and fails in `graph.update()`, as the data is longer than `graph.nodes` then. Here it is left out.
+    var validNodes: [Any] = []
     for i in 0..<nodes.count {
         let nodeItem = nodes[i] as? [String: Any]
         // graph.addNode(zrUtil.retrieve(nodes[i].id, nodes[i].name, i), i);
         // Id, name, dataIndex
-        graph.addNode(
+        if graph.addNode(
             util.retrieve(nodeItem?["id"], nodeItem?["name"], Double(i) as Any?),
-            i
-        )
+            validNodes.count
+        ) != nil {
+            validNodes.append(nodes[i])
+        }
     }
+    let nodes: OptionSourceDataOriginal = validNodes.count == nodes.count ? nodes : validNodes
 
     var linkNameList: [String?] = []
     var validEdges: [Any] = []
@@ -76,7 +82,7 @@ public func createGraphFromNodeEdge(
             linkNameList.append(
                 util.retrieve(
                     model.convertOptionIdName(link?["id"], nil),
-                    optionDataValueToString(source) + " > " + optionDataValueToString(target)
+                    number.jsToString(source) + " > " + number.jsToString(target)
                 )
             )
             linkCount += 1
@@ -115,6 +121,8 @@ public func createGraphFromNodeEdge(
         nodeData.initData(nodes)
     }
 
+    graph._createdData = nodeData
+
     let edgeData = SeriesData(["value"], seriesModel)
     edgeData.initData(validEdges, linkNameList)
 
@@ -135,22 +143,4 @@ public func createGraphFromNodeEdge(
     graph.update()
 
     return graph
-}
-
-// Mirrors JS string coercion of an `OptionDataValue` (string | number | null) for the
-// `source + ' > ' + target` link-name concatenation. Not an upstream symbol.
-private func optionDataValueToString(_ v: Any?) -> String {
-    guard let v = v else { return "undefined" }
-    if v is NSNull { return "null" }
-    if let s = v as? String { return s }
-    if let d = v as? Double {
-        // JS number-to-string: integral doubles print without a fractional part.
-        if d == d.rounded() && d.isFinite {
-            return String(Int(d))
-        }
-        return String(d)
-    }
-    if let i = v as? Int { return String(i) }
-    if let b = v as? Bool { return b ? "true" : "false" }
-    return String(describing: v)
 }

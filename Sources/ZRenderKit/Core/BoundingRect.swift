@@ -13,7 +13,7 @@ import simd
 // const mathAbs = Math.abs;
 // JS `Math.min`/`Math.max` propagate NaN (any NaN operand => NaN); `Swift.min`/`Swift.max`
 // do not. These accumulate transformed-corner / union bounds, so NaN must taint the result
-// exactly as upstream. Faithful NaN-propagating helpers (PORT_STATUS §3 item 2 policy).
+// exactly as upstream. Faithful NaN-propagating helpers (see CONVENTIONS §5).
 @inline(__always) private func mathMin(_ a: Double, _ b: Double) -> Double {
     return (a.isNaN || b.isNaN) ? Double.nan : Swift.min(a, b)
 }

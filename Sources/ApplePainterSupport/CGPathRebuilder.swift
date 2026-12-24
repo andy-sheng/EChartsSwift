@@ -1,4 +1,4 @@
-// NativePainter — fresh native renderer (Core Graphics / Core Animation).
+// ApplePainterSupport — fresh native renderer (Core Graphics / Core Animation).
 // This is NOT a translation of zrender's CanvasPainter. It is a hand-written backend
 // that satisfies the renderer seam (`PathRebuilder`) exported by ZRenderKit.
 //

@@ -3,41 +3,41 @@
 // Upstream is a browser shim for the native ES `WeakMap`: it stores the value as a
 // hidden, non-enumerable property (keyed by a per-instance unique `_id`) directly on the
 // key object. That mechanism (`Object.defineProperty` / dynamic property bag on the key)
-// has no faithful Swift analogue. Per the file-specific porting guidance we replace the
-// storage mechanism with `NSMapTable` (weak keys → strong values) while preserving the
-// public API surface (`get` / `set` / `delete` / `has`). The `wmUniqueIndex` /
-// `supportDefineProperty` / `_id` machinery only existed to namespace the hidden property
-// on the key, so it is intentionally dropped here.
-// storage mechanism deviates from upstream (NSMapTable instead of hidden
-//            property on key); behavior of the public API is preserved.
+// is matched by an Objective-C associated object, which is a hidden property of the key too.
+// do not use an NSMapTable with weak keys here. It keeps the value of a dead key until
+//            the table grows or is written to again, so what a disposed chart stored stays alive.
 
 import Foundation
 
 // upstream: let wmUniqueIndex = Math.round(Math.random() * 9);
 //           const supportDefineProperty = typeof Object.defineProperty === 'function';
-// Both only support the hidden-property storage scheme that we replace; see header note.
+// The key of an associated object is an address, so neither is needed.
 
 // upstream: export default class WeakMap<K extends object, V>
 // K extends object → Swift requires the key to be a reference type (`AnyObject`) so it can
 // be held weakly, matching the native WeakMap's weak-key / object-key semantics.
 public final class WeakMap<K: AnyObject, V> {
 
-    // upstream: protected _id: string  — replaced by the NSMapTable storage below.
-    // upstream: internal/protected; Swift has no `protected`.  // upstream: protected
-    private let _table: NSMapTable<K, _WeakMapBox<V>>
+    // upstream: protected _id: string
+    // The address is the id. It is never freed: a later map with the same address would find the values
+    // of this one on keys that are still alive.
+    private let _id = UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))
 
     public init() {
         // upstream: this._id = '__ec_inner_' + wmUniqueIndex++;
-        // Replaced by an NSMapTable with weak keys and strong values.
-        _table = NSMapTable<K, _WeakMapBox<V>>(
-            keyOptions: [.weakMemory, .objectPointerPersonality],
-            valueOptions: .strongMemory
-        )
     }
 
     public func get(_ key: K) -> V? {
         // upstream: return (this._guard(key) as any)[this._id];
-        return _table.object(forKey: _guard(key))?.value
+        return _box(key)?.value
+    }
+
+    private func _box(_ key: K) -> _WeakMapBox<V>? {
+        guard let box = objc_getAssociatedObject(_guard(key), _id) else {
+            return nil
+        }
+        // Only `set` writes under this id.
+        return unsafeDowncast(box as AnyObject, to: _WeakMapBox<V>.self)
     }
 
     @discardableResult
@@ -45,7 +45,7 @@ public final class WeakMap<K: AnyObject, V> {
         // upstream: const target = this._guard(key) as any;
         //           Object.defineProperty(target, this._id, { value, enumerable: false, configurable: true });
         // (the `supportDefineProperty` fallback `target[this._id] = value` is moot here)
-        _table.setObject(_WeakMapBox(value), forKey: _guard(key))
+        objc_setAssociatedObject(_guard(key), _id, _WeakMapBox(value), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return self
     }
 
@@ -58,7 +58,7 @@ public final class WeakMap<K: AnyObject, V> {
         // }
         // return false;
         if has(key) {
-            _table.removeObject(forKey: _guard(key))
+            objc_setAssociatedObject(_guard(key), _id, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return true
         }
         return false
@@ -70,7 +70,7 @@ public final class WeakMap<K: AnyObject, V> {
         // (undefined/null, 0, NaN, '', false) yields `has() === false` even though the key
         // is present. Mirror that truthiness test here rather than a bare presence check so a
         // stored 0/''/false/nil reads has()==false exactly as upstream does.
-        guard let box = _table.object(forKey: _guard(key)) else {
+        guard let box = _box(key) else {
             return false
         }
         return WeakMap._isTruthy(box.value)
@@ -133,8 +133,8 @@ public final class WeakMap<K: AnyObject, V> {
     }
 }
 
-// Box so that arbitrary `V` (including value types) can be stored as a strong object in the
-// NSMapTable. Not present upstream; an artifact of the storage-mechanism deviation.
+// Box so that arbitrary `V` (including value types) can be stored as an associated object.
+// Not present upstream; an artifact of the storage-mechanism deviation.
 private final class _WeakMapBox<V> {
     let value: V
     init(_ value: V) {

@@ -1,6 +1,6 @@
 // Ported from zrender/src/graphic/Text.ts — keep in sync with upstream
 //
-// PHASE-2 PORT. `ZRText` (RichText) is a COMPOSITE `Displayable`: a container that parses a text
+// `ZRText` (RichText) is a COMPOSITE `Displayable`: a container that parses a text
 // string + style into child `TSpan` / `Rect` / `ZRImage` nodes (one per line / token / background).
 // This is the element that makes labels render.
 //
@@ -8,26 +8,11 @@
 //   Swift structs cannot subclass and Swift cannot RE-TYPE the inherited `Displayable.style`
 //   (`CommonStyleProps!`). Mirroring `Path`/`Image`/`TSpan` (see their STYLE DECISION notes),
 //   `TextStyleProps` / `TextStylePropsPart` are flattened structs, and `ZRText` stores the rich style
-//   in its OWN property `textStyle` (upstream `this.style`). `_syncCommonStyle()` mirrors the common
-//   subset into the inherited `self.style` so the inherited machinery (shouldBePainted /
-//   getPaintRect) reads correct shadow / opacity / blend.
+//   in its OWN property `textStyle` (upstream `this.style`). The inherited `self.style` is overridden
+//   as a view of the common subset, so the inherited machinery (shouldBePainted / getPaintRect) reads
+//   correct shadow / opacity.
 //
-// note (LAYOUT SEAM): the layout helpers `parsePlainText` / `parseRichText` /
-//   `calcInnerTextOverflowArea` / `tSpanCreateBoundingRect2` and the content-block types live upstream in
-//   `graphic/helper/parseText.ts`. They are ported in-file (not yet split into a separate
-//   `graphic/helper/parseText.swift`); a clearly-fenced translation is provided at the BOTTOM of this file:
-//     - `parsePlainText` is ported in full (wrap 'break'/'breakAll', truncate, lineOverflow,
-//       ellipsis/placeholder all handled).
-//     - `parseRichText` is ported in full (tokenizer + wrap).
-//     - `calcInnerTextOverflowArea` implements the no-`overflowRect` path (the common case).
-//     - `tSpanCreateBoundingRect2` / `tSpanHasStroke` are ported in full (small, only need
-//       `contain/text` which is ported).
-//   When `graphic/helper/parseText.swift` is ported, REMOVE the fenced stub block.
-//
-// note (inherited from Displayable/Element):
-//   - the states machinery (states / getState / ensureState / stateProxy) is ported (Phase 2).
-//   - the animation surface (animate('style') / Animator) is ported (Phase 3).
-//   - `getComputedTransform`'s host inner-text update relies on `Element.updateInnerText` (stub).
+// The layout helpers of `graphic/helper/parseText.ts` are ported at the bottom of this file.
 
 import Foundation
 
@@ -35,7 +20,7 @@ import Foundation
 // import { TextAlign, TextVerticalAlign, ImageLike, Dictionary, MapToType, FontWeight, FontStyle,
 //   NullUndefined } from '../core/types';
 // import { parseRichText, parsePlainText, CalcInnerTextOverflowAreaOut, calcInnerTextOverflowArea,
-//   tSpanCreateBoundingRect2 } from './helper/parseText';   → note seam stub (bottom of file)
+//   tSpanCreateBoundingRect2 } from './helper/parseText';   → bottom of this file
 // import TSpan, { TSpanStyleProps } from './TSpan';         → Graphic/TSpan.swift
 // import { retrieve2, each, normalizeCssArray, trim, retrieve3, extend, keys, defaults } from
 //   '../core/util';                                          → util.*
@@ -54,7 +39,7 @@ import Foundation
 // import { DEFAULT_FONT, DEFAULT_FONT_SIZE } from '../core/platform';
 
 // type TextContentBlock = ReturnType<typeof parseRichText>; TextLine / TextToken are the
-//   RichTextContentBlock line / token types — provided by the parseText seam stub (bottom of file).
+//   RichTextContentBlock line / token types — at the bottom of this file.
 
 // upstream `number | string` (used by `fontSize` / token `width`). Reuses the
 //   `NumberOrString` tagged enum from contain/text.swift.
@@ -66,10 +51,12 @@ public enum NumberOrNumberArray {
 }
 
 // upstream `backgroundColor?: string | { image: ImageLike | string }`. Tagged enum.
-//   `.string` is a plain color / gradient string; `.image` wraps the `{ image }` object's source,
-//   modeled with `ImageSource` (Image.swift: `.url(String) | .image(ImageLike)`).
+//   `.string` is a plain color; `.image` wraps the `{ image }` object's source, modeled with `ImageSource`
+//   (Image.swift: `.url(String) | .image(ImageLike)`). upstream also paints a gradient or a pattern,
+//   although its type does not list them.
 public enum TextBackgroundColor {
     case string(String)
+    case gradient(ZRColor)
     case image(ImageSource)
 }
 
@@ -80,8 +67,8 @@ public struct TextStylePropsPart {
     public var text: String?
 
     // upstream `fill?: string` / `stroke?: string` (NOT ZRColor here). `getFill`/`getStroke`
-    //   cast to `any` to peek `.image`/`.colorStops` for gradients/patterns; that branch is unreachable
-    //   for a Swift `String` (see getFill/getStroke notes).
+    //   cast to `any` to peek `.image`/`.colorStops` for gradients/patterns; here
+    //   `textAnimValueToColorString` does that when an option value is taken over.
     public var fill: String?
     public var stroke: String?
     public var strokeNoScale: Bool?
@@ -285,14 +272,7 @@ public struct TextStyleProps {
 //   structs conform. `width` (which differs: `number | string` vs `number`) is intentionally NOT
 //   part of the protocol.
 //
-// note (label/labelStyle.swift retrofit): every field below was widened from `{ get }` to
-//   `{ get set }` (originally only `text`/`font`/`align`/`verticalAlign`/`padding` had setters — the
-//   fields the PRE-EXISTING read-oriented helpers below happened to write). `label/labelStyle.ts`'s
-//   `setTokenTextStyle` needs to WRITE nearly every one of these fields generically across BOTH
-//   `TextStyleProps` (plain label) and `TextStylePropsPart` (rich-text token) targets. Both conforming
-//   structs already store these as plain mutable `var`s, so widening the requirement is purely
-//   additive — every existing conformance/call site keeps compiling unchanged; only the requirement's
-//   capability grew.
+// note: the fields need setters: `setTokenTextStyle` of label/labelStyle.swift writes them on both structs.
 public protocol TextStylePropsPartLike {
     var text: String? { get set }
     var fill: String? { get set }
@@ -342,12 +322,11 @@ extension TextStyleProps: TextStylePropsPartLike {}
 public typealias TextProps = DisplayableProps
 
 // TextState = Pick<TextProps, DisplayableStatePropNames> & ElementCommonState.
-//   Collapsed onto Displayable's ElementState-based `DisplayableState` (the states machinery is ported).
+//   Collapsed onto Displayable's ElementState-based `DisplayableState`.
 public typealias TextState = DisplayableState
 
 // upstream: export type DefaultTextStyle = Pick<TextStyleProps, 'fill'|'stroke'|'align'|
 //   'verticalAlign'> & { autoStroke?: boolean; overflowRect?: BoundingRect | NullUndefined }
-//   Replaces the Phase-1 forward-declared placeholder in Element.swift.
 public struct DefaultTextStyle {
     public var fill: String?
     public var stroke: String?
@@ -377,7 +356,7 @@ private let tmpCITOverflowAreaOut = CalcInnerTextOverflowAreaOut()
 
 // upstream `MapToType<TextProps, boolean>` — recursive mapped utility type. Collapsed to
 //   a loose `[String: Any]` bag (matches Displayable's DEFAULT_COMMON_ANIMATION_PROPS). Only read by
-//   `getAnimationStyleProps` (animation surface deferred, Phase 3).
+//   `getAnimationStyleProps`.
 public let DEFAULT_TEXT_ANIMATION_PROPS: [String: Any] = [
     "style": [
         // from DEFAULT_COMMON_ANIMATION_PROPS.style:
@@ -409,60 +388,207 @@ public let DEFAULT_TEXT_ANIMATION_PROPS: [String: Any] = [
 ]
 
 // upstream: interface ZRText { animate(...) overloads; getState / ensureState; states; stateProxy }
-//   — declaration-merging of the animation + states surface. Provided by Element/Displayable stubs.
+//   — declaration-merging of the animation + states surface. Provided by Element/Displayable.
 
-// upstream: class ZRText extends Displayable<TextProps> implements GroupLike
-// Exposes a ZRText's `textStyle` (its REAL style — upstream `ZRText.style`) to the animation machinery
-//   for `{style: {...}}` tweens. Displayable's default `StyleAnimationAccessor` targets the COMMON
-//   `style` (CommonStyleProps), which a ZRText does not render from (its TSpan children read `textStyle`
-//   in `_updateSubTexts`), so `text.animateFrom({style:{opacity:0}})` — the label fade-in that
-//   `_initSymbolLabelAnimation` uses — would tween a field nothing paints. Route it to `textStyle`.
-final class TextStyleAnimationAccessor: AnimationTarget {
-    unowned let text: ZRText
-    init(_ text: ZRText) { self.text = text }
-    func animationGet(_ key: String) -> Any? {
-        // Tweened text-style props: opacity (label enter animation) + the stroke/dash/fill/shadow subset
-        //   that keyframe animations drive (e.g. graphic-stroke-animation sweeps lineDash/lineDashOffset
-        //   and tweens fill).
-        guard let s = text.textStyle else { return nil }
+// The fields of a text style by the name and in the form upstream stores them: a style given as an
+//   option bag, an animation and a state all access the style by key (see PathStyleProps).
+extension TextStylePropsPartLike {
+    func textStyleGet(_ key: String) -> Any? {
         switch key {
-        case "opacity": return s.opacity ?? 1
-        case "fillOpacity": return s.fillOpacity
-        case "strokeOpacity": return s.strokeOpacity
-        case "lineWidth": return s.lineWidth
-        case "lineDashOffset": return s.lineDashOffset
-        case "lineDash":
-            if case .some(.values(let arr)) = s.lineDash { return arr }
-            return nil
-        case "fill": return s.fill
-        case "stroke": return s.stroke
-        case "shadowBlur": return s.shadowBlur
-        case "shadowOffsetX": return s.shadowOffsetX
-        case "shadowOffsetY": return s.shadowOffsetY
-        case "shadowColor": return s.shadowColor
+        case "text": return text
+        case "fill": return fill
+        case "stroke": return stroke
+        case "strokeNoScale": return strokeNoScale
+        case "opacity": return opacity
+        case "fillOpacity": return fillOpacity
+        case "strokeOpacity": return strokeOpacity
+        case "lineWidth": return lineWidth
+        case "lineDash": return styleValueToAnimValue(lineDash)
+        case "lineDashOffset": return lineDashOffset
+        case "borderDash": return styleValueToAnimValue(borderDash)
+        case "borderDashOffset": return borderDashOffset
+        case "font": return font
+        case "textFont": return textFont
+        case "fontStyle": return fontStyle?.rawValue
+        case "fontWeight":
+            switch fontWeight {
+            case .none: return nil
+            case .some(.number(let n)): return n
+            case .some(.normal): return "normal"
+            case .some(.bold): return "bold"
+            case .some(.bolder): return "bolder"
+            case .some(.lighter): return "lighter"
+            }
+        case "fontFamily": return fontFamily
+        case "fontSize":
+            switch fontSize {
+            case .none: return nil
+            case .some(.number(let n)): return n
+            case .some(.string(let s)): return s
+            }
+        case "align": return align?.rawValue
+        case "verticalAlign": return verticalAlign?.rawValue
+        case "lineHeight": return lineHeight
+        case "height": return height
+        case "tag": return tag
+        case "textShadowColor": return textShadowColor
+        case "textShadowBlur": return textShadowBlur
+        case "textShadowOffsetX": return textShadowOffsetX
+        case "textShadowOffsetY": return textShadowOffsetY
+        case "backgroundColor":
+            if case .some(.string(let s)) = backgroundColor { return s }
+            return backgroundColor
+        case "padding": return numbersToAnimValue(padding)
+        case "margin": return numbersToAnimValue(margin)
+        case "borderColor": return borderColor
+        case "borderWidth": return borderWidth
+        case "borderRadius": return numbersToAnimValue(borderRadius)
+        case "shadowColor": return shadowColor
+        case "shadowBlur": return shadowBlur
+        case "shadowOffsetX": return shadowOffsetX
+        case "shadowOffsetY": return shadowOffsetY
         default: return nil
         }
     }
-    func animationSet(_ key: String, _ value: Any?) {
-        guard var s = text.textStyle else { return }
-        switch key {
-        case "opacity": if let v = value as? Double { s.opacity = v }
-        case "fillOpacity": if let v = value as? Double { s.fillOpacity = v }
-        case "strokeOpacity": if let v = value as? Double { s.strokeOpacity = v }
-        case "lineWidth": if let v = value as? Double { s.lineWidth = v }
-        case "lineDashOffset": if let v = value as? Double { s.lineDashOffset = v }
-        case "lineDash": if let arr = value as? [Double] { s.lineDash = .values(arr) }
-        case "fill": if let c = textAnimValueToColorString(value) { s.fill = c }
-        case "stroke": if let c = textAnimValueToColorString(value) { s.stroke = c }
-        case "shadowBlur": if let v = value as? Double { s.shadowBlur = v }
-        case "shadowOffsetX": if let v = value as? Double { s.shadowOffsetX = v }
-        case "shadowOffsetY": if let v = value as? Double { s.shadowOffsetY = v }
-        case "shadowColor": if let v = value as? String { s.shadowColor = v }
-        default: return
+
+    /// The fields that are set, by the names in `keys`.
+    func styleBag(_ keys: [String], _ get: (String) -> Any?) -> [String: Any] {
+        var bag: [String: Any] = [:]
+        for key in keys {
+            if let value = get(key) { bag[key] = value }
         }
-        text.textStyle = s
-        // Re-propagates to the TSpan children on the next `update()` (styleChanged → _updateSubTexts).
-        text.dirtyStyle()
+        return bag
+    }
+
+    mutating func textStyleSet(_ key: String, _ value: Any?) {
+        switch key {
+        case "text": setStyleField(&text, value, styleText)
+        // TODO: `fill: null` and `stroke: null` mean no color upstream, where a style without the key gets the
+        //   default color (`'fill' in style`). Here both are a nil field with the default color; use 'none'.
+        case "fill": setStyleField(&fill, value, textAnimValueToColorString)
+        case "stroke": setStyleField(&stroke, value, textAnimValueToColorString)
+        case "strokeNoScale": setStyleField(&strokeNoScale, value, styleBool)
+        case "opacity": setStyleField(&opacity, value, util.numberValue)
+        case "fillOpacity": setStyleField(&fillOpacity, value, util.numberValue)
+        case "strokeOpacity": setStyleField(&strokeOpacity, value, util.numberValue)
+        case "lineWidth": setStyleField(&lineWidth, value, util.numberValue)
+        case "lineDash": setStyleField(&lineDash, value, coerceToLineDash)
+        case "lineDashOffset": setStyleField(&lineDashOffset, value, util.numberValue)
+        case "borderDash": setStyleField(&borderDash, value, coerceToLineDash)
+        case "borderDashOffset": setStyleField(&borderDashOffset, value, util.numberValue)
+        case "font": setStyleField(&font, value, styleString)
+        case "textFont": setStyleField(&textFont, value, styleString)
+        case "fontStyle":
+            setStyleField(&fontStyle, value) { $0 as? FontStyle ?? styleString($0).flatMap(FontStyle.init) }
+        case "fontWeight": setStyleField(&fontWeight, value, fontWeightFromValue)
+        case "fontFamily": setStyleField(&fontFamily, value, styleString)
+        case "fontSize":
+            setStyleField(&fontSize, value) {
+                $0 as? NumberOrString ?? util.numberValue($0).map { .number($0) } ?? styleString($0).map { .string($0) }
+            }
+        case "align":
+            setStyleField(&align, value) { $0 as? TextAlign ?? styleString($0).flatMap(TextAlign.init) }
+        case "verticalAlign":
+            setStyleField(&verticalAlign, value) {
+                $0 as? TextVerticalAlign ?? styleString($0).flatMap(TextVerticalAlign.init)
+            }
+        case "lineHeight": setStyleField(&lineHeight, value, util.numberValue)
+        case "height": setStyleField(&height, value, util.numberValue)
+        case "tag": setStyleField(&tag, value, styleString)
+        case "textShadowColor": setStyleField(&textShadowColor, value, styleString)
+        case "textShadowBlur": setStyleField(&textShadowBlur, value, util.numberValue)
+        case "textShadowOffsetX": setStyleField(&textShadowOffsetX, value, util.numberValue)
+        case "textShadowOffsetY": setStyleField(&textShadowOffsetY, value, util.numberValue)
+        case "backgroundColor":
+            setStyleField(&backgroundColor, value) {
+                $0 as? TextBackgroundColor ?? textAnimValueToColorString($0).map { .string($0) }
+            }
+        case "padding": setStyleField(&padding, value, numbersFromValue)
+        case "margin": setStyleField(&margin, value, numbersFromValue)
+        case "borderColor": setStyleField(&borderColor, value, styleString)
+        case "borderWidth": setStyleField(&borderWidth, value, util.numberValue)
+        case "borderRadius": setStyleField(&borderRadius, value, numbersFromValue)
+        case "shadowColor": setStyleField(&shadowColor, value, styleString)
+        case "shadowBlur": setStyleField(&shadowBlur, value, util.numberValue)
+        case "shadowOffsetX": setStyleField(&shadowOffsetX, value, util.numberValue)
+        case "shadowOffsetY": setStyleField(&shadowOffsetY, value, util.numberValue)
+        default: break
+        }
+    }
+}
+
+extension TextStyleProps: CommonStylePropsLike {
+    // upstream's text style has no `blend`: a text is painted by its children.
+    var blend: String? {
+        get { return nil }
+        set {}
+    }
+
+    public func animationGet(_ key: String) -> Any? {
+        switch key {
+        case "opacity": return opacity ?? 1
+        case "width": return width
+        case "x": return x
+        case "y": return y
+        case "overflow": return overflow
+        case "lineOverflow": return lineOverflow
+        case "ellipsis": return ellipsis
+        case "placeholder": return placeholder
+        case "truncateMinChar": return truncateMinChar
+        case "rich": return rich?.mapValues { $0.styleBag }
+        case "__marginType": return __marginType
+        default: return textStyleGet(key)
+        }
+    }
+
+    public mutating func animationSet(_ key: String, _ value: Any?) {
+        switch key {
+        case "width": setStyleField(&width, value, util.numberValue)
+        case "x": setStyleField(&x, value, util.numberValue)
+        case "y": setStyleField(&y, value, util.numberValue)
+        case "overflow": setStyleField(&overflow, value, styleString)
+        case "lineOverflow": setStyleField(&lineOverflow, value, styleString)
+        case "ellipsis": setStyleField(&ellipsis, value, styleString)
+        case "placeholder": setStyleField(&placeholder, value, styleString)
+        case "truncateMinChar": setStyleField(&truncateMinChar, value, util.numberValue)
+        case "rich": setStyleField(&rich, value, richFromValue)
+        case "__marginType": setStyleField(&__marginType, value) { $0 as? Int }
+        default: textStyleSet(key, value)
+        }
+    }
+}
+
+private let TEXT_STYLE_PART_KEYS: [String] = [
+    "text", "fill", "stroke", "strokeNoScale", "opacity", "fillOpacity", "strokeOpacity",
+    "lineWidth", "lineDash", "lineDashOffset", "borderDash", "borderDashOffset",
+    "font", "textFont", "fontStyle", "fontWeight", "fontFamily", "fontSize", "align", "verticalAlign",
+    "lineHeight", "width", "height", "tag",
+    "textShadowColor", "textShadowBlur", "textShadowOffsetX", "textShadowOffsetY",
+    "backgroundColor", "padding", "margin", "borderColor", "borderWidth", "borderRadius",
+    "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY"
+]
+private let TEXT_STYLE_KEYS: [String] = TEXT_STYLE_PART_KEYS + [
+    "x", "y", "rich", "overflow", "lineOverflow", "ellipsis", "placeholder", "truncateMinChar", "__marginType"
+]
+
+extension TextStyleProps {
+    /// The style as the option bag of upstream.
+    var styleBag: [String: Any] {
+        // animationGet reads a missing opacity as 1.
+        styleBag(TEXT_STYLE_KEYS) { $0 == "opacity" ? opacity : animationGet($0) }
+    }
+}
+
+extension TextStylePropsPart {
+    var styleBag: [String: Any] {
+        styleBag(TEXT_STYLE_PART_KEYS) { key in
+            guard key == "width" else { return textStyleGet(key) }
+            switch width {
+            case .none: return nil
+            case .some(.number(let n)): return n
+            case .some(.string(let s)): return s
+            }
+        }
     }
 }
 
@@ -471,107 +597,90 @@ final class TextStyleAnimationAccessor: AnimationTarget {
 //   defensively, an interpolated [r,g,b,a] array).
 private func textAnimValueToColorString(_ v: Any?) -> String? {
     if let s = v as? String { return s }
+    if case .string(let s)? = v as? ZRColor { return s }
     if let arr = v as? [Double], arr.count >= 3 {
-        let a = arr.count > 3 ? arr[3] : 1
-        return "rgba(\(Int(floor(arr[0]))),\(Int(floor(arr[1]))),\(Int(floor(arr[2]))),\(a))"
+        return rgba2String(arr)
+    }
+    // A gradient or a pattern, which `getFill` and `getStroke` turn into black upstream.
+    if v is ZRColor || util.isGradientObject(v) || v is Pattern || v is PatternObjectBase {
+        return "#000"
+    }
+    if let object = v as? [String: Any], object["colorStops"] != nil || object["image"] != nil {
+        return "#000"
     }
     return nil
 }
 
-// Merge a raw `[String: Any]` option bag into a `TextStyleProps` — the port's stand-in for upstream's
-//   dynamic `extend(this.style, obj)` when a ZRText's style is set from an untyped option bag (graphic
-//   `type:'text'` elements, `el.attr(["style": {...}])`). Only keys present in the dict are written; raw
-//   values are String / Double / Int / [Double], coerced into the typed struct fields.
-private func mergeTextStyleFromDict(_ s: inout TextStyleProps, _ d: [String: Any]) {
-    func dbl(_ v: Any?) -> Double? {
-        if let x = v as? Double { return x }
-        if let x = v as? Int { return Double(x) }
-        if let x = v as? NSNumber { return x.doubleValue }
-        return nil
-    }
-    func dblArray(_ v: Any?) -> [Double]? {
-        if let a = v as? [Double] { return a }
-        if let a = v as? [Any] { let ds = a.compactMap { dbl($0) }; return ds.count == a.count ? ds : nil }
-        return nil
-    }
-    for (k, v) in d {
-        switch k {
-        case "text": s.text = v as? String
-        case "fill": s.fill = v as? String
-        case "stroke": s.stroke = v as? String
-        case "strokeNoScale": s.strokeNoScale = v as? Bool
-        case "font": s.font = v as? String
-        case "textFont": s.textFont = v as? String
-        case "fontFamily": s.fontFamily = v as? String
-        case "fontStyle": if let x = v as? String { s.fontStyle = FontStyle(rawValue: x) }
-        case "fontWeight":
-            if let x = v as? String {
-                switch x {
-                case "normal": s.fontWeight = .normal
-                case "bold": s.fontWeight = .bold
-                case "bolder": s.fontWeight = .bolder
-                case "lighter": s.fontWeight = .lighter
-                default: if let n = Double(x) { s.fontWeight = .number(n) }
-                }
-            }
-            else if let n = dbl(v) { s.fontWeight = .number(n) }
-        case "fontSize":
-            if let n = dbl(v) { s.fontSize = .number(n) }
-            else if let x = v as? String { s.fontSize = .string(x) }
-        case "align": if let x = v as? String { s.align = TextAlign(rawValue: x) }
-        case "verticalAlign": if let x = v as? String { s.verticalAlign = TextVerticalAlign(rawValue: x) }
-        case "opacity": s.opacity = dbl(v)
-        case "fillOpacity": s.fillOpacity = dbl(v)
-        case "strokeOpacity": s.strokeOpacity = dbl(v)
-        case "lineWidth": s.lineWidth = dbl(v)
-        case "lineDash":
-            if let a = dblArray(v) { s.lineDash = .values(a) }
-            else if let x = v as? String {
-                switch x {
-                case "solid": s.lineDash = .solid
-                case "dashed": s.lineDash = .dashed
-                case "dotted": s.lineDash = .dotted
-                default: break
-                }
-            }
-            else if let x = v as? Bool, !x { s.lineDash = .false }
-        case "lineDashOffset": s.lineDashOffset = dbl(v)
-        case "lineHeight": s.lineHeight = dbl(v)
-        case "width": s.width = dbl(v)
-        case "height": s.height = dbl(v)
-        case "overflow": s.overflow = v as? String
-        case "lineOverflow": s.lineOverflow = v as? String
-        case "ellipsis": s.ellipsis = v as? String
-        case "placeholder": s.placeholder = v as? String
-        case "truncateMinChar": s.truncateMinChar = dbl(v)
-        case "backgroundColor": if let x = v as? String { s.backgroundColor = .string(x) }
-        case "padding":
-            if let n = dbl(v) { s.padding = .number(n) }
-            else if let a = dblArray(v) { s.padding = .array(a) }
-        case "margin":
-            if let n = dbl(v) { s.margin = .number(n) }
-            else if let a = dblArray(v) { s.margin = .array(a) }
-        case "borderColor": s.borderColor = v as? String
-        case "borderWidth": s.borderWidth = dbl(v)
-        case "borderRadius":
-            if let n = dbl(v) { s.borderRadius = .number(n) }
-            else if let a = dblArray(v) { s.borderRadius = .array(a) }
-        case "shadowColor": s.shadowColor = v as? String
-        case "shadowBlur": s.shadowBlur = dbl(v)
-        case "shadowOffsetX": s.shadowOffsetX = dbl(v)
-        case "shadowOffsetY": s.shadowOffsetY = dbl(v)
-        case "textShadowColor": s.textShadowColor = v as? String
-        case "textShadowBlur": s.textShadowBlur = dbl(v)
-        case "textShadowOffsetX": s.textShadowOffsetX = dbl(v)
-        case "textShadowOffsetY": s.textShadowOffsetY = dbl(v)
-        case "x": s.x = dbl(v)
-        case "y": s.y = dbl(v)
-        case "tag": s.tag = v as? String
-        default: break
-        }
+/// `text + ''` for a text that may be given as a number or a boolean.
+func styleText(_ value: Any?) -> String? {
+    return value as? String
+        ?? util.numberValue(value).map { util.numberToString($0) }
+        ?? (value as? Bool).map { $0 ? "true" : "false" }
+}
+
+private func fontWeightFromValue(_ value: Any?) -> FontWeight? {
+    if let weight = value as? FontWeight { return weight }
+    if let n = util.numberValue(value) { return .number(n) }
+    switch value as? String {
+    case .none: return nil
+    case "normal": return .normal
+    case "bold": return .bold
+    case "bolder": return .bolder
+    case "lighter": return .lighter
+    case .some(let s): return Double(s).map { .number($0) }
     }
 }
 
+private func numbersFromValue(_ value: Any?) -> NumberOrNumberArray? {
+    if let numbers = value as? NumberOrNumberArray { return numbers }
+    if let n = util.numberValue(value) { return .number(n) }
+    if let arr = util.numberArrayValue(value), !arr.contains(where: { $0.isNaN }) { return .array(arr) }
+    return nil
+}
+
+private func numbersToAnimValue(_ numbers: NumberOrNumberArray?) -> Any? {
+    switch numbers {
+    case .none: return nil
+    case .some(.number(let n)): return n
+    case .some(.array(let arr)): return arr
+    }
+}
+
+private func richFromValue(_ value: Any?) -> [String: TextStylePropsPart]? {
+    if let rich = value as? [String: TextStylePropsPart] { return rich }
+    return (value as? [String: Any])?.compactMapValues { token in
+        if let part = token as? TextStylePropsPart { return part }
+        guard let bag = token as? [String: Any] else { return nil }
+        var part = TextStylePropsPart()
+        for (key, val) in bag {
+            if key == "width" {
+                part.width = util.numberValue(val).map { .number($0) } ?? styleString(val).map { .string($0) }
+            }
+            else {
+                part.textStyleSet(key, val)
+            }
+        }
+        return part
+    }
+}
+
+// upstream: `_mergeStyle` for a text style that is an option bag. `rich` is merged deeply.
+private func mergeStyleBag(_ target: [String: Any], _ source: [String: Any]) -> [String: Any] {
+    var result = target.merging(source) { $1 }
+    if var rich = richFromValue(target["rich"])?.mapValues({ $0.styleBag }),
+       let sourceRich = richFromValue(source["rich"]) {
+        for (name, part) in sourceRich {
+            rich[name] = (rich[name] ?? [:]).merging(part.styleBag) { $1 }
+        }
+        result["rich"] = rich
+    }
+    else if let targetRich = target["rich"], !util.isNull(targetRich), util.isNull(source["rich"]) {
+        result["rich"] = targetRich
+    }
+    return result
+}
+
+// upstream: class ZRText extends Displayable<TextProps> implements GroupLike
 public final class ZRText: Displayable, GroupLike {
 
     // upstream: type = 'text' — set in init (per-instance).
@@ -580,50 +689,26 @@ public final class ZRText: Displayable, GroupLike {
     //   (CommonStyleProps), so the rich style lives here (upstream `this.style` → `self.textStyle`).
     public var textStyle: TextStyleProps!
 
-    // upstream `ZRText.style` IS the text style, so a `{style: {...}}` animation must tween `textStyle`,
-    //   not the inherited common `style`. Route `animationGet/Set("style")` to a textStyle-backed accessor.
-    private lazy var _textStyleAnimationAccessor = TextStyleAnimationAccessor(self)
+    // Not a member upstream: `labelStyle.animateLabelValue` of ECharts adds `percent` to the object and
+    //   animates it.
+    public var percent: Double?
 
     public override func animationGet(_ key: String) -> Any? {
-        if key == "style" { return _textStyleAnimationAccessor }
-        return super.animationGet(key)
+        return key == "percent" ? self.percent : super.animationGet(key)
     }
 
     public override func animationSet(_ key: String, _ value: Any?) {
-        if key == "style" {
+        if key == "percent" {
+            self.percent = util.numberValue(value)
+            return
+        }
+        if key == "style", let s = value as? TextStyleProps {
             // Whole-style assign (the non-animated branch): accept the typed textStyle.
-            if let s = value as? TextStyleProps {
-                self.textStyle = s
-                self.dirtyStyle()
-            }
+            self.textStyle = s
+            self.dirtyStyle()
             return
         }
         super.animationSet(key, value)
-    }
-
-    // upstream: ZRText inherits Displayable's `attrKV`, whose `style` branch is `extend(this.style, value)`
-    //   — a plain per-key copy from the option object onto `this.style` (which for a ZRText IS the text
-    //   style). In this port a text element's style arrives as a raw `[String: Any]` option bag via
-    //   `attr(...)` (e.g. graphic component's `applyUpdateTransitionStatic`). Displayable.attrKV would cast
-    //   that dict to a `CommonStyleProps` (cast fails → empty) and call the WRONG `useStyle(CommonStyleProps)`
-    //   overload, silently dropping `text`/`font`/`fill`/... So override here to MERGE the dict into
-    //   `textStyle` (mirrors Path.attrKV's partial-dict `style` branch), or accept a full typed style.
-    internal override func attrKV(_ key: String, _ value: Any?) {
-        if key == "style", let partial = value as? [String: Any] {
-            if self.textStyle == nil {
-                self.useStyle(TextStyleProps())
-            }
-            var s = self.textStyle!
-            mergeTextStyleFromDict(&s, partial)
-            self.textStyle = s
-            self.dirtyStyle()
-        }
-        else if key == "style", let typed = value as? TextStyleProps {
-            self.useStyle(typed)
-        }
-        else {
-            super.attrKV(key, value)
-        }
     }
 
     /// How to handling label overlap. hidden:
@@ -670,9 +755,8 @@ public final class ZRText: Displayable, GroupLike {
                     self.useStyle(s)
                 }
                 else {
-                    // note (language): upstream JS always passes a style object; a non-`TextStyleProps`
-                    //   value has no analogue, so fall back to an empty style (defensive, semantically equivalent).
                     self.useStyle(TextStyleProps())
+                    self._setStyleObj(value)
                 }
             }
             else {
@@ -705,133 +789,124 @@ public final class ZRText: Displayable, GroupLike {
         return style
     }
 
+    // upstream has one `useStyle`: whatever the given object has, it replaces the style as a whole.
+    public override func useStyle(_ obj: CommonStyleProps) {
+        var style = TextStyleProps()
+        style.commonStyle = obj
+        style.zrStyleMagic = false
+        self.useStyle(style)
+    }
+
     /// Replace style property. OVERLOAD of Displayable.useStyle(CommonStyleProps).
     public func useStyle(_ obj: TextStyleProps) {
         var obj = obj
         if !obj.zrStyleMagic {
             obj = self.createStyle(obj)
         }
+        self._detachStyleAnimators()
         self.textStyle = obj
-        self._syncCommonStyle()
         self.dirtyStyle()
     }
 
-    // ───────────────────────────── state textStyle readback (interaction layer) ─────────────────────────────
-    //
-    // upstream: ZRText's per-state style lives in `state.style` (the SAME untyped bag every Displayable
-    //   uses), and `Displayable._applyStateObj` (Displayable.ts:503-604) applies it on `useState`:
-    //   `targetStyle = mergeStyle(createStyle(), normalState.style); mergeStyle(targetStyle, state.style)`
-    //   then `useStyle(targetStyle)`. In this port a `ZRText`'s style is the typed `textStyle`
-    //   side-channel (not the inherited `Displayable.style`), and `label/labelStyle.swift`'s
-    //   `setLabelStyle`/`setLabelText` write the per-state text style into `ElementState.textStyle`
-    //   (the additive typed field), NOT into the generic `ElementState.style` bag. The collapsed base
-    //   state engine (Element `useState`/`useStates` → `_stateApply`/`_computeRestoreTarget`) only
-    //   applies `state.props`, so it never reads that `textStyle` back. This override closes that seam:
-    //   after the base applies the state (and after the HOST propagates the state down via
-    //   `Element.useState`/`useStates`), re-derive `self.textStyle` = normal ⊕ each active state's
-    //   `textStyle`, so a hovered/highlighted/selected labeled datum's label restyles (color / size /
-    //   weight) per `emphasis.label` / `blur.label` / `select.label`, and restores on downplay.
-    //
-    // NOTE: the per-state `textStyle` is read straight from `self.states[name]` (not via `stateProxy`).
-    //   `setLabelStyle` writes it onto `self.ensureState(name).textStyle`, and — matching upstream, where
-    //   the dynamically-bound `elementStateProxy(textContent, ...)` returns that same `textContent`
-    //   state object — the style content is identical; reading the state directly also side-steps the
-    //   host-bound proxy `setLabelStyle` copies onto the text (a documented `setDefaultStateProxy`
-    //   note), whose default color-lift targets the generic `.style` bag, not `.textStyle`.
-
-    // Saved pristine (normal) textStyle for state restoration — the ZRText analogue of
-    //   `Displayable._normalState.style`. Snapshotted on first state entry, cleared on return to normal.
-    private var _normalTextStyle: TextStyleProps?
-
-    @discardableResult
-    public override func useState(
-        _ stateName: String,
-        _ keepCurrentStates: Bool? = nil,
-        _ noAnimation: Bool? = nil,
-        _ forceUseHoverLayer: Bool? = nil
-    ) -> ElementState? {
-        // Save BEFORE `super`: the base state engine may install an animated `style.opacity` target
-        // immediately. Reading `textStyle` afterwards would then mistake blur's 0.1 opacity for the
-        // normal value, so a later cross-item hover permanently restores to the blurred style.
-        if stateName != PRESERVED_NORMAL_STATE,
-           self.currentStates.isEmpty,
-           self._normalTextStyle == nil {
-            self._normalTextStyle = self.textStyle ?? TextStyleProps()
-        }
-        let result = super.useState(stateName, keepCurrentStates, noAnimation, forceUseHoverLayer)
-        self._applyStateTextStyle()
-        return result
+    // upstream has a single `state.style`. Here `label/labelStyle.swift` writes the style of a label into
+    //   the typed `ElementState.textStyle`. If a state also has the untyped `style`, then its fields win.
+    internal override func _hasStyle(_ state: ElementState) -> Bool {
+        return state.textStyle != nil || super._hasStyle(state)
     }
 
-    public override func useStates(
-        _ states: [String],
-        _ noAnimation: Bool? = nil,
-        _ forceUseHoverLayer: Bool? = nil
-    ) {
-        // Same ordering requirement as `useState`: snapshot the pristine text style before the
-        // inherited transition mutates the text-style-backed animation accessor.
-        if !states.isEmpty,
-           self.currentStates.isEmpty,
-           self._normalTextStyle == nil {
-            self._normalTextStyle = self.textStyle ?? TextStyleProps()
+    internal override func _getStatePart(_ state: ElementState, _ targetName: String) -> [String: Any]? {
+        let part = super._getStatePart(state, targetName)
+        if targetName == "style", let textStyle = state.textStyle {
+            return mergeStyleBag(textStyle.styleBag, part ?? [:])
         }
-        super.useStates(states, noAnimation, forceUseHoverLayer)
-        self._applyStateTextStyle()
+        return part
     }
 
-    /// Re-derive `textStyle` from the pristine normal snapshot overlaid with each currently-active
-    /// state's `ElementState.textStyle` (mirror of `Displayable._applyStateObj`'s style merge, but for
-    /// the typed `textStyle` side-channel). Restores the normal snapshot when no states are active.
-    private func _applyStateTextStyle() {
-        if self.currentStates.isEmpty {
-            // Restore to normal (mirror `_applyStateObj`'s `needsRestoreToNormal` → `useStyle(normal)`).
-            if let normal = self._normalTextStyle {
-                self.useStyle(normal)
-                self._normalTextStyle = nil
+    internal override func _mergeStateStyle(_ targetStyle: inout CommonStylePropsLike, _ state: ElementState) {
+        guard var style = targetStyle as? TextStyleProps else { return }
+        style = self._mergeStyle(style, state.textStyle)
+        for (key, value) in state.style ?? [:] {
+            if key == "rich", let rich = richFromValue(value) {
+                var richStyle = TextStyleProps()
+                richStyle.rich = rich
+                style = self._mergeStyle(style, richStyle)
             }
-            return
-        }
-        // The pristine snapshot is taken before `super.useState(s)` mutates animated state props.
-        // Keep this fallback for callers that establish `currentStates` outside the overrides.
-        let normal = self._normalTextStyle ?? (self.textStyle ?? TextStyleProps())
-        if self._normalTextStyle == nil {
-            self._normalTextStyle = normal
-        }
-        var target = normal
-        for name in self.currentStates {
-            let state = self.states[name]
-            // Upstream `extend(targetStyle, state.style)` treats an authored `null` as a value, so
-            // custom text emphasis can clear normal truncation (`overflow: null`). The typed optional
-            // cannot distinguish that from an omitted key; preserve the raw state bag's distinction.
-            if state?.style?["overflow"] is NSNull {
-                target.overflow = nil
+            else if key == "rich" && util.isNull(value) {
+                continue
             }
-            if let stateTextStyle = state?.textStyle {
-                extendTextStyle(&target, stateTextStyle)   // upstream `_mergeStyle` == `extend`
+            else {
+                style.animationSet(key, value)
             }
         }
-        // Keep the live layout position (x/y) — `setLabelStyle` preserves x/y across a restyle, and the
-        //   per-state textStyle never carries them.
-        if let x = self.textStyle?.x { target.x = x }
-        if let y = self.textStyle?.y { target.y = y }
-        self.useStyle(target)
+        targetStyle = style
     }
 
-    // Mirror the CommonStyleProps subset of `textStyle` into the inherited `Displayable.style` so the
-    // inherited machinery (shouldBePainted / getPaintRect) reads correct shadow / opacity.
-    // a Swift-only bridge — upstream has a single `this.style` object.
-    private func _syncCommonStyle() {
-        var c = CommonStyleProps()
-        c.shadowBlur = self.textStyle.shadowBlur
-        c.shadowOffsetX = self.textStyle.shadowOffsetX
-        c.shadowOffsetY = self.textStyle.shadowOffsetY
-        c.shadowColor = self.textStyle.shadowColor
-        c.opacity = self.textStyle.opacity
-        c.zrStyleMagic = self.textStyle.zrStyleMagic
-        self.style = c
+    internal override func _mergeStates(_ states: [ElementState]) -> ElementState {
+        let mergedState = super._mergeStates(states)
+        if states.count == 1 {
+            mergedState.textStyle = states[0].textStyle
+            return mergedState
+        }
+        var mergedStyle: [String: Any]?
+        for i in 0..<states.count {
+            if let style = self._getStatePart(states[i], "style") {
+                mergedStyle = mergeStyleBag(mergedStyle ?? [:], style)
+            }
+        }
+        if mergedStyle != nil {
+            mergedState.style = mergedStyle
+        }
+        return mergedState
+    }
+
+    // a view of `textStyle` — upstream has a single `this.style` object (see Displayable.style).
+    public override var style: CommonStyleProps! {
+        get { return self.textStyle?.commonStyle }
+        set {
+            if let newValue = newValue { self.textStyle?.commonStyle = newValue }
+        }
+    }
+
+    internal override var _styleOpacity: Double? {
+        return self.textStyle?.opacity
+    }
+
+    public override var styleBlend: String? {
+        get { return self.textStyle?.blend }
+        set { self.textStyle?.blend = newValue }
+    }
+
+    internal override var _styleObject: CommonStylePropsLike? {
+        get { return self.textStyle }
+        set {
+            if let newValue = newValue as? TextStyleProps { self.textStyle = newValue }
+        }
+    }
+
+    internal override func _getStyleKV(_ key: String) -> Any? {
+        return self.textStyle?.animationGet(key)
+    }
+
+    internal override func _setStyleKV(_ key: String, _ value: Any?) {
+        self.textStyle?.animationSet(key, value)
+    }
+
+    internal override func _setStyleObj(_ value: Any?) {
+        if let s = value as? TextStyleProps {
+            // upstream extends the current style. A complete typed style replaces the values of it.
+            self.textStyle = s.zrStyleMagic ? s : self.createStyle(s)
+            self.dirtyStyle()
+        }
+        else {
+            super._setStyleObj(value)
+        }
     }
 
     public func childrenRef() -> [Element] {
+        return self._children
+    }
+
+    public override func activeChildrenRef() -> [Element]? {
         return self._children
     }
 
@@ -987,7 +1062,7 @@ public final class ZRText: Displayable, GroupLike {
 
     // upstream: protected _mergeStyle(targetStyle: TextStyleProps, sourceStyle: TextStyleProps)
     //   OVERLOAD (not override) of Displayable._mergeStyle(inout CommonStyleProps, CommonStyleProps)
-    //   — different param/return types. Used by the (deferred) states machinery.
+    //   — different param/return types. Used by the states machinery.
     @discardableResult
     internal func _mergeStyle(_ targetStyle: TextStyleProps, _ sourceStyle: TextStyleProps?) -> TextStyleProps {
         guard let sourceStyle = sourceStyle else {
@@ -1494,11 +1569,10 @@ public final class ZRText: Displayable, GroupLike {
 
         if isPlainOrGradientBg {
             // rectStyle.fill = textBackgroundColor as string || null
-            if case .some(.string(let s)) = textBackgroundColor {
-                rectEl!.pathStyle.fill = .string(s)
-            }
-            else {
-                rectEl!.pathStyle.fill = nil
+            switch textBackgroundColor {
+            case .some(.string(let color)): rectEl!.pathStyle.fill = .string(color)
+            case .some(.gradient(let gradient)): rectEl!.pathStyle.fill = gradient
+            default: rectEl!.pathStyle.fill = nil
             }
             rectEl!.pathStyle.fillOpacity = util.retrieve2(style.fillOpacity, 1)
         }
@@ -1603,14 +1677,14 @@ public func parseFontSize(_ fontSize: NumberOrString?) -> String {
     // else if (!isNaN(+fontSize))
     switch fontSize {
     case .some(.number(let n)):
-        if !n.isNaN { return zrNumberToString(n) + "px" }
+        if !n.isNaN { return util.numberToString(n) + "px" }
     case .some(.string(let s)):
         // +fontSize valid → fontSize + 'px' (keep the original string form)
         if let n = Double(s), !n.isNaN { return s + "px" }
     case .none:
         break    // +undefined = NaN
     }
-    return zrNumberToString(DEFAULT_FONT_SIZE) + "px"
+    return util.numberToString(DEFAULT_FONT_SIZE) + "px"
 }
 
 // upstream: function setSeparateFont(targetStyle: TSpanStyleProps, sourceStyle: TextStylePropsPart)
@@ -1681,9 +1755,8 @@ func getStroke(_ stroke: String?, _ lineWidth: Double? = nil) -> String? {
     if stroke == nil || (lineWidth != nil && lineWidth! <= 0) || stroke == "transparent" || stroke == "none" {
         return nil
     }
-    // upstream `(stroke as any).image || (stroke as any).colorStops ? '#000' : stroke` —
-    //   gradient/pattern strokes return '#000'. `stroke` is typed `String` here, so that branch is
-    //   unreachable (gradient/pattern text stroke not representable).
+    // upstream `(stroke as any).image || (stroke as any).colorStops ? '#000' : stroke`, see
+    //   `textAnimValueToColorString`.
     return stroke
 }
 
@@ -1692,8 +1765,8 @@ func getFill(_ fill: String?) -> String? {
     if fill == nil || fill == "none" {
         return nil
     }
-    // upstream `(fill as any).image || (fill as any).colorStops ? '#000' : fill` —
-    //   gradient/pattern fills return '#000'. `fill` is `String` here, so that branch is unreachable.
+    // upstream `(fill as any).image || (fill as any).colorStops ? '#000' : fill`, see
+    //   `textAnimValueToColorString`.
     return fill
 }
 
@@ -1730,9 +1803,7 @@ func needDrawBackground<U: TextStylePropsPartLike>(_ style: U) -> Bool {
 // extend(target, source) over TextStyleProps' known fields (value-copy of non-nil fields).
 // upstream `extend` copies all own enumerable keys (dynamic bag); here we copy the known
 //   fields only. `rich` is copied shallowly (the deep-merge of rich is handled by `_mergeStyle`).
-// widened `internal` -> `public` so `label/labelStyle.swift` (EChartsKit module) can reuse
-//   it for `createTextStyle`'s `specifiedTextStyle && extend(textStyle, specifiedTextStyle)` line
-//   instead of re-implementing an equivalent 40-field merge.
+// `public`: label/labelStyle.swift uses it for `extend(textStyle, specifiedTextStyle)`.
 public func extendTextStyle(_ target: inout TextStyleProps, _ source: TextStyleProps) {
     if source.text != nil { target.text = source.text }
     if source.fill != nil { target.fill = source.fill }
@@ -1855,7 +1926,10 @@ private func asNumberArray(_ v: NumberOrNumberArray?) -> [Double]? {
 private func normalizeCssArrayPadding(_ v: NumberOrNumberArray) -> [Double] {
     switch v {
     case .number(let n): return util.normalizeCssArray(n)
-    case .array(let a): return util.normalizeCssArray(a)
+    case .array(let a):
+        let padding = util.normalizeCssArray(a)
+        // the missing sides of an array with one entry or none are `undefined` upstream.
+        return padding.count < 4 ? padding + [Double](repeating: 0, count: 4 - padding.count) : padding
     }
 }
 
@@ -1870,22 +1944,15 @@ private func zrFontWeightString(_ w: FontWeight?) -> String {
     case .some(.bold): return "bold"
     case .some(.bolder): return "bolder"
     case .some(.lighter): return "lighter"
-    case .some(.number(let n)): return zrNumberToString(n)
+    case .some(.number(let n)): return util.numberToString(n)
     }
-}
-private func zrNumberToString(_ n: Double) -> String {
-    if n.isFinite && n == n.rounded() { return String(Int(n)) }
-    return String(n)
 }
 
 // upstream: export default ZRText;
 
 
 // ============================================================================================
-// note (provenance) — graphic/helper/parseText.ts is ported INLINE below (not as a separate
-//   `Graphic/Helper/parseText.swift` file). The full layout engine (wrap / truncate / rich-text token
-//   measurement — `truncateText` / `parsePlainText` / `parseRichText` and their support types) lives in
-//   this fence. Move it to its own file if/when the helper directory is split out.
+// graphic/helper/parseText.ts is ported below, not in a file of its own.
 // ============================================================================================
 
 // upstream: export type CalcInnerTextOverflowAreaOut = { baseX; baseY; outerWidth?; outerHeight? }
@@ -1968,7 +2035,7 @@ public enum parseText {
     // upstream: interface InnerPreparedTruncateOption (the prepared options bag).
     fileprivate final class PreparedTruncateOption {
         var maxIterations: Int = 2
-        var minChar: Int = 0
+        var minChar: Double = 0
         var placeholder: String = ""
         var ellipsis: String = ""
         var ellipsisWidth: Double = 0
@@ -1999,7 +2066,9 @@ public enum parseText {
         _ maxIterations: Int? = nil
     ) -> String {
         var out = TruncateOut()
-        truncateText2(&out, text, containerWidth, font, ellipsis, minChar, placeholder, maxIterations)
+        truncateText2(
+            &out, text, containerWidth, font, ellipsis, minChar.map { Double($0) }, placeholder, maxIterations
+        )
         return out.text
     }
 
@@ -2010,7 +2079,7 @@ public enum parseText {
         _ containerWidth: Double,
         _ font: String?,
         _ ellipsis: String?,
-        _ minChar: Int?,
+        _ minChar: Double?,
         _ placeholder: String?,
         _ maxIterations: Int?
     ) {
@@ -2042,7 +2111,7 @@ public enum parseText {
         _ containerWidth: Double,
         _ font: String?,
         _ ellipsis: String?,
-        _ minChar: Int?,
+        _ minChar: Double?,
         _ placeholder: String?,
         _ maxIterations: Int?
     ) -> PreparedTruncateOption {
@@ -2062,7 +2131,7 @@ public enum parseText {
         let containerWidth = Swift.max(0, containerWidth - 1)   // Reserve some gap.
         var contentWidth = containerWidth
         var i = 0
-        while i < minChar && contentWidth >= ascCharWidth {
+        while Double(i) < minChar && contentWidth >= ascCharWidth {
             contentWidth -= ascCharWidth
             i += 1
         }
@@ -2118,11 +2187,17 @@ public enum parseText {
             let subLength = j == 0
                 ? estimateLength(textLine, contentWidth, fontMeasureInfo)
                 : (lineWidth > 0
-                    ? Int(Foundation.floor(Double(textLine.count) * contentWidth / lineWidth))
+                    ? Int(Foundation.floor(Double(textLine.utf16.count) * contentWidth / lineWidth))
                     : 0)
 
             // textLine.substr(0, subLength)
-            textLine = String(textLine.prefix(subLength))
+            // lengths are UTF-16 units, as in JS. A cut between the two halves of a surrogate
+            //   pair takes the whole character away; upstream leaves half of it, which draws as a box.
+            var units = Array(textLine.utf16.prefix(subLength))
+            if let last = units.last, UTF16.isLeadSurrogate(last) {
+                units.removeLast()
+            }
+            textLine = String(decoding: units, as: UTF16.self)
             lineWidth = ZRenderKit.text.measureWidth(fontMeasureInfo, textLine)
             j += 1
         }
@@ -2202,10 +2277,11 @@ public enum parseText {
 
         // Truncate lines.
         if contentHeight > height! && truncateLineOverflow {
-            let lineCount = Int(Foundation.floor(height! / lineHeight))
+            let lineCount = Foundation.floor(height! / lineHeight)
 
-            isTruncated = isTruncated || (lines.count > lineCount)
-            lines = Array(lines.prefix(Swift.max(0, lineCount)))
+            isTruncated = isTruncated || (Double(lines.count) > lineCount)
+            // `lineCount` is not a finite number when lineHeight is 0.
+            lines = Array(lines.prefix(Int(Swift.max(0, Swift.min(lineCount, Double(lines.count))))))
             contentHeight = Double(lines.count) * lineHeight
             // TODO (upstream): show ellipsis for line truncate.
         }
@@ -2213,7 +2289,7 @@ public enum parseText {
         if !text.isEmpty && truncate, let width = width {
             let options = prepareTruncateOptions(
                 width, font, style.ellipsis,
-                style.truncateMinChar.map { Int($0) }, style.placeholder, nil
+                style.truncateMinChar, style.placeholder, nil
             )
             // Having every line has '...' when truncate multiple lines.
             var singleOut = TruncateLineOut()
@@ -2404,10 +2480,8 @@ public enum parseText {
                     if tokenWidthNotSpecified {
                         // FIXME (upstream): if bg image not loaded and textWidth not specified,
                         //   getBoundingRect() will be incorrect.
-                        // TODO: the `backgroundColor.image` → token-width-from-image-size branch
-                        //   requires the image-loading seam (imageHelper.findExistImage / isImageReady),
-                        //   which is the canvas/browser image cache (CONVENTIONS §9), not ported.
-                        //   Token width falls back to its measured text width below.
+                        // TODO: without a width the token does not take the width of its `backgroundColor.image`
+                        //   (`imageHelper.findExistImage` / `isImageReady` are not ported), only that of its text.
                     }
 
                     let remainTruncWidth: Double? = (truncate && topWidth != nil) ? topWidth! - lineWidth : nil
@@ -2422,7 +2496,7 @@ public enum parseText {
                             truncateText2(
                                 &tmpTruncateOut,
                                 token.text, remain - paddingH, font, style.ellipsis,
-                                style.truncateMinChar.map { Int($0) }, nil, nil
+                                style.truncateMinChar, nil, nil
                             )
                             token.text = tmpTruncateOut.text
                             contentBlock.isTruncated = contentBlock.isTruncated || tmpTruncateOut.isTruncated
@@ -2567,11 +2641,11 @@ public enum parseText {
     }
 
     // upstream: const breakCharMap = reduce(',&?/;] '.split(''), ...)
-    fileprivate static let breakCharMap: Set<Character> = [",", "&", "?", "/", ";", "]", " "]
+    fileprivate static let breakCharMap: Set<UInt16> = Set(",&?/;] ".utf16)
 
     // upstream: function isWordBreakChar(ch)
-    fileprivate static func isWordBreakChar(_ ch: Character, _ code: Int) -> Bool {
-        if isAlphabeticLetter(code) {
+    fileprivate static func isWordBreakChar(_ ch: UInt16) -> Bool {
+        if isAlphabeticLetter(Int(ch)) {
             return breakCharMap.contains(ch)
         }
         return true
@@ -2593,31 +2667,36 @@ public enum parseText {
     ) -> WrapResult {
         var lines: [String] = []
         var linesWidths: [Double] = []
-        var line = ""
-        var currentWord = ""
+        var line: [UInt16] = []
+        var currentWord: [UInt16] = []
         var currentWordWidth: Double = 0
         var accumWidth: Double = 0
         let fontMeasureInfo = ZRenderKit.text.ensureFontMeasureInfo(font)
 
         // Iterate by UTF-16 code units to match JS charAt/charCodeAt semantics.
+        // the two halves of a surrogate pair are one step of the loop, with the width upstream
+        //   gives to both. Upstream can break a line between them, which draws two boxes.
         let units = Array(text.utf16)
-        for i in 0..<units.count {
+        var i = 0
+        while i < units.count {
+            let isPair = UTF16.isLeadSurrogate(units[i])
+                && i + 1 < units.count && UTF16.isTrailSurrogate(units[i + 1])
+            let ch = units[i..<(isPair ? i + 2 : i + 1)]
             let unit = units[i]
-            let scalar = Unicode.Scalar(unit)
-            let ch: Character = scalar.map { Character($0) } ?? " "
+            i += ch.count
             if unit == 0x0A {   // '\n'
                 if !currentWord.isEmpty {
                     line += currentWord
                     accumWidth += currentWordWidth
                 }
-                lines.append(line)
+                lines.append(String(decoding: line, as: UTF16.self))
                 linesWidths.append(accumWidth)
-                line = ""; currentWord = ""; currentWordWidth = 0; accumWidth = 0
+                line = []; currentWord = []; currentWordWidth = 0; accumWidth = 0
                 continue
             }
 
-            let chWidth = ZRenderKit.text.measureCharWidth(fontMeasureInfo, Double(unit))
-            let inWord = isBreakAll ? false : !isWordBreakChar(ch, Int(unit))
+            let chWidth = ZRenderKit.text.measureCharWidth(fontMeasureInfo, Double(unit)) * Double(ch.count)
+            let inWord = isBreakAll ? false : !isWordBreakChar(unit)
 
             let exceeds = lines.isEmpty
                 ? (lastAccumWidth + accumWidth + chWidth > lineWidth)
@@ -2627,14 +2706,14 @@ public enum parseText {
                 if accumWidth == 0 {    // If nothing appended yet.
                     if inWord {
                         // The word is still too long for one line — force break the word.
-                        lines.append(currentWord)
+                        lines.append(String(decoding: currentWord, as: UTF16.self))
                         linesWidths.append(currentWordWidth)
-                        currentWord = String(ch)
+                        currentWord = Array(ch)
                         currentWordWidth = chWidth
                     }
                     else {
                         // lineWidth is too small for ch.
-                        lines.append(String(ch))
+                        lines.append(String(decoding: ch, as: UTF16.self))
                         linesWidths.append(chWidth)
                     }
                 }
@@ -2643,31 +2722,31 @@ public enum parseText {
                         if line.isEmpty {
                             // The one word is still too long for one line — force break.
                             line = currentWord
-                            currentWord = ""
+                            currentWord = []
                             currentWordWidth = 0
                             accumWidth = currentWordWidth
                         }
 
-                        lines.append(line)
+                        lines.append(String(decoding: line, as: UTF16.self))
                         linesWidths.append(accumWidth - currentWordWidth)
 
                         // Break the whole word.
-                        currentWord += String(ch)
+                        currentWord += ch
                         currentWordWidth += chWidth
-                        line = ""
+                        line = []
                         accumWidth = currentWordWidth
                     }
                     else {
                         // Append lastWord if have.
                         if !currentWord.isEmpty {
                             line += currentWord
-                            currentWord = ""
+                            currentWord = []
                             currentWordWidth = 0
                         }
-                        lines.append(line)
+                        lines.append(String(decoding: line, as: UTF16.self))
                         linesWidths.append(accumWidth)
 
-                        line = String(ch)
+                        line = Array(ch)
                         accumWidth = chWidth
                     }
                 }
@@ -2678,18 +2757,18 @@ public enum parseText {
             accumWidth += chWidth
 
             if inWord {
-                currentWord += String(ch)
+                currentWord += ch
                 currentWordWidth += chWidth
             }
             else {
                 // Append whole word.
                 if !currentWord.isEmpty {
                     line += currentWord
-                    currentWord = ""
+                    currentWord = []
                     currentWordWidth = 0
                 }
                 // Append character.
-                line += String(ch)
+                line += ch
             }
         }
 
@@ -2698,7 +2777,7 @@ public enum parseText {
             line += currentWord
         }
         if !line.isEmpty {
-            lines.append(line)
+            lines.append(String(decoding: line, as: UTF16.self))
             linesWidths.append(accumWidth)
         }
 
@@ -2754,7 +2833,7 @@ public enum parseText {
     fileprivate static let tmpCITCTextRect = BoundingRect(0, 0, 0, 0)
 
     // upstream: export function tSpanCreateBoundingRect2(style, contentWidth, contentHeight,
-    //   forceLineWidth): BoundingRect  — ported in full (depends only on contain/text, which is ported).
+    //   forceLineWidth): BoundingRect
     public static func tSpanCreateBoundingRect2(
         _ style: TSpanStyleProps,
         _ contentWidth: Double,

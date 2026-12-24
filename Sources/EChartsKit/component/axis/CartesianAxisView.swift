@@ -23,29 +23,17 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';                 -> `util.*` (ZRenderKit).
-//   import * as graphic from '../../util/graphic';                   -> `graphic.*` is NOT ported as a
-//     namespace. `graphic.Group` / `graphic.Line` are the ZRenderKit `Group` / `Line`. The echarts
-//     wrappers `graphic.subPixelOptimizeLine` (which delegates to the value-returning
-//     `subPixelOptimizeNS.subPixelOptimizeLine`) is reproduced below (see the `subPixelOptimizeLine`
-//     free function); `graphic.groupTransition` is the ported top-level `groupTransition`
-//     (util/graphic.swift), called in `render`.
+//   import * as graphic from '../../util/graphic';                   -> `Group` / `Line` (ZRenderKit),
+//     `subPixelOptimizeLine` (below), `groupTransition` (util/graphic.swift).
 //   import AxisView from './AxisView';                               -> `AxisView` (component/axis/AxisView.swift).
-//     `AxisView` is ported (base class of this view). Public API used here:
-//     `open class AxisView: ComponentView` with an overridable `type: String`,
-//     `axisPointerClass: String`, `open func render(_ model: ComponentModel, _ ecModel: GlobalModel,
-//     _ api: ExtensionAPI, _ payload: Payload)`, and `open func remove(_ ecModel: GlobalModel,
-//     _ api: ExtensionAPI)`.
 //   import {rectCoordAxisBuildSplitArea, rectCoordAxisHandleRemove} from './axisSplitHelper';
-//     -> note: `axisSplitHelper` is not ported as a standalone module; `rectCoordAxisBuildSplitArea`
-//        and `rectCoordAxisHandleRemove` are ported inline in this file (see the splitArea builder and
-//        `rectCoordAxisHandleRemove` below).
+//     -> `axisSplitHelper` has no file of its own; both functions are at the end of this file.
 //   import GlobalModel from '../../model/Global';                    -> `GlobalModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';              -> `ExtensionAPI`.
 //   import CartesianAxisModel from '../../coord/cartesian/AxisModel'; -> `CartesianAxisModel`.
 //   import GridModel from '../../coord/cartesian/GridModel';          -> `GridModel`.
 //   import { Payload } from '../../util/types';                       -> `Payload` (util/types.swift).
-//   import { getAxisBreakHelper } from './axisBreakHelper';           -> TODO: requires
-//     `component/axis/axisBreakHelper` (axis break feature), not ported. `breakArea` builder deferred below.
+//   import { getAxisBreakHelper } from './axisBreakHelper';           -> not used, see the `breakArea` builder.
 //   import { shouldAxisShow } from '../../coord/axisHelper';          -> `axisHelper.shouldAxisShow`.
 
 // upstream: const selfBuilderAttrs = ['splitArea', 'splitLine', 'minorSplitLine', 'breakArea'] as const;
@@ -77,7 +65,7 @@ open class CartesianAxisView: AxisView {
     // upstream: axisSplitHelper `const inner = makeInner<{ splitAreaColors: HashMap<number> }, AxisView>()`
     //   — the makeInner inner store keyed on the axis view. Ported as a stored property (same observable
     //   effect): the splitArea builder reads it for color/anid continuity across re-renders and writes it
-    //   back; `remove()` clears it (`rectCoordAxisHandleRemove`). Delete when `axisSplitHelper.swift` lands.
+    //   back; `remove()` clears it (`rectCoordAxisHandleRemove`).
     fileprivate var _splitAreaColors: [Double: Int]?
 
     /**
@@ -104,16 +92,13 @@ open class CartesianAxisView: AxisView {
 
         // upstream: this._axisGroup.add(axisModel.axis.axisBuilder.group);
         //   `axisModel.axis` is typed `Any` (see AxisBaseModel.axis) → downcast to `Axis2D`.
-        //   `Axis2D.axisBuilder` is the `AxisBuilder` (component/axis/AxisBuilder.swift, ported).
         //   `AxisBuilder.group: Group` is the built axisLine / ticks / labels group read here.
         _ = self._axisGroup.add((axisModel.axis as! Axis2D).axisBuilder.group)
 
         // upstream: zrUtil.each(selfBuilderAttrs, function (name) { ... }, this);
         for name in selfBuilderAttrs {
             // upstream: if (axisModel.get([name, 'show']))
-            //   JS truthy check on the option value; coerced to Bool (all four `show`
-            //   flags are booleans).
-            if (axisModel.get([name, "show"]) as? Bool) == true {
+            if number.jsTruthy(axisModel.get([name, "show"])) {
                 axisElementBuilders[name]!(
                     self, self._axisGroup, axisModel,
                     axisModel.getCoordSysModel() as! GridModel, api
@@ -130,26 +115,8 @@ open class CartesianAxisView: AxisView {
 
         if !isInitialSortFromBarRacing {
             // upstream: graphic.groupTransition(oldAxisGroup, this._axisGroup, axisModel);
-            //   `graphic.groupTransition` is ported as the top-level free func `groupTransition`
-            //   (util/graphic.swift): it matches old/new elements by `anid` and animates the
-            //   transition (`updateProps`). `oldAxisGroup` is nil on the first render — the
-            //   nil-guard lives inside `groupTransition`, matching upstream's `if (!g1 || !g2)`.
-            //   only the `x` / `y` / `rotation` props actually interpolate today (axis
-            //   labels — the bar-racing case). The `shape` leg does NOT tween: `getAnimatableProps`
-            //   puts a whole `PathShape` STRUCT under the "shape" key, and `animateToShallow`'s
-            //   recursion guard is `util.isObject`, which is false for a struct — so the track is
-            //   classified VALUE_TYPE_UNKOWN / `discrete` and `Animator.start()` sets it straight to
-            //   the final value (correct final geometry, instant instead of tweened). Shape-carrying
-            //   axis elements (splitLine `line_*`, minorSplitLine `minor_line_*`, splitArea `area_*`,
-            //   AxisBuilder's axisLine / ticks) therefore snap.
-            // TODO: shape transition is discrete — the nested `getAnimatableProps` declared
-            //   inside the body of the top-level `groupTransition` (util/graphic.swift, ~line 337;
-            //   there is no file-scope `getAnimatableProps` symbol) must emit `shape` as a scalar
-            //   `[String: Any]` sub-bag (the TreeView `bezierShapeDict` / ParallelView / SankeyView
-            //   precedent) so `animateToShallow` recurses into `ShapeAnimationAccessor`; that needs
-            //   a key-enumeration hook on
-            //   `protocol PathShape` (ZRenderKit/Graphic/Path.swift). Provider-side fix, tracked
-            //   separately; drop this marker once it lands.
+            //   `oldAxisGroup` is nil on the first render — the nil-guard lives inside `groupTransition`,
+            //   matching upstream's `if (!g1 || !g2)`.
             groupTransition(oldAxisGroup, self._axisGroup, axisModel)
         }
 
@@ -159,7 +126,7 @@ open class CartesianAxisView: AxisView {
     // upstream: remove() { rectCoordAxisHandleRemove(this); }
     //   The base `AxisView.remove(ecModel, api)` carries the two args (ignored upstream); the signature
     //   is matched here so it overrides. `rectCoordAxisHandleRemove` clears the cached splitArea colors —
-    //   ported inline against the `_splitAreaColors` store (see the store note above).
+    //   see `_splitAreaColors`.
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         rectCoordAxisHandleRemove(self)
     }
@@ -200,10 +167,13 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
         else {
             lineColors = [lineColorsRaw]
         }
+        // Guard `lineCount % lineColors.count` against an explicit empty `color: []` — Swift `%` by zero
+        //   traps. Upstream strokes with whatever colour the canvas has at that moment, here the lines are left out.
+        if lineColors.isEmpty {
+            return
+        }
 
         // upstream: const gridRect = gridModel.coordinateSystem.getRect();
-        //   `GridModel.coordinateSystem` is `CoordinateSystemMaster?`; `getRect()` lives on the concrete
-        //   `Grid` (the master protocol's `getRect` resolves to nil), so downcast to `Grid`.
         let gridRect = (gridModel.coordinateSystem as! Grid).getRect()
         let isHorizontal = axis.isHorizontal()
 
@@ -246,10 +216,9 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
 
             // upstream: style: zrUtil.defaults({ stroke: lineColors[colorIndex] }, lineStyle)
             //   `defaults(target, source)` keeps `target.stroke` and fills the rest from `lineStyle`.
-            var style = lineStylePropsFromDict(lineStyle)
-            if let c = lineColors[colorIndex] as? String {
-                style.stroke = .string(c)
-            }
+            var styleDict: [String: Any] = [:]
+            if let c = lineColors[colorIndex] { styleDict["stroke"] = c }
+            _ = util.defaults(&styleDict, lineStyle)
 
             var lineShape = LineShape()
             lineShape.x1 = p1[0]
@@ -259,13 +228,11 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
 
             let line = Line([
                 "shape": lineShape as PathShape,
-                "style": style
+                "style": barStyleFromDict(styleDict)
             ])
             // upstream: anid: tickValue != null ? 'line_' + tickValue : null
             //   `AxisTickCoord.tickValue` is a non-optional `Double`, so the `!= null` guard
-            //   is always true; `anid` is consumed by `groupTransition` (called in `render`) — which
-            //   matches this element to its previous-render twin, but transitions its `shape`
-            //   discretely (see the TODO on the `groupTransition` call).
+            //   is always true; `anid` is consumed by `groupTransition` (called in `render`).
             //   interpolating a Swift `Double` formats "line_5.0" where upstream JS yields
             //   "line_5". Harmless: `anid` has a single consumer (`groupTransition`'s elMap lookup)
             //   and both the old and the new group are built by this same code, so the values are
@@ -327,7 +294,7 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
 
                 let line = Line([
                     "shape": lineShape as PathShape,
-                    "style": lineStylePropsFromDict(lineStyle)
+                    "style": barStyleFromDict(lineStyle)
                 ])
                 // upstream: anid: 'minor_line_' + minorTicksCoords[i][k].tickValue
                 line.anid = "minor_line_\(minorTicksCoords[i][k].tickValue)"
@@ -346,8 +313,7 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
 
     "splitArea": { axisView, axisGroup, axisModel, gridModel, api in
         // upstream: rectCoordAxisBuildSplitArea(axisView, axisGroup, axisModel, gridModel);
-        //   Ported inline (`rectCoordAxisBuildSplitArea` free function below), since the shared
-        //   `axisSplitHelper` module is not ported as its own file. Mirrors SingleAxisView's port.
+        //   (at the end of this file)
         rectCoordAxisBuildSplitArea(axisView, axisGroup, axisModel, gridModel)
     },
 
@@ -359,103 +325,11 @@ private let axisElementBuilders: [String: AxisElementBuilder] = [
         //       axisBreakHelper.rectCoordBuildBreakAxis(
         //           axisGroup, axisView, axisModel, gridModel.coordinateSystem.getRect(), api);
         //   }
-        // Cartesian break-area pass. This mirrors axisBreakHelperImpl's two irregular zigzag borders
-        // plus the polygon between them. At a zero-gap break only the first border is drawn, which is
-        // also the straight plot-spanning line used by the intraday demos when zigzagAmplitude is zero.
-        _ = (axisView, api)
         let axis = axisModel.axis as! Axis2D
-        guard hasBreaks(axis.scale) else { return }
-        let breakAreaModel = axisModel.getModel("breakArea")
-        guard (breakAreaModel.get("show") as? Bool) != false else { return }
-
-        let styleDict = breakAreaModel.getModel("itemStyle").getItemStyle()
-        let itemStyle = lineStylePropsFromDict(styleDict)
-        var borderStyle = itemStyle
-        borderStyle.fill = nil
-
-        let amplitude = styleNum(breakAreaModel.get("zigzagAmplitude")) ?? 4
-        let minSpan = max(2, styleNum(breakAreaModel.get("zigzagMinSpan")) ?? 0)
-        let maxSpan = max(minSpan, styleNum(breakAreaModel.get("zigzagMaxSpan")) ?? 0)
-        let zigzagZ = styleNum(breakAreaModel.get("zigzagZ")) ?? 100
-
-        let gridRect = (gridModel.coordinateSystem as! Grid).getRect()
-        let breakAreaGroup = Group(["ignoreModelZ": true])
-        _ = axisGroup.add(breakAreaGroup)
-        for brk in getBreaksUnsafe(axis.scale) {
-            var startCoord = axis.toGlobalCoord(axis.dataToCoord(brk.vmin, true))
-            var endCoord = axis.toGlobalCoord(axis.dataToCoord(brk.vmax, true))
-            if endCoord < startCoord { swap(&startCoord, &endCoord) }
-
-            let traverseStart = axis.isHorizontal() ? gridRect.y : gridRect.x
-            let traverseEnd = axis.isHorizontal()
-                ? gridRect.y + gridRect.height
-                : gridRect.x + gridRect.width
-            var pointsA: [VectorArray] = []
-            var pointsB: [VectorArray] = []
-            var current = traverseStart
-            var swapSide = true
-            var randomState = UInt64(brk.vmin.bitPattern ^ brk.vmax.bitPattern) | 1
-
-            while true {
-                let first = pointsA.isEmpty
-                let last = current >= traverseEnd
-                if last { current = traverseEnd }
-
-                var a = startCoord
-                var b = endCoord
-                if !first && !last {
-                    let offset = swapSide ? -amplitude : amplitude
-                    a += offset
-                    b += offset
-                }
-                if axis.isHorizontal() {
-                    pointsA.append(VectorArray(a, current))
-                    pointsB.append(VectorArray(b, current))
-                }
-                else {
-                    pointsA.append(VectorArray(current, a))
-                    pointsB.append(VectorArray(current, b))
-                }
-                if last { break }
-
-                // Upstream caches Math.random() values so the irregular outline remains stable.
-                // Use a deterministic LCG here for the same visual character and stable snapshots.
-                randomState = randomState &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                let unit = Double(randomState >> 11) / Double(UInt64.max >> 11)
-                current += minSpan + unit * (maxSpan - minSpan)
-                swapSide.toggle()
-            }
-
-            let suffix = "\(brk.vmin)_\(brk.vmax)"
-            func addBorder(_ points: [VectorArray], _ name: String) {
-                var shape = PolylineShape()
-                shape.points = points
-                let line = Polyline(["shape": shape as PathShape, "style": borderStyle])
-                line.anid = "break_\(name)_\(suffix)"
-                line.silent = true
-                line.z = zigzagZ
-                // Axis component z propagation resets descendant `z` later in the render pass.
-                // Keep the upstream zigzagZ ordering in z2 as well so both borders stay above bars.
-                line.z2 = zigzagZ + 1
-                _ = breakAreaGroup.add(line)
-            }
-
-            addBorder(pointsA, "a")
-            if brk.gapReal != 0 {
-                addBorder(pointsB, "b")
-                var polygonShape = PolygonShape()
-                polygonShape.points = pointsA + pointsB.reversed()
-                var polygonStyle = PathStyleProps()
-                polygonStyle.fill = itemStyle.fill
-                polygonStyle.opacity = itemStyle.opacity
-                let polygon = Polygon(["shape": polygonShape as PathShape, "style": polygonStyle])
-                polygon.anid = "break_c_\(suffix)"
-                polygon.silent = true
-                polygon.z = zigzagZ
-                polygon.z2 = zigzagZ
-                _ = breakAreaGroup.add(polygon)
-            }
-        }
+        rectCoordBuildBreakAxis(
+            axisGroup, axisModel, axis, axis.isHorizontal(), axis.toGlobalCoord,
+            (gridModel.coordinateSystem as! Grid).getRect()
+        )
     }
 ]
 
@@ -494,7 +368,7 @@ open class CartesianYAxisView: CartesianAxisView {
 //   (`subPixelOptimizeNS.subPixelOptimizeLine`) is value-returning, so this wrapper is value-returning
 //   too: it optimizes and returns a fresh `LineShape` (call sites assign it back to `line.shape`).
 // ================================================================================================
-private func subPixelOptimizeLine(_ shape: LineShape, _ lineWidth: Double?) -> LineShape {
+func subPixelOptimizeLine(_ shape: LineShape, _ lineWidth: Double?) -> LineShape {
     var style = PathStyleProps()
     style.lineWidth = lineWidth
     let out = subPixelOptimizeNS.subPixelOptimizeLine(
@@ -509,65 +383,10 @@ private func subPixelOptimizeLine(_ shape: LineShape, _ lineWidth: Double?) -> L
     return s
 }
 
-// `util/graphic`-level style-bag bridge (JS dynamic dict -> typed Swift struct). `Model.getLineStyle()` returns the dynamic
-//   `LineStyleProps` == `[String: Any]` bag (makeStyleMapper output, keyed by PathStyleProps field
-//   names); ZRenderKit `Line`'s `style` prop is a typed `PathStyleProps`. This maps the common line
-//   paint keys so the splitLine/minorSplitLine strokes are actually drawn. `lineDash`
-//   (`number | number[]`) is not bridged yet (see LineDash). Same deviation as BarView.barStyleFromDict.
-private func lineStylePropsFromDict(_ style: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    if let v = style["fill"] as? String { s.fill = .string(v) }
-    if let v = style["stroke"] as? String { s.stroke = .string(v) }
-    if let v = style["lineWidth"] as? Double { s.lineWidth = v }
-    if let v = style["opacity"] as? Double { s.opacity = v }
-    if let v = style["shadowBlur"] as? Double { s.shadowBlur = v }
-    if let v = style["shadowColor"] as? String { s.shadowColor = v }
-    if let v = style["shadowOffsetX"] as? Double { s.shadowOffsetX = v }
-    if let v = style["shadowOffsetY"] as? Double { s.shadowOffsetY = v }
-    if let v = style["lineCap"] as? String { s.lineCap = v }
-    if let v = style["lineJoin"] as? String { s.lineJoin = v }
-    if let v = style["miterLimit"] as? Double { s.miterLimit = v }
-    if let v = style["lineDashOffset"] as? Double { s.lineDashOffset = v }
-    // upstream `lineDash?: false | number[] | 'solid' | 'dashed' | 'dotted'` (getLineStyle maps the
-    //   `type` option to `lineDash`) → the `LineDash` enum, so dashed/dotted split lines render as dashes
-    //   (mirrors SingleAxisView.pathStyleFromDict / AxisBuilder.pathStyleFromLineStyleDict).
-    if let dash = style["lineDash"] {
-        if let arr = dash as? [Double] {
-            s.lineDash = .values(arr)
-        }
-        else if let arr = dash as? [Any] {
-            s.lineDash = .values(arr.compactMap { styleNum($0) })
-        }
-        else if let b = dash as? Bool, b == false {
-            s.lineDash = .`false`
-        }
-        else if let str = dash as? String {
-            switch str {
-            case "solid": s.lineDash = .solid
-            case "dashed": s.lineDash = .dashed
-            case "dotted": s.lineDash = .dotted
-            default: break
-            }
-        }
-    }
-    return s
-}
-
-// number coercion for the dynamic style bag (Int|Double|NSNumber) — avoids the Int-drop trap
-//   when a `lineDash` array element is an Int literal. Mirrors SingleAxisView.styleNum.
-private func styleNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
 // ================================================================================================
 // upstream: echarts/src/component/axis/axisSplitHelper.ts — the SHARED splitArea helper (also consumed by
-//   SingleAxisView). Its sibling file is not ported as a standalone module; the CartesianAxisView path is
-//   reproduced here so the alternating splitArea background bands actually render. The `makeInner` inner
-//   store keyed on the axis view is ported as `CartesianAxisView._splitAreaColors` (same observable effect).
-//   Delete when `axisSplitHelper.swift` lands and call the sibling directly. Mirrors SingleAxisView's port.
+//   SingleAxisView, which has its own copy). The `makeInner` inner store keyed on the axis view is ported as
+//   `CartesianAxisView._splitAreaColors`.
 // ================================================================================================
 private func rectCoordAxisBuildSplitArea(
     _ axisView: CartesianAxisView,
@@ -588,7 +407,6 @@ private func rectCoordAxisBuildSplitArea(
     let areaColorsRaw = areaStyleModel.get("color")
 
     // upstream: const gridRect = gridModel.coordinateSystem.getRect();
-    //   `GridModel.coordinateSystem` is `CoordinateSystemMaster?`; `getRect()` lives on the concrete `Grid`.
     let gridRect = (gridModel.coordinateSystem as! Grid).getRect()
 
     let ticksCoords = axis.getTicksCoords(GetTicksCoordsOpt(
@@ -661,10 +479,9 @@ private func rectCoordAxisBuildSplitArea(
 
         // upstream: style: zrUtil.defaults({ fill: areaColors[colorIndex] }, areaStyle)
         //   the explicit per-band `fill` wins; the rest (opacity/shadow) fills from areaStyle.
-        var style = lineStylePropsFromDict(areaStyle)
-        if let c = areaColors[colorIndex] as? String {
-            style.fill = .string(c)
-        }
+        var styleDict: [String: Any] = [:]
+        if let c = areaColors[colorIndex] { styleDict["fill"] = c }
+        _ = util.defaults(&styleDict, areaStyle)
 
         var rectShape = RectShape()
         rectShape.x = x
@@ -674,7 +491,7 @@ private func rectCoordAxisBuildSplitArea(
 
         let rect = Rect([
             "shape": rectShape as PathShape,
-            "style": style
+            "style": barStyleFromDict(styleDict)
         ])
         // upstream: anid: tickValue != null ? 'area_' + tickValue : null
         rect.anid = "area_\(tickValue)"
@@ -692,4 +509,122 @@ private func rectCoordAxisBuildSplitArea(
 // upstream: export function rectCoordAxisHandleRemove(axisView) { inner(axisView).splitAreaColors = null; }
 private func rectCoordAxisHandleRemove(_ axisView: CartesianAxisView) {
     axisView._splitAreaColors = nil
+}
+
+// ================================================================================================
+// upstream: echarts/src/component/axis/axisBreakHelperImpl.ts `rectCoordBuildBreakAxis`: the two irregular zigzag
+//   borders of each break plus the polygon between them. At a zero-gap break only the first border is drawn.
+// TODO: `expandOnClick` (default true) is not ported: a click on the break area does nothing. It needs
+//   the actions of `component/axis/axisAction.ts`.
+// ================================================================================================
+func rectCoordBuildBreakAxis(
+    _ axisGroup: Group,
+    _ axisModel: AxisBaseModel,
+    _ axis: Axis,
+    _ isAxisHorizontal: Bool,
+    _ toGlobalCoord: (Double) -> Double,
+    _ coordSysRect: LayoutRect
+) {
+    let breaks = getVisibleBreaks(axis.scale)
+    guard !breaks.isEmpty else { return }
+    let breakAreaModel = axisModel.getModel("breakArea")
+
+    let zigzagAmplitude = number.optionNumber(breakAreaModel.get("zigzagAmplitude")) ?? 0
+    // Use arbitrary value to avoid dead loop if user gives inappropriate settings.
+    let zigzagMinSpan = max(2, number.optionNumber(breakAreaModel.get("zigzagMinSpan")) ?? 0)
+    let zigzagMaxSpan = max(zigzagMinSpan, number.optionNumber(breakAreaModel.get("zigzagMaxSpan")) ?? 0)
+    let zigzagZ = number.optionNumber(breakAreaModel.get("zigzagZ")) ?? 0
+
+    let itemStyle = breakAreaModel.getModel("itemStyle").getItemStyle()
+    var polylineStyle = barStyleFromDict(itemStyle.filter { ["stroke", "lineWidth", "lineDash"].contains($0.key) })
+    polylineStyle.fill = .string("none")
+    let polygonStyle = barStyleFromDict(itemStyle.filter { ["fill", "opacity"].contains($0.key) })
+
+    let zigzagCoordMin = isAxisHorizontal ? coordSysRect.y : coordSysRect.x
+    let zigzagCoordMax = isAxisHorizontal
+        ? coordSysRect.y + coordSysRect.height
+        : coordSysRect.x + coordSysRect.width
+
+    // Apply `subPixelOptimizeLine` for alignning with break ticks.
+    func subPixelOpt(_ brkCoord: Double) -> Double {
+        let dummyShape = subPixelOptimizeLine(
+            isAxisHorizontal
+                ? lineShapeOf(brkCoord, zigzagCoordMin, brkCoord, zigzagCoordMax)
+                : lineShapeOf(zigzagCoordMin, brkCoord, zigzagCoordMax, brkCoord),
+            1
+        )
+        return isAxisHorizontal ? dummyShape.x1 : dummyShape.y1
+    }
+
+    let group = Group(["ignoreModelZ": true])
+    for brk in breaks {
+        var startCoord = toGlobalCoord(axis.dataToCoord(brk.vmin, true))
+        var endCoord = toGlobalCoord(axis.dataToCoord(brk.vmax, true))
+        if endCoord < startCoord { swap(&startCoord, &endCoord) }
+        startCoord = subPixelOpt(startCoord)
+        endCoord = subPixelOpt(endCoord)
+
+        var pointsA: [VectorArray] = []
+        var pointsB: [VectorArray] = []
+        var isSwap = true
+        var current = zigzagCoordMin
+        // Upstream caches Math.random() values so the irregular outline remains stable.
+        // Use a deterministic LCG here for the same visual character and stable snapshots.
+        var randomState = UInt64(brk.vmin.bitPattern ^ brk.vmax.bitPattern) | 1
+
+        while true {
+            // Use `isFirstPoint` `isLastPoint` to ensure the intersections between zigzag
+            // and axis are precise, thus it can join its axis tick correctly.
+            let isFirstPoint = pointsA.isEmpty
+            // Written this way, a size that is not a number ends the loop.
+            let isLastPoint = !(current < zigzagCoordMax)
+            if isLastPoint { current = zigzagCoordMax }
+
+            var a = startCoord
+            var b = endCoord
+            if !isFirstPoint && !isLastPoint {
+                let offset = isSwap ? -zigzagAmplitude : zigzagAmplitude
+                a += offset
+                b += offset
+            }
+            pointsA.append(isAxisHorizontal ? VectorArray(a, current) : VectorArray(current, a))
+            pointsB.append(isAxisHorizontal ? VectorArray(b, current) : VectorArray(current, b))
+            if isLastPoint { break }
+
+            randomState = randomState &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let randomVal = Double(randomState >> 11) / Double(UInt64.max >> 11)
+            current += randomVal * (zigzagMaxSpan - zigzagMinSpan) + zigzagMinSpan
+            isSwap.toggle()
+        }
+
+        let anidSuffix = "\(brk.vmin)_\(brk.vmax)"
+        func addShape(_ el: Path, _ name: String) {
+            el.anid = "break_\(name)_\(anidSuffix)"
+            el.silent = true
+            el.z = zigzagZ
+            _ = group.add(el)
+        }
+        func polyline(_ points: [VectorArray]) -> Polyline {
+            var shape = PolylineShape()
+            shape.points = points
+            return Polyline(["shape": shape as PathShape, "style": polylineStyle])
+        }
+
+        // Create two polylines and add them to the breakGroup
+        addShape(polyline(pointsA), "a")
+
+        /* Add the second polyline and a polygon only if the gap is not zero
+         * Otherwise if the polyline is with dashed line or being opaque,
+         * it may not be constant with breaks with non-zero gaps. */
+        if brk.gapReal != 0 {
+            addShape(polyline(pointsB), "b")
+
+            // Creating the polygon that fills the area between the polylines
+            // From end to start for polygon.
+            var shape = PolygonShape()
+            shape.points = pointsA + pointsB.reversed()
+            addShape(Polygon(["shape": shape as PathShape, "style": polygonStyle]), "c")
+        }
+    }
+    _ = axisGroup.add(group)
 }

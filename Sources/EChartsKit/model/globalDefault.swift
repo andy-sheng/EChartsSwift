@@ -43,7 +43,8 @@ private let lightThemeColor = color.modifyHSL(themeColor, nil, nil, 0.9)!
 // referenced `globalDefault.<key>` upstream use `globalDefault.option["<key>"]`.
 public enum globalDefault {
 
-    public static let option: [String: Any] = [
+    // the literals keep upstream's spelling (`animationDuration: 1000`), which Swift boxes as Int.
+    public static let option: [String: Any] = normalizeOption([
 
         "darkMode": "auto",
         // backgroundColor: 'rgba(0,0,0,0)',
@@ -146,5 +147,5 @@ public enum globalDefault {
 
         // See: module:echarts/scale/Time
         "useUTC": false
-    ]
+    ])
 }

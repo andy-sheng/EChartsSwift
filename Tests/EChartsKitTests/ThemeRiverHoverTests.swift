@@ -27,13 +27,13 @@ final class ThemeRiverHoverTests: XCTestCase {
         ])
         _ = v.zr.storage.getDisplayList(true)
 
-        var bands: [ThemeRiverBand] = []
+        var bands: [ECPolygon] = []
         _ = v.ec.getRoot().traverse { el in
-            if el.name == "item", let band = el as? ThemeRiverBand { bands.append(band) }
+            if el.name == "item", let band = el as? ECPolygon { bands.append(band) }
             return false
         }
         XCTAssertEqual(bands.count, 2, "one band per layer")
-        guard let band = bands.first, let shape = band.shape as? ThemeRiverBandShape,
+        guard let band = bands.first, let shape = band.shape as? ECPolygonShape,
               shape.upperPoints.count > 1, shape.lowerPoints.count > 1 else {
             XCTFail("band must carry edge vertices"); return
         }
@@ -79,8 +79,8 @@ final class ThemeRiverHoverTests: XCTestCase {
         _ = v.zr.storage.getDisplayList(true)
 
         guard let data = v.ec.getModel()?.getSeriesByIndex(0)?.getData(),
-              let alpha = data.getItemGraphicEl(0) as? ThemeRiverBand,
-              let beta = data.getItemGraphicEl(1) as? ThemeRiverBand else {
+              let alpha = data.getItemGraphicEl(0) as? ECPolygon,
+              let beta = data.getItemGraphicEl(1) as? ECPolygon else {
             XCTFail("themeRiver must register each band by its layer index")
             return
         }

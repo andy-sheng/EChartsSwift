@@ -24,10 +24,9 @@ import ZRenderKit
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import * as zrUtil from 'zrender/src/core/util';                 → `util.*` (ZRenderKit; `util.each`).
 //   import {Group, Rect} from '../../util/graphic';
-//     → `util/graphic` is NOT ported as a namespace. `Group` / `Rect` are the ZRenderKit scene-graph
-//        types (used directly).
+//     → `Group` / `Rect` are the ZRenderKit scene-graph types.
 //   import * as formatUtil from '../../util/format';                 → `format.*` (util/format.swift);
-//        `formatUtil.normalizeCssArray` via the local `normalizeCssArrayAny` bridge (see bottom).
+//        `formatUtil.normalizeCssArray` via `normalizeVisualMapPadding` (visualMapHelper.swift).
 //   import * as layout from '../../util/layout';
 //     → `layout.createBoxLayoutReference` / `layout.positionElement` (util/layout.swift).
 //   import VisualMapping from '../../visual/VisualMapping';
@@ -104,7 +103,7 @@ open class VisualMapView: ComponentView {
     open func renderBackground(_ group: Group) {
         let visualMapModel = self.visualMapModel!
         // const padding = formatUtil.normalizeCssArray(visualMapModel.get('padding') || 0);
-        let padding = normalizeCssArrayAny(visualMapModel.get("padding"))
+        let padding = normalizeVisualMapPadding(visualMapModel.get("padding"))
         // const rect = group.getBoundingRect();
         let rect = group.getBoundingRect()!
 
@@ -224,43 +223,8 @@ open class VisualMapView: ComponentView {
 // export default VisualMapView;  → `open class VisualMapView` above.
 
 // ============================================================================
-// note helpers — NOT part of visualMap/VisualMapView.ts upstream. These reproduce out-of-phase
-// sibling APIs / JS idioms so the static visualMap render compiles. Delete each when its real sibling
-// lands and call the sibling directly. (Kept `internal` so the two subclass files can reuse them.)
+// note helpers — NOT part of visualMap/VisualMapView.ts upstream.
 // ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!x`). (CONVENTIONS §6.)
-internal func visualMapJsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// Int|Double|NSNumber → Double coercion for the dynamic option bag (CONVENTIONS §trap 1 — never
-/// read a numeric option with a bare `as? Double`).
-internal func visualMapAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
-/// `formatUtil.normalizeCssArray(padding || 0)` on the dynamic `number | number[]` option value.
-private func normalizeCssArrayAny(_ v: Any?) -> [Double] {
-    if let arr = v as? [Double] {
-        return format.normalizeCssArray(arr)
-    }
-    if let arr = v as? [Any] {
-        return format.normalizeCssArray(arr.map { visualMapAsDouble($0) ?? 0 })
-    }
-    if let d = visualMapAsDouble(v) {
-        return format.normalizeCssArray(d)
-    }
-    return format.normalizeCssArray(0.0)
-}
 
 /// `model.getBoxLayoutParams()` returns the typed `BoxLayoutOptionMixin` struct; `layout.positionElement`
 /// consumes the dynamic `[String: Any]` bag. Bridge the six box fields.

@@ -111,7 +111,9 @@ private func processArc(
 
 
 // const commandReg = /([mlvhzcqtsa])([^mlvhzcqtsa]*)/ig;
-private let commandRegPattern = "([mlvhzcqtsa])([^mlvhzcqtsa]*)"
+private let commandReg = try! NSRegularExpression(
+    pattern: "([mlvhzcqtsa])([^mlvhzcqtsa]*)", options: [.caseInsensitive]
+)
 // Consider case:
 // (1) delimiter can be comma or space, where continuous commas
 // or spaces should be seen as one comma.
@@ -119,14 +121,11 @@ private let commandRegPattern = "([mlvhzcqtsa])([^mlvhzcqtsa]*)"
 // '2e-4', 'l.5.9' (ignore 0), 'M-10-10', 'l-2.43e-1,34.9983',
 // 'l-.5E1,54', '121-23-44-11' (no delimiter)
 // const numberReg = /-?([0-9]*\.)?[0-9]+([eE]-?[0-9]+)?/g;
-private let numberRegPattern = "-?([0-9]*\\.)?[0-9]+([eE]-?[0-9]+)?"
+private let numberReg = try! NSRegularExpression(pattern: "-?([0-9]*\\.)?[0-9]+([eE]-?[0-9]+)?")
 // const valueSplitReg = /[\s,]+/;
 
 // String.prototype.match(regex /g) → array of whole matches (group 0), or `nil` when there is none.
-private func matchAll(_ pattern: String, _ options: NSRegularExpression.Options, _ s: String) -> [String]? {
-    guard let re = try? NSRegularExpression(pattern: pattern, options: options) else {
-        return nil
-    }
+private func matchAll(_ re: NSRegularExpression, _ s: String) -> [String]? {
     let ns = s as NSString
     let results = re.matches(in: s, options: [], range: NSRange(location: 0, length: ns.length))
     if results.isEmpty {
@@ -134,6 +133,34 @@ private func matchAll(_ pattern: String, _ options: NSRegularExpression.Options,
     }
     return results.map { ns.substring(with: $0.range) }
 }
+
+// The arguments of an `a` / `A` command: `(rx ry rotation large-arc-flag sweep-flag x y)+`.
+// a deliberate improvement over upstream. In the SVG grammar a flag is one digit that needs no
+//   separator, and minified icons rely on that (`a32 32 0 0032 32` is flags 0 and 0, x 32, y 32).
+//   upstream's numberReg reads such flags and the next number as one value and draws a broken icon.
+private func matchArcArguments(_ s: String) -> [String]? {
+    let ns = s as NSString
+    var args: [String] = []
+    var pos = 0
+    while pos < ns.length {
+        let range = NSRange(location: pos, length: ns.length - pos)
+        if args.count % 7 == 3 || args.count % 7 == 4,
+           let flag = arcFlagReg.firstMatch(in: s, options: [.anchored], range: range) {
+            args.append(ns.substring(with: flag.range(at: 1)))
+            pos = flag.range.location + flag.range.length
+        }
+        else if let number = numberReg.firstMatch(in: s, options: [], range: range) {
+            args.append(ns.substring(with: number.range))
+            pos = number.range.location + number.range.length
+        }
+        else {
+            break
+        }
+    }
+    return args.isEmpty ? nil : args
+}
+// A flag written as `1.0` is not valid, but upstream accepts it.
+private let arcFlagReg = try! NSRegularExpression(pattern: "[\\s,]*([01])(\\.0+(?![0-9]))?")
 
 private func createPathProxyFromString(_ data: String?) -> PathProxy {
     let path = PathProxy()
@@ -152,7 +179,7 @@ private func createPathProxyFromString(_ data: String?) -> PathProxy {
 
     typealias CMD = PathProxy.CMD
 
-    let cmdList = matchAll(commandRegPattern, [.caseInsensitive], data)
+    let cmdList = matchAll(commandReg, data)
     guard let cmdList = cmdList else {
         // Invalid svg path.
         return path
@@ -168,12 +195,15 @@ private func createPathProxyFromString(_ data: String?) -> PathProxy {
         // upstream: const p = cmdText.match(numberReg) ... ; for (...) p[i] = parseFloat(p[i]);
         // `parseFloat` fallback — numberReg yields clean tokens; `Double(_:)` parses
         //   '.5' / '-2.43e-1' etc. Unparsable tokens fall back to 0 (should not occur).
-        let p: [Double] = (matchAll(numberRegPattern, [], cmdText) ?? []).map { Double($0) ?? 0 }
+        let args = cmdStr == "a" || cmdStr == "A" ? matchArcArguments(cmdText) : matchAll(numberReg, cmdText)
+        let p: [Double] = (args ?? []).map { Double($0) ?? 0 }
         let pLen = p.count
 
         var off = 0
+        // upstream reads `undefined` for an argument that is missing, which becomes NaN in the path.
+        func pAt(_ i: Int) -> Double { return i >= 0 && i < pLen ? p[i] : Double.nan }
         // helper for the `p[off++]` post-increment idiom (CONVENTIONS §7).
-        func nextP() -> Double { let v = p[off]; off += 1; return v }
+        func nextP() -> Double { let v = pAt(off); off += 1; return v }
         while off < pLen {
             var ctlPtx: Double = 0
             var ctlPty: Double = 0
@@ -238,8 +268,8 @@ private func createPathProxyFromString(_ data: String?) -> PathProxy {
                 path.addData(
                     cmd, nextP(), nextP(), nextP(), nextP(), nextP(), nextP()
                 )
-                cpx = p[off - 2]
-                cpy = p[off - 1]
+                cpx = pAt(off - 2)
+                cpy = pAt(off - 1)
             case "c":
                 cmd = CMD.C
                 path.addData(
@@ -248,8 +278,8 @@ private func createPathProxyFromString(_ data: String?) -> PathProxy {
                     nextP() + cpx, nextP() + cpy,
                     nextP() + cpx, nextP() + cpy
                 )
-                cpx += p[off - 2]
-                cpy += p[off - 1]
+                cpx += pAt(off - 2)
+                cpy += pAt(off - 1)
             case "S":
                 ctlPtx = cpx
                 ctlPty = cpy
@@ -349,7 +379,8 @@ private func createPathProxyFromString(_ data: String?) -> PathProxy {
                     x1, y1, cpx, cpy, fa, fs, rx, ry, psi, cmd, path
                 )
             default:
-                break
+                // `z` takes no arguments. note: upstream never leaves this loop for a path like "z5".
+                off = pLen
             }
             // suppress "never read" warnings for faithfully-declared locals
             _ = x1; _ = y1; _ = ctlPtx; _ = ctlPty
@@ -508,8 +539,9 @@ public func makePath(
 
 // upstream: makeImage(imageStr, rect, layout) — build a ZRImage sized to `rect`. 'cover' (the default)
 //   stretches the image to fill `rect`; 'center' keeps the image's own aspect ratio, centered inside
-//   `rect`, once the natural image size is known (resolved via onload — a deferred renderer seam). The
-//   image:// symbol branch of util/symbol.createSymbol calls this.
+//   `rect`, once the natural image size is known (via onload). The image:// symbol branch of
+//   util/symbol.createSymbol calls this.
+// TODO: no painter fires `ZRImage.onload`, so 'center' (`symbolKeepAspect`) stretches the image like 'cover'.
 public func makeImage(_ imageStr: String, _ rect: RectLike, _ layout: String? = nil) -> ZRImage {
     var style = ImageStyleProps()
     style.image = .url(imageStr)

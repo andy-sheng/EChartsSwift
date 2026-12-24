@@ -160,7 +160,8 @@ open class TreemapSeriesModel: SeriesModel {
         //   A fresh instance per `getInitialData` mirrors upstream's `this.designatedVisualItemStyle = {}`.
         let designatedVisualItemStyle = NSMutableDictionary()
         self.designatedVisualItemStyle = designatedVisualItemStyle
-        let designatedVisualModel = Model(["itemStyle": designatedVisualItemStyle], self, ecModel)
+        // note (ownership, PORTING.md §13): the series data keeps it (`beforeLink`).
+        let designatedVisualModel = Model(["itemStyle": designatedVisualItemStyle], self, ecModel).holdParentWeakly()
 
         // levels = option.levels = setDefault(levels, ecModel);
         levels = setDefault(&levels, ecModel)
@@ -192,11 +193,6 @@ open class TreemapSeriesModel: SeriesModel {
         //         return model;
         //     });
         // }
-        // POTENTIAL-BUG: SeriesData.wrapMethod only invokes injections for the hard-coded wrappable methods
-        //   (cloneShallow/transferProperties); `getItemModel` never calls its registered injection, so the
-        //   injected closure below is stored but NOT invoked, and the per-depth level-model /
-        //   designatedVisualModel parenting does not take effect through this path. Preserved faithfully for
-        //   the diffable surface and for when getItemModel invokes wrapMethod injections.
         let beforeLink: (SeriesData) -> Void = { nodeData in
             nodeData.wrapMethod("getItemModel") { args in
                 let model = args.first as? Model
@@ -213,19 +209,8 @@ open class TreemapSeriesModel: SeriesModel {
         let tree = Tree.createTree(root, self, beforeLink)
         treeRef = tree
 
-        // note (level-model wiring): upstream reparents each node's item model onto its depth's
-        //   level model inside the `beforeLink` `wrapMethod('getItemModel')` injection. The port's
-        //   getItemModel does not run wrapMethod injections, so the level models (and the designated-
-        //   visual fallback) are published on the tree here and applied in `TreeNode.getModel()`.
-        //   Without this the `levels[]` config (per-depth color / colorMappingBy / itemStyle
-        //   borderWidth·gapWidth·borderColor / upperLabel) never reaches the nodes — treemapVisual then
-        //   falls back to the global palette and treemapLayout to the series-default border/gap, which
-        //   is the treemap parity bug this restores.
-        tree.levelModels = levelModels
-        tree.designatedVisualModel = designatedVisualModel
-
         // return tree.data;
-        return tree.data
+        return tree.takeData()
     }
 
     // optionUpdated() { this.resetViewRoot(); }
@@ -423,14 +408,14 @@ open class TreemapSeriesModel: SeriesModel {
                 // bottom
                 "emptyItemWidth": 25.0,             // Width of empty node.
                 "itemStyle": [
-                    "color": "#e0e6f1",             // tokens.color.backgroundShade
+                    "color": tokens.color.backgroundShade,
                     "textStyle": [
-                        "color": "#6e7079"          // tokens.color.secondary
+                        "color": tokens.color.secondary
                     ] as [String: Any]
                 ] as [String: Any],
                 "emphasis": [
                     "itemStyle": [
-                        "color": "#fff"             // tokens.color.background
+                        "color": tokens.color.background
                     ] as [String: Any]
                 ] as [String: Any]
             ] as [String: Any],
@@ -542,13 +527,13 @@ private func setDefault(_ levels: inout [[String: Any]], _ ecModel: GlobalModel?
         let modelDecal = m.get("decal")
 
         // if (model.get(['itemStyle', 'color']) || (modelColor && modelColor !== 'none')) { hasColorDefine = true; }
-        if jsTruthy(m.get(["itemStyle", "color"]))
-            || (jsTruthy(modelColor) && !((modelColor as? String) == "none")) {
+        if number.jsTruthy(m.get(["itemStyle", "color"]))
+            || (number.jsTruthy(modelColor) && !((modelColor as? String) == "none")) {
             hasColorDefine = true
         }
         // if (model.get(['itemStyle', 'decal']) || (modelDecal && modelDecal !== 'none')) { hasDecalDefine = true; }
-        if jsTruthy(m.get(["itemStyle", "decal"]))
-            || (jsTruthy(modelDecal) && !((modelDecal as? String) == "none")) {
+        if number.jsTruthy(m.get(["itemStyle", "decal"]))
+            || (number.jsTruthy(modelDecal) && !((modelDecal as? String) == "none")) {
             hasDecalDefine = true
         }
     }
@@ -568,19 +553,6 @@ private func setDefault(_ levels: inout [[String: Any]], _ ecModel: GlobalModel?
 
     // return levels;
     return levels
-}
-
-// jsTruthy: mirrors JavaScript `||`/`&&` truthiness for a dynamic `Any?` value (nil / NSNull / false /
-// 0 / NaN / "" are falsy). Declared file-private here (the sibling copies in Tree.swift / SunburstSeries.swift
-// are also file-private, so there is no module-level collision).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }
 
 // export default TreemapSeriesModel;  -> `open class TreemapSeriesModel` above.

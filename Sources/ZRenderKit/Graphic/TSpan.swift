@@ -1,6 +1,6 @@
 // Ported from zrender/src/graphic/TSpan.ts — keep in sync with upstream
 //
-// PHASE-1 (render-only) PORT. A `TSpan` is a single positioned text run — the actual text
+// A `TSpan` is a single positioned text run — the actual text
 // primitive the painter draws. It is a `Displayable` subclass with a `TSpanStyleProps` style bag
 // (text / font / textAlign / textBaseline / x / y plus the inherited fill/stroke path fields).
 //
@@ -8,13 +8,13 @@
 //   (see Path.swift STYLE DECISION). Swift structs cannot subclass and the inherited
 //   `Displayable.style` (CommonStyleProps) cannot be re-typed, so `TSpanStyleProps` FLATTENS the
 //   PathStyleProps fields plus the text fields, and `TSpan` stores it in its OWN property
-//   `tspanStyle` (upstream `this.style` → Swift `self.tspanStyle`). `_syncCommonStyle()` mirrors the
-//   common subset into the inherited `Displayable.style` so the inherited machinery
-//   (shouldBePainted / getPaintRect) reads correct shadow / opacity / blend.
+//   `tspanStyle` (upstream `this.style` → Swift `self.tspanStyle`). The inherited `Displayable.style` is
+//   overridden as a view of the common subset, so the inherited machinery (shouldBePainted /
+//   getPaintRect) reads correct shadow / opacity / blend.
 
 import Foundation
 
-// upstream imports (resolved to the ported modules):
+// upstream imports:
 // import Displayable, { DisplayableProps, DisplayableStatePropNames } from './Displayable';
 // import BoundingRect from '../core/BoundingRect';
 // import { PathStyleProps, DEFAULT_PATH_STYLE } from './Path';
@@ -22,10 +22,7 @@ import Foundation
 // import { FontStyle, FontWeight } from '../core/types';
 // import { DEFAULT_FONT } from '../core/platform';
 // import { tSpanCreateBoundingRect, tSpanHasStroke } from './helper/parseText';
-//   → note: parseText is ported in Text.swift (fenced seam stub: tSpanCreateBoundingRect2 etc.),
-//     not yet split into graphic/helper/parseText.swift. `tSpanHasStroke` is inlined here (trivial,
-//     same predicate as Path.hasStroke). TSpan's own lazy bounding-rect fallback stays stubbed — the
-//     rect is normally injected via setBoundingRect by the text layout layer (see getBoundingRect).
+//   → `parseText` in Text.swift. `tSpanHasStroke` is inlined here (same predicate as Path.hasStroke).
 
 // upstream: interface TSpanStyleProps extends PathStyleProps { x?, y?, text?, font?, fontSize?,
 //   fontWeight?, fontStyle?, fontFamily?, textAlign?, textBaseline? }
@@ -80,7 +77,35 @@ public struct TSpanStyleProps {
     public var textBaseline: String?   // upstream: CanvasTextBaseline
 
     public init() {}
+
+    // Keyed access for `attr`, `setStyle(key, …)` and animations (see PathStyleProps).
+    // the separate font fields are only used by the svg renderer, so they are not keyed.
+    public func animationGet(_ key: String) -> Any? {
+        switch key {
+        case "x": return x
+        case "y": return y
+        case "text": return text
+        case "font": return font
+        case "textAlign": return textAlign
+        case "textBaseline": return textBaseline
+        default: return pathStyleGet(key)
+        }
+    }
+
+    public mutating func animationSet(_ key: String, _ value: Any?) {
+        switch key {
+        case "x": setStyleField(&x, value, util.numberValue)
+        case "y": setStyleField(&y, value, util.numberValue)
+        case "text": setStyleField(&text, value, styleText)
+        case "font": setStyleField(&font, value, styleString)
+        case "textAlign": setStyleField(&textAlign, value, styleString)
+        case "textBaseline": setStyleField(&textBaseline, value, styleString)
+        default: pathStyleSet(key, value)
+        }
+    }
 }
+
+extension TSpanStyleProps: PathStylePropsLike {}
 
 // upstream: export const DEFAULT_TSPAN_STYLE = defaults({ strokeFirst, font, x, y, textAlign,
 //   textBaseline, miterLimit } as TSpanStyleProps, DEFAULT_PATH_STYLE);
@@ -131,7 +156,7 @@ public final class TSpan: Displayable {
 
     // upstream: style: TSpanStyleProps. Swift cannot re-type the inherited `Displayable.style`
     //   (CommonStyleProps), so the rich style lives here (upstream `this.style` → `self.tspanStyle`).
-    //   `_syncCommonStyle()` mirrors the common subset into the inherited `self.style`.
+    //   The inherited `self.style` is a view of its common subset.
     public var tspanStyle: TSpanStyleProps!
 
     public override init(_ opts: ElementProps? = nil) {
@@ -155,6 +180,7 @@ public final class TSpan: Displayable {
                 }
                 else {
                     self.useStyle(TSpanStyleProps())
+                    self._setStyleObj(props?[key])
                 }
             }
             else {
@@ -169,8 +195,7 @@ public final class TSpan: Displayable {
 
     public func hasStroke() -> Bool {
         // upstream: return tSpanHasStroke(this.style);
-        // parseText.ts not ported; `tSpanHasStroke` inlined (stroke != null &&
-        //   stroke !== 'none' && style.lineWidth > 0).
+        // `tSpanHasStroke` inlined (stroke != null && stroke !== 'none' && style.lineWidth > 0).
         let style = self.tspanStyle!
         let stroke = style.stroke
         let strokeIsNone: Bool
@@ -198,30 +223,65 @@ public final class TSpan: Displayable {
         return style
     }
 
+    // upstream has one `useStyle`: whatever the given object has, it replaces the style as a whole.
+    public override func useStyle(_ obj: CommonStyleProps) {
+        var style = TSpanStyleProps()
+        style.commonStyle = obj
+        style.zrStyleMagic = false
+        self.useStyle(style)
+    }
+
     /// Replace style property. OVERLOAD of Displayable.useStyle(CommonStyleProps).
     public func useStyle(_ obj: TSpanStyleProps) {
         var obj = obj
         if !obj.zrStyleMagic {
             obj = self.createStyle(obj)
         }
+        self._detachStyleAnimators()
         self.tspanStyle = obj
-        self._syncCommonStyle()
         self.dirtyStyle()
     }
 
-    // Mirror the CommonStyleProps subset of `tspanStyle` into the inherited `Displayable.style` so
-    // the inherited machinery (shouldBePainted / getPaintRect) reads correct shadow / opacity /
-    // blend. note: a Swift-only bridge — upstream has a single `this.style` object.
-    private func _syncCommonStyle() {
-        var c = CommonStyleProps()
-        c.shadowBlur = self.tspanStyle.shadowBlur
-        c.shadowOffsetX = self.tspanStyle.shadowOffsetX
-        c.shadowOffsetY = self.tspanStyle.shadowOffsetY
-        c.shadowColor = self.tspanStyle.shadowColor
-        c.opacity = self.tspanStyle.opacity
-        c.blend = self.tspanStyle.blend
-        c.zrStyleMagic = self.tspanStyle.zrStyleMagic
-        self.style = c
+    // a view of `tspanStyle` — upstream has a single `this.style` object (see Displayable.style).
+    public override var style: CommonStyleProps! {
+        get { return self.tspanStyle?.commonStyle }
+        set {
+            if let newValue = newValue { self.tspanStyle?.commonStyle = newValue }
+        }
+    }
+
+    internal override var _styleOpacity: Double? {
+        return self.tspanStyle?.opacity
+    }
+
+    public override var styleBlend: String? {
+        get { return self.tspanStyle?.blend }
+        set { self.tspanStyle?.blend = newValue }
+    }
+
+    internal override var _styleObject: CommonStylePropsLike? {
+        get { return self.tspanStyle }
+        set {
+            if let newValue = newValue as? TSpanStyleProps { self.tspanStyle = newValue }
+        }
+    }
+
+    internal override func _getStyleKV(_ key: String) -> Any? {
+        return self.tspanStyle?.animationGet(key)
+    }
+
+    internal override func _setStyleKV(_ key: String, _ value: Any?) {
+        self.tspanStyle?.animationSet(key, value)
+    }
+
+    internal override func _setStyleObj(_ value: Any?) {
+        if let s = value as? TSpanStyleProps {
+            extendTSpanStyle(&self.tspanStyle, s)
+            self.dirtyStyle()
+        }
+        else {
+            super._setStyleObj(value)
+        }
     }
 
     /// Set bounding rect calculated from Text
@@ -234,7 +294,7 @@ public final class TSpan: Displayable {
         if self._rect == nil {
             // upstream: this._rect = tSpanCreateBoundingRect(this.style);
             //   tSpanCreateBoundingRect measures the single line and delegates to
-            //   tSpanCreateBoundingRect2 (both ported in Text.swift / ContainText.swift).
+            //   tSpanCreateBoundingRect2 (`parseText` in Text.swift).
             //   formatText(text): coerce nil → "".
             let text = self.tspanStyle.text ?? ""
             let font = self.tspanStyle.font

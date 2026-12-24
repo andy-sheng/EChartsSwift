@@ -4,7 +4,7 @@
 // lastFrameAlpha) applies ONLY to the configured zlevel, so the effect trail fades on its own layer
 // while the axes / other series (lower zlevel) stay crisp. Charts that never call configLayer keep the
 // single-buffer fast path (unchanged). These tests exercise the painter logic headlessly + the
-// EChartsView host wiring (LinesView effect → zr.configLayer, applied after _syncRoot like roam).
+// EChartsView host wiring (LinesView effect → zr.configLayer, like roam).
 #if canImport(QuartzCore) && canImport(CoreGraphics)
 import XCTest
 import CoreGraphics

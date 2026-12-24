@@ -23,10 +23,10 @@
 import Foundation
 import ZRenderKit
 
-// PORT SCOPE (large-mode fast path for `lines`): one `LargeLinesPath` paints EVERY line/segment of
+// One `LargeLinesPath` paints EVERY line/segment of
 //   the series in a single `buildPath` loop over the packed `linesPoints` layout (`[count?, x, y, ...]`
 //   for polylines, or `[x0, y0, x1, y1, ...]` pairs for 2-point lines) — instead of one Line/Polyline
-//   per item (LinesView's per-item reuse). This is the performance path for many lines.
+//   per item.
 //
 // LAYOUT INVARIANT: `linesPoints` is always well-formed — non-polyline segs are a multiple of 4
 //   (x0,y0,x1,y1 tuples); polyline segs are count-prefixed (count, then `count` x,y pairs). The
@@ -34,19 +34,11 @@ import ZRenderKit
 //   assumption (mirroring upstream, whose `segs[i++]` past the end yields NaN and no-ops; in Swift an
 //   out-of-bounds read traps instead — a malformed/truncated buffer is a layout-stage bug, not input).
 //
-// DEVIATIONS (documented, matching sibling LargeSymbolDraw.swift):
-//   - The progressive `_off`/`notClear` cursor + `beforeBrush(reset)` are ported for provenance but
-//     stay INERT: the static/live driver has no incremental task graph (`incremental == 0`), so
-//     `buildPath` always draws the full range in ONE pass and `_off` stays 0.
-//   - `incrementalPrepareUpdate` / `incrementalUpdate` / `eachRendered` are ported (single-pass
-//     semantics) so the ILineDraw surface stays complete, but the Scheduler task graph that would
-//     call them is not ported (sub-project C). `incrementalUpdate` renders the given range as a
-//     single path (the merge-into-lastAdded / Float32Array-concat split is kept faithfully so a
-//     future task pipeline threads through unchanged).
+// TODO: nothing calls `incrementalPrepareUpdate` / `incrementalUpdate` / `eachRendered`:
+//   `ECharts.renderSeries` calls `ChartView.render` directly. `updateData` makes the paths of the batches.
 //
 // upstream: `baseDraw` / `ILineDraw` is NOT ported (same as the LineDraw precedent) → this is a
-//   plain `public final class` with no protocol conformance. Wiring LargeLineDraw into LinesView is
-//   a separate follow-up (LinesView currently keeps only note deferrals for large mode).
+//   plain `public final class` with no protocol conformance.
 
 // upstream: class LargeLinesPathShape { polyline = false; curveness = 0; segs: ArrayLike<number> = []; }
 //   The packed `segs` are the projected `linesPoints` (upstream a Float32Array; here a [Double]).
@@ -66,7 +58,7 @@ public final class LargeLinesPath: Path {
     // upstream: __startIndex — the datum index this path's range begins at (progressive offset).
     public var __startIndex: Int = 0
 
-    // upstream: private _off — progressive draw cursor (inert here, see the deviation note).
+    // upstream: private _off — progressive draw cursor.
     private var _off: Int = 0
 
     // upstream: hoverDataIdx — the datum index found by the last `contain` hit-test (for tooltip).
@@ -93,9 +85,7 @@ public final class LargeLinesPath: Path {
     }
 
     // upstream: beforeBrush(param) { if (param && !param.contentRetained) { this.reset(); } }
-    //   TODO: `Displayable.beforeBrush` is `public` (not `open`) so it cannot be overridden from
-    //   this module — and the progressive brush hook is inert here anyway (no incremental pipeline),
-    //   exactly as sibling LargeSymbolPath omits the override. `reset()` is kept for provenance.
+    //   Not needed, `_off` stays 0 (see `buildPath`). Sibling LargeSymbolPath omits the override too.
 
     // upstream: getDefaultStyle() { return { stroke: tokens.color.neutral99, fill: null as ColorString }; }
     public override func getDefaultStyle() -> PathStyleProps? {
@@ -149,12 +139,8 @@ public final class LargeLinesPath: Path {
                 }
             }
         }
-        // DEVIATION: `if (this.incremental) { this._off = i; this.notClear = true; }` — inert here
-        //   (`incremental == 0` in the driver), so `_off` stays 0 and the full range re-draws.
-        if self.incremental != 0 {
-            self._off = i
-            self.notClear = true
-        }
+        // DEVIATION: `if (this.incremental) { this._off = i; this.notClear = true; }`. The painters here do not
+        //   retain what a brush has drawn, so each build has to give the whole path.
     }
 
     // upstream: findDataIndex(x, y) — walk the segs; return the datum index whose stroke contains (x, y).
@@ -324,7 +310,7 @@ public final class LargeLinesPath: Path {
     }
 }
 
-// upstream: class LargeLineDraw implements ILineDraw  (ILineDraw not ported — plain class here)
+// upstream: class LargeLineDraw implements ILineDraw
 public final class LargeLineDraw {
 
     // upstream: group = new graphic.Group();
@@ -344,7 +330,7 @@ public final class LargeLineDraw {
         let progressive = largeLinesToInt(host?.getProgressive())
         let thresholdValue = host?.getProgressiveThreshold() ?? Double.greatestFiniteMagnitude
         let threshold = thresholdValue.isFinite ? Int(thresholdValue) : Int.max
-        let polyline = largeLinesTruthy(host?.get("polyline"))
+        let polyline = number.jsTruthy(host?.get("polyline"))
 
         // The live canvas renderer keeps one LargeLinesPath per progressive batch once a packed batch
         // reaches 20k values. Those separate strokes matter visually for `blendMode: lighter`: each
@@ -464,7 +450,7 @@ public final class LargeLineDraw {
         // upstream: lineEl.setShape({ polyline: hostModel.get('polyline'),
         //                             curveness: hostModel.get(['lineStyle', 'curveness']) });
         var shape = (lineEl.shape as? LargeLinesPathShape) ?? LargeLinesPathShape()
-        shape.polyline = largeLinesTruthy(hostModel?.get("polyline"))
+        shape.polyline = number.jsTruthy(hostModel?.get("polyline"))
         shape.curveness = largeLinesToNumber(hostModel?.get(["lineStyle", "curveness"]))
         _ = lineEl.setShape(shape)
 
@@ -515,31 +501,15 @@ public final class LargeLineDraw {
 }
 
 // ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
-//   Mirror LinesView's `linesTruthy` / `linesToNumber` (INT-vs-DOUBLE-safe reads of dynamic options).
-
-// JS truthiness for the `polyline` option (`hostModel.get('polyline')` fed to a boolean field).
-private func largeLinesTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let i = v as? Int { return i != 0 }
-    if let d = v as? Double { return d != 0 }
-    if let n = v as? NSNumber { return n.doubleValue != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
 
 // INT-vs-DOUBLE-safe numeric coercion for `curveness` (may arrive as a bare Int/Double/NSNumber);
 //   a missing / non-numeric value yields 0 (upstream's undefined curveness → falsy `curveness > 0`).
 private func largeLinesToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return 0
+    return number.optionNumber(v) ?? 0
 }
 
 private func largeLinesToInt(_ v: Any?) -> Int {
-    let n = largeLinesToNumber(v)
-    return n.isFinite && n > 0 ? Int(n) : 0
+    return Swift.max(number.optionInt(v) ?? 0, 0)
 }
 
 private func splitLargeLineSegs(

@@ -13,7 +13,6 @@ import NativePainter
 @testable import EChartsKit
 
 final class LargeSymbolDrawTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(ScatterSeriesModel.self) }
 
     private func largePaths(_ ec: ECharts) -> [LargeSymbolPath] {
         var out: [LargeSymbolPath] = []
@@ -87,7 +86,7 @@ final class LargeSymbolDrawTests: XCTestCase {
         path.setShape(shape)
         // Give it a symbol proxy so buildPath/getBoundingRect are exercisable too.
         if let proxy = symbol.createSymbol("circle", 0, 0, 0, 0) as? Path {
-            path.setSymbolProxy(proxy, isEmptyBrush: false, symbolType: "circle")
+            path.setSymbolProxy(proxy)
         }
 
         // Dead-centre of each point → its index.
@@ -104,6 +103,24 @@ final class LargeSymbolDrawTests: XCTestCase {
         XCTAssertEqual(path.hoverDataIdx, 1)
         XCTAssertFalse(path.contain(200, 200))
         XCTAssertEqual(path.hoverDataIdx, -1, "a miss resets hoverDataIdx to -1")
+    }
+
+    // In large mode upstream fills an empty symbol and a line too.
+    func testEverySymbolIsFilled() {
+        for symbol in ["circle", "emptyCircle", "emptyRect", "line"] {
+            let ec = ECharts(width: 400, height: 300)
+            ec.setOption([
+                "animation": false,
+                "xAxis": ["type": "value"] as [String: Any],
+                "yAxis": ["type": "value"] as [String: Any],
+                "series": [["type": "scatter", "large": true, "largeThreshold": 1.0, "symbol": symbol, "symbolSize": 12.0,
+                            "itemStyle": ["color": "#123456"],
+                            "data": [[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]] as [String: Any]]
+            ])
+            let style = largePaths(ec).first?.pathStyle
+            if case .string(let fill)? = style?.fill { XCTAssertEqual(fill, "#123456", symbol) } else { XCTFail(symbol) }
+            XCTAssertNil(style?.stroke, symbol)
+        }
     }
 
     // The derived bounding rect ignores stroke and spans the point cloud inflated by the symbol size.
@@ -136,7 +153,7 @@ final class LargeSymbolDrawTests: XCTestCase {
         shape.size = [10, 10]
         path.setShape(shape)
         guard let proxy = symbol.createSymbol("circle", 0, 0, 0, 0) as? Path else { return XCTFail("no symbol") }
-        path.setSymbolProxy(proxy, isEmptyBrush: false, symbolType: "circle")
+        path.setSymbolProxy(proxy)
 
         let whole = path.getUpdatedPathProxy(false)
         guard let chunks = path.largeSymbolPathChunks(8) else { return XCTFail("50 symbols → chunks of 8") }

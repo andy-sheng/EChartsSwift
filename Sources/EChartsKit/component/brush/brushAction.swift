@@ -33,19 +33,19 @@ import ZRenderKit
 
 // upstream: export function install(registers) { ... }
 //
-// note (registrar shape): the `EChartsExtensionInstallRegisters` stub in this port does not model
-//   `registerComponentModel` / `registerComponentView` / `registerVisual` / `registerPreprocessor` — the
-//   driver holds those in explicit maps/call sites (see the header of core/ECharts.swift). So:
+// note (registrar shape): `EChartsExtensionInstallRegisters` has no `registerComponentModel` /
+//   `registerComponentView` / `registerVisual` / `registerPreprocessor` here — the driver holds those in
+//   explicit maps/call sites (see the header of core/ECharts.swift). So:
 //     - registerComponentModel(BrushModel)     -> `ComponentModel.registerClass(BrushModel.self)` (ECharts.swift)
 //     - registerComponentView(BrushView)       -> the "brush" entry of `_componentViewFactories` (ECharts.swift)
 //     - registerVisual(PRIORITY.VISUAL.BRUSH,…) -> the `brushVisual(ecModel, api, payload)` call in render()
-//     - registerPreprocessor(brushPreprocessor) -> the `brushPreprocessor(&opt)` call in setOption (ECharts.swift)
+//     - registerPreprocessor(brushPreprocessor) -> an entry of `ECharts.optionPreprocessorFuncs`
 //   This function registers the three ACTIONS + the toolbox brush FEATURE, which do have registrars.
 public func installBrushAction(_ registers: EChartsExtensionInstallRegisters) {
     _ = registers
 
     // registers.registerVisual(PRIORITY.VISUAL.BRUSH, brushVisualStageHandler);
-    //   -> the integrator invokes `brushVisualStageHandler` in performVisualStage (see brushVisual.swift).
+    //   -> `ECharts.render` calls `brushVisual` (see brushVisual.swift).
 
     // registerAction({type:'brush', event:'brush', update:'updateVisual'}, handler)
     var brushInfo = ActionInfo(type: "brush")

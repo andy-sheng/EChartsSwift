@@ -89,8 +89,6 @@ private func polarHeatmapNum(_ v: Any?) -> Double {
 /// half a band either side of its centre, and the angles are NEGATED because screen angles run clockwise.
 private let polarHeatmapRenderItem: CustomSeriesRenderItem = { params, api in
     // JS: var values = [api.value(0), api.value(1)];   (dim 0 = day → radius, dim 1 = hour → angle)
-    //   `api.value` takes a DimensionLoose (Any); a NUMERIC dim must be a Double — SeriesData
-    //   .getDimensionIndex force-casts it `as! Double`, so an Int literal would crash.
     let values = [polarHeatmapNum(api.value(0.0, nil)), polarHeatmapNum(api.value(1.0, nil))]
     // JS: var coord = api.coord(values); var size = api.size([1, 1], values);
     let coord = api.coord(values, nil)

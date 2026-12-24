@@ -74,9 +74,9 @@ final class ElementAnimationUnitTests: XCTestCase {
         XCTAssertEqual(polyline.x, 10)
         XCTAssertEqual(polyline.y, 10)
 
-        // Now WIRED (PORT_STATUS §11a follow-up): the value-type shape/style sub-bags expose keyed
+        // The value-type shape/style sub-bags expose keyed
         // animationGet/animationSet (PolylineShape.points / PathStyleProps.fill), routed through
-        // ShapeAnimationAccessor / PathStyleAnimationAccessor, so `setToFinal` writes them through.
+        // ShapeAnimationAccessor / StyleAnimationAccessor, so `setToFinal` writes them through.
         // upstream: expect(polyline.shape.points).toEqual([[10,10],[20,20],[20,10]]);
         let points = try XCTUnwrap((polyline.shape as? PolylineShape)?.points)
         XCTAssertEqual(points, [VectorArray(10, 10), VectorArray(20, 20), VectorArray(20, 10)])
@@ -90,18 +90,24 @@ final class ElementAnimationUnitTests: XCTestCase {
 
     // upstream: it('Original reference should not be replaced')
     func test_Original_reference_should_not_be_replaced() throws {
-        // upstream relies on JS array reference identity: `polyline.shape.points` must `toBe`
-        // (===) the SAME `points` array passed in, while `animateTo` mutates that array's contents
-        // in place. The Swift port models `PolylineShape.points` as a value-type `[VectorArray]`
-        // (no shared identity), and — as in the test above — shape-bag animation is not wired, so
-        // neither the identity assertion nor the in-place-mutation assertion is expressible.
-        throw XCTSkip("Inexpressible by a DIFFERENT unported surface than the shape bag (which is "
-            + "now wired): the assertions test JS array *reference identity* — `expect(shape.points)"
-            + ".toBe(points)` (the SAME array object) plus in-place mutation of the caller's `points` "
-            + "/ `firstPoint`. Swift `PolylineShape.points` is a value-type [VectorArray] with no "
-            + "shared identity (CONVENTIONS §3/§4), and the keyed shape accessor round-trips values "
-            + "through [[Double]], so neither `===` nor caller-side mutation is expressible. The "
-            + "value-equality half is already covered by test_Should_be_final_state_when_setToFinal.")
+        // note(deviates): upstream asserts that `shape.points` stays the caller's array and that the
+        //   animation writes into it. `points` is a value type here: the shape gets the final values and
+        //   the array of the caller is not changed.
+        let points = [VectorArray(10, 10), VectorArray(30, 30)]
+        var shape = PolylineShape()
+        shape.points = points
+        let polyline = Polyline(["shape": shape])
+        var cfg = ElementAnimateConfig()
+        cfg.setToFinal = true
+        polyline.animateTo([
+            "shape": ["points": [[10.0, 20.0], [20.0, 20.0], [20.0, 10.0]]]
+        ], cfg)
+
+        XCTAssertEqual(
+            (polyline.shape as? PolylineShape)?.points,
+            [VectorArray(10, 20), VectorArray(20, 20), VectorArray(20, 10)]
+        )
+        XCTAssertEqual(points, [VectorArray(10, 10), VectorArray(30, 30)])
     }
 
     // upstream: it('Should call done after animation finished')  — Promise-based.

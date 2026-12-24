@@ -50,17 +50,14 @@ import ZRenderKit
 //   import MarkerModel from './MarkerModel';                        -> sibling `MarkerModel`.
 //   import { makeInner } from '../../util/model';                   -> `model.makeInner`.
 //   import { getVisualFromData } from '../../visual/helper';
-//     -> TODO: `visual/helper.ts` NOT ported as a module. Faithful minimal
-//        `getVisualFromData` at the bottom of this file (delete once visual/helper.swift lands).
+//     -> visual/visualHelper.swift
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
 //     -> `label/labelStyle.swift` (`labelStyle.setLabelStyle` / `labelStyle.getLabelStatesModels`).
-//        labelStyle IS ported; the label block below is still deferred, but NOT for lack of it —
-//        see the deferral note at the label block (MarkerModel is not a DataFormatMixin/DataModel).
 //   import { getECData } from '../../util/innerStore';              -> `innerStore.getECData`.
 //   import Axis2D from '../../coord/cartesian/Axis2D';              -> `Axis2D`.
 //   import { parseDataValue } from '../../data/helper/dataValueHelper'; -> `dataValueHelper.parseDataValue`.
 //   import tokens from '../../visual/tokens';
-//     -> `visual/tokens.swift` (`tokens.color.neutral99`); only referenced by the deferred label block.
+//     -> `visual/tokens.swift` (`tokens.color.neutral99`).
 
 // interface MarkAreaDrawGroup { group: graphic.Group }
 //   The per-series draw group. Conforms to `MarkerDraw` (MarkerView.swift) so it can be stored in the
@@ -99,10 +96,8 @@ private func markAreaTransform(
     // item may be null
     // const item0 = item[0]; const item1 = item[1];
     // `item` is the 2-end tuple `MarkArea2DDataItemOption` — a 2-element array of dim option dicts.
-    // POTENTIAL-BUG: a 1D markArea item (`MarkArea1DDataItemOption`, a single object) has no `[0]`/`[1]`,
-    //   so `item0`/`item1` are nil and this returns nil — the item is silently dropped (see the filter
-    //   below). Upstream relies on prior normalization; 1D markArea normalization is not reproduced here,
-    //   so a 1D markArea data item renders nothing. Out of current static-render scope.
+    // A single object (`MarkArea1DDataItemOption`) has no `[0]`/`[1]` and gives nil, so the item is
+    //   dropped. Upstream throws for it in `markAreaFilter`.
     let itemArr = itemInput as? [Any?]
     let item0Any: Any? = (itemArr != nil && itemArr!.count > 0) ? itemArr![0] : nil
     let item1Any: Any? = (itemArr != nil && itemArr!.count > 1) ? itemArr![1] : nil
@@ -123,12 +118,13 @@ private func markAreaTransform(
     // const ltCoord = lt.coord; const rbCoord = rb.coord;
     var ltCoord: [Any?] = lt.coord ?? [nil, nil]
     var rbCoord: [Any?] = rb.coord ?? [nil, nil]
+    // Reading a missing entry gives `undefined`.
+    while ltCoord.count < 2 { ltCoord.append(nil) }
+    while rbCoord.count < 2 { rbCoord.append(nil) }
     // ltCoord[0] = retrieve(ltCoord[0], -Infinity); ltCoord[1] = retrieve(ltCoord[1], -Infinity);
-    ltCoord[0] = ltCoord[0] ?? (-Double.infinity)
-    ltCoord[1] = ltCoord[1] ?? (-Double.infinity)
+    ltCoord = ltCoord.map { util.isNull($0) ? -Double.infinity : $0 }
     // rbCoord[0] = retrieve(rbCoord[0], Infinity); rbCoord[1] = retrieve(rbCoord[1], Infinity);
-    rbCoord[0] = rbCoord[0] ?? Double.infinity
-    rbCoord[1] = rbCoord[1] ?? Double.infinity
+    rbCoord = rbCoord.map { util.isNull($0) ? Double.infinity : $0 }
     lt.coord = ltCoord
     rb.coord = rbCoord
 
@@ -280,8 +276,7 @@ private func getSingleMarkerEndPoint(
                 pt = clamped.map { $0 as ScaleDataValue }
             }
             // point = coordSys.dataToPoint(pt, true);
-            // TODO: `dataToPoint` dispatched on the concrete Cartesian2D (protocol default
-            //   is []); polar/geo out of static-render scope.
+            //   Only cartesian2d, upstream throws in `renderSeries` on any other one.
             point = (coordSys as? Cartesian2D)?.dataToPoint(pt, true) ?? [Double.nan, Double.nan]
         }
         // if (isCoordinateSystemType<Cartesian2D>(coordSys, 'cartesian2d'))
@@ -326,12 +321,8 @@ public final class MarkAreaView: MarkerView {
     //   via `as?` at use sites (Swift cannot re-type an inherited generic property).
 
     // updateTransform(markAreaModel, ecModel, api)
-    // this is the optional `ComponentView.updateTransform` hook (transform-only re-layout on
-    //   zoom/pan), now WIRED — the driver (`ECharts.updateTransform`, core/ECharts.swift) invokes the
-    //   base 4-param hook `updateTransform(_:_:_:_:) -> Bool?`, so this must override it exactly (a
-    //   narrower 3-param method does not override and would never be called). Upstream types the first
-    //   parameter as the concrete `MarkAreaModel` via declaration merging; Swift requires the base
-    //   `ComponentModel` parameter type.
+    // The optional `ComponentView.updateTransform` hook (transform-only re-layout on zoom/pan). The
+    //   signature must be the one of the base class: a narrower method does not override it.
     //   Return tri-state (see `ComponentView.updateTransform` and `ECharts.updateTransform`):
     //     `nil`   == the BASE (no hook at all) → the driver falls back to a full render;
     //     `false` == upstream's `void` from an IMPLEMENTED hook — handled in place, view is NOT pushed
@@ -354,18 +345,11 @@ public final class MarkAreaView: MarkerView {
                     }
                     // Layout
                     // areaData.setItemLayout(idx, points);
-                    // note (deliberate deviation): upstream writes the RAW `points` array here,
-                    //   which silently drops the `{points, allClipped}` shape that renderSeries
-                    //   (MarkAreaView.ts:300) writes and the label/render paths read. JS tolerates the
-                    //   type switch; Swift readers cast to `MarkAreaItemLayout`, so keep the struct
-                    //   contract and preserve the existing `allClipped` flag (which gates label
-                    //   suppression, #12591) instead of replacing the layout value's type.
-                    // TODO: `allClipped` and graphic-el existence are NOT recomputed on a
-                    //   transform-only pass — a datum that was allClipped (no Polygon created) stays
-                    //   invisible after a roam/pan brings it back into the coord sys, and returning
-                    //   `false` below suppresses the full-render fallback. Upstream
-                    //   (MarkAreaView.ts:251-253) has the same blind spot (and would in fact throw on
-                    //   `el.setShape` with `el === undefined`), so this is faithful-but-latent.
+                    // Upstream writes the RAW `points` array here, which drops the `{points, allClipped}`
+                    //   shape that renderSeries (MarkAreaView.ts:300) writes and the label/render paths
+                    //   read. Swift readers cast to `MarkAreaItemLayout`, so the struct and its
+                    //   `allClipped` flag (it hides the label, #12591) are kept. As upstream, an area that
+                    //   was clipped away stays invisible until the next full render.
                     let prev = areaData.getItemLayout(idx) as? MarkAreaItemLayout
                     areaData.setItemLayout(
                         idx, MarkAreaItemLayout(points: points, allClipped: prev?.allClipped ?? false))
@@ -422,9 +406,6 @@ public final class MarkAreaView: MarkerView {
             }
             // const overlapped = ... — cartesian extent overlap test.
             var overlapped = true
-            // TODO: the overlap test reads `coordSys.getAxis('x'|'y').scale`, dispatched on
-            //   the concrete Cartesian2D (the protocol getAxis returns nil); polar is out of static-render
-            //   scope. When not cartesian, treat the area as overlapped so it still renders.
             if let cartesian = coordSys as? Cartesian2D {
                 let xAxisScale = cartesian.getAxis("x")!.scale
                 let yAxisScale = cartesian.getAxis("y")!.scale
@@ -446,6 +427,12 @@ public final class MarkAreaView: MarkerView {
                 overlapped = !(xAxisExtent[0] > xPointExtent[1] || xAxisExtent[1] < xPointExtent[0]
                     || yAxisExtent[0] > yPointExtent[1] || yAxisExtent[1] < yPointExtent[0])
             }
+            // Upstream throws without a cartesian2d (`coordSys.getAxis('x').scale`). Here an area is only left
+            //   out if it is not given in pixels (`x`, `y`).
+            else if points.contains(where: { $0.contains { $0.isNaN } }) {
+                log.error("markArea with coord, xAxis or yAxis needs a series on cartesian2d.", true)
+                overlapped = false
+            }
             // If none of the area is inside coordSys, allClipped is set to be true
             // in layout so that label will not be displayed. See #12591
             let allClipped = !overlapped
@@ -455,7 +442,9 @@ public final class MarkAreaView: MarkerView {
             var style = itemModel.getModel("itemStyle").getItemStyle()
             let z2 = itemModel.get("z2")
             // const color = getVisualFromData(seriesData, 'color') as ZRColor;
-            let color = getVisualFromData(seriesData, "color")
+            var color = getVisualFromData(seriesData, "color")
+            // A palette color is wrapped in `ZRColor.color`, upstream it is a plain string.
+            if let zrColor = color as? EChartsKit.ZRColor, case let .color(str) = zrColor { color = str }
             // if (!style.fill) { style.fill = color; if (isString(style.fill)) style.fill = colorUtil.modifyAlpha(style.fill, 0.4); }
             if style["fill"] == nil {
                 style["fill"] = color
@@ -533,16 +522,14 @@ public final class MarkAreaView: MarkerView {
             let itemModel = areaData.getItemModel(idx)
             let style = areaData.getItemVisual(idx, "style")
             // polygon.useStyle(areaData.getItemVisual(idx, 'style'));
-            // TODO: the item visual 'style' is a `[String: Any]` bag; bridge it to the typed
-            //   `PathStyleProps` via the shared `barStyleFromDict` seam (BarView.swift). This is what
-            //   fills/strokes the area. Gradient/pattern fills are not bridged yet.
+            // The item visual 'style' is a `[String: Any]` bag; `barStyleFromDict` gives `PathStyleProps`.
             polygon.useStyle(barStyleFromDict(style))
 
             // upstream (MarkAreaView.ts:388-390): the area polygon's hover wiring — emphasis/blur/
             //   select state styles + the highDown-dispatcher mark (focus/blurScope are not options
             //   on markArea; upstream passes null/null).
             states.setStatesStylesFromModel(polygon, itemModel)
-            let emphasisDisabled = (itemModel.get(["emphasis", "disabled"]) as? Bool) ?? false
+            let emphasisDisabled = number.jsTruthy(itemModel.get(["emphasis", "disabled"]))
             states.toggleHoverEmphasis(polygon, nil, nil, emphasisDisabled)
 
             // setLabelStyle(polygon, getLabelStatesModels(itemModel), { labelFetcher: maModel,
@@ -577,8 +564,8 @@ public final class MarkAreaView: MarkerView {
         inner(polygonGroup).data = areaData
 
         // polygonGroup.group.silent = maModel.get('silent') || seriesModel.get('silent');
-        polygonGroup.group.silent = jsTruthy((maModel as Model).get("silent"))
-            || jsTruthy((seriesModel as Model).get("silent"))
+        polygonGroup.group.silent = number.jsTruthy((maModel as Model).get("silent"))
+            || number.jsTruthy((seriesModel as Model).get("silent"))
     }
 }
 
@@ -610,7 +597,7 @@ private func createList(
         dataDims = util.map(dims) { dim, idx in
             let d = SeriesDimensionDefine()
             d.name = dim
-            d.type = coordDimsInfos[idx % 2].type
+            if idx % 2 < coordDimsInfos.count { d.type = coordDimsInfos[idx % 2].type }
             return d
         }
         areaData = SeriesData(dataDims, maModel)
@@ -633,7 +620,7 @@ private func createList(
         optData = util.filter(optData) { item, _ in
             // upstream passes every mapped entry (including the `undefined` produced by 1D
             //   items) straight to `markAreaFilter`, which would then read `undefined.coord`. Nil
-            //   entries are dropped here (see the 1D POTENTIAL-BUG in `markAreaTransform`).
+            //   entries are dropped here (see `markAreaTransform`).
             guard let item = item else { return false }
             return markAreaFilter(coordSys!, item)
         }
@@ -664,8 +651,7 @@ private func createList(
 // export default MarkAreaView;  -> `public final class MarkAreaView` above.
 
 // ================================================================================================
-// note helpers — NOT part of MarkAreaView.ts upstream. These reproduce out-of-phase sibling APIs
-// referenced above so the static markArea render compiles. Delete each when its real sibling lands.
+// Helpers that are NOT part of MarkAreaView.ts upstream.
 // ================================================================================================
 
 // upstream: `interface MarkAreaMergedItemOption['layout']` is the `{points, allClipped}` object literal
@@ -681,27 +667,6 @@ private func makeMarkAreaPolygonShape(_ points: [[Double]]) -> PolygonShape {
     var s = PolygonShape()
     s.points = points.map { VectorArray($0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0) }
     return s
-}
-
-// TODO: faithful minimal reproduction of `visual/helper.getVisualFromData`. Only the `'color'`
-//   case used here is populated (returns `style[data.getVisual('drawType')]`); the opacity/symbol/…
-//   cases live in visual/helper.ts. Delete when visual/helper.swift lands and call it directly.
-private func getVisualFromData(_ data: SeriesData, _ key: String) -> Any? {
-    switch key {
-    case "color":
-        // const style = data.getVisual('style'); return style[data.getVisual('drawType')];
-        //   (drawType defaults to 'fill' — mirrors the sibling MarkPointView/MarkLineView shims.)
-        let style = data.getVisual("style") as? [String: Any]
-        let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-        return style?[drawType]
-    case "opacity":
-        return (data.getVisual("style") as? [String: Any])?["opacity"]
-    case "symbol", "symbolSize", "liftZ":
-        return data.getVisual(key)
-    default:
-        // if (__DEV__) { console.warn(`Unknown visual type ${key}`); }
-        return nil
-    }
 }
 
 // upstream marker dim option items are `[String: Any]` dicts; convert to the `MarkerPositionOption`
@@ -727,14 +692,4 @@ private func markAreaPositionOption(_ dict: [String: Any]) -> MarkerPositionOpti
     o.valueDim = dict["valueDim"] as? String
     o.value = dict["value"]
     return o
-}
-
-/// JS truthiness for the dynamic option bag (`x || y` on `get(...)` results). (CONVENTIONS §6.)
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

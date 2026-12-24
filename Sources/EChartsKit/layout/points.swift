@@ -164,12 +164,12 @@ public func pointsLayout(_ seriesType: String, _ forceStoreInTypedArray: Bool = 
 // two shapes are unified here. `seriesModel.coordinateSystem` is `Any?` in the port, so the cast happens
 // here anyway.
 // ---------------------------------------------------------------------------
-private struct PointsLayoutCoordSys {
+struct PointsLayoutCoordSys {
     let dimensions: [DimensionName]
     let dataToPoint: (_ data: Any?, _ opt: Any?) -> [Double]
 }
 
-private func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
+func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
     if let geo = coordSys as? Geo {
         return PointsLayoutCoordSys(
             dimensions: geo.dimensions,
@@ -187,18 +187,12 @@ private func pointsLayoutCoordSys(_ coordSys: Any?) -> PointsLayoutCoordSys? {
             }
         )
     }
-    // Upstream `Polar` implements the `CoordinateSystem` interface, so `pointsLayout` projects polar
-    //   point-series (line-on-polar) too. In this port `Polar` conforms only to `CoordinateSystemMaster`
-    //   (its `dataToPoint([ScaleDataValue], clamp?)` shape differs from the protocol witness), so it is
-    //   unified here — mirroring the `Geo` shim above. WITHOUT this, a polar line's `data.getLayout('points')`
-    //   is nil and LineView draws nothing / never runs its polar clip enter animation.
-    if let polar = coordSys as? Polar {
-        return PointsLayoutCoordSys(
-            dimensions: polar.dimensions,
-            dataToPoint: { data, _ in
-                return polar.dataToPoint((data as? [ScaleDataValue]) ?? [], nil)
-            }
-        )
-    }
     return nil
+}
+
+/// The store index of the dimension that gives `coordDim` of a point, for the views that place the points
+/// themselves: the stack result for a stacked dimension, -1 (all values are NaN) for a dimension that
+/// `encode` does not map.
+func pointDimensionIndex(_ data: SeriesData, _ coordDim: DimensionName) -> DimensionIndex {
+    return data.mapDimension(coordDim).map { data.getDimensionIndex(getStackedDimension(data, $0)) } ?? -1
 }

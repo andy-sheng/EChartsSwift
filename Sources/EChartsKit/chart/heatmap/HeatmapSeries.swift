@@ -24,18 +24,17 @@ import ZRenderKit
 // upstream imports:
 //   import SeriesModel from '../../model/Series';                 -> SeriesModel (model/Series.swift).
 //   import createSeriesData from '../helper/createSeriesData';    -> `createSeriesData` (sibling chart/helper/createSeriesData.swift).
-//   import CoordinateSystem from '../../core/CoordinateSystem';   -> core/CoordinateSystem.swift (the coord-creator registry).
+//   import CoordinateSystem from '../../core/CoordinateSystem';   -> core/CoordinateSystemManager.swift (the coord-creator registry).
 //   import { ... option mixins ... } from '../../util/types';     -> util/types.swift (type-only; the dynamic
 //                                                                    option tree is `[String: Any]`, CONVENTIONS §2).
 //   import GlobalModel from '../../model/Global';                 -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';               -> SeriesData (data/SeriesData.swift).
-//   import type Geo from '../../coord/geo/Geo';                   -> coord/geo/Geo.swift (geo coord is ported; heatmap's geo render path is deferred, see below).
-//   import type Cartesian2D from '../../coord/cartesian/Cartesian2D';  -> coord/cartesian/Cartesian2D.swift (the required render path).
-//   import type Calendar from '../../coord/calendar/Calendar';    -> coord/calendar/Calendar.swift (ported; not wired into heatmap's render path yet).
-//   import Matrix from '../../coord/matrix/Matrix';               -> coord/matrix/Matrix.swift (ported; not wired into heatmap's render path yet).
+//   import type Geo from '../../coord/geo/Geo';                   -> coord/geo/Geo.swift.
+//   import type Cartesian2D from '../../coord/cartesian/Cartesian2D';  -> coord/cartesian/Cartesian2D.swift.
+//   import type Calendar from '../../coord/calendar/Calendar';    -> coord/calendar/Calendar.swift.
+//   import Matrix from '../../coord/matrix/Matrix';               -> coord/matrix/Matrix.swift.
 //   import tokens from '../../visual/tokens';
-//       -> note: visual/tokens.swift is ported; `tokens.color.primary` is still inlined verbatim as its
-//          resolved constant in `defaultOption` (same convention as ScatterSeries.swift).
+//       -> visual/tokens.swift; `tokens.color.primary` is inlined as its resolved constant in `defaultOption`:
 //            tokens.color.primary = color.neutral80 = '#3c3c41'
 
 // ============================================================================
@@ -84,15 +83,12 @@ open class HeatmapSeriesModel: SeriesModel {
     public override class var type: ComponentFullType { return "series.heatmap" }
 
     // upstream: static readonly dependencies = ['grid', 'geo', 'calendar', 'matrix'];
-    //   only grid/cartesian2d is renderable in heatmap now (the geo/calendar/matrix coord
-    //   systems are ported, but heatmap's render path doesn't wire them yet);
-    //   the dependency list is kept verbatim so registration/topo order matches.
     public override class var dependencies: [String] {
         return ["grid", "geo", "calendar", "matrix"]
     }
 
     // upstream: coordinateSystem: Cartesian2D | Geo | Calendar | Matrix;
-    //   (declared on SeriesModel base — the wired coord instance; only Cartesian2D is renderable in the port.)
+    //   (declared on SeriesModel base.)
 
     // upstream:
     //   getInitialData(option, ecModel): SeriesData {
@@ -111,9 +107,9 @@ open class HeatmapSeriesModel: SeriesModel {
     //   }
     // `CoordinateSystem.get` is the coord-creator registry (core/CoordinateSystemManager.swift).
     // `preventIncremental` is a real `open func` slot on the base `SeriesModel` CLASS BODY
-    //   (Series.swift:842), so this `override` is dynamically dispatched. Upstream feature-detects the
+    //   (model/Series.swift), so this `override` is dynamically dispatched. Upstream feature-detects the
     //   optional method (`upstream: progressive && !(seriesModel.preventIncremental && seriesModel.preventIncremental())`);
-    //   here `Scheduler.restorePipelines` (Scheduler.swift:343) calls it unconditionally
+    //   here `Scheduler.restorePipelines` calls it unconditionally
     //   (`jsTruthy(progressive) && !seriesModel.preventIncremental()`), the base `false` standing in for the
     //   "absent" branch. Same contract as LinesSeries.preventIncremental. Upstream returns undefined (falsy)
     //   when the guard fails; the Swift `false` is the equivalent falsy value.
@@ -141,12 +137,8 @@ open class HeatmapSeriesModel: SeriesModel {
             // yAxisIndex: 0,
 
             // Geo coordinate system
-            // geo coord is ported; kept verbatim for the diffable surface / geo-path deferral.
             "geoIndex": 0.0,
 
-            // The following four drive the geo/large blurred-canvas path (HeatmapLayer.ts, ported as
-            // chart/heatmap/HeatmapBlurLayer.swift class HeatmapLayer, which reads blurSize/pointSize/
-            // maxOpacity/minOpacity); the cartesian colored-Rect path ignores them.
             "blurSize": 30.0,
 
             "pointSize": 20.0,
@@ -157,8 +149,6 @@ open class HeatmapSeriesModel: SeriesModel {
 
             "select": [
                 "itemStyle": [
-                    // tokens.color.primary inlined as resolved constant (color.neutral80);
-                    //   visual/tokens.swift is ported — could re-wire to `tokens.color.primary`.
                     "borderColor": "#3c3c41"   // tokens.color.primary
                 ] as [String: Any]
             ] as [String: Any]

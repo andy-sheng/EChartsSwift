@@ -1,29 +1,15 @@
 // Ported from zrender/src/graphic/Path.ts — keep in sync with upstream
 //
-// PHASE-1 (render-only) PORT. This is where shapes meet PathProxy: a `Path` owns a `PathProxy`,
-// a typed `shape` bag, and a `PathStyleProps` style bag, and exposes the overridable `buildPath`
-// that subclasses (Rect/Circle/Sector/...) implement to emit PathProxy commands. The path-building
-// lifecycle (createPathProxy / getUpdatedPathProxy / pathUpdated / dirtyShape / SHAPE_CHANGED_BIT)
-// and `getBoundingRect` (routed through PathProxy + bbox, exercising the Phase-0 bbox.fromCubic fix)
-// are translated faithfully.
-//
-// WIRED (Phase 2): contain() / pathContain hit-testing now routes to Contain/path.swift
-//   (`path.contain` / `path.containStroke`) — fill winding + stroke containment are live.
-// note (previously stubbed; now wired except where noted):
-//   - gradient / pattern paint resolution: rendered by the native painter (NativePainter/CALayerPainter.swift).
-//   - the animation surface (animate('shape') / animateShape): the real Animator (Phase 3) — see below.
-//   - the states machinery (_innerSaveToNormal / _applyStateObj / _mergeStates): the live state path
-//     routes through Element's useState→_stateApply→animateTo; these _applyStateObj-family hooks are
-//     not-the-live-path (mirrors Displayable's siblings, see below).
-//   - update()'s `decal` element synthesis: implemented in update() (see `_decalEl` below).
-//   - the deprecated static `extend` (runtime class synthesis has no Swift equivalent) — not translated.
+// This is where shapes meet PathProxy: a `Path` owns a `PathProxy`, a typed `shape` bag, and a
+// `PathStyleProps` style bag, and exposes the overridable `buildPath` that subclasses
+// (Rect/Circle/Sector/...) implement to emit PathProxy commands.
 //
 // GENERICS DECISION (TS `Path<Props, Shape>` → Swift):
 //   Upstream `Path<Props extends PathProps, Shape>` is generic over a per-subclass `Shape` bag.
 //   Swift cannot make `Path` generic here because `Element`/`Displayable` reference `Path`
 //   NON-generically (`__clipPaths: [Path]`, `_clipPath: Path?`, `setClipPath(_: Path)`), and a
 //   generic `Path<Shape>` is not usable as a bare `Path` type. Following CONVENTIONS §2 (faithful,
-//   integrable) and the task's sanctioned option ("a base class with a typed 'shape'"), `Path` is a
+//   integrable), `Path` is a
 //   NON-generic `public class` and `shape` is typed as the existential `PathShape!`. A subclass
 //   defines its shape as a `struct …Shape: PathShape { … }`, returns it from `getDefaultShape()`,
 //   and downcasts the `shape` argument inside its `buildPath` override:
@@ -44,9 +30,9 @@
 //   (`CommonStyleProps!`) to `PathStyleProps` (a subclass stored property of a different type is a
 //   hard compile error). So `PathStyleProps` FLATTENS the CommonStyleProps fields plus the path
 //   fields, and `Path` stores it in its OWN property `pathStyle` (upstream `this.style` → Swift
-//   `self.pathStyle`). The inherited `Displayable.style` (CommonStyleProps) is kept in sync with the
-//   common subset via `_syncCommonStyle()` so the inherited Displayable machinery
-//   (`shouldBePainted` / `getPaintRect`, which read `self.style`) stays correct.
+//   `self.pathStyle`). The inherited `Displayable.style` (CommonStyleProps) is overridden as a view of
+//   the common subset, so the inherited Displayable machinery (`shouldBePainted` / `getPaintRect`,
+//   which read `self.style`) always sees the real style.
 
 import Foundation
 
@@ -56,7 +42,7 @@ import Foundation
 // import Element, {ElementAnimateConfig, ElementCommonState,
 //   IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE} from '../Element';
 // import PathProxy from '../core/PathProxy';
-// import * as pathContain from '../contain/path';    → `path` enum (Contain/path.swift); call
+// import * as pathContain from '../contain/path';    → `path` enum (Contain/ContainPath.swift); call
 //   sites module-qualify as `ZRenderKit.path.*` (the enum name collides with `self.path`).
 // import { PatternObject } from './Pattern';          → Pattern
 // import { Dictionary, PropType, MapToType } from '../core/types';
@@ -71,8 +57,7 @@ import Foundation
 // import { TRANSFORMABLE_PROPS } from '../core/Transformable';
 
 // upstream `ZRColor` union `string | PatternObject | LinearGradientObject |
-//   RadialGradientObject`. Modeled as a tagged enum (no untagged unions in Swift). Gradient/Pattern
-//   paint resolution (rendering) is deferred (STUB).
+//   RadialGradientObject`. Modeled as a tagged enum (no untagged unions in Swift).
 public enum ZRColor {
     case string(String)
     case linearGradient(LinearGradient)
@@ -141,111 +126,160 @@ public struct PathStyleProps {
     //   fields `fill`/`stroke` (and `shadowColor`) flow as a color string through the Animator's
     //   color-tween path (color.parse → interpolate1DArray → rgba2String), the same path
     //   AnimationSmokeTests drives for `style.fill`.
-    // gradient `fill`/`stroke` values ARE keyed for animation (via zrColorToAnimValue → the
-    //   Animator's gradient tween); pattern values are not keyed; `lineDash` / `lineCap` / `lineJoin` / `blend`
-    //   are not tweened.
+    // every field is keyed, in the form upstream stores it (see `styleValueToAnimValue`),
+    //   because states read and restore the style by key. Whether a field is tweened is decided by
+    //   DEFAULT_PATH_ANIMATION_PROPS; the Animator switches a value it cannot interpolate in one step.
     public func animationGet(_ key: String) -> Any? {
-        switch key {
-        case "opacity": return opacity
-        case "fillOpacity": return fillOpacity
-        case "strokeOpacity": return strokeOpacity
-        case "lineWidth": return lineWidth
-        case "lineDashOffset": return lineDashOffset
-        case "lineDash":
-            if case .some(.values(let arr)) = lineDash { return arr }
-            return nil
-        case "strokePercent": return strokePercent
-        case "miterLimit": return miterLimit
-        case "shadowBlur": return shadowBlur
-        case "shadowOffsetX": return shadowOffsetX
-        case "shadowOffsetY": return shadowOffsetY
-        case "shadowColor": return shadowColor
-        case "fill": return zrColorToAnimValue(fill)
-        case "stroke": return zrColorToAnimValue(stroke)
-        default: return nil
-        }
+        return pathStyleGet(key)
     }
 
     // this is the per-key setter for BOTH the animated tween path (values arrive as
     //   `Double`) and the untyped per-state style bags that flow through `useState` →
     //   `_transitionState` → `animateToShallow` → `animObjSet` (e.g. `labelGuideHelper`'s
-    //   `stateObj.style = getLineStyle()` bag, `ECLine.swift`). Those bags are raw option values, so a
-    //   plain `value as? Double` silently DROPS an Int-boxed `lineStyle.width: 2` (the Int-vs-Double
-    //   option-read trap) and the String presets of `lineStyle.type`. Coerce at this seam — the same
-    //   normalization `Path.attrKV` already applies — so every state bag benefits.
+    //   `stateObj.style = getLineStyle()` bag, `ECLine.swift`). Those bags are raw option values: a
+    //   number of any Swift type, the String presets of `lineStyle.type`, ….
     public mutating func animationSet(_ key: String, _ value: Any?) {
+        pathStyleSet(key, value)
+    }
+}
+
+// upstream `TSpanStyleProps extends PathStyleProps`; this protocol is the shared base type
+//   (see CommonStylePropsLike).
+protocol PathStylePropsLike: CommonStylePropsLike {
+    var fill: ZRColor? { get set }
+    var stroke: ZRColor? { get set }
+    var decal: Pattern? { get set }
+    var strokePercent: Double? { get set }
+    var strokeNoScale: Bool? { get set }
+    var fillOpacity: Double? { get set }
+    var strokeOpacity: Double? { get set }
+    var lineDash: LineDash? { get set }
+    var lineDashOffset: Double? { get set }
+    var lineWidth: Double? { get set }
+    var lineCap: String? { get set }
+    var lineJoin: String? { get set }
+    var miterLimit: Double? { get set }
+    var strokeFirst: Bool? { get set }
+}
+
+extension PathStyleProps: PathStylePropsLike {}
+
+extension PathStylePropsLike {
+    func pathStyleGet(_ key: String) -> Any? {
         switch key {
-        case "opacity": if let v = coerceToDouble(value) { opacity = v }
-        case "fillOpacity": if let v = coerceToDouble(value) { fillOpacity = v }
-        case "strokeOpacity": if let v = coerceToDouble(value) { strokeOpacity = v }
-        case "lineWidth": if let v = coerceToDouble(value) { lineWidth = v }
-        case "lineDashOffset": if let v = coerceToDouble(value) { lineDashOffset = v }
-        case "lineDash": if let d = coerceToLineDash(value) { lineDash = d }
-        case "strokePercent": if let v = coerceToDouble(value) { strokePercent = v }
-        case "miterLimit": if let v = coerceToDouble(value) { miterLimit = v }
-        case "shadowBlur": if let v = coerceToDouble(value) { shadowBlur = v }
-        case "shadowOffsetX": if let v = coerceToDouble(value) { shadowOffsetX = v }
-        case "shadowOffsetY": if let v = coerceToDouble(value) { shadowOffsetY = v }
-        case "shadowColor": if let v = value as? String { shadowColor = v }
-        case "fill": if let c = animValueToZRColor(value) { fill = c }
-        case "stroke": if let c = animValueToZRColor(value) { stroke = c }
-        default: break
+        case "fill": return zrColorToAnimValue(fill)
+        case "stroke": return zrColorToAnimValue(stroke)
+        case "decal": return decal
+        case "strokePercent": return strokePercent
+        case "strokeNoScale": return strokeNoScale
+        case "fillOpacity": return fillOpacity
+        case "strokeOpacity": return strokeOpacity
+        case "lineDash": return lineDashToAnimValue(lineDash)
+        case "lineDashOffset": return lineDashOffset
+        case "lineWidth": return lineWidth
+        case "lineCap": return lineCap
+        case "lineJoin": return lineJoin
+        case "miterLimit": return miterLimit
+        case "strokeFirst": return strokeFirst
+        default: return commonStyleGet(key)
+        }
+    }
+
+    mutating func pathStyleSet(_ key: String, _ value: Any?) {
+        switch key {
+        case "fill": setStyleField(&fill, value, animValueToZRColor)
+        case "stroke": setStyleField(&stroke, value, animValueToZRColor)
+        case "decal": setStyleField(&decal, value) { $0 as? Pattern }
+        case "strokePercent": setStyleField(&strokePercent, value, util.numberValue)
+        case "strokeNoScale": setStyleField(&strokeNoScale, value, styleBool)
+        case "fillOpacity": setStyleField(&fillOpacity, value, util.numberValue)
+        case "strokeOpacity": setStyleField(&strokeOpacity, value, util.numberValue)
+        case "lineDash": setStyleField(&lineDash, value, coerceToLineDash)
+        case "lineDashOffset": setStyleField(&lineDashOffset, value, util.numberValue)
+        case "lineWidth": setStyleField(&lineWidth, value, util.numberValue)
+        case "lineCap": setStyleField(&lineCap, value, styleString)
+        case "lineJoin": setStyleField(&lineJoin, value, styleString)
+        case "miterLimit": setStyleField(&miterLimit, value, util.numberValue)
+        case "strokeFirst": setStyleField(&strokeFirst, value, styleBool)
+        default: commonStyleSet(key, value)
         }
     }
 }
 
-// ZRColor ⟷ animation-value bridge for the color-tween path. The Animator interpolates colors as
-// rgba strings (color.parse → interpolate → rgba2String), so `fill`/`stroke` are exposed/accepted
-// as color strings (gradients flow through as Gradient objects, see below); pattern colors are not keyed
-// (note: faithful — upstream's color-tween interpolates only color strings + gradients, never patterns).
-private func zrColorToAnimValue(_ c: ZRColor?) -> Any? {
+/// The value upstream has in a style object for a value that is an enum here.
+func styleValueToAnimValue(_ value: Any?) -> Any? {
+    if value is Double || value is String {
+        return value
+    }
+    if let c = value as? ZRColor {
+        return zrColorToAnimValue(c)
+    }
+    if let d = value as? LineDash {
+        return lineDashToAnimValue(d)
+    }
+    return value
+}
+
+private func lineDashToAnimValue(_ d: LineDash?) -> Any? {
+    switch d {
+    case .none: return nil
+    case .some(.false): return false
+    case .some(.values(let arr)): return arr
+    case .some(.solid): return "solid"
+    case .some(.dashed): return "dashed"
+    case .some(.dotted): return "dotted"
+    }
+}
+
+// ZRColor ⟷ animation-value bridge. The Animator interpolates colors as rgba strings (color.parse →
+// interpolate → rgba2String), so `fill`/`stroke` are exposed/accepted as upstream's
+// `string | PatternObject | LinearGradientObject | RadialGradientObject`. A gradient is tweened by its
+// stops and geometry (the Animator writes back the dict that `animValueToZRColor` reads); a pattern
+// cannot be tweened and is assigned as a whole, like upstream.
+func zrColorToAnimValue(_ c: ZRColor?) -> Any? {
     switch c {
-    case .some(.string(let s)):
-        return s
-    // Gradient fill/stroke tweening: hand the Animator the Gradient object — it detects it
-    // (util.isGradientObject), parses it to a ParsedGradientObject, and interpolates the stops +
-    // geometry, writing back the dict that `animValueToZRColor` reconstructs.
-    case .some(.linearGradient(let g)):
-        return g
-    case .some(.radialGradient(let g)):
-        return g
-    // pattern fills are not color-tweened — faithful to upstream (patterns fall through the
-    //   color-interpolation path, so they are not keyed for animation). Returns nil (no tween).
-    default:
-        return nil
+    case .none: return nil
+    case .some(.string(let s)): return s
+    case .some(.linearGradient(let g)): return g
+    case .some(.radialGradient(let g)): return g
+    case .some(.pattern(let p)): return p
     }
 }
 private func animValueToZRColor(_ v: Any?) -> ZRColor? {
-    // A ZRColor passthrough: a duration-0 state jump (the emphasis/select default-lift) settles the
-    //   track with the RAW target value, which for a lifted default-emphasis fill is a `ZRColor`
-    //   (not the interpolated rgba-string the animated path produces). Without this case the lifted
-    //   fill was dropped and hover had no visible colour change.
+    if let s = v as? String {
+        return .string(s)
+    }
     if let c = v as? ZRColor {
         return c
     }
-    if let s = v as? String {
-        return .string(s)
+    if let g = v as? LinearGradient {
+        return .linearGradient(g)
+    }
+    if let g = v as? RadialGradient {
+        return .radialGradient(g)
+    }
+    if let p = v as? Pattern {
+        return .pattern(p)
     }
     // The Animator writes back a color string (rgba2String); a raw [r,g,b,a] is also accepted
     // defensively and serialized to an rgba string.
     if let arr = v as? [Double], arr.count >= 3 {
-        let a = arr.count > 3 ? arr[3] : 1
-        return .string("rgba(\(Int(floor(arr[0]))),\(Int(floor(arr[1]))),\(Int(floor(arr[2]))),\(a))")
+        return .string(rgba2String(arr))
     }
     // The Animator writes an interpolated gradient back as a `[String: Any]` dict (type / x / y /
     // colorStops / global / x2,y2 | r) — rebuild a Linear/RadialGradient ZRColor from it.
     if let d = v as? [String: Any], let type = d["type"] as? String {
         let stops = (d["colorStops"] as? [[String: Any]] ?? []).map {
-            GradientColorStop(offset: $0["offset"] as? Double ?? 0, color: $0["color"] as? String ?? "#000")
+            GradientColorStop(offset: util.numberValue($0["offset"]) ?? 0, color: $0["color"] as? String ?? "#000")
         }
         let global = d["global"] as? Bool
         if type == "linear" {
             return .linearGradient(LinearGradient(
-                d["x"] as? Double, d["y"] as? Double, d["x2"] as? Double, d["y2"] as? Double, stops, global))
+                util.numberValue(d["x"]), util.numberValue(d["y"]), util.numberValue(d["x2"]), util.numberValue(d["y2"]), stops, global))
         }
         else if type == "radial" {
             return .radialGradient(RadialGradient(
-                d["x"] as? Double, d["y"] as? Double, d["r"] as? Double, stops, global))
+                util.numberValue(d["x"]), util.numberValue(d["y"]), util.numberValue(d["r"]), stops, global))
         }
     }
     return nil
@@ -280,7 +314,7 @@ public let DEFAULT_PATH_STYLE: PathStyleProps = {
 
 // upstream `MapToType<PathProps, boolean>` — recursive mapped utility type. Collapsed to
 //   a loose `[String: Any]` bag (matches Displayable's DEFAULT_COMMON_ANIMATION_PROPS). Only read by
-//   `getAnimationStyleProps` (animation surface deferred, Phase 3).
+//   `getAnimationStyleProps`.
 public let DEFAULT_PATH_ANIMATION_PROPS: [String: Any] = [
     "style": [
         // from DEFAULT_COMMON_ANIMATION_PROPS.style:
@@ -331,16 +365,15 @@ public protocol PathShape {
 }
 
 public extension PathShape {
-    // Default no-op so shapes not yet wired for keyed animation still compile and behave as before
-    // (their shape animation is simply inert until they override these).
-    // each *Shape overrides animationGet/animationSet to expose its numeric fields.
+    // Default no-op. Each *Shape overrides animationGet/animationSet to expose its fields; without them the
+    // animation of the shape is inert.
     func animationGet(_ key: String) -> Any? { nil }
     mutating func animationSet(_ key: String, _ value: Any?) {}
 
     // Default: enumerate the struct's stored properties (upstream enumerates the shape object's own
     //   keys in `clone`) and keep those the shape exposes through its own `animationGet` — i.e.
     //   exactly the fields that `animationSet` can write back. Shapes without a keyed accessor yield
-    //   an empty bag, which is inert (same as their shape animation being inert today).
+    //   an empty bag, which is inert.
     //   Reflection is acceptable here: this runs once per transition snapshot, not per frame.
     func animationProps() -> [String: Any] {
         var props: [String: Any] = [:]
@@ -358,44 +391,25 @@ public extension PathShape {
 // struct. Upstream animates `shape` (a plain object) in place; in Swift `shape` is a value type,
 // so `Path.animationGet("shape")` hands the Animator this accessor, whose keyed set writes back
 // into the live `path.shape` and marks the shape dirty — mirroring upstream's in-place mutation.
+// It stands for one shape object, like `StyleAnimationAccessor`: a change of the state replaces the shape.
 final class ShapeAnimationAccessor: AnimationTarget {
-    unowned let path: Path
+    // Weak: an animator that is kept by its caller may run after the path is gone.
+    // It is nil too if the shape object has been replaced.
+    weak var path: Path?
     init(_ path: Path) { self.path = path }
     func animationGet(_ key: String) -> Any? {
-        return path.shape?.animationGet(key)
+        return path?.shape?.animationGet(key)
     }
     func animationSet(_ key: String, _ value: Any?) {
-        guard var s = path.shape else { return }
-        s.animationSet(key, value)   // mutate local copy of the value-type struct
+        guard let path = path, var s = path.shape else { return }
+        setShapeValue(&s, key, value)   // mutate local copy of the value-type struct
         path.shape = s               // write back to the live property
         path.dirtyShape()
     }
-}
-
-// Reference bridge between the by-reference animation machinery and the by-value `Path.pathStyle`
-// struct — mirrors `ShapeAnimationAccessor` for the style bag. A `Path`'s rich style lives in
-// `pathStyle` (PathStyleProps), not the inherited `Displayable.style` (CommonStyleProps), so Path
-// routes `animationGet("style")` through THIS accessor (not Displayable's) so e.g. `style.fill`
-// resolves against the real PathStyleProps. Keyed set writes back into `path.pathStyle` and marks
-// the style dirty (instead of dirtyShape).
-final class PathStyleAnimationAccessor: AnimationTarget {
-    unowned let path: Path
-    init(_ path: Path) { self.path = path }
-    func animationGet(_ key: String) -> Any? {
-        return path.pathStyle?.animationGet(key)
-    }
-    func animationSet(_ key: String, _ value: Any?) {
-        guard var s = path.pathStyle else { return }
-        s.animationSet(key, value)   // mutate local copy of the value-type struct
-        path.pathStyle = s           // write back to the live property
-        path.dirtyStyle()
-    }
     func animationNormalize(_ key: String, _ value: Any?) -> Any? {
-        // ElementState style bags use the native ZRColor enum, while upstream state bags contain
-        // plain color strings/gradient objects. Normalize the target before Track type inference so
-        // hover emphasis is a color tween rather than a discrete immediate assignment.
-        if key == "fill" || key == "stroke", let color = value as? ZRColor {
-            return zrColorToAnimValue(color)
+        // A target may use the native enum. Normalize it before Track type inference.
+        if key == "cornerRadius", let cornerRadius = value as? CornerRadius {
+            return cornerRadius.animValue
         }
         return value
     }
@@ -406,15 +420,14 @@ public struct EmptyPathShape: PathShape {
     public init() {}
 }
 
-// PathStatePropNames = DisplayableStatePropNames | 'shape'. The states machinery is
-//   Phase 2; collapsed onto Displayable's stub.
+// PathStatePropNames = DisplayableStatePropNames | 'shape'.
 public typealias PathStatePropNames = String
-// PathState = Pick<PathProps, PathStatePropNames> & { hoverLayer? }. The `shape` field of
-//   the state bag is deferred (Phase 2); reuse Displayable's ElementState-based stub.
+// PathState = Pick<PathProps, PathStatePropNames> & { hoverLayer? }. The `shape` of a state is a field of
+//   `ElementState`.
 public typealias PathState = DisplayableState
 
 // upstream: const pathCopyParams = TRANSFORMABLE_PROPS.concat(['invisible','culling','z','z2',
-//   'zlevel','parent']). Only used by `update()`'s decal synthesis (stubbed); kept for provenance.
+//   'zlevel','parent']). `update()` copies these fields one by one.
 let pathCopyParams: [String] = TRANSFORMABLE_PROPS + [
     "invisible", "culling", "z", "z2", "zlevel", "parent"
 ]
@@ -422,7 +435,7 @@ let pathCopyParams: [String] = TRANSFORMABLE_PROPS + [
 // upstream: interface Path<Props> { animate(...) overloads; getState / ensureState; states;
 //   stateProxy } — declaration-merging of the animation + states surface. `getState`/`ensureState`/
 //   `states`/`stateProxy` are provided by Element; the `animate('shape')` overload is exposed via
-//   `animateShape` (note: the TS multi-overload set collapses to Swift's single `animate` signature; the animation seam is ported, Phase 3).
+//   `animateShape` (the TS overloads collapse to the single `animate` signature).
 
 // NOTE (CONVENTIONS §2): upstream `class Path<Props> extends Displayable<Props>`. `Path` is itself
 //   subclassed by every shape (Rect/Circle/...), so it CANNOT be `final`; it is a `public class`
@@ -449,8 +462,7 @@ open class Path: Displayable {
 
     // upstream: style: PathStyleProps. Swift cannot re-type the inherited `Displayable.style`
     //   (CommonStyleProps), so the rich style lives here (upstream `this.style` → `self.pathStyle`).
-    //   See the STYLE DECISION header note. `_syncCommonStyle()` mirrors the common subset into the
-    //   inherited `self.style` for Displayable machinery.
+    //   See the STYLE DECISION header note.
     public var pathStyle: PathStyleProps!
 
     /// Whether elements can be batched (call `fill()` and `stroke()` only once) if possible.
@@ -460,8 +472,8 @@ open class Path: Displayable {
 
     private var _rectStroke: BoundingRect?   // upstream: private _rectStroke: BoundingRect
 
-    // upstream `protected _normalState: PathState` narrows the inherited type; states are
-    //   stubbed (Phase 2), so Element's `_normalState` is reused.
+    // upstream `protected _normalState: PathState` narrows the inherited type; Element's `_normalState` is
+    //   reused.
 
     private var _decalEl: Path?   // upstream: protected
 
@@ -469,7 +481,7 @@ open class Path: Displayable {
     //   `PathShape` existential (see GENERICS DECISION). Assigned in `_init` via `getDefaultShape()`.
     public var shape: PathShape!
 
-    // ===== morphPath seam (note: see Tool/morphPath.swift) =====
+    // ===== morphPath seam (see Tool/morphPath.swift) =====
     // upstream `interface MorphingPath extends Path { __morphT: number }`. Default -1 ("not morphing":
     //   `isMorphing` tests `__morphT >= 0`; upstream's undefined and our -1 both read as false).
     public var __morphT: Double = -1
@@ -484,6 +496,10 @@ open class Path: Displayable {
     // upstream `(toPath as CombineMorphingPath).childrenRef()` — added/cleared by `combineMorph`.
     public func childrenRef() -> [Element] {
         return (self.__morphChildrenRef?() ?? []).map { $0 as Element }
+    }
+
+    public override func activeChildrenRef() -> [Element]? {
+        return self.__morphChildrenRef != nil ? self.childrenRef() : nil
     }
 
     public override init(_ opts: ElementProps? = nil) {
@@ -592,26 +608,28 @@ open class Path: Displayable {
             if key == "style" {
                 if self.pathStyle == nil {
                     // PENDING Reuse style object if possible?
-                    self.useStyle((value as? PathStyleProps) ?? PathStyleProps())
+                    if let s = value as? PathStyleProps {
+                        self.useStyle(s)
+                    }
+                    else {
+                        self.useStyle(PathStyleProps())
+                        self._setStyleObj(value)
+                    }
                 }
                 else {
-                    if let v = value as? PathStyleProps {
-                        extendPathStyle(&self.pathStyle, v)
-                        self._syncCommonStyle()
-                    }
+                    self._setStyleObj(value)
                 }
             }
             else if key == "shape" {
                 // upstream: extend(this.shape, value). A full typed `PathShape` replaces wholesale; a
                 //   partial `[String: Any]` merges only the given keys via each *Shape's keyed
-                //   `animationSet` (same seam as attrKV's "shape" branch below), coercing Int/NSNumber →
-                //   Double (Int-vs-Double option-read trap).
+                //   `animationSet` (same seam as attrKV's "shape" branch below).
                 if let v = value as? PathShape {
                     self.shape = v
                 }
                 else if let partial = value as? [String: Any], var s = self.shape {
                     for (innerKey, innerValue) in partial {
-                        s.animationSet(innerKey, coerceToDouble(innerValue) ?? innerValue)
+                        setShapeValue(&s, innerKey, innerValue)
                     }
                     self.shape = s
                 }
@@ -786,7 +804,6 @@ open class Path: Displayable {
     //   ignores stroke and derives the rect from its packed points — faithful to upstream).
     open override func getBoundingRect() -> BoundingRect? {
         var rect = self._rect
-        let style = self.pathStyle!
         let needsUpdateRect = (rect == nil)
         if needsUpdateRect {
             var firstInvoke = false
@@ -821,6 +838,9 @@ open class Path: Displayable {
             let rectStroke = self._rectStroke!
             if self.__dirty != 0 || needsUpdateRect {
                 rectStroke.copy(rect!)
+                // upstream reads `this.style` at the top. Here that copies the whole struct, and
+                //   this method runs for every element on every paint and pointer move.
+                let style = self.pathStyle!
                 // PENDING, Min line width is needed when line is horizontal or vertical
                 let lineScale = (style.strokeNoScale ?? false) ? self.getLineScale() : 1
                 // FIXME Must after updateTransform
@@ -855,13 +875,14 @@ open class Path: Displayable {
     open override func contain(_ x: Double, _ y: Double) -> Bool {
         let localPos = self.transformCoordToLocal(x, y)
         let rect = self.getBoundingRect()
-        let style = self.pathStyle!
         let x = localPos[0]
         let y = localPos[1]
 
         if let rect = rect, rect.contain(x, y) {
             let pathProxy = self.path
             if self.hasStroke() {
+                // not copied at the top, see getBoundingRect.
+                let style = self.pathStyle!
                 let lineWidth = style.lineWidth ?? 0
                 let lineScale = (style.strokeNoScale ?? false) ? self.getLineScale() : 1
                 // Line scale can't be 0;
@@ -912,7 +933,6 @@ open class Path: Displayable {
     /// Alias for animate('shape')
     @discardableResult
     public func animateShape(_ loop: Bool) -> Animator<Any> {
-        // returns the real Animator from Element.animate('shape') (the Phase 3 animation seam is ported).
         return self.animate("shape", loop)
     }
 
@@ -929,23 +949,24 @@ open class Path: Displayable {
         }
     }
 
-    // One reusable accessor per Path (holds an unowned back-ref — no retain cycle).
-    private lazy var _shapeAnimationAccessor = ShapeAnimationAccessor(self)
-    // The Path-level style accessor bridges `pathStyle` (PathStyleProps), overriding Displayable's
-    //   `style` (CommonStyleProps) accessor so `animateTo({style:{fill}})` resolves correctly.
-    private lazy var _pathStyleAnimationAccessor = PathStyleAnimationAccessor(self)
+    // One accessor per shape object (holds a weak back-ref — no retain cycle).
+    private var _shapeAnimationAccessor: ShapeAnimationAccessor?
 
-    // Expose the `shape` (and `style`) sub-bags to the animation machinery. Upstream resolves
-    // `this.shape` / `this.style` dynamically; here `animationGet` returns the reference accessor so
-    // animateToShallow can recurse into the sub-bag's keys (e.g. {shape: {height: 10}} /
-    // {style: {fill: 'red'}}). `style` is routed through the Path-level accessor (pathStyle), NOT
-    // Displayable's (whose CommonStyleProps lacks fill/stroke).
+    // To be called when `this.shape` becomes another object.
+    private func _detachShapeAnimators() {
+        self._shapeAnimationAccessor?.path = nil
+        self._shapeAnimationAccessor = nil
+    }
+
+    // Expose the `shape` sub-bag to the animation machinery. Upstream resolves `this.shape` dynamically;
+    // here `animationGet` returns the reference accessor so animateToShallow can recurse into the
+    // sub-bag's keys (e.g. {shape: {height: 10}}). `style` is exposed by Displayable.
     public override func animationGet(_ key: String) -> Any? {
         if key == "shape" {
-            return _shapeAnimationAccessor
-        }
-        if key == "style" {
-            return _pathStyleAnimationAccessor
+            if self._shapeAnimationAccessor == nil {
+                self._shapeAnimationAccessor = ShapeAnimationAccessor(self)
+            }
+            return self._shapeAnimationAccessor
         }
         // `__morphT` is a plain animatable scalar on the path (upstream `MorphingPath.__morphT`),
         // driven by `morphPath()`'s `animateTo({__morphT: 1})`. Expose it so the animator gets a
@@ -958,7 +979,7 @@ open class Path: Displayable {
 
     public override func animationSet(_ key: String, _ value: Any?) {
         if key == "__morphT" {
-            if let v = value as? Double { self.__morphT = v }
+            if let v = util.numberValue(value) { self.__morphT = v }
             return
         }
         if key == "shape" {
@@ -973,34 +994,14 @@ open class Path: Displayable {
             // Whole-style direct assign (the non-animated branch of animateToShallow).
             if let s = value as? PathStyleProps {
                 self.pathStyle = s
-                self._syncCommonStyle()
                 self.dirtyStyle()
+            }
+            else {
+                self._setStyleObj(value)
             }
             return
         }
         super.animationSet(key, value)
-    }
-
-    // upstream: animate(key, loop) { let target = key ? this[key] : this; ... }
-    // Element's base `animate` targets `self` for every key (it can't reach the value-type sub-bags);
-    // a Path's `shape` / `style` ARE animatable sub-bags, so route the Animator at the reference
-    // accessor that bridges them (the same accessors `animateTo` recurses into). This makes the manual
-    // `el.animate('shape')` / `el.animate('style')` form work exactly like upstream (e.g. a looping
-    // `animate('style', true).when(t, {strokePercent: 1})`), writing back into `path.shape`/`pathStyle`.
-    @discardableResult
-    public override func animate(_ key: String? = nil, _ loop: Bool? = nil, _ allowDiscreteAnimation: Bool? = nil) -> Animator<Any> {
-        let target: Any
-        if key == "shape" {
-            target = self._shapeAnimationAccessor
-        } else if key == "style" {
-            target = self._pathStyleAnimationAccessor
-        } else {
-            return super.animate(key, loop, allowDiscreteAnimation)
-        }
-        let animator = Animator<Any>(target, loop ?? false, allowDiscreteAnimation)
-        animator.targetName = key
-        self.addAnimator(animator, key ?? "")
-        return animator
     }
 
     // Overwrite attrKV
@@ -1014,41 +1015,14 @@ open class Path: Displayable {
                 // upstream: `extend(this.shape, obj)` — merge only the given keys into the existing
                 //   shape (basicTransition's disabled-animation instant-set path calls
                 //   `el.attr(["shape": ["height": 100.0]])` with a partial dict, not a full `PathShape`).
-                // Coerce Int/NSNumber → Double before handing to animationSet: each *Shape's
-                //   `animationSet` only accepts `Double` (e.g. RectShape's `guard let v = value as?
-                //   Double`), so an Int-boxed literal (e.g. `["height": 100]`) would otherwise be
-                //   silently dropped — the known Int-vs-Double option-read trap.
                 for (innerKey, innerValue) in partial {
-                    s.animationSet(innerKey, coerceToDouble(innerValue) ?? innerValue)
+                    setShapeValue(&s, innerKey, innerValue)
                 }
                 self.shape = s
                 self.dirtyShape()
             }
         }
-        else if key == "style", let partial = value as? [String: Any], var s = self.pathStyle {
-            // upstream: routes through Displayable's generic `style` handling, which merges a partial
-            //   style object into the existing style (`extend`/`setStyle`). Mirrors the "shape" branch
-            //   above: merge only the given keys into the existing `pathStyle` via the same
-            //   `PathStyleAnimationAccessor`-style per-key setter (`PathStyleProps.animationSet`),
-            //   coercing Int/NSNumber → Double (Int-vs-Double option-read trap — see the "shape"
-            //   branch's comment). This unlocks the animation-OFF `el.attr(["style": ["opacity": v]])`
-            //   path (e.g. `initProps`/`fadeOutDisplayable` when `animationSet(cfg).duration == 0`),
-            //   which previously fell into the `else` below and was silently dropped (a `PathStyleProps`
-            //   cast failure), leaving pieces stuck at their construction-time opacity (e.g. invisible
-            //   funnel pieces built with opacity 0 for the fade-in).
-            for (innerKey, innerValue) in partial {
-                s.animationSet(innerKey, coerceToDouble(innerValue) ?? innerValue)
-            }
-            self.pathStyle = s
-            self.dirtyStyle()
-        }
         else {
-            // TODO: upstream routes the `style` key through `super.attrKV` → Displayable,
-            //   which types the value as CommonStyleProps. A FULL `PathStyleProps` set via `attr('style', …)`
-            //   will not round-trip through Displayable's CommonStyleProps handler; style is set via
-            //   `_init` opts on the critical path. Edge case deferred (no known caller passes a full
-            //   `PathStyleProps` through `attr`/`attrKV` post-construction; only the partial-dict form
-            //   above is exercised).
             super.attrKV(key, value)
         }
     }
@@ -1069,10 +1043,8 @@ open class Path: Displayable {
         // upstream: setShape(key, value) { this.shape[key] = value; this.dirtyShape(); }
         //   The typed value-type `PathShape` exposes keyed mutation via `animationSet` (each *Shape
         //   overrides it for its numeric fields — the same seam `ShapeAnimationAccessor` drives).
-        //   Coerce Int/NSNumber → Double before the set (Int-vs-Double option-read trap: each *Shape's
-        //   `animationSet` only accepts `Double`, so an Int-boxed literal would otherwise be dropped).
         if var s = self.shape {
-            s.animationSet(key, coerceToDouble(value) ?? value)
+            setShapeValue(&s, key, value)
             self.shape = s
         }
         self.dirtyShape()
@@ -1097,14 +1069,22 @@ open class Path: Displayable {
         return style
     }
 
+    // upstream has one `useStyle`: whatever the given object has, it replaces the style as a whole.
+    public override func useStyle(_ obj: CommonStyleProps) {
+        var style = PathStyleProps()
+        style.commonStyle = obj
+        style.zrStyleMagic = false
+        self.useStyle(style)
+    }
+
     /// Replace style property. OVERLOAD of Displayable.useStyle(CommonStyleProps).
     public func useStyle(_ obj: PathStyleProps) {
         var obj = obj
         if !obj.zrStyleMagic {
             obj = self.createStyle(obj)
         }
+        self._detachStyleAnimators()
         self.pathStyle = obj
-        self._syncCommonStyle()
         self.dirtyStyle()
     }
 
@@ -1118,67 +1098,131 @@ open class Path: Displayable {
         var s = self.pathStyle!
         extendPathStyle(&s, obj)
         self.pathStyle = s
-        self._syncCommonStyle()
         self.dirtyStyle()
         return self
     }
 
-    // Mirror the CommonStyleProps subset of `pathStyle` into the inherited `Displayable.style` so the
-    // inherited machinery (shouldBePainted / getPaintRect) reads correct shadow / opacity / blend.
-    // a Swift-only bridge — upstream has a single `this.style` object.
-    private func _syncCommonStyle() {
-        var c = CommonStyleProps()
-        c.shadowBlur = self.pathStyle.shadowBlur
-        c.shadowOffsetX = self.pathStyle.shadowOffsetX
-        c.shadowOffsetY = self.pathStyle.shadowOffsetY
-        c.shadowColor = self.pathStyle.shadowColor
-        c.opacity = self.pathStyle.opacity
-        c.blend = self.pathStyle.blend
-        c.zrStyleMagic = self.pathStyle.zrStyleMagic
-        self.style = c
+    // a view of `pathStyle` — upstream has a single `this.style` object (see Displayable.style).
+    public override var style: CommonStyleProps! {
+        get { return self.pathStyle?.commonStyle }
+        set {
+            if let newValue = newValue { self.pathStyle?.commonStyle = newValue }
+        }
+    }
+
+    internal override var _styleOpacity: Double? {
+        return self.pathStyle?.opacity
+    }
+
+    public override var styleBlend: String? {
+        get { return self.pathStyle?.blend }
+        set { self.pathStyle?.blend = newValue }
+    }
+
+    internal override var _styleObject: CommonStylePropsLike? {
+        get { return self.pathStyle }
+        set {
+            if let newValue = newValue as? PathStyleProps { self.pathStyle = newValue }
+        }
+    }
+
+    internal override func _getStyleKV(_ key: String) -> Any? {
+        return self.pathStyle?.animationGet(key)
+    }
+
+    internal override func _setStyleKV(_ key: String, _ value: Any?) {
+        self.pathStyle?.animationSet(key, value)
+    }
+
+    internal override func _setStyleObj(_ value: Any?) {
+        if let s = value as? PathStyleProps {
+            self.setStyle(s)
+        }
+        else {
+            super._setStyleObj(value)
+        }
     }
 
     internal override func _innerSaveToNormal(_ toState: ElementState) {  // upstream: protected
         super._innerSaveToNormal(toState)
-        // A Swift dictionary cannot retain a key whose value is nil, and pattern paints deliberately
-        // do not participate in color tweening (`animationGet` returns nil for them). Preserve either
-        // the real non-animatable normal paint or an explicit `none`: otherwise entering emphasis
-        // snapshots a patterned fill as absent and returning to normal erases the pattern permanently.
-        if let targetStyle = toState.style, let normalState = self._normalState {
-            var normalStyle = (normalState.props["style"] as? [String: Any]) ?? [:]
-            for key in ["fill", "stroke"]
-            where targetStyle[key] != nil
-                && normalStyle[key] == nil
-                && self.pathStyle?.animationGet(key) == nil {
-                switch key {
-                case "fill": normalStyle[key] = self.pathStyle?.fill ?? ZRColor.string("none")
-                case "stroke": normalStyle[key] = self.pathStyle?.stroke ?? ZRColor.string("none")
-                default: break
-                }
-            }
-            normalState.props["style"] = normalStyle
+
+        let normalState = self._normalState!
+        // Clone a new one. DON'T share object reference between states and current using.
+        // TODO: Clone array in shape?.
+        // TODO: Only save changed shape.
+        if toState.shape != nil && normalState.normalShape == nil {
+            normalState.normalShape = self.shape
         }
     }
 
     internal override func _applyStateObj(  // upstream: protected
         _ stateName: String,
         _ state: ElementState?,
-        _ normalState: ElementState?,
+        _ normalState: ElementState,
         _ keepCurrentStates: Bool,
         _ transition: Bool,
         _ animationCfg: ElementAnimateConfig?
     ) {
         super._applyStateObj(stateName, state, normalState, keepCurrentStates, transition, animationCfg)
-        // not the live path (see the useState routing note above). Upstream's faithful body
-        //   merges/animates the target `shape` (with the IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE early-out,
-        //   primary-prop split, and `dirtyShape`).
-        _ = IN_HOVER_LAYER_KIND_ONLY_STYLE_CHANGE
+
+        let needsRestoreToNormal = !(state != nil && keepCurrentStates)
+        var targetShape: PathShape?
+        if let stateShape = state?.shape {
+            // Inherits from normal state, or from current shape.
+            targetShape = keepCurrentStates ? self.shape : normalState.normalShape
+            if targetShape != nil {
+                for (key, value) in stateShape {
+                    setShapeValue(&targetShape!, key, value)
+                }
+            }
+        }
+        else if needsRestoreToNormal {
+            targetShape = normalState.normalShape
+        }
+
+        if let targetShape = targetShape {
+            if transition {
+                // Clone a new shape. It has the target values, except for the properties that are animated:
+                //   these start with the current value.
+                let sourceShape: PathShape = self.shape
+                var shape = targetShape
+                // Only supports transition on primary props. Because shape is not deep cloned.
+                var targetShapePrimaryProps: [String: Any] = [:]
+                // Only animate changed properties.
+                let shapeKeys = keepCurrentStates ? util.keys(state?.shape ?? [:]) : keysOfShape(targetShape)
+                for i in 0..<shapeKeys.count {
+                    let key = shapeKeys[i]
+                    guard let sourceValue = sourceShape.animationGet(key),
+                          let targetValue = targetShape.animationGet(key), isPrimaryValue(targetValue)
+                    else { continue }
+                    setShapeValue(&shape, key, sourceValue)
+                    targetShapePrimaryProps[key] = targetValue
+                }
+                self._detachShapeAnimators()
+                self.shape = shape
+                self.dirtyShape()
+                self._transitionState(stateName, ["shape": targetShapePrimaryProps], animationCfg)
+            }
+            else {
+                self._detachShapeAnimators()
+                self.shape = targetShape
+                self.dirtyShape()
+            }
+        }
     }
 
     internal override func _mergeStates(_ states: [ElementState]) -> ElementState {  // upstream: protected
         let mergedState = super._mergeStates(states)
-        // not the live path (see the useState routing note above). Upstream's faithful body
-        //   merges each state's `shape` into a single `mergedShape` (via `_mergeStyle`) and assigns it onto `mergedState`.
+        var mergedShape: [String: Any]?
+        for i in 0..<states.count {
+            let state = states[i]
+            if let shape = state.shape {
+                mergedShape = mergedShape?.merging(shape) { $1 } ?? shape
+            }
+        }
+        if mergedShape != nil {
+            mergedState.shape = mergedShape
+        }
         return mergedState
     }
 
@@ -1195,7 +1239,7 @@ open class Path: Displayable {
     // note (unportable): the deprecated `Path.extend(...)` synthesizes a NEW subclass at runtime
     //   (assigning `buildPath` / `init` / style / shape from a config object). Swift has no runtime class
     //   synthesis; the upstream JSDoc already marks it `@DEPRECATED Use class extends`. Shapes are
-    //   ported as real `final class … : Path` subclasses (Phase 1, 4b). Permanently not translated.
+    //   ported as real `final class … : Path` subclasses. Not translated.
 
     // upstream: protected static initDefaultProps = (function () { pathProto.type = 'path';
     //   pathProto.strokeContainThreshold = 5; pathProto.segmentIgnoreThreshold = 0;
@@ -1213,24 +1257,37 @@ private func isNoneColor(_ c: ZRColor?) -> Bool {
     return false
 }
 
-// Int/NSNumber → Double coercion helper for the `attrKV` partial-shape merge (see the Int-vs-Double
-//   option-read trap: `value as? Double` returns nil on an Int-boxed literal, silently dropping it).
-private func coerceToDouble(_ value: Any?) -> Double? {
-    if let d = value as? Double { return d }
-    if let i = value as? Int { return Double(i) }
-    // A Bool is not a number: bridging it through NSNumber turns flags such as `connectNulls` into 1.0,
-    //   which the *Shape's `value as? Bool` then drops.
-    if value is Bool { return nil }
-    if let n = value as? NSNumber { return n.doubleValue }
-    return nil
+// upstream: shape[key] = value. A user value may be any Swift numeric type; every keyed write to a shape
+//   goes through here, so an `animationSet` of a *Shape only has to accept `Double`.
+func setShapeValue(_ shape: inout PathShape, _ key: String, _ value: Any?) {
+    shape.animationSet(key, util.numberValue(value) ?? value)
+}
+
+// upstream: keys(shape)
+private var shapeKeysCache: [ObjectIdentifier: [String]] = [:]
+private func keysOfShape(_ shape: PathShape) -> [String] {
+    let type = ObjectIdentifier(Swift.type(of: shape))
+    if let keys = shapeKeysCache[type] {
+        return keys
+    }
+    let keys = Mirror(reflecting: shape).children.compactMap { $0.label }
+    shapeKeysCache[type] = keys
+    return keys
+}
+
+// upstream: typeof value !== 'object'
+private func isPrimaryValue(_ value: Any) -> Bool {
+    return value is String || value is Bool || util.numberValue(value) != nil
 }
 
 // Any → LineDash for the untyped per-state style bags handed to `PathStyleProps.animationSet`.
 //   upstream `lineDash?: false | number[] | 'solid' | 'dashed' | 'dotted'` — the option-level
 //   `lineStyle.type` presets arrive as Strings and the arrays as Int/Double mixes, neither of which a
 //   bare `value as? [Double]` accepts.
-private func coerceToLineDash(_ value: Any?) -> LineDash? {
+func coerceToLineDash(_ value: Any?) -> LineDash? {
     if let d = value as? LineDash { return d }
+    // upstream `normalizeLineDash`: a number is a dash of that length, 0 is no dash.
+    if let n = util.numberValue(value) { return n == 0 ? .false : .values([n]) }
     if let b = value as? Bool { return b ? nil : LineDash.false }
     if let s = value as? String {
         switch s {
@@ -1240,10 +1297,8 @@ private func coerceToLineDash(_ value: Any?) -> LineDash? {
         default: return nil
         }
     }
-    if let arr = value as? [Double] { return .values(arr) }
-    if let arr = value as? [Any] {
-        let nums = arr.compactMap { coerceToDouble($0) }
-        return nums.count == arr.count ? .values(nums) : nil
+    if let arr = util.numberArrayValue(value) {
+        return arr.contains { $0.isNaN } ? nil : .values(arr)
     }
     return nil
 }

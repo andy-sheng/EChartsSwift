@@ -17,8 +17,6 @@ import CoreGraphics
 
 final class PictorialBarRenderTests: XCTestCase {
 
-    override func setUp() { super.setUp(); ComponentModel.registerClass(PictorialBarSeriesModel.self) }
-
     func testLegendUsesSeriesSymbolBeforeChartViewRenders() {
         let ec = ECharts(width: 400, height: 300)
         ec.setOption([

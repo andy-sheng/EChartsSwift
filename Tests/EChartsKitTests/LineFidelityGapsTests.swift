@@ -12,7 +12,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class LineFidelityGapsTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(LineSeriesModel.self) }
 
     private func firstECPolyline(_ ec: ECharts) -> ECPolyline? {
         var found: ECPolyline?
@@ -146,8 +145,8 @@ final class LineFidelityGapsTests: XCTestCase {
         }
         XCTAssertFalse(endLabel.ignore, "the end label is shown (not ignored)")
         XCTAssertTrue(endLabel.ignoreClip, "the end label ignores the line clip (rides outside the grid)")
-        // z2 200 — above the item symbols (LineView.ts:1199).
-        XCTAssertEqual(endLabel.z2, 200, "end label sits above the data symbols")
+        // The view creates it with z2 200, then `doUpdateZ` puts it 2 above the symbols (z2 100), as upstream.
+        XCTAssertEqual(endLabel.z2, 102, "end label sits above the data symbols")
     }
 
     // ── L5 ──────────────────────────────────────────────────────────────────────────────────────

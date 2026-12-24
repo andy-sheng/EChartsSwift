@@ -1,7 +1,7 @@
 // Ported from echarts/src/view/Component.ts — keep in sync with upstream
 // NOTE: file renamed Component.swift -> ComponentView.swift to avoid an object-file name collision
 //   with model/Component.swift (SwiftPM requires unique source basenames per module; cf. the
-//   util/component.ts -> componentUtil.swift rename, PORT_STATUS §8). No identifiers change; the
+//   util/component.ts -> componentUtil.swift rename). No identifiers change; the
 //   class is still `ComponentView`.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
@@ -157,12 +157,11 @@ open class ComponentView: ViewRootGroup {
      * Implement it if needed.
      */
     // `packedEvent: ECActionEvent | ECElementEvent` union modeled as `Any`.
-    //   Upstream this is an OPTIONAL member (`filterForExposedEvent?`), and `ECEventProcessor.filter`
+    //   Upstream a view need not implement it, and `ECEventProcessor.filter`
     //   short-circuits with `!view.filterForExposedEvent || view.filterForExposedEvent(...)` — i.e. a
     //   view that does not implement it lets every queried event THROUGH. A Swift `open func` is always
-    //   present, so the base returns `true` to model that absence (ChartView already does). Returning
-    //   `false` here — as this base did while the event bus was deferred — silently swallowed every
-    //   query-filtered component event (`chart.on('click', 'xAxis', …)`).
+    //   present, so the base returns `true` to model that absence (as ChartView does); `false` would
+    //   swallow every query-filtered component event (`chart.on('click', 'xAxis', …)`).
     open func filterForExposedEvent(
         _ eventType: String, _ query: EventQueryItem, _ targetEl: Element, _ packedEvent: Any
     ) -> Bool {

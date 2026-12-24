@@ -24,12 +24,8 @@ import ZRenderKit
 // upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';                        -> `util.each` (ZRenderKit).
 //   import VisualMapping from '../../visual/VisualMapping';
-//       -> note: visual/VisualMapping.swift is ported. This file still uses a local stand-in,
-//          `sankeyMapValueToColor`, for the per-node linear color mapping
-//          (`new VisualMapping({ type:'color', mappingMethod:'linear', dataExtent:[min,max], visual:… })`
-//          + `mapping.mapValueToVisual(value)`); the stand-in does the linear palette interpolation
-//          directly, so a node's fill is computed here. It could be re-wired to the real VisualMapping.
-//          The min/max value walk below is kept faithful so the `dataExtent` is ready for the mapping.
+//       -> `sankeyMapValueToColor` below, which does only the linear color mapping
+//          (visual/VisualMapping.swift is not used).
 //   import GlobalModel from '../../model/Global';                           -> GlobalModel (model/Global.swift).
 //   import SankeySeriesModel, { SankeyEdgeItemOption, SankeyNodeItemOption, SERIES_TYPE_SANKEY } from './SankeySeries';
 //       -> sibling SankeySeries.swift (SankeySeriesModel / SERIES_TYPE_SANKEY). The two *ItemOption
@@ -74,9 +70,6 @@ func sankeyVisual(_ ecModel: GlobalModel) {
                 //     dataExtent: [minValue, maxValue], visual: seriesModel.get('color')
                 // });
                 // const mapValueToColor = mapping.mapValueToVisual(node.getLayout().value);
-                // uses the local `sankeyMapValueToColor` stand-in (see the top-of-file import
-                //   note); `dataExtent` [minValue, maxValue] and the series `color` palette are passed
-                //   through. Could be re-wired to the real (ported) VisualMapping.
                 let mapValueToColor = sankeyMapValueToColor(
                     [minValue, maxValue],
                     seriesModel.get("color"),
@@ -126,14 +119,9 @@ private func sankeyLayoutValue(_ layout: Any?) -> Double {
     }
 }
 
-// local stand-in for `new VisualMapping({type:'color', mappingMethod:'linear', dataExtent, visual})
-//   .mapValueToVisual(value)`. visual/VisualMapping.swift is ported; this local implementation does the
-//   linear palette interpolation itself and could be re-wired to the real VisualMapping.
-//   The signature carries the exact upstream inputs.
-// Faithful stand-in for `new VisualMapping({type:'color', mappingMethod:'linear', dataExtent, visual})`
+// Stand-in for `new VisualMapping({type:'color', mappingMethod:'linear', dataExtent, visual})`
 //   `.mapValueToVisual(value)`: normalize `value` into [0,1] over `dataExtent`, then linear-interpolate
-//   across the palette color list (zrColor.lerp). The full VisualMapping subsystem is deferred; this is
-//   the one mapping sankey needs (without it every node fell to the default black fill).
+//   across the palette color list (color.lerp).
 private func sankeyMapValueToColor(_ dataExtent: [Double], _ visual: Any?, _ value: Double) -> Any? {
     let colors = sankeyNormalizePalette(visual)
     guard !colors.isEmpty else { return nil }

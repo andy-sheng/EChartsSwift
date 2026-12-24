@@ -22,21 +22,7 @@ import Foundation
 import ZRenderKit
 
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
-//   import MapDraw from '../helper/MapDraw';
-//     → `MapDraw` (component/helper/MapDraw.swift) — roam controller (incl. the `clipRect` roam limit) +
-//       the persistent `_transformGroup`, GeoJSON + geoSVG builds, series-map data/visualMap encoding,
-//       emphasis/select/blur states, and the event/tooltip/state triggers (`setTooltipConfig` wired) —
-//       with TWO documented gaps: the `GeoProjection.stream` clip/resample path (`projectionStream` is
-//       nil, `projectPolys` dormant) and the name-keyed geo `labelFetcher` (replaced by an eager
-//       `getFormattedLabel`); see its TODOs.
-//     → SWITCHOVER DONE: this view now owns a persistent `_mapDraw` and delegates the WHOLE region
-//       backdrop to `MapDraw.draw` (upstream lifecycle: create-on-demand, `remove()` when `show` is
-//       false / on dispose, `__updateOnOwnRoam`, `findHighDownDispatchers`). The previously inlined
-//       STATIC subset of MapDraw (`_buildGeoJSON` / `_buildSVG` / `_applyOptionStyleForRegionSVG` /
-//       `_resetEventTriggerForRegion` / `_resetStateTriggerForRegion` / `_resetLabelForRegion(SVG)` /
-//       `_enableBlurEntireSVG` and their file-tail helpers) is DELETED — it was a duplicate of MapDraw
-//       (PORTING §2), and MapDraw's persistent `_transformGroup` + `applyViewCoordSysTransToElement`
-//       architecture (roam pan/zoom, geo clip rect, tooltip/label states) replaces it wholesale.
+//   import MapDraw from '../helper/MapDraw';                      → `MapDraw` (component/helper/MapDraw.swift).
 //   import ComponentView from '../../view/Component';             → `ComponentView` (view/ComponentView.swift).
 //   import GlobalModel from '../../model/Global';                 → `GlobalModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';           → `ExtensionAPI`.
@@ -89,7 +75,8 @@ public final class GeoView: ComponentView {
         self._model = geoModel
 
         // upstream: if (!geoModel.get('show')) { this._mapDraw && this._mapDraw.remove(); this._mapDraw = null; return; }
-        if !jsTruthy(geoModel.get("show")) {
+        // and there is nothing to draw without a coordinate system, that is, when the map is not registered.
+        if !number.jsTruthy(geoModel.get("show")) || geoModel.coordinateSystem == nil {
             self._mapDraw?.remove()
             self._mapDraw = nil
             return
@@ -106,12 +93,10 @@ public final class GeoView: ComponentView {
             self._mapDraw = mapDraw
 
             // upstream: mapDraw.group.on('click', this._handleRegionClick, this);  — bound in `render`.
-            //   note (deviation, deliberate): `mapDraw.group` PERSISTS across renders, so re-binding
-            //   every render would accumulate one handler per render (upstream's `on` appends too). Bind
-            //   exactly ONCE per MapDraw instance instead: the group's lifetime is the MapDraw's, and
-            //   `_mapDraw` is nil'd on `show: false` / `dispose`, so a fresh instance always gets a fresh
-            //   binding. (An unscoped `off("click")` would instead drop EVERY click listener on a group
-            //   GeoView does not exclusively own.) Captured weakly (§12) — the group is owned by self.
+            //   note: upstream's `on` ignores a handler that is already registered, but closures can not be
+            //   compared. So bind once per MapDraw: `mapDraw.group` lives as long as the MapDraw. (An
+            //   unscoped `off("click")` would drop EVERY click listener on a group GeoView does not
+            //   exclusively own.) Captured weakly (§12) — the group is owned by self.
             _ = mapDraw.group.on("click", { [weak self] _, args in
                 self?._handleRegionClick(args.first as? ElementEvent)
                 return nil
@@ -126,7 +111,7 @@ public final class GeoView: ComponentView {
 
         // upstream: mapDraw.group.silent = geoModel.get('silent');
         if let silent = geoModel.get("silent"), !(silent is NSNull) {
-            mapDraw.group.silent = jsTruthy(silent)
+            mapDraw.group.silent = number.jsTruthy(silent)
         }
 
         // upstream: this.group.add(mapDraw.group);
@@ -143,9 +128,7 @@ public final class GeoView: ComponentView {
      */
     // upstream: __updateOnOwnRoam(payload: RoamPayload, model: GeoModel, api: ExtensionAPI): void
     //   The performance shortcut the `geoRoam` action calls to re-transform MapDraw's `_transformGroup`
-    //   directly, with no data / visual processing. (roamHelperGeo currently registers the full-`update`
-    //   deviation, so this is reachable only once `update: 'updateTransform'` routing lands — see the
-    //   note there and in MapView.)
+    //   directly, with no data / visual processing.
     public func __updateOnOwnRoam(
         _ payload: RoamPayload, _ componentOrSeries: ComponentModel, _ api: ExtensionAPI
     ) {
@@ -226,23 +209,5 @@ public final class GeoView: ComponentView {
 // upstream: `class GeoView extends ComponentView` also `@implements RoamHostView['__updateOnOwnRoam']`
 //   (a structural implement, not a declared `implements`). Declared here as a real conformance so the
 //   roam dispatcher can find it; the signature matches `RoamHostView` EXACTLY (util/types.swift) —
-//   narrowing the model param would silently fail to witness it (MEMORY: protocol-witness trap).
+//   narrowing the model param would silently fail to witness it (see PORTING §4).
 extension GeoView: RoamHostView {}
-
-// ============================================================================
-// note helper — NOT part of GeoView.ts upstream: the JS-truthiness bridge
-// for the dynamic option bag (`if (geoModel.get('show'))`). The MapDraw subset
-// that used to live here (getFixedItemStyle / the style-bag → PathStyleProps
-// bridge) is DELETED — it now lives in its real upstream home, MapDraw.swift.
-// ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` on `get(...)`); mirrors MapView.mapJsTruthy (CONVENTIONS §6).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
-}

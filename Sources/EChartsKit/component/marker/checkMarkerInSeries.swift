@@ -43,17 +43,9 @@ public func checkMarkerInSeries(_ seriesOpts: Any?, _ markerType: MarkerTypes) -
         : [seriesOpts]
     for idx in 0..<seriesOptArr.count {
         // if (seriesOptArr[idx] && (seriesOptArr[idx] as SeriesWithMarkerOption)[markerType])
-        if let seriesOpt = seriesOptArr[idx] as? [String: Any], isTruthy(seriesOpt[markerType]) {
+        if let seriesOpt = seriesOptArr[idx] as? [String: Any], number.jsTruthy(seriesOpt[markerType]) {
             return true
         }
     }
     return false
-}
-
-// JS truthiness for the dynamic `seriesOpt[markerType]` lookup (CONVENTIONS §6): a present,
-// non-nil, non-false, non-empty value is truthy. Marker options are objects/arrays here.
-private func isTruthy(_ value: Any?) -> Bool {
-    guard let value = value else { return false }
-    if let b = value as? Bool { return b }
-    return true
 }

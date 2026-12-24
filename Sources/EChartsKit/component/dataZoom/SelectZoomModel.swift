@@ -37,6 +37,28 @@ open class SelectZoomModel: DataZoomModel {
 // upstream feature/DataZoom.ts:53
 let DATA_ZOOM_ID_BASE = model.makeInternalComponentId("toolbox-dataZoom_")
 
+// upstream feature/DataZoom.ts: function makeAxisFinder(dzFeatureModel): ModelFinderObject
+func makeAxisFinder(_ dzFeatureModel: Model) -> ModelFinderObject {
+    var setting: ModelFinderObject = [:]
+    for key in ["xAxisIndex", "yAxisIndex", "xAxisId", "yAxisId"] {
+        let value = dzFeatureModel.get(key, true)
+        if !util.isNull(value) { setting[key] = value }
+    }
+
+    // If both `xAxisIndex` `xAxisId` not set, it means 'all'.
+    // If both `yAxisIndex` `yAxisId` not set, it means 'all'.
+    // Some old cases set like this below to close yAxis control but leave xAxis control:
+    // `{ feature: { dataZoom: { yAxisIndex: false } }`.
+    if setting["xAxisIndex"] == nil && setting["xAxisId"] == nil {
+        setting["xAxisIndex"] = "all"
+    }
+    if setting["yAxisIndex"] == nil && setting["yAxisId"] == nil {
+        setting["yAxisIndex"] = "all"
+    }
+
+    return setting
+}
+
 // upstream feature/DataZoom.ts:330-366 `registerInternalOptionCreator('dataZoom', …)`.
 //   Free function invoked once from `ECharts.installOnce()` (the port's registrar surface — upstream
 //   runs this at toolbox/feature/DataZoom.ts module scope, imported by the toolbox install).
@@ -49,16 +71,7 @@ func installToolboxDataZoomInternalOptionCreator() {
         let dzFeatureModel = toolboxModel.getModel(["feature", "dataZoom"])
         var dzOptions: [ComponentOption] = []
 
-        // makeAxisFinder (feature/DataZoom.ts:254): absent xAxisIndex/xAxisId means 'all'
-        // (same for y); `false`/'none' closes that side's control.
-        var finder: [String: Any] = [:]
-        finder["xAxisIndex"] = dzFeatureModel.get("xAxisIndex", true)
-        finder["yAxisIndex"] = dzFeatureModel.get("yAxisIndex", true)
-        finder["xAxisId"] = dzFeatureModel.get("xAxisId", true)
-        finder["yAxisId"] = dzFeatureModel.get("yAxisId", true)
-        if finder["xAxisIndex"] == nil && finder["xAxisId"] == nil { finder["xAxisIndex"] = "all" }
-        if finder["yAxisIndex"] == nil && finder["yAxisId"] == nil { finder["yAxisIndex"] = "all" }
-
+        let finder = makeAxisFinder(dzFeatureModel)
         let finderResult = model.parseFinder(ecModel, finder)
 
         func buildInternalOptions(_ axisModel: ComponentModel, _ axisMainType: String, _ axisIndexPropName: String) {

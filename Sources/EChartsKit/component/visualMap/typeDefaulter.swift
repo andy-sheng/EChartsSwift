@@ -65,17 +65,17 @@ public let visualMapSubTypeDefaulter: component.SubTypeDefaulter = { option in
     //     ? 'continuous' : 'piecewise';
     let piecesRaw = opt["pieces"]
     let piecesTest: Bool
-    if jsTruthy(piecesRaw) {                                  // (option).pieces ? ... : ...
+    if number.jsTruthy(piecesRaw) {                                  // (option).pieces ? ... : ...
         // (option).pieces.length > 0
         piecesTest = ((piecesRaw as? [Any])?.count ?? 0) > 0
     }
     else {
         // (option).splitNumber > 0   (INT-or-Double safe read, CONVENTIONS trap #1)
-        piecesTest = asDouble(opt["splitNumber"]) > 0
+        piecesTest = number.numberCoerce(opt["splitNumber"]) > 0
     }
 
-    let calculable = jsTruthy(opt["calculable"])
-    let result = !jsTruthy(opt["categories"]) && (!piecesTest || calculable)
+    let calculable = number.jsTruthy(opt["calculable"])
+    let result = !number.jsTruthy(opt["categories"]) && (!piecesTest || calculable)
 
     return result ? "continuous" : "piecewise"
 }
@@ -88,23 +88,3 @@ public func registerVisualMapSubTypeDefaulter() {
 
 // MARK: - Local JS-coercion helpers (CONVENTIONS trap #1: never read a numeric option with a bare
 //   `as? Double`; replicate JS truthiness with `jsTruthy`, not Swift `??`).
-
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let n = v as? NSNumber { return n.doubleValue != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { _ = a; return true }   // arrays (even empty) are truthy in JS
-    return true
-}

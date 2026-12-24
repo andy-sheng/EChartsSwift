@@ -28,11 +28,10 @@
  *   node dump-displaylist.js sector                # build just options/sector.json
  *   node dump-displaylist.js path/to/opt.json name # build an arbitrary option file
  *
- * Locating ECharts (a node_modules-free checkout is supported):
- *   1. `require('echarts')` if it resolves,
- *   2. else env  ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js,
- *   3. else the cloned dist this harness was authored against (see ECHARTS_FALLBACK).
- *   If none resolve, the script prints the exact `npm i` step needed and exits 1.
+ * Locating ECharts (no node_modules needed):
+ *   1. env  ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js,
+ *   2. else upstream/echarts/dist/echarts.js, the pinned version (scripts/sync-upstream.sh gets it),
+ *   3. else `require('echarts')`.
  */
 
 'use strict';
@@ -52,39 +51,32 @@ const ROOT = __dirname;
 const OPTIONS_DIR = path.join(ROOT, 'options');
 const FIXTURES_DIR = path.join(ROOT, 'fixtures');
 
-// Authored against this clone. Only used as a last resort; documented in README.
-const ECHARTS_FALLBACK =
-  '/private/tmp/claude-501/-Volumes-EXT-Storage-Developer-iOS-Chart' +
-  '/21753b38-f505-4ea4-a4d1-9954364436c9/scratchpad/echarts/dist/echarts.js';
+const PINNED_DIST = path.join(ROOT, '..', 'upstream', 'echarts', 'dist', 'echarts.js');
 
 // ---------------------------------------------------------------------------
 // Resolve ECharts
 // ---------------------------------------------------------------------------
 
 function loadECharts() {
-  // 1. Normal install.
+  // 1. Explicit env override. A wrong path is an error, not a reason to take another version.
+  const envDist = process.env.ECHARTS_DIST;
+  if (envDist) {
+    return require(path.resolve(envDist));
+  }
+
+  // 2. The version the port is pinned to.
+  if (fs.existsSync(PINNED_DIST)) {
+    return require(PINNED_DIST);
+  }
+
+  // 3. Normal install.
   try {
     return require('echarts');
   } catch (_) { /* fall through */ }
 
-  // 2. Explicit env override.
-  const envDist = process.env.ECHARTS_DIST;
-  if (envDist && fs.existsSync(envDist)) {
-    return require(path.resolve(envDist));
-  }
-
-  // 3. The clone this harness was authored against.
-  if (fs.existsSync(ECHARTS_FALLBACK)) {
-    return require(ECHARTS_FALLBACK);
-  }
-
   console.error(
-    'Could not resolve ECharts.\n' +
-    'Fix it one of these ways:\n' +
-    '  a) cd Oracle && npm init -y && npm i echarts@6\n' +
-    '  b) ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js node dump-displaylist.js\n' +
-    '     (the CommonJS UMD bundle — dist/echarts.js — works under plain node;\n' +
-    '      the SVG renderer + SSR are bundled in.)\n'
+    'Could not resolve ECharts. Run scripts/sync-upstream.sh, or set\n' +
+    'ECHARTS_DIST=/abs/path/to/echarts/dist/echarts.js\n'
   );
   process.exit(1);
 }

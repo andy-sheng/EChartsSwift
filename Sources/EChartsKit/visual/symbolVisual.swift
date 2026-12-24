@@ -1,6 +1,5 @@
 // Ported from echarts/src/visual/symbol.ts — keep in sync with upstream.
-// FILE NAMED symbolVisual.swift (not symbol.swift): its basename would collide with util/symbol.swift
-//   at the object-file level on case-insensitive APFS — see the swiftpm-port-mechanical-traps note.
+// FILE NAMED symbolVisual.swift (not symbol.swift), because util/symbol.swift is in the same module.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -28,9 +27,7 @@ import ZRenderKit
 /// `symbolKeepAspect` visuals from the series option. SymbolDraw / Symbol read ONLY these visuals, so
 /// this stage is what carries the series `symbolSize: N` (etc.) through to the drawn symbol.
 ///
-/// run directly from the symbol views' render (the port invokes visual stages inline, see
-///   the slim-visual-stage-ordering note) rather than as Scheduler StageHandlers (Scheduler = sub-project
-///   C). Callback (function) symbol props are DEFERRED — only literal option values are encoded.
+/// They are run directly by ECharts.swift, not as Scheduler StageHandlers.
 public enum symbolVisual {
 
     static let SYMBOL_PROPS_WITH_CB = ["symbol", "symbolSize", "symbolRotate", "symbolOffset"]
@@ -78,8 +75,8 @@ public enum symbolVisual {
         }
 
         // upstream: return { dataEach: hasCallback ? dataEach : null };
-        // The port runs the visual stage inline (see the slim-visual-stage-ordering note), so the
-        //   per-item callback evaluation is executed here rather than returned as a StageHandler.
+        // The port runs the visual stage inline, so the per-item callbacks are evaluated here rather than
+        //   returned as a StageHandler.
         if !hasCallback {
             return
         }
@@ -89,7 +86,7 @@ public enum symbolVisual {
             let rawValue = seriesModel.getRawValue(Double(idx)) ?? NSNull()
             let params = seriesModel.getDataParams(Double(idx))
             for name in symbolPropsCb {
-                if let val = evalSymbolCallback(name, symbolOptionsCb[name]!, rawValue, params) {
+                if let val = normalizeOption(evalSymbolCallback(name, symbolOptionsCb[name]!, rawValue, params)) {
                     data.setItemVisual(idx, name, val)
                 }
             }

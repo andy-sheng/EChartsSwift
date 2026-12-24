@@ -25,13 +25,10 @@ import ZRenderKit
 //   import {assert, isArray} from 'zrender/src/core/util';  -> ZRenderKit `util` (`util.assert`;
 //       `isArray` is not called directly — the `Cb | Cb[]` unions are modeled with enums below).
 //   import SeriesModel from '../model/Series';               -> sibling model/Series.swift (`SeriesModel`).
-//   import { Pipeline } from './Scheduler';                  -> real `Pipeline` class in core/Scheduler.swift (see note below).
+//   import { Pipeline } from './Scheduler';                  -> core/Scheduler.swift (`Pipeline`).
 //   import { Payload } from '../util/types';                 -> sibling util/types.swift (`Payload`).
 //   import SeriesData from '../data/SeriesData';             -> sibling data/SeriesData.swift (`SeriesData`).
 
-// '../core/Scheduler' — Pipeline is now the real `final class Pipeline` in core/Scheduler.swift
-//   (same module); `Task.__pipeline` references it directly.
-//
 // AnyTask: a non-generic, type-erased view of `Task<Ctx>`. Upstream models `GeneralTask =
 //   Task<TaskContext>` and pipes tasks of *different* context types into one pipeline (the union is
 //   expressible in TS via structural covariance). Swift generics are invariant and
@@ -181,8 +178,7 @@ public final class Task<Ctx: TaskContext>: AnyTask {
     private var _dirty: Bool
     private var _modBy: Double?
     private var _modDataCount: Double?
-    // `_upstream`/`_downstream` form a strong reference cycle (upstream JS relies on GC;
-    //   `dispose()` breaks the chain). Kept strong to preserve upstream lifetime semantics.
+    // `_upstream` is weak: with the strong `_downstream` the chain would be a cycle.
     //   Erased to `(any AnyTask)?` (upstream `Task<Ctx>`) to allow cross-context piping (see AnyTask).
     public weak var _upstream: (any AnyTask)?
     public var _downstream: (any AnyTask)?

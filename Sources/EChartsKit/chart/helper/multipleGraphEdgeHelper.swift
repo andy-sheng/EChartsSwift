@@ -68,7 +68,7 @@ public enum multipleGraphEdgeHelper {
         let v = seriesModel.get("autoCurveness")
         if v == nil || v is NSNull { return nil }
         if let b = v as? Bool { return b ? v : nil }
-        if let d = asNumber(v), d == 0 { return nil }
+        if let d = number.optionNumber(v), d == 0 { return nil }
         return v
     }
 
@@ -78,12 +78,12 @@ public enum multipleGraphEdgeHelper {
         var length = 20.0
 
         // if (zrUtil.isNumber(autoCurvenessParmas)) { length = autoCurvenessParmas; }
-        if let n = asNumber(autoCurvenessParmas), !(autoCurvenessParmas is Bool) {
+        if let n = number.optionNumber(autoCurvenessParmas), !(autoCurvenessParmas is Bool) {
             length = n
         }
         // else if (zrUtil.isArray(autoCurvenessParmas)) { seriesModel.__curvenessList = ...; return; }
         else if let arr = autoCurvenessParmas as? [Any] {
-            state(seriesModel).curvenessList = arr.compactMap { asNumber($0) }
+            state(seriesModel).curvenessList = arr.compactMap { number.optionNumber($0) }
             return
         }
 
@@ -228,7 +228,7 @@ public enum multipleGraphEdgeHelper {
                 if isArrayParam {
                     // if (autoCurvenessParams && autoCurvenessParams[0] === 0)
                     let arr = autoCurvenessParams as? [Any]
-                    let firstIsZero = (arr?.first).flatMap { asNumber($0) } == 0
+                    let firstIsZero = (arr?.first).flatMap { number.optionNumber($0) } == 0
                     if firstIsZero {
                         return (len + parityCorrection) % 2 != 0 ? resValue : -resValue
                     }
@@ -251,9 +251,4 @@ public enum multipleGraphEdgeHelper {
 
     // MARK: - Port helpers (not upstream symbols)
 
-    private static func asNumber(_ v: Any?) -> Double? {
-        if let d = v as? Double { return d }
-        if let i = v as? Int { return Double(i) }
-        return nil
-    }
 }

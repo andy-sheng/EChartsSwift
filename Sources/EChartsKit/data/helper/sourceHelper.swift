@@ -21,40 +21,23 @@
 // upstream imports:
 //   import {makeInner, getDataItemValue, queryReferringComponents, SINGLE_REFERRING} from '../../util/model';
 //       -> `model.makeInner` / `model.getDataItemValue` / `model.queryReferringComponents`
-//          / `model.SINGLE_REFERRING` (util/model.swift, same module).
+//          / `model.SINGLE_REFERRING` (util/modelUtil.swift, same module).
 //   import { createHashMap, each, isArray, isString, isObject, isTypedArray, HashMap }
 //       from 'zrender/src/core/util';
 //       -> `each`/`isArray`/`isString`/`isObject`/`isTypedArray` are `ZRenderKit.util.*`;
-//          `createHashMap`/`HashMap` are the EChartsKit local shim (util/model.swift) until
-//          ZRenderKit ports them.
+//          `createHashMap`/`HashMap` are in util/modelUtil.swift.
 //   import { Source } from '../Source';                 -> data/Source.swift (same module)
 //   import { ... } from '../../util/types';             -> util/types.swift (same module)
 //   import { DatasetModel } from '../../component/dataset/install';
-//       -> NOT ported yet (component layer). Forward-reference placeholder protocol below.
-//   import SeriesModel from '../../model/Series';       -> SeriesModel placeholder (util/types.swift)
-//   import GlobalModel from '../../model/Global';       -> GlobalModel placeholder (util/types.swift)
+//       -> `DatasetModelImpl` (component/dataset/datasetInstall.swift), used through the protocol below.
+//   import SeriesModel from '../../model/Series';       -> SeriesModel (model/Series.swift)
+//   import GlobalModel from '../../model/Global';       -> GlobalModel (model/Global.swift)
 //   import { CoordDimensionDefinition } from './createDimensions';  -> data/helper/createDimensions.swift
 import Foundation
 import ZRenderKit
 
-// ============================================================================
-// DATASET MODEL REFERENCE PROTOCOL
-// Upstream imports the concrete `DatasetModel` class from
-// `../../component/dataset/install`. The concrete class is now ported as
-// `DatasetModelImpl` (component/dataset/datasetInstall.swift), which conforms to
-// this protocol. The protocol is RETAINED (not removed) as the reference type
-// used by sourceManager/sourceHelper so those data-layer files need not depend
-// on the component layer directly — this mirrors the upstream host typing
-// `DatasetModel | SeriesModel` (a `SeriesModel` reaches the data layer the same
-// way, via the `SourceManagerHost` marker in sourceManager.swift).
-//
-// The members below are exactly the DatasetModel surface the (mostly still
-// commented) faithful sourceManager/sourceHelper bodies call on a dataset host.
-// All are witnessed by `ComponentModel`/`Model` inheritance on `DatasetModelImpl`
-// except `getSourceManager()`, which the concrete class implements. Only `uid` is
-// exercised by live code today (makeSeriesEncodeForAxisCoordSys); the rest unlock
-// the commented dataset-host branches once the transform pipeline lands (Phase 5c).
-// ============================================================================
+// Reference type of the dataset model for sourceManager/sourceHelper, so that the data layer does not depend
+// on the component layer. `DatasetModelImpl` (component/dataset/datasetInstall.swift) conforms to it.
 public protocol DatasetModel: AnyObject {
     var uid: String { get }                                             // ComponentModel.uid
     var ecModel: GlobalModel? { get }                                   // Model.ecModel
@@ -96,8 +79,6 @@ final class SourceHelperGlobalInner {
 }
 
 // upstream: const innerGlobalModel = makeInner<{ datasetMap: ... }, GlobalModel>();
-// Use the port's WeakMap-backed makeInner as well: the previous process-global ObjectIdentifier map
-// accumulated a dataset record for every chart the gallery had ever opened.
 private let innerGlobalModel: (GlobalModel) -> SourceHelperGlobalInner =
     model.makeInner { SourceHelperGlobalInner() }
 
@@ -155,9 +136,7 @@ public enum sourceHelper {
         var encodeItemName: [DimensionIndex] = []
         var encodeSeriesName: [DimensionIndex] = []
 
-        // upstream `ComponentModel.ecModel` is non-null; `Model.ecModel` is `GlobalModel?` in the port
-        // (see the reconciliation note in util/types.swift, resolved now that model/Global landed —
-        //  so the `!` below is faithful to upstream's non-null `ecModel`).
+        // upstream `ComponentModel.ecModel` is non-null; `Model.ecModel` is `GlobalModel?` in the port.
         let ecModel = seriesModel.ecModel!
         let datasetMap = innerGlobalModel(ecModel).datasetMap!
         let key = datasetModel.uid + "_" + source.seriesLayoutBy
@@ -184,12 +163,7 @@ public enum sourceHelper {
                 baseCategoryDimIndex = Double(coordDimIdx)
                 categoryWayValueDimStart = getDataDimCountOnCoordDim(coordDimInfo)
             }
-            // POTENTIAL-BUG: force-unwrap of `CoordDimensionDefinition.name` (a `DimensionName?`). The
-            //   else-branch above sets `created.name = coordDimInfoLoose as? DimensionName`, which is nil
-            //   when `coordDimInfoLoose` is not a plain dimension-name string — so this `!` can trap.
-            //   In practice the loose entry is always a name string or a CoordDimensionDefinition carrying
-            //   a name, so `name` is non-null by construction here; guard with `if let` if that ever changes.
-            encode[coordDimInfo.name!] = []
+            if let coordDimName = coordDimInfo.name { encode[coordDimName] = [] }
         }
 
         // datasetMap.get(key) || datasetMap.set(key, {categoryWayDim: categoryWayValueDimStart, valueWayDim: 0})
@@ -202,13 +176,14 @@ public enum sourceHelper {
         // Auto detect first time axis and do arrangement.
         util.each(coordDimensions) { coordDimInfoAny, coordDimIdx in
             let coordDimInfo = coordDimInfoAny as! CoordDimensionDefinition   // normalized to object in the loop above
-            let coordDimName = coordDimInfo.name
+            // A coordinate dimension without a name can not be encoded.
+            guard let coordDimName = coordDimInfo.name else { return }
             let count = getDataDimCountOnCoordDim(coordDimInfo)
 
             // In value way.
             if baseCategoryDimIndex == nil {
                 let start = datasetRecord.valueWayDim
-                pushDim(&encode[coordDimName!, default: []], start, count)
+                pushDim(&encode[coordDimName, default: []], start, count)
                 pushDim(&encodeSeriesName, start, count)
                 datasetRecord.valueWayDim += count
 
@@ -221,13 +196,13 @@ public enum sourceHelper {
             }
             // In category way, the first category axis.
             else if baseCategoryDimIndex == Double(coordDimIdx) {
-                pushDim(&encode[coordDimName!, default: []], 0, count)
+                pushDim(&encode[coordDimName, default: []], 0, count)
                 pushDim(&encodeItemName, 0, count)
             }
             // In category way, the other axis.
             else {
                 let start = datasetRecord.categoryWayDim
-                pushDim(&encode[coordDimName!, default: []], start, count)
+                pushDim(&encode[coordDimName, default: []], start, count)
                 pushDim(&encodeSeriesName, start, count)
                 datasetRecord.categoryWayDim += count
             }
@@ -369,16 +344,17 @@ public enum sourceHelper {
         // the user should set an empty array to avoid that dataset is used by default.
         // const thisData = seriesModel.get('data', true);
         let thisData = seriesModel.get("data", true)
-        if !jsTruthy(thisData) {
+        if !number.jsTruthy(thisData) {
             // return queryReferringComponents(seriesModel.ecModel, 'dataset',
             //     { index: seriesModel.get('datasetIndex', true), id: seriesModel.get('datasetId', true) },
             //     SINGLE_REFERRING).models[0] as DatasetModel;
             var userOption = QueryReferringUserOption()
             userOption.index = seriesModel.get("datasetIndex", true)
             userOption.id = seriesModel.get("datasetId", true)
+            // The app can keep the series longer than its chart.
+            guard let ecModel = seriesModel.ecModel else { return nil }
             return model.queryReferringComponents(
-                // upstream `seriesModel.ecModel` is non-null; `Model.ecModel` is Optional in the port.
-                seriesModel.ecModel!,
+                ecModel,
                 "dataset",
                 userOption,
                 model.SINGLE_REFERRING
@@ -399,8 +375,8 @@ public enum sourceHelper {
         // if (!datasetModel.get('transform', true) && !datasetModel.get('fromTransformResult', true)) {
         //     return [];
         // }
-        if !jsTruthy(datasetModel.get("transform", true))
-            && !jsTruthy(datasetModel.get("fromTransformResult", true))
+        if !number.jsTruthy(datasetModel.get("transform", true))
+            && !number.jsTruthy(datasetModel.get("fromTransformResult", true))
         {
             return []
         }
@@ -554,7 +530,7 @@ public enum sourceHelper {
             // Consider usage convenience, '1', '2' will be treated as "number".
             // `Number('')` (or any whitespace) is `0`.
             // `Number(val)` prevents error for BigInt.
-            if val != nil && !(val is NSNull) && jsNumber(val).isFinite && !(isEmptyJSString(val)) {
+            if val != nil && !(val is NSNull) && number.numberCoerce(val).isFinite && !(isEmptyJSString(val)) {
                 return beStr ? BE_ORDINAL.Might : BE_ORDINAL.Not
             }
             else if beStr && (val as? String) != "-" {
@@ -576,33 +552,4 @@ public enum sourceHelper {
     private static func isEmptyJSString(_ val: Any?) -> Bool {
         return (val as? String) == ""
     }
-
-    // JS `Number(val)` coercion (used by `detectValue`). Not a standalone upstream symbol.
-    // hex strings ('0x10'), 'Infinity', BigInt, and Date coercions of JS `Number(val)` are
-    //   not handled; these do not arise for the value-classification heuristic here (language diff).
-    private static func jsNumber(_ val: Any?) -> Double {
-        switch val {
-        case nil: return 0                       // Number(null) === 0 (guarded before this call)
-        case let d as Double: return d
-        case let i as Int: return Double(i)
-        case let b as Bool: return b ? 1 : 0
-        case let s as String:
-            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { return 0 }            // Number('') === 0
-            return Double(t) ?? Double.nan       // Number('abc') === NaN
-        default: return Double.nan
-        }
-    }
-}
-
-// JS truthiness for an arbitrary option value (used for `!thisData` / `!datasetModel.get(...)`).
-// Note: arrays and objects (dictionaries) are TRUTHY in JS — a series `data: []` is truthy, so
-// `!thisData` is false and the dataset is not used by default. (Local shim; mirrors data/Source.swift.)
-private func jsTruthy(_ v: Any?) -> Bool {   // JS truthiness shim
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

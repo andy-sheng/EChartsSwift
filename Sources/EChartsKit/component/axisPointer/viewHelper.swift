@@ -63,6 +63,13 @@ public struct AxisTransformedPositionLayoutInfo {
         self.position = position; self.rotation = rotation
         self.labelOffset = labelOffset; self.labelDirection = labelDirection; self.labelMargin = labelMargin
     }
+    init(_ layout: AxisBuilderCfg) {
+        self.position = layout.position
+        self.rotation = layout.rotation
+        self.labelOffset = layout.labelOffset
+        self.labelDirection = layout.labelDirection
+        self.labelMargin = nil
+    }
     public init(_ layout: CartesianAxisLayout) {
         self.position = layout.position
         self.rotation = layout.rotation
@@ -90,13 +97,13 @@ public enum viewHelper {
         let styleModel = axisPointerModel.getModel((axisPointerType ?? "") + "Style")
         if axisPointerType == "line" {
             // style = styleModel.getLineStyle(); style.fill = null;
-            var style = pathStyleFromLineStyleDict(styleModel.getLineStyle())
+            var style = barStyleFromDict(styleModel.getLineStyle())
             style.fill = .string("none")
             return style
         }
         else if axisPointerType == "shadow" {
             // style = styleModel.getAreaStyle(); style.stroke = null;
-            var style = pathStyleFromAreaStyleDict(styleModel.getAreaStyle())
+            var style = barStyleFromDict(styleModel.getAreaStyle())
             style.stroke = .string("none")
             return style
         }
@@ -127,7 +134,7 @@ public enum viewHelper {
         let axis = axisModel.axis as! Axis
         let text = getValueLabel(
             value, axis, axisModel.ecModel!,
-            axisPointerModel.get("seriesDataIndices") as? [AxisTriggerDataIndex],
+            AxisTriggerDataIndex.fromOption(axisPointerModel.get("seriesDataIndices")),
             GetValueLabelOpt(
                 precision: axisPointerModel.get(["label", "precision"]),
                 formatter: axisPointerModel.get(["label", "formatter"])
@@ -158,7 +165,7 @@ public enum viewHelper {
         // let bgColor = labelModel.get('backgroundColor');
         // if (!bgColor || bgColor === 'auto') bgColor = axisModel.get(['axisLine','lineStyle','color']);
         var bgColor = labelModel.get("backgroundColor")
-        if !jsTruthy(bgColor) || (bgColor as? String) == "auto" {
+        if !number.jsTruthy(bgColor) || (bgColor as? String) == "auto" {
             bgColor = axisModel.get(["axisLine", "lineStyle", "color"])
         }
 
@@ -205,13 +212,16 @@ public enum viewHelper {
         let value = axis.scale.parse(valueIn ?? NSNull())   // ParsedValueNumeric (Double)
         let tick = ScaleTick(value: value)
         // (axis.scale as IntervalScale).getLabel({value}, { precision: opt.precision })
-        //   Only IntervalScale (and its Log subclass) has the precision-aware overload in the port; other
+        //   Only IntervalScale and LogScale have the precision-aware overload in the port; other
         //   scales (Ordinal/Time) ignore `precision`, so fall back to the base getLabel(tick).
         var text: String
+        var labelOpt = IntervalScaleGetLabelOpt()
+        labelOpt.precision = opt?.precision
         if let intervalScale = axis.scale as? IntervalScale {
-            var labelOpt = IntervalScaleGetLabelOpt()
-            labelOpt.precision = opt?.precision
             text = intervalScale.getLabel(tick, labelOpt)
+        }
+        else if let logScale = axis.scale as? LogScale {
+            text = logScale.getLabel(tick, labelOpt)
         }
         else {
             text = axis.scale.getLabel(tick)
@@ -275,7 +285,7 @@ public enum viewHelper {
         let textLayout = AxisBuilder.innerTextLayout(
             layoutInfo.rotation, 0, layoutInfo.labelDirection ?? 1
         )
-        layoutInfo.labelMargin = axisPointerModel.get(["label", "margin"]) as? Double
+        layoutInfo.labelMargin = number.optionNumber(axisPointerModel.get(["label", "margin"]))
         buildLabelElOption(&elOption, axisModel, axisPointerModel, api, LabelPos(
             align: textLayout.textAlign,
             verticalAlign: textLayout.textVerticalAlign,
@@ -364,26 +374,12 @@ private func confineInContainer(_ position: inout [Double], _ width: Double, _ h
     position[1] = Swift.max(position[1], 0)
 }
 
-// getAreaStyle() dynamic bag ([String: Any], keys per AREA_STYLE_KEY_MAP) -> typed PathStyleProps.
-//   Mirrors the sibling `pathStyleFromLineStyleDict` (AxisBuilder.swift). `stroke` is intentionally left
-//   nil (upstream `style.stroke = null` for the shadow pointer).
-private func pathStyleFromAreaStyleDict(_ dict: [String: Any]) -> PathStyleProps {
-    var s = PathStyleProps()
-    if let fill = dict["fill"] as? String { s.fill = .string(fill) }
-    if let opacity = dict["opacity"] as? Double { s.opacity = opacity }
-    if let shadowBlur = dict["shadowBlur"] as? Double { s.shadowBlur = shadowBlur }
-    if let shadowOffsetX = dict["shadowOffsetX"] as? Double { s.shadowOffsetX = shadowOffsetX }
-    if let shadowOffsetY = dict["shadowOffsetY"] as? Double { s.shadowOffsetY = shadowOffsetY }
-    if let shadowColor = dict["shadowColor"] as? String { s.shadowColor = shadowColor }
-    return s
-}
-
 // formatUtil.normalizeCssArray(val || 0) — coerce the dynamic `padding` option (number | number[] | nil)
 //   and reproduce JS `|| 0` (falsy -> 0).
 private func normalizeCssArrayOpt(_ val: Any?) -> [Double] {
     if let arr = val as? [Double] { return format.normalizeCssArray(arr) }
     if let arr = val as? [Int] { return format.normalizeCssArray(arr.map(Double.init)) }
-    if let d = val as? Double, jsTruthy(d) { return format.normalizeCssArray(d) }
+    if let d = val as? Double, number.jsTruthy(d) { return format.normalizeCssArray(d) }
     if let i = val as? Int, i != 0 { return format.normalizeCssArray(Double(i)) }
     return format.normalizeCssArray(0.0)
 }
@@ -393,17 +389,4 @@ private func normalizeCssArrayOpt(_ val: Any?) -> [Double] {
 private func replaceFirst(_ s: String, _ target: String, _ replacement: String) -> String {
     guard let range = s.range(of: target) else { return s }
     return s.replacingCharacters(in: range, with: replacement)
-}
-
-// --- JS truthiness (shared local helper; mirrors sibling modelHelper.swift / coord/View.swift) ---
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
 }

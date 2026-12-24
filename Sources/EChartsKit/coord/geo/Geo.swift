@@ -24,16 +24,16 @@ import ZRenderKit
 // upstream imports mapped:
 //   import * as zrUtil from 'zrender/src/core/util';                    -> ZRenderKit.util (isString / retrieve2 / createHashMap).
 //   import View, { useLegacyViewCoordSysCenterBase, viewCoordSysCopyViewRect, viewCoordSysSetBoundingRect }
-//       from '../View';                                                 -> coord/View.swift (ported sibling).
+//       from '../View';                                                 -> coord/View.swift.
 //   import geoSourceManager from './geoSourceManager';
-//       -> coord/geo/geoSourceManager.swift (ported sibling). Public API: a caseless namespace `geoSourceManager` with
+//       -> coord/geo/geoSourceManager.swift: a caseless namespace `geoSourceManager` with
 //          `.load(map, nameMap?, nameProperty?) -> GeoSourceLoadResult` and `.getGeoResource(map) -> GeoResource?`.
 //   import { GeoJSONRegion, Region } from './Region';
-//       -> coord/geo/Region.swift (ported sibling). Referenced API: `Region` (base, `.type: String`,
+//       -> coord/geo/Region.swift: `Region` (base, `.type: String`,
 //          `.getCenter() -> [Double]`) and `GeoJSONRegion` (`.contain([Double]) -> Bool`,
 //          `.getBoundingRect(_ projection: GeoProjection?) -> BoundingRect`).
 //   import { GeoProjection, GeoResource, NameMap } from './geoTypes';
-//       -> coord/geo/geoTypes.swift (ported sibling). Referenced API: `GeoProjection`
+//       -> coord/geo/geoTypes.swift: `GeoProjection`
 //          (`project([Double]) -> [Double]?` / `unproject([Double]) -> [Double]?`), `GeoResource` (`.type: String`),
 //          `NameMap` (== `[String: String]`).
 //   import GlobalModel from '../../model/Global';                       -> GlobalModel.
@@ -41,26 +41,19 @@ import ZRenderKit
 //       -> ParsedModelFinder / ParsedModelFinderKnown (`[String: Any]`). SINGLE_REFERRING used only by the
 //          getReferringComponents fallback in `getCoordSys` (note below).
 //   import type GeoModel from './GeoModel';
-//       -> coord/geo/GeoModel.swift (ported sibling) (a `ComponentModel` whose
+//       -> coord/geo/GeoModel.swift (a `ComponentModel` whose
 //          `.coordinateSystem` is a `Geo`).
 //   import { resizeGeoType } from './geoCreator';
-//       -> coord/geo/geoCreator.swift (ported sibling). `resize` is injected there
+//       -> coord/geo/geoCreator.swift. `resize` is injected there
 //          (`geo.resize = resizeGeo`); modeled here as the stored closure `resize` (see Polar.updateHook precedent).
 //   import { warn } from '../../util/log';                              -> log.warn.
 //   import type ExtensionAPI from '../../core/ExtensionAPI';            -> core/ExtensionAPI.swift.
 //   import { CoordinateSystemMaster, GeoLikeCoordSys } from '../CoordinateSystem';
-//       -> coord/CoordinateSystem.swift. See CONFORMANCE note on the class below.
+//       -> coord/CoordinateSystem.swift. See the note on the class below.
 //   import BoundingRect from 'zrender/src/core/BoundingRect';           -> ZRenderKit.
 //   import Transformable from 'zrender/src/core/Transformable';         -> ZRenderKit.
 //   import { MatrixArray } from 'zrender/src/core/matrix';              -> ZRenderKit.
 //   import { NullUndefined } from 'zrender/src/core/types';             -> Optional (CONVENTIONS §6).
-
-// -----------------------------------------------------------------------------------------------------
-// PORT SCOPE (CONVENTIONS §5, and per task brief): the geo COORDINATE SYSTEM (the projection) — the
-//   GeoJSON path + the raw-rect -> view-rect linear transform (via `View`), and `projection.project` when
-//   a projection is configured. ROAM (pan/zoom) interaction and the SVG-map path (GeoSVGResource) are
-//   DEFERRED. `resize` (regions-bbox fit) is INJECTED by geoCreator (coord/geo/geoCreator.swift, now landed).
-// -----------------------------------------------------------------------------------------------------
 
 // upstream:
 //   const GEO_DEFAULT_PARAMS: { [type in GeoResource['type']]: { aspectScale; invertLongitute } } = {
@@ -116,16 +109,12 @@ public struct GeoConstructorOption {
  * upstream: class Geo extends Transformable // See VIEW_COORD_SYS_TRANS_OVERALL_BACKWARD_COMPATIBILITY
  *   implements CoordinateSystemMaster, GeoLikeCoordSys
  *
- * CONFORMANCE note (CONVENTIONS §2, following the Polar/Radar/View precedent): the
- *   `CoordinateSystemMaster` / `GeoLikeCoordSys` protocol conformances are DROPPED here. Geo's
- *   `dataToPoint(data: number[] | string, noRoam?, out?)` / `pointToData(point, reserved?, out?)` /
- *   `getArea(tolerance?)` carry geo-specific signatures that do NOT match the protocol requirements
- *   (`dataToPoint(data, opt?)` / `pointToData(point, opt?)` / `getArea(tolerance?) -> CoordinateSystemClipArea?`),
- *   and every consumer in this phase holds the concrete `Geo` type. `Transformable` subclassing is
- *   preserved because VIEW_COORD_SYS_TRANS_OVERALL is copied onto the Geo instance itself for backward
- *   compatibility (View passes `self` as legacyGeo → view.lgGeo = geo; see View.legacyCopyOverallTrans).
- *   geoCreator has landed — registration is wired (ECharts: `registerCoordinateSystem('geo', geoCreator)`)
- *   and `CoordinateSystemMaster` conformance is present (see class decl below); only `GeoLikeCoordSys` remains dropped.
+ * `GeoLikeCoordSys` is not declared here, and the `CoordinateSystem` witnesses are in the extension at the
+ *   end of this file: Geo's `dataToPoint(data: number[] | string, noRoam?, out?)` /
+ *   `pointToData(point, reserved?, out?)` / `getArea(tolerance?)` have other signatures than the protocol.
+ *   `Transformable` subclassing is preserved because VIEW_COORD_SYS_TRANS_OVERALL is copied onto the Geo
+ *   instance itself for backward compatibility (View passes `self` as legacyGeo → view.lgGeo = geo; see
+ *   View.legacyCopyOverallTrans).
  */
 public final class Geo: Transformable, CoordinateSystemMaster {
 
@@ -176,7 +165,8 @@ public final class Geo: Transformable, CoordinateSystemMaster {
     //   This is exactly the shape `Grid` already uses (`_gridModel` + a witnessing `model`), and it also
     //   makes `coordSys.model` work through the existential (which is what the axisPointer/tooltip paths
     //   read). The concrete accessor below preserves the typed reads.
-    public var model: ComponentModel?
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    public weak var model: ComponentModel?
     /// Concrete GeoModel accessor (upstream `this.model`).
     public var geoModel: GeoModel? { return model as? GeoModel }
 
@@ -204,13 +194,13 @@ public final class Geo: Transformable, CoordinateSystemMaster {
         let regions = source.regions
         self.regions = regions
         // upstream: const defaultParams = GEO_DEFAULT_PARAMS[resource.type];
-        //   (upstream assumes `resource` is non-null here.)
-        let defaultParams = GEO_DEFAULT_PARAMS[resource!.type]!
+        //   (upstream throws here if the map is not registered. The creator checks it before.)
+        let defaultParams = resource.flatMap { GEO_DEFAULT_PARAMS[$0.type] } ?? GEO_DEFAULT_PARAMS["geoJSON"]!
         // upstream: this._clip = opt.clip;
         self._clip = opt.clip
 
         // upstream: const invertLongitute = projection ? false : defaultParams.invertLongitute;
-        //   NOTE: uses the ORIGINAL projection (before the __DEV__ nulling below).
+        //   NOTE: uses the ORIGINAL projection (before it is dropped below).
         let invertLongitute = (projection != nil) ? false : defaultParams.invertLongitute
 
         // upstream: this.map = map;
@@ -218,18 +208,17 @@ public final class Geo: Transformable, CoordinateSystemMaster {
         // upstream: this._regionsMap = source.regionsMap;
         self._regionsMap = source.regionsMap
 
-        // upstream __DEV__ block: validate projection against source type.
-        if __DEV__ {
-            if projection != nil {
-                if resourceType == "geoSVG" {
-                    log.warn("Map \(map) with SVG source can't use projection. Only GeoJSON source supports projection.")
-                    projection = nil
-                }
-                // upstream: if (!(projection.project && projection.unproject)) { warn(...); projection = null; }
-                //   `GeoProjection` requires both `project` and `unproject`, so this check is
-                //   vacuous in Swift — the protocol guarantees both members exist.
+        // upstream: a __DEV__ block. The production build goes on with the projection, which only the regions
+        //   of a GeoJSON can use; here it is dropped in both.
+        if projection != nil && resourceType == "geoSVG" {
+            if __DEV__ {
+                log.warn("Map \(map) with SVG source can't use projection. Only GeoJSON source supports projection.")
             }
+            projection = nil
         }
+        // upstream: if (!(projection.project && projection.unproject)) { warn(...); projection = null; }
+        //   `GeoProjection` requires both `project` and `unproject`, so this check is
+        //   vacuous in Swift — the protocol guarantees both members exist.
         // upstream: this.projection = projection;
         self.projection = projection
 
@@ -272,7 +261,8 @@ public final class Geo: Transformable, CoordinateSystemMaster {
         )
 
         // upstream: viewCoordSysSetBoundingRect(this.view, boundingRect.x, boundingRect.y, boundingRect.width, boundingRect.height);
-        let br = boundingRect!
+        //   (upstream throws here if a map without regions is projected. This is the rect GeoJSONResource gives it.)
+        let br = boundingRect ?? BoundingRect(0, 0, 0, 0)
         viewCoordSysSetBoundingRect(self.view, br.x, br.y, br.width, br.height)
     }
 
@@ -335,8 +325,10 @@ public final class Geo: Transformable, CoordinateSystemMaster {
             // Map area name to geoCoord
             coord = self.getGeoCoord(data as! String)
         }
-        else {
-            coord = data as? [Double]
+        else if !util.isNull(data) {
+            // like the JS arithmetic, an item that is missing or not a number gives NaN.
+            let items = data as? [Double] ?? (data as? [Any?])?.map { util.isNull($0) ? 0 : number.numberCoerce($0) } ?? []
+            coord = [items.first ?? Double.nan, items.count > 1 ? items[1] : Double.nan]
         }
         if var c = coord {                          // upstream: if (data)
             let projection = self.projection
@@ -376,28 +368,34 @@ public final class Geo: Transformable, CoordinateSystemMaster {
     //     const coordSys = getCoordSys(finder);
     //     return coordSys === this ? coordSys.dataToPoint(value) : null;
     // }
+    //   Witnesses `CoordinateSystemMaster.convertToPixel`: with a narrower signature the nil default of the
+    //   protocol would be called instead.
     public func convertToPixel(
-        _ ecModel: GlobalModel, _ finder: ParsedModelFinder, _ value: [Double]
-    ) -> [Double]? {
+        _ ecModel: GlobalModel, _ finder: ParsedModelFinder, _ value: CoordinateSystemDataCoord, _ opt: Any?
+    ) -> Any? {
         let coordSys = getCoordSys(finder)
-        return coordSys === self ? coordSys!.dataToPoint(value) : nil
+        return coordSys === self ? coordSys!.dataToPoint(value as Any?) : nil
     }
 
     // upstream: convertFromPixel(ecModel, finder, pixel: number[]) {
     //     const coordSys = getCoordSys(finder);
     //     return coordSys === this ? coordSys.pointToData(pixel) : null;
     // }
+    //   Witnesses `CoordinateSystemMaster.convertFromPixel`.
     public func convertFromPixel(
-        _ ecModel: GlobalModel, _ finder: ParsedModelFinder, _ pixel: [Double]
-    ) -> [Double]? {
+        _ ecModel: GlobalModel, _ finder: ParsedModelFinder, _ pixel: [Double], _ opt: Any?
+    ) -> Any? {
         let coordSys = getCoordSys(finder)
-        return coordSys === self ? coordSys!.pointToData(pixel) : nil
+        return coordSys === self && pixel.count >= 2 ? coordSys!.pointToData(pixel) : nil
     }
 
     // upstream: containPoint(point) { return this.view.containPoint(point); }
     public func containPoint(_ point: [Double]) -> Bool {
         return self.view.containPoint(point)
     }
+
+    // upstream does not define the optional `getRect` for this coordinate system.
+    public func getRect() -> RectLike? { nil }
 
     // upstream: getArea(tolerance?) {
     //     tolerance = tolerance || 0;
@@ -418,7 +416,8 @@ public final class Geo: Transformable, CoordinateSystemMaster {
 
     // upstream: shouldClip() { return this._clip; }
     public func shouldClip() -> Bool? {
-        return self._clip
+        // nil means that a coordinate system does not have this method, and then its series are clipped.
+        return self._clip ?? false
     }
 
     /**
@@ -463,9 +462,9 @@ private func getCoordSys(_ finder: ParsedModelFinderKnown) -> Geo? {
         return geoModel.coordinateSystem as? Geo
     }
     if let seriesModel = seriesModel {
-        // For map series.
-        if let cs = seriesModel.coordinateSystem as? Geo {
-            return cs
+        // For map series. (A series on another coordinate system must not fall back to the geo component.)
+        if let cs = seriesModel.coordinateSystem {
+            return cs as? Geo
         }
         // upstream: ((seriesModel.getReferringComponents('geo', SINGLE_REFERRING).models[0] || {}) as GeoModel).coordinateSystem
         let models = seriesModel.getReferringComponents("geo", model.SINGLE_REFERRING).models
@@ -480,20 +479,12 @@ private func getCoordSys(_ finder: ParsedModelFinderKnown) -> Geo? {
 // ============================================================================
 // upstream: `class Geo extends View implements CoordinateSystemMaster, CoordinateSystem`.
 //
-// note (gap fix): the class above declared only `CoordinateSystemMaster`. The `CoordinateSystem`
-//   half was missing, and it is load-bearing: `geoCreator`'s `coordSysProvider` returns
-//   `geoModel.coordinateSystem as? CoordinateSystem` (CoordSysInjectionProvider's type), so that cast
-//   always failed and `injectCoordSysByOption` NEVER set `seriesModel.coordinateSystem` for a geo-bound
-//   series. Consequences that this restores:
-//     - `layout/points.ts` could not project a geo scatter (`if (!coordSys) return`), so
-//       `data.getItemLayout(i)` stayed nil and a BRUSH over a geo scatter selected nothing;
-//     - `BrushTargetManager#controlSeries` (`indexOf(targetInfo.coordSyses, seriesModel.coordinateSystem)`)
-//       could never match a geo series;
-//     - ScatterView's `seriesModel.coordinateSystem as? Geo` branch was dead code.
+// `geoCreator`'s `coordSysProvider` returns `geoModel.coordinateSystem as? CoordinateSystem`
+//   (CoordSysInjectionProvider's type), so without this conformance a geo-bound series gets no
+//   `coordinateSystem`.
 //
-//   Only the two members whose signatures differ from Geo's own typed ones need witnesses (`type`,
-//   `dimensions`, `containPoint`, `getBoundingRect`, `getViewRect`, `getRoamTransform` already match;
-//   every other requirement has a nil/no-op default). This is the same overload pattern `Calendar`
+//   Only the members whose signatures differ from Geo's own typed ones need witnesses (`type`,
+//   `dimensions` and `containPoint` already match; the rest have a nil/no-op default). This is the same overload pattern `Calendar`
 //   uses (its `dataToPoint(CoordinateSystemDataCoord, Any?)` witness alongside its typed `dataToPoint`).
 // ============================================================================
 extension Geo: CoordinateSystem {
@@ -509,6 +500,31 @@ extension Geo: CoordinateSystem {
     public func pointToData(_ point: [Double], _ opt: Any?) -> Any? {
         let result: [Double]? = self.pointToData(point, opt)
         return result
+    }
+
+    // The `CoordinateSystem.getArea` witness.
+    @_disfavoredOverload
+    public func getArea(_ tolerance: Double?) -> CoordinateSystemClipArea? {
+        let area: BoundingRect = self.getArea(tolerance)
+        return area
+    }
+
+    // The witnesses of the optional members `getBoundingRect` / `getViewRect` / `getRoamTransform`. The typed
+    //   ones above do not return an optional, so a call through the protocol would reach the nil default.
+    @_disfavoredOverload
+    public func getBoundingRect() -> BoundingRect? {
+        let rect: BoundingRect = self.getBoundingRect()
+        return rect
+    }
+    @_disfavoredOverload
+    public func getViewRect() -> BoundingRect? {
+        let rect: BoundingRect = self.getViewRect()
+        return rect
+    }
+    @_disfavoredOverload
+    public func getRoamTransform() -> MatrixArray? {
+        let transform: MatrixArray = self.getRoamTransform()
+        return transform
     }
 
     // Geo declares NO axes (upstream: `getAxes` is an optional member it does not implement). Both

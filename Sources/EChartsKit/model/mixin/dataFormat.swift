@@ -14,9 +14,9 @@ import ZRenderKit
 // const DIMENSION_LABEL_REG = /\{@(.+?)\}/g;
 private let DIMENSION_LABEL_REG = try! NSRegularExpression(pattern: "\\{@(.+?)\\}")
 
-// `TooltipMarkupBlockFragment` is now the real ported type — see
-//   component/tooltip/tooltipMarkup.swift (base class `TooltipMarkupBlock`, discriminated by `.type`).
-//   `normalizeTooltipFormatResult` below reads that `.type` via an `as?` downcast to the class.
+// `TooltipMarkupBlockFragment` -> component/tooltip/tooltipMarkup.swift (base class `TooltipMarkupBlock`,
+//   discriminated by `.type`). `normalizeTooltipFormatResult` below reads that `.type` via an `as?`
+//   downcast to the class.
 
 // upstream uses an inline anonymous object type
 //   `{ interpolatedValue: InterpolatableValue }` for `getFormattedLabel`'s `extendParams`.
@@ -62,19 +62,15 @@ public protocol DataFormatMixin: DataHost, AnyObject, LabelFetcher {
 
 extension DataFormatMixin {
 
-    // PORT: upstream `animatedValue` is host-supplied state (only read by the animation/universal-transition
-    //   path, which is deferred). Default to `[]` so a conforming model need not store it until that lands.
+    // PORT: upstream declares `animatedValue` in the interface and never reads it.
     public var animatedValue: [OptionDataValue] { return [] }
 
     // upstream accesses `(this as any).seriesIndex` in `getDataParams`. `seriesIndex` is only
-    // defined on `SeriesModel`, not on the `DataFormatMixin` contract, so upstream reaches it
-    // dynamically — modeled below as a `(self as? SeriesModel)` read at the use site.
-    //   (Was a protocol-extension `var seriesIndex: Double? { nil }` — the classic protocol-witness
-    //   trap: on a `SeriesModel`-typed OPTIONAL CHAIN, overload resolution preferred this nil-returning
-    //   `Double?` member over the class's stored `Double`, so
-    //   `(hostModel as? SeriesModel)?.seriesIndex` silently read nil → ECData.seriesIndex stamped 0
-    //   for EVERY series and the focus/blur fan-out targeted series 0. Do not reintroduce a same-name
-    //   optional member on a protocol extension.)
+    // defined on `SeriesModel` and `MarkerModel`, not on the `DataFormatMixin` contract, so upstream
+    // reaches it dynamically — modeled below as casts at the use site.
+    //   Do not add `var seriesIndex: Double? { nil }` to the protocol extension: on an optional chain such as
+    //   `(hostModel as? SeriesModel)?.seriesIndex` overload resolution prefers it over the stored `Double` of
+    //   the class, and reads nil.
 
     /**
      * Get params for formatter
@@ -109,14 +105,16 @@ extension DataFormatMixin {
             componentSubType: self.subType,
             componentIndex: self.componentIndex,
             seriesType: isSeries ? self.subType : nil,
-            seriesIndex: (self as? SeriesModel)?.seriesIndex,   // upstream `(this as any).seriesIndex`
+            // upstream `(this as any).seriesIndex`
+            seriesIndex: (self as? SeriesModel)?.seriesIndex ?? (self as? MarkerModel)?.seriesIndex,
             seriesId: isSeries ? self.id : nil,
             seriesName: isSeries ? self.name : nil,
             name: name,
             dataIndex: Double(rawDataIndex),
             data: itemOpt,
             dataType: dataType,
-            value: rawValue as Any,
+            // Without the Optional around it, so that a formatter can print it.
+            value: rawValue.flatMap { flattened($0) } ?? rawValue as Any,
             color: color,
             borderColor: borderColor,
             // `DimensionUserOuput.get().fullDimensions` is `[DimensionName?]` (the
@@ -178,11 +176,13 @@ extension DataFormatMixin {
         }
 
         if let extendParams = extendParams {
-            params.value = extendParams.interpolatedValue
+            params.value = flattened(extendParams.interpolatedValue) ?? extendParams.interpolatedValue
         }
 
         if labelDimIndex != nil && util.isArray(params.value) {
-            params.value = (params.value as! [Any])[Int(labelDimIndex!)]
+            let value = params.value as! [Any]
+            // `undefined` upstream for an item that is too short.
+            params.value = Int(labelDimIndex!) < value.count ? value[Int(labelDimIndex!)] : NSNull()
         }
 
         var formatter = formatter
@@ -238,7 +238,7 @@ extension DataFormatMixin {
                 // upstream: return val != null ? val + '' : '';
                 // `format._str` reproduces JS `val + ''` (number.jsNumberString: `3` -> "3", not the
                 //   "3.0" a bare Swift interpolation would produce).
-                return val != nil ? format._str(val) : ""
+                return format._strOrNil(val) ?? ""
             }
         }
         return nil

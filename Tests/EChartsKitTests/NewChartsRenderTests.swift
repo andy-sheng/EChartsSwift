@@ -7,12 +7,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class NewChartsRenderTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(FunnelSeriesModel.self)
-        ComponentModel.registerClass(CandlestickSeriesModel.self)
-        ComponentModel.registerClass(BoxplotSeriesModel.self)
-    }
 
     func testFunnelRendersTrapezoids() {
         let ec = ECharts(width: 460, height: 340)

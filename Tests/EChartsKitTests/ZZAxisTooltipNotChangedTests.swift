@@ -21,13 +21,6 @@ import ZRenderKit
 
 final class ZZAxisTooltipNotChangedTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
-
     private func makeAxisBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
         view.setOption([
@@ -59,12 +52,7 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
 
         let bx = barCenterX(view, 1)     // category "B"
         let cx = barCenterX(view, 2)     // category "C"
-        // Inside the grid but ABOVE bar B's top, i.e. over NO series element. This matters: a series
-        // element `mouseover` runs the ITEM path (`TooltipView.tryShow`), which — faithfully to upstream
-        // `_tryShow`'s `else if (el)` branch — CLEARS `_lastDataByCoordSys`/`_cbParamsList` before bailing
-        // on the trigger:'axis' guard. So the no-change branch is reachable exactly while the pointer is
-        // not ENTERING a dispatcher (upstream, whose item leg is itself a mousemove handler, clears even
-        // more often). Hovering the empty grid area is the plain real-world case for it.
+        // Inside the grid but ABOVE bar B's top, i.e. over NO series element.
         let gy: Double = 45.0
 
         // ---- first hover on "B": the box is BUILT ----
@@ -91,6 +79,9 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
         XCTAssertTrue(tv.isShown(), "the tooltip must still be shown after the repeated mousemove")
         XCTAssertNotEqual(secondEl.x, firstX,
                           "the rebuilt box must still follow the new pointer position")
+        XCTAssertEqual(secondEl.x, firstX + 3, accuracy: 1e-9, "the box follows the pointer")
+        let secondText = secondEl.textStyle?.text ?? ""
+        XCTAssertTrue(secondText.contains("B") && secondText.contains("20"), secondText)
 
         // ---- third hover on a DIFFERENT category "C": the content MUST be rebuilt ----
         view._injectPointerForTest(type: "mousemove", zrX: cx, zrY: gy)
@@ -112,10 +103,10 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
     func testUpdateContentNotChangedOnAxisComparesTheTreeStructurally() {
         let view = makeAxisBarView()
         _ = view.zr.storage.getDisplayList(true)
-        let ecModel = view.ec.getModel()!
-
-        // A private TooltipView over the same live zr (upstream's is owned by the ComponentView).
-        let tv = TooltipView(zr: view.zr, ecModel: ecModel)
+        guard let tv = view.tooltipView else { XCTFail("no tooltip view"); return }
+        func show(_ tree: [DataByCoordSys], _ x: Double, _ y: Double) {
+            tv._showAxisTooltip(tree, TryShowParams(offsetX: x, offsetY: y))
+        }
 
         func tree(value: Double, dataIndex: Double) -> [DataByCoordSys] {
             [DataByCoordSys(
@@ -132,7 +123,7 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
         }
 
         // (a) first show → built.
-        tv._showAxisTooltip(tree(value: 1, dataIndex: 1), x: 100, y: 100)
+        show(tree(value: 1, dataIndex: 1), 100, 100)
         guard let firstEl = tv.contentEl else {
             XCTFail("_showAxisTooltip must build the ZRText box on the first call"); return
         }
@@ -141,14 +132,14 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
 
         // (b) an EQUIVALENT but freshly allocated tree at a new pointer position → NOT rebuilt, MOVED.
         let movedFromX = firstEl.x
-        tv._showAxisTooltip(tree(value: 1, dataIndex: 1), x: 160, y: 140)
+        show(tree(value: 1, dataIndex: 1), 160, 140)
         XCTAssertTrue(tv.contentEl === firstEl,
                       "an equivalent dataByCoordSys must take the position-only branch (same ZRText)")
         XCTAssertNotEqual(firstEl.x, movedFromX,
                           "the position-only branch must move the existing box")
 
         // (c) a tree whose axis VALUE differs → rebuilt.
-        tv._showAxisTooltip(tree(value: 2, dataIndex: 2), x: 160, y: 140)
+        show(tree(value: 2, dataIndex: 2), 160, 140)
         guard let secondEl = tv.contentEl else {
             XCTFail("the box must exist after the rebuild"); return
         }
@@ -158,29 +149,25 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
                       "sanity: axis value 2 is category C")
 
         // (d) same value again but a different seriesDataIndices dataIndex → rebuilt.
-        tv._showAxisTooltip(tree(value: 2, dataIndex: 2), x: 160, y: 140)
+        show(tree(value: 2, dataIndex: 2), 160, 140)
         XCTAssertTrue(tv.contentEl === secondEl, "sanity: the repeat must NOT rebuild")
-        tv._showAxisTooltip(tree(value: 2, dataIndex: 1), x: 160, y: 140)
+        show(tree(value: 2, dataIndex: 1), 160, 140)
         XCTAssertFalse(tv.contentEl === secondEl,
                        "a different seriesDataIndices dataIndex must rebuild the content")
 
-        // (e) hide() clears the memo, so the next identical show must rebuild again.
+        // (e) hiding clears the memo, so the next identical show must rebuild again.
         guard let thirdEl = tv.contentEl else { XCTFail("box must exist"); return }
-        tv.hide()
-        tv._showAxisTooltip(tree(value: 2, dataIndex: 1), x: 160, y: 140)
+        view.ec.dispatchAction(Payload(type: "hideTip"))
+        show(tree(value: 2, dataIndex: 1), 160, 140)
         XCTAssertFalse(tv.contentEl === thirdEl,
-                       "hide() must clear _lastDataByCoordSys so the content is rebuilt on the next show")
+                       "hideTip must clear _lastDataByCoordSys so the content is rebuilt on the next show")
     }
 
     // ------------------------------------------------------------------------
-    // 3) The RENDER-side invalidation (`TooltipView.clearAxisTooltipMemo`, called from
-    //    `EChartsView._afterSetOption`). Upstream never needs it: its item leg is a per-mousemove
-    //    `globalListener('itemTooltip')` that nulls `_lastDataByCoordSys` on every pointer move, so a
-    //    re-render can never be masked by the memo. This port only runs `tryShow` on element ENTER, so a
-    //    `setOption` that changes something the memo does NOT compare (here: the `formatter`) would
-    //    otherwise leave STALE content on screen while the pointer stays in the same axis band.
+    // 3) A `setOption` that only changes something that the comparison does not see (here the `formatter`) must
+    //    not leave the old content on screen while the pointer moves inside one category.
     // ------------------------------------------------------------------------
-    func testSetOptionInvalidatesTheAxisNoChangeMemo() {
+    func testHoverAfterSetOptionUsesTheNewFormatter() {
         let view = makeAxisBarView()
         _ = view.zr.storage.getDisplayList(true)
         let bx = barCenterX(view, 1)     // category "B"
@@ -203,8 +190,7 @@ final class ZZAxisTooltipNotChangedTests: XCTestCase {
             XCTFail("the tooltip box must exist after the re-hover"); return
         }
         XCTAssertFalse(newEl === firstEl,
-                       "a setOption must invalidate the axis no-change memo, so the next hover REBUILDS "
-                       + "the content instead of only moving the stale box")
+                       "the next hover rebuilds the content instead of only moving the stale box")
         XCTAssertTrue((newEl.textStyle?.text ?? "").contains("CUSTOM-AXIS-FORMATTER"),
                       "the rebuilt box must use the NEW formatter — got:\n\(newEl.textStyle?.text ?? "")")
     }

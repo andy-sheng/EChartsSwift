@@ -31,30 +31,10 @@ import ZRenderKit
 // import { inheritDefaultOption } from '../../util/component';      -> `component.inheritDefaultOption`.
 // import { ItemStyleOption } from '../../util/types';               -> (type-only; the ItemStyle bag stays `[String: Any]`).
 // import tokens from '../../visual/tokens';
-//   -> note: visual/tokens.ts is ported (visual/tokens.swift). The `tokens.*` values consumed in
-//      `defaultOption` are still inlined verbatim as their resolved constants; could be re-wired.
+//   -> visual/tokens.swift. The `tokens.*` values consumed in `defaultOption` are inlined verbatim as
+//      their resolved constants:
 //        tokens.color.neutral00 = '#fff'
 //        tokens.color.shadow    = 'rgba(0,0,0,0.2)'
-//
-// note (sibling-base coupling): this model `extends VisualMapModel`. The following members are
-//   declared/provided by the sibling `VisualMapModel` base (component/visualMap/VisualMapModel.swift)
-//   and are referenced here exactly as upstream:
-//     - stored `itemSize: [Double]`
-//     - `stateList: [String]` (= ["inRange", "outOfRange"])
-//     - `resetExtent()`, `getExtent() -> [Double]`
-//     - `resetItemSize()`, `completeVisualOption()`
-//     - `resetVisual(_ supplementVisualOption: @escaping (VisualMapModel, [String: Any], String) -> Void)`
-//        (callback receives (model, mappingOption-by-value, state); its writes are no-ops until the
-//         base's deferred visualSolution.createVisualMappings lands — see the callbacks below)
-//     - `eachTargetSeries(_ callback: (SeriesModel) -> Void)`
-//     - `getDataDimensionIndex(_ data: SeriesData) -> DimensionIndex?`
-//   The abstract base signatures overridden below are (real sibling VisualMapModel.swift):
-//     - `setSelected(_ selected: Any?)`
-//     - `getSelected() -> Any?`
-//     - `getValueState(_ value: Any?) -> VisualState?`   (VisualState = String; override narrows to non-optional)
-//     - `getVisualMeta(_ getColorVisual: (Double, VisualState) -> String) -> VisualMeta?`
-//   `findTargetDataIndices` is NOT declared on the base — it is a subclass-only method (each subclass
-//   has a different signature), so it is `open func` (not `override`) here.
 
 // Constant
 // const DEFAULT_BAR_BOUND = [20, 140];
@@ -233,13 +213,13 @@ open class ContinuousModel: VisualMapModel {
     // getValueState(value: number): VisualState
     open override func getValueState(_ valueAny: Any?) -> String {
         // (base signature is `value: any`; upstream ContinuousModel treats it as `number`.)
-        let value = asDouble(valueAny)
+        let value = number.numberCoerce(valueAny)
         // const range = this.option.range;
         let range = self._optRange() ?? []
         // const dataExtent = this.getExtent();
         let dataExtent = self.getExtent()
         // const unboundedRange = zrUtil.retrieve2(this.option.unboundedRange, true);
-        let unboundedRange = util.retrieve2(self._optBool("unboundedRange"), true) ?? true
+        let unboundedRange = number.jsTruthy(util.retrieve2((self.option as? [String: Any])?["unboundedRange"], true))
 
         // return (
         //     ((unboundedRange && range[0] <= dataExtent[0]) || range[0] <= value)
@@ -266,15 +246,15 @@ open class ContinuousModel: VisualMapModel {
             let data = seriesModel.getData()
 
             // data.each(this.getDataDimensionIndex(data), function (value, dataIndex) {
-            // POTENTIAL-BUG: base `getDataDimensionIndex` returns `DimensionIndex?`; upstream treats it as
-            //   always-present, so force-unwrap here — a nil dim index (e.g. no visualMap dimension
-            //   resolvable on the data) would SIGTRAP instead of degrading like JS `undefined`.
-            data.each(self.getDataDimensionIndex(data)!) { args in
-                let value = asDouble(args[0])
-                let dataIndex = asDouble(args[1])
-                // range[0] <= value && value <= range[1] && dataIndices.push(dataIndex);
-                if range[0] <= value && value <= range[1] {
-                    dataIndices.append(dataIndex)
+            // It is undefined for a series without dimensions, and then upstream finds no index either.
+            if let dim = self.getDataDimensionIndex(data) {
+                data.each(dim) { args in
+                    let value = number.numberCoerce(args[0])
+                    let dataIndex = number.numberCoerce(args[1])
+                    // range[0] <= value && value <= range[1] && dataIndices.push(dataIndex);
+                    if range[0] <= value && value <= range[1] {
+                        dataIndices.append(dataIndex)
+                    }
                 }
             }
 
@@ -418,7 +398,10 @@ open class ContinuousModel: VisualMapModel {
 
     // this.option.range  (read)
     private func _optRange() -> [Double]? {
-        return asDoubleArrayOpt((self.option as? [String: Any])?["range"])
+        // upstream goes on with `undefined` for a missing end, which becomes NaN.
+        return asDoubleArrayOpt((self.option as? [String: Any])?["range"]).map {
+            $0 + [Double](repeating: .nan, count: Swift.max(0, 2 - $0.count))
+        }
     }
 
     // this.option.range = value  (write)
@@ -426,11 +409,6 @@ open class ContinuousModel: VisualMapModel {
         guard var opt = self.option as? [String: Any] else { return }
         opt["range"] = value
         self.option = opt
-    }
-
-    // this.option.unboundedRange  (read, as boolean-or-nil for retrieve2)
-    private func _optBool(_ key: String) -> Bool? {
-        return (self.option as? [String: Any])?[key] as? Bool
     }
 }
 
@@ -468,26 +446,6 @@ private func getColorStopValues(
     stopValues.append(dataExtent[1])
 
     return stopValues
-}
-
-// ---------------------------------------------------------------------------------------------
-// Local numeric coercion helpers (not upstream): reproduce JS numeric reads from the Int-boxed
-// `[String: Any]` option bag (CONVENTIONS numeric-read trap). Same shape as the sibling chart files.
-// ---------------------------------------------------------------------------------------------
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
-// Coerce a `number[]`-shaped option slot; nil when absent/null/non-array (models `x == null`).
-private func asDoubleArrayOpt(_ v: Any?) -> [Double]? {
-    if v == nil || v is NSNull { return nil }
-    if let arr = v as? [Double] { return arr }
-    if let arr = v as? [Any] { return arr.map { asDouble($0) } }
-    return nil
 }
 
 // export default ContinuousModel;  -> `open class ContinuousModel` above.

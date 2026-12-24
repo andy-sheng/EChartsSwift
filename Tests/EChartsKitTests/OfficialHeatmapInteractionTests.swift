@@ -4,12 +4,6 @@ import EChartsDemoCore
 @testable import ZRenderKit
 
 final class OfficialHeatmapInteractionTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-    }
 
     func testCalendarVerticalTooltipPreservesOfficialDateFormatter() throws {
         let demo = try XCTUnwrap(EChartsDemoRegistry.byName("official-calendar-vertical"))

@@ -35,9 +35,8 @@ import ZRenderKit
 // import { LineStyleProps } from './../../model/mixin/lineStyle'; -> (type-only)
 // import {PathStyleProps} from 'zrender/src/graphic/Path';        -> (type-only)
 // import tokens from '../../visual/tokens';
-//   -> visual/tokens.swift is ported. The `tokens.*` values consumed in `defaultOption` are still
-//      inlined verbatim as their resolved constants (they could be re-wired to the real `tokens`
-//      namespace).
+//   -> visual/tokens.swift. The `tokens.*` values consumed in `defaultOption` are inlined verbatim as
+//      their resolved constants:
 //        tokens.color.transparent = 'rgba(0,0,0,0)'
 //        tokens.color.border      = color.neutral30 = '#b7b9be'
 //        tokens.color.disabled    = color.neutral20 = '#cfd2d7'
@@ -95,8 +94,7 @@ open class LegendModel: ComponentModel {
     // readonly layoutMode = { type: 'box', ignoreSize: true } as const;
     // upstream declares `layoutMode` here as an INSTANCE readonly member (not static),
     //   whereas the Swift ComponentModel exposes `layoutMode` as `open class var`. Modeled as a
-    //   class-var override returning the same object literal. `layout.fetchLayoutMode` (not yet
-    //   ported) is the sole consumer.
+    //   class-var override returning the same object literal.
     public override class var layoutMode: Any? {
         return [
             "type": "box",
@@ -213,10 +211,10 @@ open class LegendModel: ComponentModel {
                 //   string by JS object-key semantics (`selected[name]`). Mirror that coercion via
                 //   `model.convertOptionIdName` (the `idOrName + ''` path) so a numeric legend.data
                 //   name keys distinctly ("1", "2", ...) instead of all collapsing to "".
-                let name = model.convertOptionIdName(legendData[i].get("name"), "") ?? ""
+                let name = legendData[i].get("name")
                 if self.isSelected(name) {
                     // Force to unselect others
-                    self.select(name)
+                    self.select(model.convertOptionIdName(name, "") ?? "")
                     hasSelected = true
                     break
                 }
@@ -300,7 +298,8 @@ open class LegendModel: ComponentModel {
             // legendNameMap.set(dataItem.name, true);
             legendNameMap.set(name, true)
             // return new Model(dataItem, this, this.ecModel);
-            return Model(dataItem, self, self.ecModel)
+            // note (ownership, PORTING §17): `holdParentWeakly`, because `self` keeps the model.
+            return Model(dataItem, self, self.ecModel).holdParentWeakly()
         }
 
         // this._data = zrUtil.filter(legendData, item => !!item);
@@ -313,11 +312,8 @@ open class LegendModel: ComponentModel {
     }
 
     // select(name: string)
-    // the DISPATCH that invokes select/unSelect/toggleSelected on user interaction lives
-    //   in the action layer (legendAction.swift / legendFilter.swift), which is ported.
-    //   The method bodies themselves are pure selected-map bookkeeping (no action-layer reference)
-    //   and ARE ported faithfully because `optionUpdated`'s single-select initialization (static
-    //   render) depends on `select`/`isSelected`.
+    // Called by the actions (legendAction.swift) and by `optionUpdated` for the single-select
+    //   initialization.
     open func select(_ name: String) {
         // const selected = this.option.selected;
         // const selectedMode = this.get('selectedMode');
@@ -368,7 +364,7 @@ open class LegendModel: ComponentModel {
         opt["selected"] = selected
         self.option = opt
         // this[selected[name] ? 'unSelect' : 'select'](name);
-        if legendSelectedTruthy(selected[name]) {
+        if number.jsTruthy(selected[name]) {
             self.unSelect(name)
         }
         else {
@@ -411,20 +407,23 @@ open class LegendModel: ComponentModel {
                 selected[name] = true
             }
             // selected[name] = !selected[name];
-            selected[name] = !legendSelectedTruthy(selected[name])
+            selected[name] = !number.jsTruthy(selected[name])
         }
         opt["selected"] = selected
         self.option = opt
     }
 
     // isSelected(name: string)
-    open func isSelected(_ name: String) -> Bool {
+    //   `name` may be a number, as in `legend.data`. The available names are strings and `indexOf` compares with
+    //   `===`, so a number is never selected.
+    open func isSelected(_ name: Any?) -> Bool {
         // const selected = this.option.selected;
         let selected = (self.option as? [String: Any])?["selected"] as? [String: Any] ?? [:]
         // return !(selected.hasOwnProperty(name) && !selected[name])
         //     && zrUtil.indexOf(this._availableNames, name) >= 0;
+        guard let name = name as? String else { return false }
         let hasOwn = selected[name] != nil
-        let cond = hasOwn && !legendSelectedTruthy(selected[name])
+        let cond = hasOwn && !number.jsTruthy(selected[name])
         return !cond && util.indexOf(self._availableNames, name) >= 0
     }
 
@@ -531,16 +530,6 @@ open class LegendModel: ComponentModel {
             "triggerEvent": false
         ] as [String: Any]
     }
-}
-
-// JS truthiness of a `selected[name]` value (Dictionary<boolean> in practice, but the bag holds
-// `Any`). Mirrors `!!selected[name]` / `!selected[name]` used above.
-private func legendSelectedTruthy(_ value: Any?) -> Bool {
-    guard let value = value else { return false }
-    if let b = value as? Bool { return b }
-    if let n = value as? Double { return n != 0 && !n.isNaN }
-    if let s = value as? String { return !s.isEmpty }
-    return true
 }
 
 // export default LegendModel;  -> `open class LegendModel` above.

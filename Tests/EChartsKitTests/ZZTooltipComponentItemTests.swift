@@ -20,16 +20,10 @@
 //       STRING formatter's `{a}`/`{b}` aliases …
 //   (6) … and a FUNCTION formatter, spelled at `ComponentItemTooltipLabelFormatterParams`
 import XCTest
-import ZRenderKit
+@testable import ZRenderKit
 @testable import EChartsKit
 
 final class ZZTooltipComponentItemTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
 
     // ------------------------------------------------------------------------
     // Fixtures
@@ -70,8 +64,11 @@ final class ZZTooltipComponentItemTests: XCTestCase {
 
     /// The tooltip text currently in the live `ZRText` box (nil when no tooltip is up).
     private func tooltipText(_ view: EChartsView) -> String? {
-        guard let tv = view.tooltipView, tv.isShown() else { return nil }
-        return tv.contentEl?.textStyle?.text
+        // An optimised build may release the view after its last use, which closes the tooltip.
+        return withExtendedLifetime(view) {
+            guard let tv = view.tooltipView, tv.isShown() else { return nil }
+            return tv.contentEl?.textStyle?.text
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -179,6 +176,10 @@ final class ZZTooltipComponentItemTests: XCTestCase {
         XCTAssertEqual(tooltipText(view), "Alpha")
 
         // Leaving the element DOES hide it; the pending merge must not strand a visible box.
+        view._injectPointerForTest(type: "mousemove", zrX: 2, zrY: 292)
+        XCTAssertNil(tooltipText(view))
+        view._injectPointerForTest(type: "mousemove", zrX: center[0], zrY: center[1])
+        XCTAssertEqual(tooltipText(view), "Alpha")
         view._injectPointerForTest(type: "mouseout", zrX: 2, zrY: 292)
         XCTAssertNil(tooltipText(view))
     }
@@ -216,14 +217,11 @@ final class ZZTooltipComponentItemTests: XCTestCase {
     }
 
     private func showComponentTooltip(_ s: Stamped) -> String? {
-        // `_ensureTooltipView` is private; a hover anywhere builds the view, so reach the same entry the
-        //   host does by asking for the view via a first pointer move, then call the ported reader.
-        s.view._injectPointerForTest(type: "mousemove", zrX: 30, zrY: 20)
         guard let tv = s.view.tooltipView else {
-            XCTFail("hovering the stamped element must have built the TooltipView")
+            XCTFail("the chart has a tooltip component")
             return nil
         }
-        tv._showComponentItemTooltip(el: s.el, point: [30, 20])
+        tv._showComponentItemTooltip(TryShowParams(offsetX: 30, offsetY: 20), s.el) { s.view.ec.dispatchAction($0) }
         return tooltipText(s.view)
     }
 
@@ -349,5 +347,57 @@ final class ZZTooltipComponentItemTests: XCTestCase {
             itemTooltipOption: ["formatter": formatter] as [String: Any]
         )
         XCTAssertEqual(showComponentTooltip(s), "ASYNC>>MyItem")
+    }
+
+    // ------------------------------------------------------------------------
+    // The name and the labels of an axis.
+    // ------------------------------------------------------------------------
+    private func axisTooltipText(_ axisTooltip: [String: Any], hovering name: String) throws -> String? {
+        // iOS looks for elements around the finger and would find the bar beside a silent label.
+        let touchEventsSupported = env.touchEventsSupported
+        env.touchEventsSupported = false
+        defer { env.touchEventsSupported = touchEventsSupported }
+        let view = EChartsView(width: 400, height: 300)
+        view.setOption([
+            "animation": false,
+            "tooltip": [String: Any](),
+            "xAxis": ["data": ["A", "B"], "name": "the name", "tooltip": axisTooltip] as [String: Any],
+            "yAxis": [String: Any](),
+            "series": [["type": "bar", "data": [1.0, 2.0]] as [String: Any]]
+        ])
+        // The display list has the glyph runs of a text, not the text itself.
+        var found: Element?
+        view.ec.getRoot().traverse { el -> Bool in
+            if innerStore.getECData(el).tooltipConfig?.name == name { found = el }
+            return false
+        }
+        let el = try XCTUnwrap(found)
+        let rect = try XCTUnwrap(el.getBoundingRect())
+        let center = el.transformCoordToGlobal(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        view._injectPointerForTest(type: "mousemove", zrX: center[0], zrY: center[1])
+        return tooltipText(view)
+    }
+
+    func testAxisNameAndLabelsShowATooltip() throws {
+        XCTAssertEqual(try axisTooltipText(["show": true], hovering: "the name"), "the name")
+        XCTAssertEqual(try axisTooltipText(["show": true], hovering: "B"), "B")
+        // The default of `axis.tooltip.show` is false, then the text is silent.
+        XCTAssertNil(try axisTooltipText([:], hovering: "the name"))
+        XCTAssertNil(try axisTooltipText([:], hovering: "B"))
+    }
+
+    func testParametersOfTheTooltipFormatterOfAnAxisLabel() throws {
+        var params: ComponentItemTooltipLabelFormatterParams?
+        let formatter: (Any) -> String = {
+            params = $0 as? ComponentItemTooltipLabelFormatterParams
+            return "from the formatter"
+        }
+        XCTAssertEqual(try axisTooltipText(["show": true, "formatter": formatter], hovering: "B"), "from the formatter")
+        XCTAssertEqual(params?.componentType, "xAxis")
+        XCTAssertEqual(params?.name, "B")
+        XCTAssertEqual(params?.other["value"] as? String, "B")
+        XCTAssertEqual(params?.other["tickIndex"] as? Int, 1)
+        XCTAssertEqual((params?.other["isTruncated"] as? () -> Bool)?(), false)
+        XCTAssertEqual(Set(params?.vars ?? []), ["name", "isTruncated", "value", "tickIndex"])
     }
 }

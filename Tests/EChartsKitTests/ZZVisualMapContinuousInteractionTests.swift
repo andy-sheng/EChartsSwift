@@ -16,11 +16,6 @@ import ZRenderKit
 
 final class ZZVisualMapContinuousInteractionTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(ScatterSeriesModel.self)
-    }
-
     /// A cartesian scatter colored by a continuous, calculable visualMap over [0,100] with a SUB-window
     /// range [20,80] (room to move either handle). The visualMap sits at a known top-left corner.
     private func makeView() -> EChartsView {

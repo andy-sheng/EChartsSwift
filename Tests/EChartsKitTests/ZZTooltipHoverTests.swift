@@ -21,13 +21,6 @@ import ZRenderKit
 
 final class ZZTooltipHoverTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(PieSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-    }
-
     private func makeBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
         view.setOption([
@@ -66,7 +59,7 @@ final class ZZTooltipHoverTests: XCTestCase {
         }
 
         // Precondition: no tooltip has been shown yet.
-        XCTAssertNil(view.tooltipView, "no tooltip view should exist before any hover")
+        XCTAssertEqual(view.tooltipView?.isShown(), false, "no tooltip before any hover")
 
         // The point to hover: the center of bar 0's shape rect (shape coords are grid-global here).
         let s = bar0.shape as! RectShape
@@ -135,8 +128,9 @@ final class ZZTooltipHoverTests: XCTestCase {
             zrY: shape.y + shape.height / 2
         )
 
-        XCTAssertNil(view.tooltipView,
-            "triggerOn:'none' must not create an item tooltip from ordinary pointer hover")
+        XCTAssertEqual(view.tooltipView?.isShown(), false,
+            "triggerOn:'none' must not show an item tooltip from ordinary pointer hover")
+        XCTAssertNil(view.tooltipView?.contentEl)
     }
 
     func testTooltipFollowsEveryMousemoveWithinTheSamePieSector() {
@@ -209,11 +203,9 @@ final class ZZTooltipHoverTests: XCTestCase {
     // The ITEM-PATH `showTip` ACTION (no pointer involved):
     //
     //     ec.dispatchAction({type:'showTip', seriesIndex:0, dataIndex:i})
-    //       -> ECharts.doDispatchAction emits the 'showtip' action event
-    //       -> EChartsView's `ec.on("showTip")` hook (substitutes for upstream's
-    //          `update:'tooltip:manuallyShowTip'` ComponentView routing)
+    //       -> ECharts.updateDirectly (`update:'tooltip:manuallyShowTip'`)
     //       -> TooltipView.manuallyShowTip -> findPointFromSeries(finder, ecModel)
-    //       -> Cartesian2D.dataToPoint  -> tryShow(point:)
+    //       -> Cartesian2D.dataToPoint  -> `_tryShow`
     //
     // The load-bearing assertion is that the box lands on the DATUM's pixel: before findPointFromSeries
     // was wired, `manuallyShowTip` fell back to the payload x/y and then to the VIEW CENTRE, so all three

@@ -21,7 +21,7 @@
 import ZRenderKit
 // import * as zrUtil from 'zrender/src/core/util';            -> ZRenderKit `util` (util.merge / util.each / util.map / util.indexOf)
 // import Model from './Model';                                 -> Model (sibling model/Model.swift)
-// import * as componentUtil from '../util/component';          -> EChartsKit `component` namespace (util/component.swift)
+// import * as componentUtil from '../util/component';          -> EChartsKit `component` namespace (util/componentUtil.swift)
 // import {
 //     enableClassManagement, parseClassType, isExtendedClass,
 //     ExtendableConstructor, ClassManager, mountExtend
@@ -29,9 +29,9 @@ import ZRenderKit
 // import {
 //     makeInner, ModelFinderIndexQuery, queryReferringComponents,
 //     ModelFinderIdQuery, QueryReferringOpt
-// } from '../util/model';                                       -> EChartsKit `model` namespace + finder types (util/model.swift)
-// import * as layout from '../util/layout';                     -> util/layout.swift (getBoxLayoutParams/mergeLayoutParam ported; fetchLayoutMode/getLayoutParams deferred — layout-mode merge)
-// import GlobalModel from './Global';                           -> GlobalModel (util/types.swift placeholder protocol; real type is a sibling this phase)
+// } from '../util/model';                                       -> EChartsKit `model` namespace + finder types (util/modelUtil.swift)
+// import * as layout from '../util/layout';                     -> util/layout.swift
+// import GlobalModel from './Global';                           -> GlobalModel (model/Global.swift)
 // import {
 //     ComponentOption, ComponentMainType, ComponentSubType, ComponentFullType,
 //     ComponentLayoutMode, BoxLayoutOptionMixin, NullUndefined
@@ -50,8 +50,7 @@ import ZRenderKit
 // the generic `Opt` is dropped per CONVENTIONS §2 (the dynamic option tree is modeled as
 //   the `Any` bag; keyed access casts to `[String: Any]`). `ComponentModel` is the project's real
 //   reference type for components/series — `open class` (subclassed by Series/axis/grid/etc., and by
-//   each registered component model). It replaces the forward-reference placeholder
-//   `protocol ComponentModel` that previously lived in util/types.swift.
+//   each registered component model).
 //   It conforms to `ClassManageable` so its metatype is a valid `Constructor` for the class registry
 //   (which reads the static `type`).
 open class ComponentModel: Model, ClassManageable {
@@ -143,8 +142,7 @@ open class ComponentModel: Model, ClassManageable {
     // Will be injected.
     // @see injectCoordinateSystem
     // upstream: boxCoordinateSystem?: CoordinateSystem | NullUndefined
-    // coord/CoordinateSystem.swift is ported (protocol `CoordinateSystem`); this box is
-    //   still kept as `Any?`.
+    // This box is kept as `Any?`.
     public var boxCoordinateSystem: Any?
 
     /**
@@ -342,7 +340,8 @@ open class ComponentModel: Model, ClassManageable {
             //  ```ts
             //  static defaultOption = inheritDefaultOption(ParentModel.defaultOption, {...});
             //  ```
-            return ctor.defaultOption   // (ctor as any).defaultOption
+            // the literals keep upstream's spelling (`z: 0`), which Swift boxes as Int.
+            return normalizeOption(ctor.defaultOption)   // (ctor as any).defaultOption
         }
 
         // FIXME: remove this approach?
@@ -352,7 +351,7 @@ open class ComponentModel: Model, ClassManageable {
         //   `ExtendableConstructor.superClass` walk + `zrUtil.merge`) is unreachable in the Swift
         //   port — `clazz.isExtendedClass(ctor)` always returns false (native subclassing replaces
         //   the prototype `extend` machinery; see util/clazz.swift). Branch dropped.
-        return ctor.defaultOption
+        return normalizeOption(ctor.defaultOption)
     }
 
     /**
@@ -372,11 +371,12 @@ open class ComponentModel: Model, ClassManageable {
         userOption.index = self.get(indexKey, true)   // this.get(indexKey, true) as ModelFinderIndexQuery
         userOption.id = self.get(idKey, true)          // this.get(idKey, true) as ModelFinderIdQuery
 
+        // The app can keep a component longer than its chart.
+        guard let ecModel = self.ecModel else {
+            return QueryReferringResult(models: [], specified: false)
+        }
         return model.queryReferringComponents(
-            // POTENTIAL-BUG: `ecModel` is `GlobalModel?` on Model; force-unwrap mirrors upstream's
-            //   non-null `this.ecModel` (the component is always mounted by then). SIGTRAPs if called
-            //   on an unmounted component.
-            self.ecModel!,
+            ecModel,
             mainType,
             userOption,
             opt
@@ -508,9 +508,9 @@ open class ComponentModel: Model, ClassManageable {
 //
 // no Swift equivalent for the `typeof ComponentModel & ...` metatype intersection. The
 //   combined manager surface is provided by `ComponentModel._manager` (a `ComponentModelManager`,
-//   below) plus the static forwarders above. (A placeholder `protocol ComponentModelConstructor`
-//   for `determineSubType` lives in util/model.swift; ComponentModel does not conform to it because
-//   the placeholder returns a non-optional subType.)
+//   below) plus the static forwarders above. (`protocol ComponentModelConstructor` of
+//   util/modelUtil.swift has only `determineSubType`; ComponentModel does not conform to it because the
+//   subType is not optional there.)
 
 // mountExtend(ComponentModel, Model);                          -> no-op: native subclassing (`class ComponentModel: Model`).
 // enableClassManagement(ComponentModel as ComponentModelConstructor);

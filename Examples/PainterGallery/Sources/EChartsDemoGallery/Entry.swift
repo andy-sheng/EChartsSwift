@@ -98,7 +98,7 @@ func renderNativeGroup(_ demo: EChartsDemo) -> Group {
 }
 
 /// Draw the parked axisPointer crosshair + draggable handle for each `handle.show` axis into `root`,
-/// mirroring EChartsView._renderInitialAxisPointerHandles (which the interactive view runs). Static
+/// as the interactive view shows it before the first touch. Static
 /// (no animation). Only `useHandle` axes are touched.
 @MainActor
 func renderAxisPointerHandlesIntoRoot(_ ec: ECharts, _ root: Group) {
@@ -1435,51 +1435,6 @@ func runCLI() -> Bool {
         exit(runNativeInteractionVisual(
             scenarioPath: args[1], outputDirectory: args[2], resolvedPath: args[3]
         ) ? 0 : 1)
-
-    case "--interaction-generate-line":
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(
-                Data("usage: --interaction-generate-line <scenario-dir>\n".utf8)
-            )
-            exit(2)
-        }
-        exit(writeLineInteractionScenarios(outputDirectory: args[1]) ? 0 : 1)
-
-    case "--interaction-generate-bar":
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(
-                Data("usage: --interaction-generate-bar <scenario-dir>\n".utf8)
-            )
-            exit(2)
-        }
-        exit(writeBarInteractionScenarios(outputDirectory: args[1]) ? 0 : 1)
-
-    case "--interaction-generate-pie":
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(
-                Data("usage: --interaction-generate-pie <scenario-dir>\n".utf8)
-            )
-            exit(2)
-        }
-        exit(writePieInteractionScenarios(outputDirectory: args[1]) ? 0 : 1)
-
-    case "--interaction-generate-scatter":
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(
-                Data("usage: --interaction-generate-scatter <scenario-dir>\n".utf8)
-            )
-            exit(2)
-        }
-        exit(writeScatterInteractionScenarios(outputDirectory: args[1]) ? 0 : 1)
-
-    case "--interaction-generate-map":
-        guard args.count >= 2 else {
-            FileHandle.standardError.write(
-                Data("usage: --interaction-generate-map <scenario-dir>\n".utf8)
-            )
-            exit(2)
-        }
-        exit(writeMapInteractionScenarios(outputDirectory: args[1]) ? 0 : 1)
 
     case "--interaction-generate-category":
         guard args.count >= 3 else {

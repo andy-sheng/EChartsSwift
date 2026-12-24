@@ -1,6 +1,4 @@
 // EChartsKit — faithful translation of echarts/src/** on top of ZRenderKit.
-// Placeholder for now; intentionally empty.
-// the echarts core (model/component/chart) is ported across this module's other files;
-//   this umbrella file stays intentionally empty.
+// This umbrella file is intentionally empty.
 
 import ZRenderKit

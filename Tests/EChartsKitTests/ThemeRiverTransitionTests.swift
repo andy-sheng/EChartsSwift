@@ -5,8 +5,8 @@ import XCTest
 @testable import ZRenderKit
 
 final class ThemeRiverTransitionTests: XCTestCase {
-    private func firstBand(_ el: Element) -> ThemeRiverBand? {
-        if let b = el as? ThemeRiverBand { return b }
+    private func firstBand(_ el: Element) -> ECPolygon? {
+        if let b = el as? ECPolygon { return b }
         if let g = el as? Group { for c in g.children() { if let h = firstBand(c) { return h } } }
         return nil
     }

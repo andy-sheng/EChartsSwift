@@ -77,6 +77,57 @@ final class GraphLabelStyleTests: XCTestCase {
         }
     }
 
+    // The values are those of echarts.js.
+    func test_edge_label_fades_in_the_blur_state() {
+        let cases: [([String: Any], [String: Double], [String: Double])] = [
+            ([:], ["b": 1, "c": 0.1, "d": 0.1, "a > b": 0.5, "c > d": 0.05, "a": 1], ["a > b": 0.5, "c > d": 0.5]),
+            (["blur": ["edgeLabel": ["opacity": 0.4], "label": ["opacity": 0.7]]],
+             ["b": 1, "c": 0.7, "d": 0.7, "a > b": 0.5, "c > d": 0.4, "a": 1], ["a > b": 0.5, "c > d": 0.5]),
+            (["edgeLabel": ["show": true, "opacity": 0.8, "formatter": "{b}"] as [String: Any]],
+             ["b": 1, "c": 0.1, "d": 0.1, "a > b": 0.8, "c > d": 0.08, "a": 1], ["a > b": 0.8, "c > d": 0.8])
+        ]
+        for (extra, blurred, normal) in cases {
+            let chart = EChartsView(width: 400, height: 300)
+            let series: [String: Any] = [
+                "type": "graph", "layout": "none", "emphasis": ["focus": "adjacency"],
+                "label": ["show": true], "edgeLabel": ["show": true, "formatter": "{b}"] as [String: Any],
+                "data": [
+                    ["name": "a", "x": 0.0, "y": 0.0], ["name": "b", "x": 100.0, "y": 50.0],
+                    ["name": "c", "x": 50.0, "y": 100.0], ["name": "d", "x": 10.0, "y": 100.0]
+                ] as [[String: Any]],
+                "links": [["source": "a", "target": "b"], ["source": "c", "target": "d"]]
+            ]
+            chart.setOption([
+                "animation": false, "stateAnimation": ["duration": 0.0],
+                "series": [series.merging(extra) { $1 }]
+            ])
+            func opacities() -> [String: Double] {
+                var result: [String: Double] = [:]
+                for case let text as TSpan in chart.zr.storage.getDisplayList(true) {
+                    result[text.tspanStyle.text ?? ""] = text.tspanStyle.opacity ?? 1
+                }
+                return result
+            }
+            func dispatch(_ type: String) {
+                var payload = Payload(type: type)
+                payload.other = ["seriesIndex": 0.0, "dataIndex": 0.0]
+                chart.dispatchAction(payload)
+            }
+            func check(_ expected: [String: Double], _ message: String) {
+                let actual = opacities()
+                for (text, opacity) in expected {
+                    XCTAssertEqual(actual[text] ?? -1, opacity, accuracy: 1e-9, "\(message) \(text) \(extra)")
+                }
+            }
+            check(normal, "at first")
+            dispatch("highlight")
+            check(blurred, "blurred")
+            dispatch("downplay")
+            check(normal, "again")
+            chart.dispose()
+        }
+    }
+
     func test_node_label_enter_fade_uses_its_data_index_delay() {
         let delay: AnimationDelayCallback = { idx, _ in idx * 1_000 }
         let ec = ECharts(width: 400, height: 400)

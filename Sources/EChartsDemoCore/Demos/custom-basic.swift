@@ -23,8 +23,7 @@ private func customBasicNum(_ v: Any?) -> Double {
 
 // The renderItem closure — typed EXACTLY CustomSeriesRenderItem so the registry/getRenderItem cast holds.
 private let customBasicRenderItem: CustomSeriesRenderItem = { _, api in
-    // dim 0 = x, dim 1 = y for this datum (pass Double dims: SeriesData.getDimensionIndex force-casts a
-    //   numeric dim `as! Double`, so an Int dim would crash).
+    // dim 0 = x, dim 1 = y for this datum.
     let x = customBasicNum(api.value(0.0, nil))
     let y = customBasicNum(api.value(1.0, nil))
     // Project to pixels: the bar top (data point) and its base (y = 0).

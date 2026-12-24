@@ -87,7 +87,7 @@ open class GaugeSeriesModel: SeriesModel {
     //   Gauge is COORDLESS (no coordinate system); center/radius/startAngle/endAngle drive geometry
     //   directly in GaugeView. The full option subtree is kept VERBATIM (it is the diffable option
     //   surface). NOTE (CONVENTIONS trap #1 / task): every numeric default is stored as a bare `Double`
-    //   literal here; any READER of these must coerce via a `gaugeNum` helper (Int|Double|NSNumber ->
+    //   literal here; any READER of these must coerce via `number.optionNumber` (Int|Double|NSNumber ->
     //   Double) — the reads live in GaugeView, not this model.
     open override class var defaultOption: ModelOption? {
         return [

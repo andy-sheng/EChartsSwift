@@ -1,6 +1,6 @@
 // Ported from echarts/src/util/model.ts — keep in sync with upstream
 // NOTE: file renamed model.swift -> modelUtil.swift (upstream import alias `modelUtil`) to avoid a
-//   case-insensitive object-file name collision with model/Model.swift on macOS (see PORT_STATUS §8).
+//   case-insensitive object-file name collision with model/Model.swift on macOS.
 //   The namespace enum is still `model`; no call sites change.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
@@ -27,40 +27,26 @@ import ZRenderKit
 // upstream imports:
 //   import { each, isObject, isArray, createHashMap, HashMap, map, assert, isString,
 //            indexOf, isStringSafe, isNumber, hasOwn, retrieve2 } from 'zrender/src/core/util';
-//       -> ZRenderKit.util  (createHashMap/HashMap are intentionally NOT ported in ZRenderKit — see
-//          ZRenderKit/Core/util.swift note "use Swift Dictionary directly". A local public shim
-//          `HashMap`/`createHashMap` is provided below for the JS-key-coerced ordered map model.ts needs.)
+//     -> ZRenderKit.util. `createHashMap`/`HashMap` are not ported there; the shim below keeps the
+//        insertion order and the string keys of JS.
 //   import env from 'zrender/src/core/env';
 //       -> ZRenderKit `env` singleton is module-internal (not exposed); see getTooltipRenderMode.
 //   import GlobalModel, { QueryConditionKindA } from '../model/Global';
-//       -> GlobalModel placeholder (util/types.swift); QueryConditionKindA placeholder below.
+//       -> model/Global.swift
 //   import ComponentModel, { ComponentModelConstructor } from '../model/Component';
-//       -> ComponentModel placeholder (util/types.swift); ComponentModelConstructor placeholder below.
-//   import SeriesData from '../data/SeriesData';            -> SeriesData placeholder (util/types.swift)
+//       -> model/Component.swift; `ComponentModelConstructor` below
+//   import SeriesData from '../data/SeriesData';            -> data/SeriesData.swift
 //   import { ... } from './types';                          -> sibling types.swift (same module)
 //   import { Dictionary } from 'zrender/src/core/types';    -> ZRenderKit.Dictionary
-//   import type SeriesModel from '../model/Series';         -> SeriesModel placeholder (util/types.swift)
+//   import type SeriesModel from '../model/Series';         -> model/Series.swift
 //   import type CartesianAxisModel / GridModel             -> not referenced at runtime here
 //   import { isNumeric, getRandomIdBase, getPrecision, round } from './number';  -> sibling number.swift
 //   import { error, warn } from './log';                   -> sibling log.swift
-//   import type Model from '../model/Model';               -> Model placeholder (util/types.swift)
+//   import type Model from '../model/Model';               -> model/Model.swift
 //   import type Displayable from 'zrender/src/graphic/Displayable';  -> ZRenderKit.Displayable
-//   import type ChartView from '../view/Chart';            -> ChartView placeholder (util/types.swift)
-//   import type { Pipeline, PipelineContext } from '../core/Scheduler';  -> placeholders below
-//   import { TaskProgressParams } from '../core/task';     -> util/types.swift
-
-// ============================================================================
-// FORWARD-REFERENCE PLACEHOLDERS
-// These types are imported by upstream `model.ts` from sibling echarts files that
-// are NOT yet ported in this phase. They are declared here as minimal placeholders
-// so this file compiles. The agent that ports the corresponding source file MUST
-// remove the placeholder here and replace it with the real, fully-ported type.
-// ============================================================================
-
-// '../model/Global' — QueryConditionKindA (return type of makeQueryConditionKindA)
-//   The real `QueryConditionKindA` is now defined in model/Global.swift (this phase); the placeholder
-//   struct was removed to avoid a redeclaration. `makeQueryConditionKindA` below constructs it via
-//   `QueryConditionKindA(mainType:query:)` and sets `.subType`, which the real definition supports.
+//   import type ChartView from '../view/Chart';            -> view/Chart.swift
+//   import type { Pipeline, PipelineContext } from '../core/Scheduler';  -> `PipelinePick`/`PipelineContext` below
+//   import { TaskProgressParams } from '../core/task';     -> core/task.swift
 
 // '../model/Component' — ComponentModelConstructor (the constructor/metatype with static
 //   `determineSubType`). Modeled as a protocol whose metatype is passed where upstream passes
@@ -96,12 +82,8 @@ public protocol HasSubType: AnyObject {                                      // 
 }
 
 // ============================================================================
-// TODO: HashMap / createHashMap shim.
-// `createHashMap` / `HashMap` are zrender util exports that ZRenderKit intentionally
-// did NOT port (see ZRenderKit/Core/util.swift note: "use Swift Dictionary
-// directly"). model.ts needs an insertion-ordered map with JS-style string-key
-// coercion, so this local public shim mirrors the upstream surface used here
-// (`get`/`set`/`each`/`keys`). Generic `KEY` is dropped (keys are always string-like).
+// Shim for `HashMap` / `createHashMap` of zrender/src/core/util, with the surface used in this module
+// (`get`/`set`/`each`/`keys`). The generic `KEY` is dropped (keys are always string-like).
 // ============================================================================
 public final class HashMap<V> {                                             // local shim for zrender HashMap
     private var data: [String: V] = [:]
@@ -148,59 +130,34 @@ public final class HashMap<V> {                                             // l
         }
     }
 }
+// for `for (key, value) in map`, in insertion order. Upstream uses `each` or `for in` there.
+extension HashMap: Sequence {
+    public func makeIterator() -> AnyIterator<(key: String, value: V)> {
+        var keys = _keys.makeIterator()
+        let data = self.data
+        return AnyIterator {
+            while let key = keys.next() {
+                if let value = data[key] { return (key, value) }
+            }
+            return nil
+        }
+    }
+}
 public func createHashMap<V>() -> HashMap<V> {                              // local shim for zrender createHashMap
     return HashMap<V>()
 }
 
 // JS object-key coercion (number -> its toString, string -> itself). Not part of upstream.
 fileprivate func hashKey(_ key: Any?) -> String {
-    switch key {
-    case nil: return "undefined"   // note (language-difference): JS coerces `null`→"null" and `undefined`→"undefined" as distinct keys; Swift has a single `nil`, mapped to "undefined"
-    case let s as String: return s
-    case let d as Double: return jsNumberStr(d)
-    case let i as Int: return String(i)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: key!)
-    }
-}
-
-// JS `'' + x` / `Number.prototype.toString` for a Double. Not part of upstream.
-fileprivate func jsNumberStr(_ x: Double) -> String {
-    if x.isNaN { return "NaN" }
-    if x.isInfinite { return x > 0 ? "Infinity" : "-Infinity" }
-    if x == x.rounded() && Swift.abs(x) < 1e21 {
-        return String(Int64(x))
-    }
-    return String(x)
+    // note (language-difference): JS coerces `null`→"null" and `undefined`→"undefined" as distinct keys;
+    // Swift has a single `nil`, mapped to "undefined"
+    return number.jsToString(key)
 }
 
 // JS `+v` numeric coercion to an integer index (Int passthrough, Double truncated). Not part of upstream.
 fileprivate func anyToInt(_ v: Any?) -> Int {
-    if let i = v as? Int { return i }
-    if let d = v as? Double { return Int(d) }
-    if let s = v as? String, let d = Double(s) { return Int(d) }
-    return -1
-}
-
-// Numeric coercion of an option value (Int or Double) to Double. Not part of upstream
-// (guards the Int-vs-Double option-read trap: defaultOptions box numbers as Int).
-fileprivate func pipelineNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String { return Double(s) }
-    return nil
-}
-
-// JS `x + ''` for a value of unknown type. Not part of upstream.
-fileprivate func jsToString(_ val: Any?) -> String {
-    switch val {
-    case nil: return "undefined"
-    case let s as String: return s
-    case let d as Double: return jsNumberStr(d)
-    case let i as Int: return String(i)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: val!)
-    }
+    guard let d = number.optionNumber(v) ?? (v as? String).flatMap({ Double($0) }) else { return -1 }
+    return Int(exactly: d.rounded(.towardZero)) ?? -1
 }
 
 // upstream `key.match(/^(\w+)(Index|Id|Name)$/)`. Returns (main, queryType-lowercased) or nil.
@@ -556,9 +513,14 @@ public enum model {
      * This helper method retrieves value from data.
      */
     public static func getDataItemValue(_ dataItem: OptionDataItem) -> Any? {
-        return (util.isObject(dataItem) && !util.isArray(dataItem) && !(dataItem is Date))
-            ? (dataItem as? [String: Any])?["value"]   // (dataItem as Dictionary<OptionDataValue>).value
-            : dataItem
+        // upstream: (isObject(dataItem) && !isArray(dataItem) && !(dataItem instanceof Date))
+        //     ? (dataItem as Dictionary<OptionDataValue>).value : dataItem
+        // an item object is always a dictionary here. Asking for that keeps a boxed number
+        //   (`NSNumber`, from JSON) a plain value, although it is a class instance.
+        if let itemObject = dataItem as? [String: Any] {
+            return itemObject["value"]
+        }
+        return dataItem
     }
 
     /**
@@ -566,8 +528,8 @@ public enum model {
      * This helper method determine if dataItem has extra option besides value
      */
     public static func isDataItemOption(_ dataItem: OptionDataItem) -> Bool {
-        return util.isObject(dataItem)
-            && !(dataItem is [Any])
+        // upstream: isObject(dataItem) && !(dataItem instanceof Array); see getDataItemValue.
+        return dataItem is [String: Any]
             // // markLine data can be array
             // && !(dataItem[0] && isObject(dataItem[0]) && !(dataItem[0] instanceof Array));
     }
@@ -830,7 +792,7 @@ public enum model {
                 let dup = opt.id != nil ? idMap.get(opt.id) : nil
                 util.assert(
                     opt.id == nil || dup == nil || dup === item,
-                    "id duplicates: " + jsToString(opt.id)
+                    "id duplicates: " + number.jsToString(opt.id)
                 )
                 if opt.id != nil {
                     idMap.set(opt.id, item)
@@ -924,15 +886,15 @@ public enum model {
         if util.isString(idOrName) {
             return (idOrName as! String)
         }
-        if util.isNumber(idOrName) || util.isStringSafe(idOrName) {
-            return jsToString(idOrName)   // idOrName + ''
+        if number.optionNumber(idOrName) != nil || util.isStringSafe(idOrName) {
+            return number.jsToString(idOrName)   // idOrName + ''
         }
         return defaultValue
     }
 
     static func warnInvalidateIdOrName(_ idOrName: Any?) {
         if __DEV__ {
-            log.warn("`" + jsToString(idOrName) + "` is invalid id or name. Must be a string or number.")
+            log.warn("`" + number.jsToString(idOrName) + "` is invalid id or name. Must be a string or number.")
         }
     }
 
@@ -1033,7 +995,7 @@ public enum model {
         makeMap(batchA ?? [], &mapA, &noOtherMap)
         makeMap(batchB ?? [], &mapB, &mapA)
 
-        return (mapToArrayOuter(mapA), mapToArrayOuter(mapB))
+        return (mapToArrayOuter(mapA, batchA ?? []), mapToArrayOuter(mapB, batchB ?? []))
     }
 
     static func makeMap(
@@ -1055,7 +1017,7 @@ public enum model {
             let lenj = dataIndices.count
             while j < lenj {
                 let dataIndex = dataIndices[j]
-                let dataIndexKey = jsNumberStr(dataIndex)
+                let dataIndexKey = number.jsNumberString(dataIndex)
 
                 if let od = otherDataIndices, let cell = od[dataIndexKey], cell != nil {
                     // otherDataIndices[dataIndex] = null;
@@ -1078,9 +1040,13 @@ public enum model {
     // upstream `mapToArray(map, isData?)` is one recursive function returning `any[]`. Swift's type
     // system makes a single signature awkward, so it is split: outer (seriesId -> dataIndices) and
     // inner (dataIndex cell -> +i). note: documented split of upstream's recursive mapToArray.
-    static func mapToArrayOuter(_ map: [String: [String: Double?]]) -> [BatchItem] {
+    //   A Swift dictionary has no key order, while JS visits string keys in insertion order and integer
+    //   keys in ascending order. So the outer part walks the source batch, and the inner part sorts.
+    static func mapToArrayOuter(_ map: [String: [String: Double?]], _ sourceBatch: [BatchItem]) -> [BatchItem] {
         var result: [BatchItem] = []
-        for i in map.keys {
+        var visited = Set<String>()
+        for item in sourceBatch {
+            guard let i = convertOptionIdName(item.seriesId, nil), visited.insert(i).inserted else { continue }
             if map[i] != nil {   // map.hasOwnProperty(i) && map[i] != null
                 let dataIndices = mapToArrayInner(map[i]!)
                 if !dataIndices.isEmpty {   // dataIndices.length && ...
@@ -1098,6 +1064,7 @@ public enum model {
                 result.append(numericFromKey(i))   // result.push(+i)
             }
         }
+        result.sort()
         return result
     }
 
@@ -1131,9 +1098,9 @@ public enum model {
             //     ? map(name, v => data.indexOfName(v))
             //     : data.indexOfName(name);
             if let arr = name as? [Any] {
-                return arr.map { data.indexOfName(jsToString($0)) }
+                return arr.map { data.indexOfName(number.jsToString($0)) }
             }
-            return data.indexOfName(jsToString(name))
+            return data.indexOfName(number.jsToString(name))
         }
         return nil
     }
@@ -1222,9 +1189,10 @@ public enum model {
         var mainTypeSpecified = false
 
         // each(finder, function (value, key) { ... })
-        // object iteration order is not guaranteed by Swift Dictionary; upstream relies
-        //   on JS enumeration order, but here each key is processed independently so order is benign.
-        for (key, value) in finder {
+        // The order of the main types matters: a highlight goes to the first one. The own order of the
+        //   finder is lost, see PORTING.md §16.
+        for key in finder.keys.sorted() {
+            let value = finder[key]!
             // Exclude 'dataIndex' and other illegal keys.
             if key == "dataIndex" || key == "dataIndexInside" {
                 others[key] = value
@@ -1275,9 +1243,10 @@ public enum model {
         _ optInput: QueryReferringOpt? = nil
     ) -> QueryReferringResult {
         let opt = optInput ?? SINGLE_REFERRING
-        var indexOption = userOption.index
-        var idOption = userOption.id
-        var nameOption = userOption.name
+        // `null` in JSON arrives as NSNull; like a missing option, it specifies nothing.
+        var indexOption = userOption.index is NSNull ? nil : userOption.index
+        var idOption = userOption.id is NSNull ? nil : userOption.id
+        var nameOption = userOption.name is NSNull ? nil : userOption.name
 
         var result = QueryReferringResult(
             models: [],
@@ -1296,7 +1265,9 @@ public enum model {
             return result
         }
 
-        if (indexOption as? String) == "none" || (indexOption as? Bool) == false {
+        // `indexOption === false`. A bare `as? Bool` would also match an index 0 from JSON.
+        if (indexOption as? String) == "none"
+            || (number.isJSBoolean(indexOption) && (indexOption as? Bool) == false) {
             if opt.enableNone == true {
                 result.models = []
                 return result
@@ -1433,25 +1404,48 @@ public enum model {
         _ targetValue: Any?,
         _ percent: Double
     ) -> Any? {
+        return interpolateRawValues(
+            ordinalDimensions(data, targetValue), precision, sourceValue, targetValue, percent)
+    }
+
+    /// Which dimensions of `data` are ordinal, as far as `interpolateRawValues` needs it for `targetValue`.
+    static func ordinalDimensions(_ data: SeriesData, _ targetValue: Any?) -> [Bool] {
+        guard targetValue is [Any?] else { return [] }
+        return data.dimensions.indices.map {
+            data.getDimensionInfo(Double($0)).type == DataStoreDimensionType.ordinal
+        }
+    }
+
+    /// For an animation, which can outlive the data it started with.
+    static func interpolateRawValues(
+        _ ordinalDimensions: [Bool],
+        _ precision: Any?,
+        _ sourceValue: Any?,
+        _ targetValue: Any?,
+        _ percent: Double
+    ) -> Any? {
         let isAutoPrecision = precision == nil || (precision as? String) == "auto"
+        // `sourceValue`/`targetValue` are raw data, so they have any of Swift's number types.
+        let fixedPrecision = number.numberCoerce(precision)
 
         if targetValue == nil {
             return targetValue
         }
 
-        if util.isNumber(targetValue) {
+        if let targetNumber = number.optionNumber(targetValue) {
+            let sourceNumber = number.or(number.optionNumber(sourceValue), 0)   // sourceValue as number || 0
             let value = interpolateNumber(
-                (sourceValue as? Double) ?? 0,   // sourceValue as number || 0
-                targetValue as! Double,
+                sourceNumber,
+                targetNumber,
                 percent
             )
             return number.round(
                 value,
                 isAutoPrecision ? number.mathMax(
-                    number.getPrecision((sourceValue as? Double) ?? 0),
-                    number.getPrecision(targetValue as! Double)
+                    number.getPrecision(sourceNumber),
+                    number.getPrecision(targetNumber)
                 )
-                : (precision as! Double)
+                : fixedPrecision
             )
         }
         else if util.isString(targetValue) {
@@ -1460,17 +1454,15 @@ public enum model {
         else {
             var interpolated: [Any?] = []
             let leftArr = sourceValue as? [Any?]
-            let rightArr = targetValue as! [Any?]
+            guard let rightArr = targetValue as? [Any?] else {
+                return targetValue   // Neither a number, a string nor an array: nothing to interpolate.
+            }
             let length = Int(number.mathMax(Double(leftArr != nil ? leftArr!.count : 0), Double(rightArr.count)))
             var i = 0
             while i < length {
                 // const info = data.getDimensionInfo(i);
-                // getDimensionInfo(i) may be undefined for an out-of-range index (upstream returns
-                //   undefined; here getDimensionInfo force-unwraps, so guard on the public `dimensions`
-                //   count). Pass a Double index — `_recognizeDimIndex` force-casts a numeric dim to Double.
-                let info: SeriesDimensionDefine? = (i < data.dimensions.count) ? data.getDimensionInfo(Double(i)) : nil
                 // const infoIsOrdinal = info && info.type === 'ordinal';
-                let infoIsOrdinal = (info?.type == DataStoreDimensionType.ordinal)
+                let infoIsOrdinal = i < ordinalDimensions.count && ordinalDimensions[i]
                 if infoIsOrdinal {
                     // interpolated[i] = (percent < 1 && leftArr ? leftArr : rightArr)[i];
                     let src = (percent < 1 && leftArr != nil) ? leftArr! : rightArr
@@ -1478,8 +1470,10 @@ public enum model {
                 }
                 else {
                     // const leftVal = leftArr && leftArr[i] ? leftArr[i] as number : 0;
-                    let leftVal: Double = (leftArr != nil && i < leftArr!.count ? (leftArr![i] as? Double) : nil) ?? 0
-                    let rightVal: Double = (i < rightArr.count ? (rightArr[i] as? Double) : nil) ?? 0
+                    let leftVal: Double = number.or(
+                        leftArr != nil && i < leftArr!.count ? number.optionNumber(leftArr![i]) : nil, 0
+                    )
+                    let rightVal: Double = (i < rightArr.count ? number.optionNumber(rightArr[i]) : nil) ?? 0
                     let value = interpolateNumber(leftVal, rightVal, percent)
                     interpolated.append(number.round(
                         value,
@@ -1487,7 +1481,7 @@ public enum model {
                             number.getPrecision(leftVal),
                             number.getPrecision(rightVal)
                         )
-                        : (precision as! Double)
+                        : fixedPrecision
                     ))
                 }
                 i += 1
@@ -1645,7 +1639,7 @@ public enum model {
         if __DEV__ {
             util.assert(value != nil)
         }
-        return jsToString(value)   // item.value + ''
+        return number.jsToString(value)   // item.value + ''
     }
 
     // upstream: removeDuplicatesGetKeyFromItemItself<TValue>(item: TValue): string
@@ -1653,7 +1647,7 @@ public enum model {
         if __DEV__ {
             util.assert(item != nil)
         }
-        return jsToString(item)   // item + ''
+        return number.jsToString(item)   // item + ''
     }
 
     public static func getIncrementalId(
@@ -1674,18 +1668,13 @@ public enum model {
     ) -> PipelineContext {
         // const dataLen = seriesModel.getData().count();
         let dataLen = Double(seriesModel.getData().count())
-        // POTENTIAL-BUG (feature-detection): upstream gates progressiveRender on
-        //   `view.incrementalPrepareRender` *existing* (only progressive-capable views define it).
-        //   Swift can not feature-detect method existence — every ChartView has a no-op default
-        //   (see view/Chart.swift), and Scheduler.prepareView defers the same `!view.incrementalPrepareRender`
-        //   check — so the gate is dropped here. `pipeline.progressiveEnabled` (derived from
-        //   seriesModel.getProgressive()) is already false for non-progressive series, so the
-        //   over-approximation is narrow; restore the gate when the view layer feature-flags progressive.
+        // TODO: upstream also requires `view.incrementalPrepareRender`. Every ChartView has a no-op
+        //   default here (view/Chart.swift), so Swift cannot see whether a view implements it.
         _ = view
         let progressiveRender = pipeline.progressiveEnabled && dataLen >= pipeline.threshold
         // large: seriesModel.get('large') && dataLen >= seriesModel.get('largeThreshold')
-        let large = ((seriesModel.get("large") as? Bool) ?? false)
-            && dataLen >= (pipelineNum(seriesModel.get("largeThreshold")) ?? 0)
+        let large = number.jsTruthy(seriesModel.get("large"))
+            && dataLen >= number.numberCoerce(seriesModel.get("largeThreshold"))
         // modDataCount: seriesModel.get('progressiveChunkMode') === 'mod' ? dataLen : null
         let modDataCount: Double? = ((seriesModel.get("progressiveChunkMode") as? String) == "mod") ? dataLen : nil
         return PipelineContext(progressiveRender: progressiveRender, large: large, modDataCount: modDataCount)

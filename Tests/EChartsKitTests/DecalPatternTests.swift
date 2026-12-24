@@ -14,17 +14,20 @@ import NativePainter
 import CoreGraphics
 #endif
 
-// Minimal ExtensionAPI double: createOrUpdatePatternFromDecal only reads getDevicePixelRatio() (=1 base).
+// Minimal ExtensionAPI double: createOrUpdatePatternFromDecal only reads getDevicePixelRatio().
 private final class DecalTestEChartsInstance: EChartsType {}
 private final class DecalTestAPI: ExtensionAPI {
-    init() { super.init(ecInstance: DecalTestEChartsInstance()) }
+    private let dpr: Double
+    init(dpr: Double = 1) {
+        self.dpr = dpr
+        super.init(ecInstance: DecalTestEChartsInstance())
+    }
+    override func getDevicePixelRatio() -> Double { dpr }
     override func getWidth() -> Double { 400 }
     override func getHeight() -> Double { 300 }
 }
 
 final class DecalPatternTests: XCTestCase {
-
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
 
     // ---- normalization (module-level ports of util/decal.ts) ----------------------------------
 
@@ -116,6 +119,42 @@ final class DecalPatternTests: XCTestCase {
         guard let img = decodeDataURI(tileURI) else { return XCTFail("tile PNG should decode") }
         XCTAssertEqual(img.width, 16)
         XCTAssertEqual(img.height, 12)
+    }
+
+    func testTheTileHasTheColorsOfTheDecal() throws {
+        let pattern = try XCTUnwrap(createOrUpdatePatternFromDecal(
+            ["symbol": "rect", "color": "#0fb369", "dashArrayX": [4, 0], "dashArrayY": [4, 0], "symbolSize": 1]
+                as [String: Any],
+            DecalTestAPI()
+        ))
+        guard case let .url(uri) = pattern.image, let img = decodeDataURI(uri) else { return XCTFail("no tile") }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        for (value, expected) in zip(pixel, [15, 179, 105, 255]) {
+            XCTAssertEqual(Double(value), Double(expected), accuracy: 2)
+        }
+    }
+
+    /// Twice the pixels at half the scale, so the period of the pattern stays the same.
+    func testTheTileHasThePixelsOfTheScreen() throws {
+        let decal: [String: Any] = ["symbol": "circle", "dashArrayX": [[8, 8], [0, 8, 8, 0]], "dashArrayY": [6, 0]]
+        let pattern = try XCTUnwrap(createOrUpdatePatternFromDecal(decal, DecalTestAPI(dpr: 2)))
+        guard case let .url(uri) = pattern.image, let img = decodeDataURI(uri) else { return XCTFail("no tile") }
+        XCTAssertEqual(img.width, 32)
+        XCTAssertEqual(img.height, 24)
+        XCTAssertEqual(pattern.scaleX, 0.5)
+        XCTAssertEqual(pattern.scaleY, 0.5)
+    }
+
+    func testTheCacheKeepsAHundredTiles() throws {
+        for i in 1...120 {
+            XCTAssertNotNil(createOrUpdatePatternFromDecal(["dashArrayX": [i, 1]] as [String: Any], DecalTestAPI()))
+        }
+        XCTAssertEqual(decalCache.len(), 100)
     }
 
     func testCreatePatternForLinesDecalCarriesRotation() {
@@ -291,21 +330,56 @@ final class DecalPatternTests: XCTestCase {
         XCTAssertGreaterThan(diff, 0, "the decal texture should change some pixels vs the plain fill")
     }
 
+    private final class ScaledPainter: PainterBase {
+        let dpr: Double
+        init(dpr: Double) { self.dpr = dpr }
+        func refresh(_ displayList: [Displayable]) {}
+        func resize(_ width: Double?, _ height: Double?, _ dpr: Double?) {}
+        func clear() {}
+        func getWidth() -> Double { 400 }
+        func getHeight() -> Double { 300 }
+        func dispose() {}
+    }
+
+    /// The decal of a chart on a screen with the scale 2 is sharper, but it has the same stripes.
+    func testTheScaleOfTheScreenDoesNotChangeThePicture() throws {
+        func whitePixels(_ dpr: Double) throws -> [Bool] {
+            let view = EChartsView(width: 400, height: 300, painter: ScaledPainter(dpr: dpr))
+            view.setOption([
+                "animation": false,
+                "grid": ["left": 0.0, "top": 0.0, "width": 400.0, "height": 300.0] as [String: Any],
+                "xAxis": ["show": false, "data": ["A"]] as [String: Any],
+                "yAxis": ["show": false, "max": 40.0] as [String: Any],
+                "series": [["type": "bar", "data": [40.0], "barWidth": "100%", "itemStyle": [
+                    "color": "#000000",
+                    "decal": ["color": "#ffffff", "dashArrayX": [1, 0], "dashArrayY": [8, 8]] as [String: Any]
+                ] as [String: Any]] as [String: Any]]
+            ])
+            let bar = try XCTUnwrap(collectBars(view.ec.getRoot()).first)
+            XCTAssertEqual(bar.pathStyle.decal?.scaleX, 1 / dpr)
+            let image = try XCTUnwrap(renderToImage(group: view.ec.getRoot(), size: CGSize(width: 400, height: 300), dpr: 2))
+            return try XCTUnwrap(rgba(image)).enumerated().filter { $0.offset % 4 == 0 }.map { $0.element > 127 }
+        }
+        let expected = try whitePixels(1)
+        XCTAssertEqual(Double(expected.filter { $0 }.count) / Double(expected.count), 0.5, accuracy: 0.05)
+        XCTAssertEqual(try whitePixels(2), expected)
+    }
+
+    private func rgba(_ img: CGImage) -> [UInt8]? {
+        let w = img.width, h = img.height
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(
+            data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return buf
+    }
+
     /// Count pixels that differ between two same-size images (drawn into RGBA8 buffers).
     private func differingPixelCount(_ a: CGImage, _ b: CGImage) -> Int {
         guard a.width == b.width, a.height == b.height else { return -1 }
-        let w = a.width, h = a.height
-        func bytes(_ img: CGImage) -> [UInt8]? {
-            var buf = [UInt8](repeating: 0, count: w * h * 4)
-            let cs = CGColorSpaceCreateDeviceRGB()
-            guard let ctx = CGContext(
-                data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return nil }
-            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return buf
-        }
-        guard let ba = bytes(a), let bb = bytes(b) else { return -1 }
+        guard let ba = rgba(a), let bb = rgba(b) else { return -1 }
         var count = 0
         var i = 0
         while i < ba.count {

@@ -17,11 +17,6 @@ import ZRenderKit
 
 final class ZZBrushTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     private func makeBrushBarChart() -> EChartsView {
         let view = EChartsView(width: 400, height: 260)
         view.setOption([

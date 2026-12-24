@@ -40,7 +40,7 @@ import ZRenderKit
 // }
 //
 // registration + preprocessor wiring now lives in the Orchestrate driver (ECharts.swift
-//   registers MarkAreaView and calls `markAreaPreprocessor` in setOption). The faithful preprocessor
+//   registers MarkAreaView and lists `markAreaPreprocessor` among the preprocessors). The faithful preprocessor
 //   body is the free function below; `checkMarkerInSeries` is already ported.
 public func markAreaPreprocessor(_ opt: inout [String: Any]) {
     // if (checkMarkerInSeries(opt.series, 'markArea'))

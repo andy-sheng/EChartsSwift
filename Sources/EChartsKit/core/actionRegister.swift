@@ -22,7 +22,7 @@ private let noopAction: ActionHandler = { _, _, _ in nil }
 /// Register the built-in highlight/downplay/select/unselect/toggleSelect actions. Idempotent:
 /// `registerAction` early-returns on a duplicate action type, so calling this more than once is safe.
 func registerBuiltinActions() {
-    // The action-type constants live on the `states` namespace (util/states.swift, TASK 1).
+    // The action-type constants live on the `states` namespace (util/states.swift).
 
     // registerAction({ type: HIGHLIGHT_ACTION_TYPE, event: HIGHLIGHT_ACTION_TYPE, update: HIGHLIGHT_ACTION_TYPE }, noop);
     var highlight = ActionInfo(type: states.HIGHLIGHT_ACTION_TYPE)
@@ -38,18 +38,22 @@ func registerBuiltinActions() {
 
     // registerAction({ type: SELECT_ACTION_TYPE, event: SELECT_CHANGED_EVENT_TYPE, update: SELECT_ACTION_TYPE,
     //                   action: noop, refineEvent: makeSelectChangedEvent, publishNonRefinedEvent: true });
-    // TODO: requires `makeSelectChangedEvent` (echarts.ts:3415, itself needs
-    //   getAllSelectedIndices) + the message-center emission — the whole refineEvent/event path is
-    //   DEFERRED (see ECharts.doDispatchAction, ECharts.swift:2190). Registering with `refineEvent == nil`
-    //   makes `nonRefinedEventType` resolve to 'selectchanged' instead of the action type; harmless while
-    //   no events are emitted. The `update`/`action` fields (the parts `updateDirectly` consumes) are exact.
     for selType in [states.SELECT_ACTION_TYPE, states.UNSELECT_ACTION_TYPE, states.TOGGLE_SELECT_ACTION_TYPE] {
         var info = ActionInfo(type: selType)
         info.event = states.SELECT_CHANGED_EVENT_TYPE
         info.update = selType
         info.action = noopAction
-        info.publishNonRefinedEvent = true
-        // info.refineEvent = makeSelectChangedEvent   // note (deferred, see above).
+        info.refineEvent = makeSelectChangedEvent
+        info.publishNonRefinedEvent = true // Backward compat but deprecated.
         registerAction(info, nil)
     }
+}
+
+private func makeSelectChangedEvent(
+    _ actionResultBatch: [ECEventData], _ payload: Payload, _ ecModel: GlobalModel, _ api: ExtensionAPI
+) -> ActionRefineEventResult {
+    return ActionRefineEventResult(eventContent: [
+        "selected": states.getAllSelectedIndices(ecModel),
+        "isFromClick": number.jsTruthy(payload.other["isFromClick"])
+    ])
 }

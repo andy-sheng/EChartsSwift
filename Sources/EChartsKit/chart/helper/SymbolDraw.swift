@@ -21,21 +21,13 @@
 import Foundation
 import ZRenderKit
 
-// PORT SCOPE (L2): SymbolDraw + Symbol (the shared per-point symbol renderer with data.diff
-//   add/update/remove). DEFERRED: LargeSymbolDraw (large-mode incremental renderer) and the
-//   incremental pipeline (incrementalPrepareUpdate/incrementalUpdate/eachRendered) — those wait on
-//   the Scheduler task graph (sub-project C). `updateData` / `updateLayout` / `remove` are ported.
-
 /// A clip shape gate for symbolNeedsDraw (upstream `opt.clipShape.contain(x, y)`).
 public protocol SymbolClipShape {
     func contain(_ x: Double, _ y: Double) -> Bool
 }
 
-// The coordinate-system clip areas already expose the exact containment contract
-// SymbolDraw needs.  Make the concrete area types conform so callers such as
-// LineView can pass their clip area through instead of silently losing it at an
-// `as? SymbolClipShape` cast.  Without this witness, line symbols outside a
-// category/value axis remained visible even though the polyline itself was clipped.
+// The clip areas of the coordinate systems have the method that SymbolDraw needs, so a caller such as
+// LineView can pass its clip area through.
 extension BoundingRect: SymbolClipShape {}
 extension PolarArea: SymbolClipShape {}
 
@@ -52,12 +44,12 @@ public struct SymbolDrawUpdateOpt {
     ///
     /// Upstream views own their `SymbolClz` instances and hand the SAME opts bag to `new SymbolClz(...)`
     /// and to `symbolEl.updateData(...)` (e.g. TreeView.ts:357 and :365 both pass
-    /// `{symbolInnerColor, useNameLabel: true}`). The port routes those views through this shared helper,
-    /// which used to build its own bag for the `.update()` branch — so a flag set only in the ctor
-    /// closure survived the first render and was silently dropped on every re-render. That is how a
-    /// legend click turned every tree node's label from its NAME into its value, and made internal nodes
-    /// (which have no value) render no label at all.
+    /// `{symbolInnerColor, useNameLabel: true}`). The port routes those views through this shared helper, so
+    /// a flag set only in the ctor closure would be lost on every re-render.
     public var symbolOpts: SymbolOpts?
+    /// For TreeView, which does not use SymbolDraw upstream: a node without a symbol still has its label and
+    /// edge, and a change of the symbol type keeps the element.
+    var keepsNodeOfAnySymbol = false
     public init(disableAnimation: Bool? = nil, isIgnore: ((Int) -> Bool)? = nil,
                 clipShape: SymbolClipShape? = nil, getSymbolPoint: ((Int) -> [Double]?)? = nil,
                 symbolOpts: SymbolOpts? = nil,
@@ -103,7 +95,7 @@ func symbolNeedsDraw(_ data: SeriesData, _ point: [Double]?, _ idx: Int, _ opt: 
     if let clip = opt?.clipShape, !clip.contain(point[0], point[1]) {
         return false
     }
-    return (data.getItemVisual(idx, "symbol") as? String) != "none"
+    return opt?.keepsNodeOfAnySymbol == true || (data.getItemVisual(idx, "symbol") as? String) != "none"
 }
 
 // upstream: function makeSeriesScope(data)
@@ -116,7 +108,7 @@ func makeSeriesScope(_ data: SeriesData) -> SymbolDrawSeriesScope {
     scope.selectItemStyle = seriesModel?.getModel(["select", "itemStyle"]).getItemStyle()
     scope.focus = emphasisModel?.get("focus")
     scope.blurScope = (emphasisModel?.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-    scope.emphasisDisabled = (emphasisModel?.get("disabled") as? Bool) ?? false
+    scope.emphasisDisabled = number.jsTruthy(emphasisModel?.get("disabled"))
     scope.hoverScale = emphasisModel?.get("scale")
     if let seriesModel = seriesModel {
         scope.labelStatesModels = labelStyle.getLabelStatesModels(seriesModel)
@@ -165,8 +157,7 @@ public final class SymbolDraw {
         let opt = opt ?? SymbolDrawUpdateOpt()
 
         let group = self.group
-        let seriesModel = data.hostModel as? SeriesModel
-        let animationModel = data.hostModel
+        let seriesModel = data.hostModel
         let oldData = self._data
         let symbolCtor = self._symbolCtor
         let disableAnimation = opt.disableAnimation
@@ -214,7 +205,7 @@ public final class SymbolDraw {
                 let newSymbolType = (data.getItemVisual(newIdx, "symbol") as? String) ?? "circle"
                 let oldSymbolType = symbolEl?.getSymbolType()
 
-                if symbolEl == nil || (oldSymbolType != nil && oldSymbolType != newSymbolType) {
+                if symbolEl == nil || (!opt.keepsNodeOfAnySymbol && oldSymbolType != nil && oldSymbolType != newSymbolType) {
                     // Create a new one if the symbol type changed.
                     if let symbolEl = symbolEl { _ = group.remove(symbolEl) }
                     let newEl = symbolCtor(data, newIdx, seriesScope, symbolUpdateOpt)
@@ -228,7 +219,7 @@ public final class SymbolDraw {
                         _ = symbolEl!.attr(target)
                     }
                     else {
-                        updateProps(symbolEl!, target, animationModel)
+                        updateProps(symbolEl!, target, seriesModel)
                     }
                 }
 
@@ -244,7 +235,10 @@ public final class SymbolDraw {
                         removeSymbol(oldData, oldIdx, el, group)
                     }
                     else {
-                        el.fadeOut({ _ = group.remove(el) }, seriesModel)
+                        // Weak: the symbol stores this callback, and the group owns the symbol.
+                        el.fadeOut({ [weak group, weak el] in
+                            if let el = el { _ = group?.remove(el) }
+                        }, seriesModel)
                     }
                 }
             })
@@ -323,18 +317,7 @@ public final class SymbolDraw {
 
     /// upstream: eachRendered(cb)
     public func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // upstream: graphic.traverseElements(this._progressiveEls || this.group, cb);
-        // `util/graphic.traverseElements` not ported. When `_progressiveEls` exists,
-        //   traverse each (large/progressive mode); otherwise traverse the group via `Group.traverse`
-        //   (visits children only — same substitute as BarView.eachRendered).
-        if let progressiveEls = self._progressiveEls {
-            for el in progressiveEls {
-                _ = cb(el)
-            }
-        }
-        else {
-            _ = self.group.traverse(cb)
-        }
+        traverseElements(self._progressiveEls ?? [self.group], cb)
     }
 
     /// upstream: remove(enableAnimation?)
@@ -342,10 +325,12 @@ public final class SymbolDraw {
         let group = self.group
         let data = self._data
         if let data = data, enableAnimation {
-            let seriesModel = data.hostModel as? SeriesModel
+            let seriesModel = data.hostModel
             data.eachItemGraphicEl({ el, _ in
                 if let sym = el as? Symbol {
-                    sym.fadeOut({ _ = group.remove(sym) }, seriesModel)
+                    sym.fadeOut({ [weak group, weak sym] in
+                        if let sym = sym { _ = group?.remove(sym) }
+                    }, seriesModel)
                 }
             })
         }

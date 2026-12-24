@@ -3,18 +3,12 @@
 // The built-in `echarts:boxplot` dataset transform: reduces a raw `number[][]` (one row of samples per
 // box) into (1) the five-number box rows [ItemName, Low, Q1, Q2, Q3, High] and (2) the outlier points.
 // Registered under the `echarts:` namespace, so a page references it as `transform: { type: 'boxplot' }`
-// (registerExternalTransform strips the official `echarts:` namespace — see transform.swift). Uses the
-// already-ported `prepareBoxplotData`.
+// (registerExternalTransform strips the official `echarts:` namespace — see transform.swift). Uses
+// `prepareBoxplotData`.
 import Foundation
 
 private func boxplotToDouble(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s)
-    default: return nil
-    }
+    return number.optionNumber(v) ?? (v as? String).flatMap { Double($0) }
 }
 
 // upstream:
@@ -40,8 +34,7 @@ public let boxplotTransform: ExternalDataTransform = ExternalDataTransform(
         let upstream = params.upstream
 
         // this throw is propagated by applySingleDataTransform -> applyDataTransform up to
-        //   sourceManager.swift, whose catch calls `doThrow(...)` (fatalError) — upstream a bad option
-        //   only rejects that chart with a JS Error. Same convention as the sibling built-in transforms.
+        //   sourceManager.swift, which logs it and goes on with an empty source.
         if upstream.sourceFormat != SOURCE_FORMAT_ARRAY_ROWS {
             var errMsg = ""
             if __DEV__ {

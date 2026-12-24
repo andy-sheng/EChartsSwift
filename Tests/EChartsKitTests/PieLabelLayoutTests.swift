@@ -9,7 +9,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class PieLabelLayoutTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(PieSeriesModel.self) }
 
     func testBackwardCompatMigratesEdgeMarginBeforeDefaults() {
         var option: ECUnitOption = [

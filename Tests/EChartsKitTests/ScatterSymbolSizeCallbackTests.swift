@@ -7,7 +7,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ScatterSymbolSizeCallbackTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(ScatterSeriesModel.self) }
 
     func testSymbolSizeCallbackSizesEachSymbolFromItsDatum() {
         let sizeCb: SymbolSizeCallback<CallbackDataParams> = { rawValue, _ in

@@ -1,23 +1,17 @@
 // EChartsDemo.swift — shared scaffolding for the ECharts demo galleries.
 //
-// The ECharts analog of Sources/DemoGallery (which compares the ported ZRenderKit against zrender's
-// test/*.html). Here each demo is a REAL ECharts `option`, rendered two ways for a direct visual diff:
-//   - NATIVE:  EChartsKit (the ported echarts) → ECharts driver → ZRenderKit scene graph →
+// The ECharts analog of Examples/PainterGallery/Sources/DemoGallery (which compares ZRenderKit against
+// zrender's test/*.html). Here each demo is a REAL ECharts `option`, rendered two ways for a direct visual diff:
+//   - NATIVE:  EChartsKit → ECharts driver → ZRenderKit scene graph →
 //              NativePainter (`renderToImage`) → CGImage.
 //   - HTML:    the SAME option fed to the REAL echarts (`upstream/echarts/dist/echarts.js`, 6.1.0)
 //              running in a WKWebView.
 //
 // Structure mirrors DemoGallery 1:1: an `EChartsDemo` value type, a `Demos/<name>.swift` file per
 // case, and a generated `Registry.swift` index. This module (EChartsDemoCore) is the shared demo
-// registry consumed by BOTH gallery front-ends: the macOS one (Sources/EChartsDemoGallery — AppKit
-// GUI + headless CLI) and the iOS one (Sources/EChartsDemoGalleryiOS — UIKit app, simulator-only).
-//
-// PHASE-6b LIMITATION (documented, not a workaround): the native pane currently renders only the
-// cartesian `bar` series. The real `BarSeriesModel.getInitialData → SourceManager.getSource()` is a
-// `fatalError` stub (data/helper/sourceManager.ts not ported), so — exactly as the EChartsKit tests
-// do — this gallery registers `DemoBarSeriesModel`, which builds a `SeriesData` directly from the
-// demo option's own `series[].data`. The HTML pane is fully general (real echarts renders anything);
-// as more of EChartsKit lands, more demos' native panes will light up.
+// registry consumed by BOTH gallery front-ends: the macOS one (Examples/PainterGallery/Sources/
+// EChartsDemoGallery — AppKit GUI + headless CLI) and the iOS one (Sources/EChartsDemoGalleryiOS — UIKit
+// app, simulator-only).
 
 import Foundation
 import ZRenderKit
@@ -52,9 +46,7 @@ public protocol EChartsDemoChart: AnyObject {
     /// The example's `myChart.dispatchAction({ type: ..., ... })`.
     ///
     /// Not every dynamic example is a timer. Plenty drive the chart by DISPATCHING an action — a
-    /// brush selection, a highlight, a drilldown. Without this, an agent porting such an example has
-    /// no way to reproduce it natively and (as happened) deletes the behaviour instead, turning a
-    /// framework gap into an invisible demo simplification.
+    /// brush selection, a highlight, a drilldown.
     ///
     func dispatch(_ payload: [String: Any])
 
@@ -66,15 +58,12 @@ public protocol EChartsDemoChart: AnyObject {
     ///
     /// The other half of the round trip: plenty of official examples are driven by LISTENING (a click
     /// that drills down, a `brushselected` that recomputes a bar chart, an `updateAxisPointer` that
-    /// links two views). `ECharts` is now `Eventful`-backed (upstream `class ECharts extends Eventful`
-    /// + `MessageCenter`), so those examples can be replayed natively.
+    /// links two views).
     ///
     /// `params` is the packed event upstream hands the handler: `params.seriesIndex`,
     /// `params.dataIndex`, `params.name`, `params.value`, `params.componentType`, … plus
     /// `params["…"]` for the keys that only live in the flat JS object (an action event's payload
-    /// fields: `batch`, `areas`, `selected`, `axesInfo`). A field this port cannot fill is `nil` —
-    /// see the notes on `ECharts._initZrEvents` (marker events pack from the host series;
-    /// custom-series `el`-derived params are not packed).
+    /// fields: `batch`, `areas`, `selected`, `axesInfo`). A field this port cannot fill is `nil`.
     func on(_ event: String, _ handler: @escaping @MainActor (ECEventParams) -> Void)
 }
 
@@ -103,8 +92,8 @@ public struct EChartsDemo {
     /// `option`; streaming examples can start live from an empty series without first constructing
     /// and briefly presenting their complete stable-frame dataset.
     public let liveOption: [String: Any]?
-    /// Whether the native (EChartsKit) pane can render this demo today (see PHASE-6b LIMITATION).
-    /// HTML always renders. Non-bar demos set this false so the gallery shows an honest "native N/A".
+    /// Whether the native (EChartsKit) pane can render this demo. HTML always renders. A demo that the
+    /// port can not draw sets this false so the gallery shows an honest "native N/A".
     public let nativeSupported: Bool
     /// Maps this demo registers (name → GeoJSON dict, or `["svg": <string>]` for SVG maps).
     /// The native pane registers these via `ECharts.registerMap` (usually in the option IIFE); the
@@ -172,8 +161,3 @@ public enum EChartsDemoRegistry {
     /// Assembled in Registry.swift — one entry per Demos/<name>.swift.
     public static func byName(_ name: String) -> EChartsDemo? { everything.first { $0.name == name } }
 }
-
-// NOTE: the former `DemoBarSeriesModel` / `DemoLineSeriesModel` data doubles were REMOVED in Phase 6c.
-// The real `SourceManager` is now ported, so the stock `BarSeriesModel` / `LineSeriesModel`
-// `getInitialData → createSeriesData → SourceManager.getSource()` builds each series' data straight
-// from the option's own `series[].data` — no double needed.

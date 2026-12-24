@@ -104,9 +104,9 @@ public final class Star: Path {
 
         // 记录边界点，用于判断inside
         _ = ctx.moveTo(xStart, yStart)
-        let end = Int(n) * 2 - 1
+        let end = n * 2 - 1
         var i = 0
-        while i < end {
+        while Double(i) < end {
             let ri = i % 2 == 0 ? r0! : r
             _ = ctx.lineTo(x + ri * cos(deg), y + ri * sin(deg))
             deg += dStep

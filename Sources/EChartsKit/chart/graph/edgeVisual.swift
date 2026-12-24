@@ -33,10 +33,7 @@ import ZRenderKit
 //   The two TS overloads are erased at runtime to the single body below.
 //   if (!(a instanceof Array)) { a = [a, a]; } return a;
 private func normalize(_ a: Any?) -> [Any?] {
-    if let arr = a as? [Any?] {
-        return arr
-    }
-    return [a, a]
+    return number.optionPair(a)
 }
 
 // upstream:
@@ -99,23 +96,10 @@ func graphEdgeVisual(_ ecModel: GlobalModel) {
             edgeData.setItemVisual(idx, "style", existsStyle)
 
             // symbolType[0] && edge.setVisual('fromSymbol', symbolType[0]); (per-item, guarded)
-            if isTruthy(symbolType[0]) { edge.setVisual("fromSymbol", symbolType[0]) }
-            if isTruthy(symbolType[1]) { edge.setVisual("toSymbol", symbolType[1]) }
-            if isTruthy(symbolSize[0]) { edge.setVisual("fromSymbolSize", symbolSize[0]) }
-            if isTruthy(symbolSize[1]) { edge.setVisual("toSymbolSize", symbolSize[1]) }
+            if number.jsTruthy(symbolType[0]) { edge.setVisual("fromSymbol", symbolType[0]) }
+            if number.jsTruthy(symbolType[1]) { edge.setVisual("toSymbol", symbolType[1]) }
+            if number.jsTruthy(symbolSize[0]) { edge.setVisual("fromSymbolSize", symbolSize[0]) }
+            if number.jsTruthy(symbolSize[1]) { edge.setVisual("toSymbolSize", symbolSize[1]) }
         }
-    }
-}
-
-// JS falsy semantics (nil/0/""/false/NaN) for the guarded per-item `x && ...` short-circuits.
-private func isTruthy(_ value: Any?) -> Bool {
-    switch value {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
     }
 }

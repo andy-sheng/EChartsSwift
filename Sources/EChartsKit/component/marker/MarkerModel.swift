@@ -178,7 +178,8 @@ open class MarkerModel: ComponentModel, DataHost, DataFormatMixin {
     open override class var dependencies: [String] { return ["series", "grid", "polar", "geo"] }
 
     // __hostSeries: SeriesModel;
-    public var __hostSeries: SeriesModel?
+    // note (ownership, PORTING §17): weak. The series owns the marker model (`inner(seriesModel)`).
+    public weak var __hostSeries: SeriesModel?
 
     // private _data: SeriesData;
     private var _data: SeriesData!
@@ -217,7 +218,7 @@ open class MarkerModel: ComponentModel, DataHost, DataFormatMixin {
 
         let hostSeries = self.__hostSeries
         // return this.getShallow('animation') && hostSeries && hostSeries.isAnimationEnabled();
-        return isTruthy(self.getShallow("animation"))
+        return number.jsTruthy(self.getShallow("animation"))
             && hostSeries != nil
             && (hostSeries!.isAnimationEnabled() ?? false)
     }
@@ -268,6 +269,12 @@ open class MarkerModel: ComponentModel, DataHost, DataFormatMixin {
                         }
                     }
                     markerOpt?["data"] = data
+                    // upstream `markerOpt` is the object in the option of the series, so `fillLabel` has
+                    //   changed that option too.
+                    if var seriesOption = seriesModel.option as? [String: Any] {
+                        seriesOption[self.mainType] = markerOpt
+                        seriesModel.option = seriesOption
+                    }
 
                     markerModel = self.createMarkerModelFromSeries(
                         markerOpt, self, ecModel
@@ -284,6 +291,9 @@ open class MarkerModel: ComponentModel, DataHost, DataFormatMixin {
                     markerModel!.__hostSeries = seriesModel
                 }
                 else {
+                    // upstream the option of the marker model is that same object, so it already has what
+                    //   the series has merged.
+                    markerModel!.option = markerOpt
                     markerModel!._mergeOption(markerOpt, ecModel, true)
                 }
                 inner(seriesModel).map[componentType] = markerModel
@@ -400,12 +410,3 @@ extension MarkerModel: DataModel {
 }
 
 // export default MarkerModel;  -> `open class MarkerModel` above.
-
-// JS truthiness for the dynamic `getShallow('animation')` result (CONVENTIONS §6).
-private func isTruthy(_ value: Any?) -> Bool {
-    guard let value = value else { return false }
-    if let b = value as? Bool { return b }
-    if let d = value as? Double { return d != 0 && !d.isNaN }
-    if let s = value as? String { return !s.isEmpty }
-    return true
-}

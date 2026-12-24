@@ -22,9 +22,9 @@ import Foundation
 import ZRenderKit
 
 // upstream imports:
-//   import {forceLayout} from './forceHelper';                       -> sibling (forceHelper.swift).
-//   import {simpleLayout} from './simpleLayoutHelper';               -> sibling (simpleLayoutHelper.swift).
-//   import {circularLayout} from './circularLayoutHelper';           -> sibling (circularLayoutHelper.swift).
+//   import {forceLayout} from './forceHelper';                       -> forceHelper.swift.
+//   import {simpleLayout} from './simpleLayoutHelper';               -> simpleLayoutHelper.swift.
+//   import {circularLayout} from './circularLayoutHelper';           -> circularLayoutHelper.swift.
 //   import {linearMap} from '../../util/number';                     -> `number.linearMap` (util/number.swift).
 //   import * as vec2 from 'zrender/src/core/vector';                 -> `vector.*` (ZRenderKit).
 //   import * as zrUtil from 'zrender/src/core/util';                 -> `util.*` (ZRenderKit).
@@ -71,7 +71,7 @@ func graphForceLayout(_ ecModel: GlobalModel) {
             let initLayout = forceModel.get("initLayout")
             if graphSeries.preservedPoints != nil {
                 nodeData.each { args in
-                    let idx = Int(asNumber(args.last))
+                    let idx = Int(number.numberOrNaN(args.last))
                     // const id = nodeData.getId(idx);
                     let id = nodeData.getId(idx)
                     // nodeData.setItemLayout(idx, preservedPoints[id] || [NaN, NaN]);
@@ -80,7 +80,7 @@ func graphForceLayout(_ ecModel: GlobalModel) {
             }
             // else if (!initLayout || initLayout === 'none') { simpleLayout(graphSeries); }
             //   `!initLayout`: JS-falsy — nil/NSNull/'' fall through to simpleLayout.
-            else if !jsTruthy(initLayout) || (initLayout as? String) == "none" {
+            else if !number.jsTruthy(initLayout) || (initLayout as? String) == "none" {
                 simpleLayout(graphSeries)
             }
             // else if (initLayout === 'circular') { circularLayout(graphSeries, 'value'); }
@@ -97,13 +97,9 @@ func graphForceLayout(_ ecModel: GlobalModel) {
             // const edgeLength = forceModel.get('edgeLength');
             let edgeLength = forceModel.get("edgeLength")
             // const repulsionArr = zrUtil.isArray(repulsion) ? repulsion : [repulsion, repulsion];
-            let repulsionArr: [Double] = util.isArray(repulsion)
-                ? asDoubleArr(repulsion)
-                : [asDouble(repulsion), asDouble(repulsion)]
+            let repulsionArr = asDoublePair(repulsion)
             // let edgeLengthArr = zrUtil.isArray(edgeLength) ? edgeLength : [edgeLength, edgeLength];
-            var edgeLengthArr: [Double] = util.isArray(edgeLength)
-                ? asDoubleArr(edgeLength)
-                : [asDouble(edgeLength), asDouble(edgeLength)]
+            var edgeLengthArr = asDoublePair(edgeLength)
 
             // Larger value has smaller length
             // edgeLengthArr = [edgeLengthArr[1], edgeLengthArr[0]];
@@ -111,8 +107,8 @@ func graphForceLayout(_ ecModel: GlobalModel) {
 
             // const nodes = nodeData.mapArray('value', function (value, idx) { ... });
             let nodes: [ForceNode] = nodeData.mapArray("value") { args in
-                let value = asNumber(args.first ?? nil)
-                let idx = Int(asNumber(args.last))
+                let value = number.numberOrNaN(args.first ?? nil)
+                let idx = Int(number.numberOrNaN(args.last))
                 // const point = nodeData.getItemLayout(idx) as number[];
                 let point = asPoint(nodeData.getItemLayout(idx))
                 // let rep = linearMap(value, nodeDataExtent, repulsionArr);
@@ -121,7 +117,7 @@ func graphForceLayout(_ ecModel: GlobalModel) {
                     rep = (repulsionArr[0] + repulsionArr[1]) / 2
                 }
                 // fixed: nodeData.getItemModel(idx).get('fixed'),
-                let fixed = jsTruthy(nodeData.getItemModel(idx).get("fixed"))
+                let fixed = number.jsTruthy(nodeData.getItemModel(idx).get("fixed"))
                 // p: (!point || isNaN(point[0]) || isNaN(point[1])) ? null : point
                 let p: VectorArray? = (point.count < 2 || point[0].isNaN || point[1].isNaN)
                     ? nil : VectorArray(point[0], point[1])
@@ -130,8 +126,8 @@ func graphForceLayout(_ ecModel: GlobalModel) {
 
             // const edges = edgeData.mapArray('value', function (value, idx) { ... });
             let edges: [ForceEdge] = edgeData.mapArray("value") { args in
-                let value = asNumber(args.first ?? nil)
-                let idx = Int(asNumber(args.last))
+                let value = number.numberOrNaN(args.first ?? nil)
+                let idx = Int(number.numberOrNaN(args.last))
                 // const edge = graph.getEdgeByIndex(idx);
                 let edge = graph.getEdgeByIndex(idx)!
                 // let d = linearMap(value, edgeDataExtent, edgeLengthArr);
@@ -146,12 +142,12 @@ func graphForceLayout(_ ecModel: GlobalModel) {
                 //     0
                 // );
                 let curveness: Double = util.retrieve3(
-                    asNumberOpt(edgeModel?.get(["lineStyle", "curveness"])),
+                    number.optionNumber(edgeModel?.get(["lineStyle", "curveness"])),
                     -multipleGraphEdgeHelper.getCurvenessForEdge(edge, graphSeries, Double(idx), true),
                     0
                 ) ?? 0
                 // ignoreForceLayout: edgeModel.get('ignoreForceLayout')
-                let ignore = jsTruthy(edgeModel?.get("ignoreForceLayout"))
+                let ignore = number.jsTruthy(edgeModel?.get("ignoreForceLayout"))
                 return ForceEdge(
                     n1: nodes[edge.node1.dataIndex],
                     n2: nodes[edge.node2.dataIndex],
@@ -162,14 +158,12 @@ func graphForceLayout(_ ecModel: GlobalModel) {
             }.map { $0 as! ForceEdge }
 
             // const rect = coordSys.getBoundingRect();
-            //   A graph series always carries a view coord sys once created; force-unwrap to mirror the
-            //   unconditional upstream deref.
-            let rect = coordSys!.getBoundingRect()!
+            guard let rect = coordSys?.getBoundingRect() else { return }
             // const forceInstance = forceLayout(nodes, edges, { rect, gravity, friction });
             let forceInstance = forceLayout(nodes, edges, ForceLayoutCfg(
                 rect: rect,
-                gravity: asDoubleOpt(forceModel.get("gravity")),
-                friction: asDoubleOpt(forceModel.get("friction"))
+                gravity: number.optionNumber(forceModel.get("gravity")),
+                friction: number.optionNumber(forceModel.get("friction"))
             ))
             // forceInstance.beforeStep(function (nodes, edges) { ... });
             forceInstance.beforeStep { nodes, _ in
@@ -241,16 +235,12 @@ func graphForceLayout(_ ecModel: GlobalModel) {
             //   Upstream assigns BEFORE the step: `preservedPoints` is a JS object shared BY REFERENCE, so
             //   every later afterStep mutation is visible through `graphSeries.preservedPoints`. A Swift
             //   dictionary is a VALUE, so the afterStep closure additionally writes its updated copy back
-            //   onto the series (see the `graphSeries?.preservedPoints = preservedPoints` above) — that
-            //   matters now that most steps run LATER, from GraphView's iteration.
+            //   onto the series (see the `graphSeries?.preservedPoints = preservedPoints` above).
             graphSeries.preservedPoints = preservedPoints
 
             // Step to get the layout
             // upstream: `forceInstance.step();` — a SINGLE step. The remaining steps are driven by
             //   GraphView._startForceLayoutIteration until the force reports `finished` (friction < 0.01).
-            //   (The 1500-iteration synchronous settle that used to stand in here is GONE: the iteration
-            //   is now wired in GraphView, which also owns the still-frame fallback — see its
-            //   `_startForceLayoutIteration` PORT SEAM note.)
             forceInstance.step()
         }
         else {
@@ -263,45 +253,16 @@ func graphForceLayout(_ ecModel: GlobalModel) {
 
 // MARK: - Port helpers (not upstream symbols)
 
-// `data.get(...)`/mapArray-arg dynamic value -> Double (NaN when non-numeric), mirroring `as number`.
-private func asNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return Double.nan
-}
-
-// numeric-or-nil (for retrieve3 / option reads that may be absent). Handles the Int-vs-Double
-//   option-boxing trap (option numbers box Int OR Double).
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
-}
-
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return Double.nan
-}
-
-private func asDoubleOpt(_ v: Any?) -> Double? {
-    return asNumberOpt(v)
-}
-
 // Coerce a dynamic option value that is an array of numbers (Int or Double boxed) to [Double].
-private func asDoubleArr(_ v: Any?) -> [Double] {
-    if let a = v as? [Double] { return a }
-    if let a = v as? [Any] {
-        return a.map { asDouble($0) }
-    }
-    return []
+private func asDoublePair(_ v: Any?) -> [Double] {
+    return number.optionPair(v).map { number.numberOrNaN($0) }
 }
 
 // A node/edge layout point is a JS `number[]` of length 2; read it back as [Double].
 private func asPoint(_ layout: Any?) -> [Double] {
     if let a = layout as? [Double] { return a }
     if let a = layout as? [Any] {
-        return a.map { asDouble($0) }
+        return a.map { number.numberOrNaN($0) }
     }
     return [Double.nan, Double.nan]
 }
@@ -313,16 +274,4 @@ private func asPointList(_ layout: Any?) -> [[Double]] {
         return a.map { asPoint($0) }
     }
     return []
-}
-
-// Mirrors JavaScript `||`/`&&`/`!` truthiness for a dynamic `Any?` (nil / NSNull / false / 0 / NaN / ""
-//   are falsy). Used for `!initLayout`, `n.fixed`, `ignoreForceLayout`.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

@@ -182,4 +182,45 @@ final class ParseTextTests: XCTestCase {
     func test_truncateText_zeroWidthEmpty() {
         XCTAssertEqual(parseText.truncateText("abc", 0, MONO, "..."), "")
     }
+
+    // MARK: - characters outside the BMP
+
+    // Lines as upstream breaks them for the same text, font and width.
+    func test_wrapKeepsCharactersOutsideTheBMP() {
+        var style = TextStyleProps()
+        style.font = "12px sans-serif"
+        style.width = 60
+        style.overflow = "break"
+        let text = "hi \u{1F600} there \u{1F44D} ok"
+        XCTAssertEqual(
+            parseText.parsePlainText(text, style, nil, nil).lines,
+            ["hi \u{1F600} ", "there \u{1F44D} ", "ok"]
+        )
+        style.overflow = "breakAll"
+        XCTAssertEqual(
+            parseText.parsePlainText(text, style, nil, nil).lines,
+            ["hi \u{1F600} the", "re \u{1F44D} ok"]
+        )
+    }
+
+    func test_wrapDoesNotBreakASurrogatePair() {
+        // One character of two UTF-16 units, 24 wide, in lines of 30.
+        let style = plainStyle(width: 30, overflow: "breakAll")
+        let block = parseText.parsePlainText("a\u{20BB7}\u{20BB7}", style, nil, nil)
+        XCTAssertEqual(block.lines, ["a", "\u{20BB7}", "\u{20BB7}"])
+        // Even when the line is too narrow for it.
+        let narrow = parseText.parsePlainText("\u{20BB7}\u{20BB7}", plainStyle(width: 5, overflow: "breakAll"), nil, nil)
+        XCTAssertEqual(narrow.lines, ["\u{20BB7}", "\u{20BB7}"])
+    }
+
+    func test_truncateDoesNotCutASurrogatePair() {
+        // Room for 5.x units before the ellipsis: "ab" + one pair + half of the next one.
+        let out = parseText.truncateText("ab\u{20BB7}\u{20BB7}\u{20BB7}\u{20BB7}", 8.2 * CW, MONO, "...")
+        XCTAssertEqual(out, "ab\u{20BB7}...")
+    }
+
+    func test_zeroLineHeightWithLineTruncation() {
+        let style = plainStyle(height: -1, lineOverflow: "truncate", lineHeight: 0)
+        XCTAssertEqual(parseText.parsePlainText("a\nb", style, nil, nil).lines, [])
+    }
 }

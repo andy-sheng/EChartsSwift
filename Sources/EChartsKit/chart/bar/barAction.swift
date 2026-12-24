@@ -18,7 +18,7 @@ public func installBarAction(_ registers: EChartsExtensionInstallRegisters) {
     registerAction(info) { payload, ecModel, _ in
         guard let sortInfo = payload.other["sortInfo"] as? OrdinalSortInfo else { return nil }
         let componentType = (payload.other["componentType"] as? String) ?? "series"
-        let requestedIndex = barActionInt(payload.other["axisId"])
+        let requestedIndex = number.optionNumber(payload.other["axisId"])
 
         ecModel.eachComponent(componentType) { component, index in
             if let requestedIndex, requestedIndex != index { return }
@@ -31,11 +31,4 @@ public func installBarAction(_ registers: EChartsExtensionInstallRegisters) {
         }
         return nil
     }
-}
-
-private func barActionInt(_ value: Any?) -> Double? {
-    if let value = value as? Double { return value }
-    if let value = value as? Int { return Double(value) }
-    if let value = value as? NSNumber { return value.doubleValue }
-    return nil
 }

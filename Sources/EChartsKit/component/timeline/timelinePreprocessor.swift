@@ -25,11 +25,8 @@ import ZRenderKit
 //   import * as zrUtil from 'zrender/src/core/util';  -> `util.*`.
 
 // PORT-DEVIATION: upstream `registerPreprocessor(timelinePreprocessor)` runs against the shared
-//   (mutable, by-reference) option object. The Swift driver calls the preprocessors directly in
-//   `ECharts.setOption` with `inout` write-back (same pattern as graphicOptionPreprocessor /
-//   markPointPreprocessor / …), because the OptionManager preprocessor seam is value-typed and inert
-//   (see OptionManager.swift parseRawOption §29). So this variant takes `inout` and rebuilds the
-//   normalized `timeline` back into the option bag.
+//   (mutable, by-reference) option object. The option is a value here, so this variant takes `inout`
+//   (see `OptionPreprocessor`) and writes the normalized `timeline` back into the option bag.
 //
 // upstream: export default function timelinePreprocessor(option) { ... }
 public func timelinePreprocessor(_ option: inout [String: Any]) {
@@ -148,7 +145,7 @@ private func transferItem(_ opt: inout [String: Any]) {
 
     // if (itemStyleEmphasis.label && !has(label, 'emphasis')) {
     //     label.emphasis = itemStyleEmphasis.label; delete itemStyleEmphasis.label; }
-    if tlTruthy(itemStyleEmphasis["label"]) && !has(label, "emphasis") {
+    if number.jsTruthy(itemStyleEmphasis["label"]) && !has(label, "emphasis") {
         label["emphasis"] = itemStyleEmphasis["label"]
         itemStyleEmphasis.removeValue(forKey: "label")
     }

@@ -1,6 +1,6 @@
-// NativePainter — fresh native renderer (Core Graphics / Core Animation).
+// ApplePainterSupport — fresh native renderer (Core Graphics).
 // This is NOT a translation of zrender's CanvasPainter. It is a hand-written backend
-// that satisfies the renderer seam (`Renderer`) exported by NativePainter/Renderer.swift.
+// that satisfies the renderer seam (`Renderer`) of Renderer.swift.
 //
 // CGRenderer drives the ~8 paint ops over a single `CGContext`. The path geometry is
 // accumulated by its `CGPathRebuilder` (a shape replays its `PathProxy` into it); the
@@ -23,6 +23,19 @@ public final class CGRenderer: Renderer {
     /// correct the shadow offset, whose sign is taken in device space (see `shadow`).
     public let flipped: Bool
 
+    /// Device pixels per user unit of the context as handed in, i.e. the device pixel ratio. Core
+    /// Graphics takes shadow offset and blur in device pixels, unaffected by the CTM.
+    public let deviceScale: Double
+
+    /// The parts of the graphics state Core Graphics cannot be asked for, tracked through
+    /// `save()` / `restore()`.
+    private struct State {
+        var alpha: Double = 1
+        var hasShadow = false
+    }
+    private var _state = State()
+    private var _savedStates: [State] = []
+
     private let _pathRebuilder = CGPathRebuilder()
     private var _preparedPath: CGPath?
     private var currentPath: CGPath { _preparedPath ?? _pathRebuilder.path }
@@ -37,6 +50,29 @@ public final class CGRenderer: Renderer {
         self.ctx = ctx
         self.flipped = flipped
         self.geometryCache = geometryCache
+        let base = ctx.ctm
+        self.deviceScale = Double(abs(base.a * base.d - base.b * base.c).squareRoot())
+    }
+
+    /// A renderer over a new transparent bitmap of `size` points whose user space is zrender's: points,
+    /// y down. `prepare` draws below everything else, in raw device pixels. `nil` for a size no bitmap
+    /// can have.
+    package convenience init?(
+        size: CGSize, dpr: Double, geometryCache: CGGeometryCache = CGGeometryCache(),
+        prepare: (CGContext, CGRect) -> Void = { _, _ in }
+    ) {
+        guard let pxW = Int(exactly: (Double(size.width) * dpr).rounded()),
+              let pxH = Int(exactly: (Double(size.height) * dpr).rounded()),
+              let ctx = CGContext(
+                data: nil, width: Swift.max(pxW, 1), height: Swift.max(pxH, 1),
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        prepare(ctx, CGRect(x: 0, y: 0, width: pxW, height: pxH))
+        ctx.translateBy(x: 0, y: CGFloat(pxH))
+        ctx.scaleBy(x: CGFloat(dpr), y: -CGFloat(dpr))
+        self.init(ctx, flipped: true, geometryCache: geometryCache)
     }
 
     /// Reset the accumulated path before replaying a shape's commands.
@@ -45,6 +81,8 @@ public final class CGRenderer: Renderer {
         _pathRebuilder.beginPath()
     }
 
+    /// Use the compiled geometry of `proxy` as the path of the next fills and strokes, instead of
+    /// replaying it into `pathRebuilder`.
     public func preparePath(_ proxy: PathProxy, percent: Double) {
         _preparedPath = geometryCache.path(for: proxy, percent: percent)
     }
@@ -53,14 +91,14 @@ public final class CGRenderer: Renderer {
 
     public func fillPath(_ style: PaintStyle) {
         // Gradient fill: clip to the path and draw the gradient (mirrors canvas `ctx.fillStyle =
-        // gradient`). objectBoundingBox vs userSpaceOnUse coords resolved in `gradientStartEnd`.
+        // gradient`). objectBoundingBox vs userSpaceOnUse coords resolved in `drawGradient`.
         if let g = style.fillGradient {
             fillGradientClipped(g, rule: style.fillRule, alpha: style.fillAlpha, rect: style.boundingRect)
             return
         }
         // Pattern fill: tiled image clipped to the path (best-effort).
-        if let pat = style.fillPattern, let img = resolvePatternImage(pat) {
-            fillPatternClipped(img, pattern: pat, rule: style.fillRule)
+        if let pat = style.fillPattern, let img = Self.resolvePatternImage(pat) {
+            fillPatternClipped(img, pattern: pat, rule: style.fillRule, alpha: style.fillAlpha)
             return
         }
         guard let fill = style.fill else { return }   // no fill / fill == 'none'
@@ -71,43 +109,91 @@ public final class CGRenderer: Renderer {
     }
 
     /// Large-symbol boost fill (zrender LargeSymbolDraw.afterBrush): fill the packed
-    /// `[x, y, w, h, ...]` per-datum squares under the current CTM and color. The caller marks
-    /// compound geometry only when shadows and non-source-over compositing are absent.
-    /// Scatter must preserve independent per-point alpha; opaque compound bars can use bounded
-    /// batches to reduce overdraw without building a super-linear N-sub-path CGPath.
-    public func fillBoostRects(_ packed: [Double], _ style: PaintStyle, compound: Bool = false) {
-        guard let fill = style.fill, packed.count >= 4 else { return }
-        ctx.setFillColor(fill)
-        if compound, style.opacity == 1, fill.alpha == 1,
-           style.fillGradient == nil, style.fillPattern == nil, packed.count >= 128 {
-            // Whole-series CGContext.fill(rects) is pathological. A bounded batch amortizes CG
-            // setup and the overlapping opaque coverage while keeping scan conversion bounded.
-            var rects: [CGRect] = []
-            rects.reserveCapacity(32)
-            var i = 0
-            while i + 3 < packed.count {
-                let x = packed[i], y = packed[i + 1], width = packed[i + 2], height = packed[i + 3]
-                i += 4
-                // One missing datum must not poison the entire compound batch.
-                if !x.isFinite || !y.isFinite || !width.isFinite || !height.isFinite { continue }
-                rects.append(CGRect(x: x, y: y, width: width, height: height))
-                if rects.count == 32 {
-                    ctx.fill(rects)
-                    rects.removeAll(keepingCapacity: true)
-                }
+    /// `[x, y, w, h, ...]` per-datum squares under the current CTM and color.
+    ///
+    /// Scatter must preserve independent per-point alpha. The rects of a `compound` path are one path in
+    /// upstream, painted with one `fill()`: overlapping rects never add up a translucent color, the element
+    /// alpha, a shadow or a blend mode. `composited` = the gstate holds any of the latter three.
+    public func fillBoostRects(
+        _ packed: [Double], _ style: PaintStyle, compound: Bool = false, composited: Bool = false
+    ) {
+        guard packed.count >= 4 else { return }
+        if style.fillGradient != nil || style.fillPattern != nil {
+            fillBoostRectsWithPaint(packed, style)
+            return
+        }
+        guard let fill = style.fill else { return }
+        if compound {
+            let layered = composited || fill.alpha < 1
+            if layered {
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(style.opacity) * fill.alpha)
+                // Inside the layer: alpha 1, no shadow, normal blend; all three apply when it ends.
+                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
             }
-            if !rects.isEmpty { ctx.fill(rects) }
+            fillCompoundRects(packed, fill.copy(alpha: 1) ?? fill)
+            if layered {
+                ctx.endTransparencyLayer()
+                ctx.restoreGState()
+            }
             return
         }
         // Per-datum `ctx.fill(rect)` in a tight loop — exactly zrender's `ctx.fillRect(...)` per point
         // (LargeSymbolDraw.ts:162), each an O(1) primitive fill. NOT `CGContext.fill([CGRect])`: the
         // unbounded array overload merges the rects into one scan-conversion and is super-linear (measured
         // ~37× slower for 4× the rects), i.e. the same pathology the boost exists to avoid.
+        ctx.setFillColor(fill)
         var i = 0
         while i + 3 < packed.count {
             ctx.fill(CGRect(x: packed[i], y: packed[i + 1], width: packed[i + 2], height: packed[i + 3]))
             i += 4
         }
+    }
+
+    /// A gradient or a pattern is drawn once, over the area that the rects cover. The rects are not a clip,
+    /// because a clip of N sub-paths is as slow as a fill of N sub-paths.
+    private func fillBoostRectsWithPaint(_ packed: [Double], _ style: PaintStyle) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        fillCompoundRects(packed, CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        // Replaces the color and keeps the coverage.
+        ctx.setBlendMode(.sourceIn)
+        if let g = style.fillGradient, let grad = makeCGGradient(g, alpha: style.fillAlpha) {
+            drawGradient(g, grad, rect: style.boundingRect)
+        }
+        else if let pat = style.fillPattern, let img = Self.resolvePatternImage(pat) {
+            // The tiles leave no gap, but a pattern that does not repeat covers only a part of the rects.
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setAlpha(CGFloat(style.fillAlpha))
+            Self.tilePattern(img, pattern: pat, into: ctx)
+            ctx.endTransparencyLayer()
+        }
+        else {
+            ctx.clear(ctx.boundingBoxOfClipPath)
+        }
+        ctx.endTransparencyLayer()
+    }
+
+    /// Fill rects with an opaque color. Bounded batches reduce the overdraw without building a super-linear
+    /// N-sub-path CGPath.
+    private func fillCompoundRects(_ packed: [Double], _ fill: CGColor) {
+        ctx.setFillColor(fill)
+        var rects: [CGRect] = []
+        rects.reserveCapacity(32)
+        var i = 0
+        while i + 3 < packed.count {
+            let x = packed[i], y = packed[i + 1], width = packed[i + 2], height = packed[i + 3]
+            i += 4
+            // One missing datum must not poison the entire compound batch.
+            if !x.isFinite || !y.isFinite || !width.isFinite || !height.isFinite { continue }
+            rects.append(CGRect(x: x, y: y, width: width, height: height))
+            if rects.count == 32 {
+                ctx.fill(rects)
+                rects.removeAll(keepingCapacity: true)
+            }
+        }
+        if !rects.isEmpty { ctx.fill(rects) }
     }
 
     /// Large-symbol chunks (`Path.largeSymbolPathChunks`): fill every chunk, then stroke every
@@ -149,19 +235,10 @@ public final class CGRenderer: Renderer {
             strokeWithPaint(style)
             return
         }
-        guard let stroke = style.stroke else { return }
+        guard let stroke = style.stroke, style.lineWidth > 0 else { return }
         ctx.addPath(currentPath)
         ctx.setStrokeColor(stroke)
-        ctx.setLineWidth(CGFloat(style.lineWidth))
-        ctx.setLineCap(style.lineCap)
-        ctx.setLineJoin(style.lineJoin)
-        ctx.setMiterLimit(CGFloat(style.miterLimit))
-        if let dash = style.lineDash, !dash.isEmpty {
-            ctx.setLineDash(phase: CGFloat(style.lineDashOffset), lengths: dash.map { CGFloat($0) })
-        }
-        else {
-            ctx.setLineDash(phase: 0, lengths: [])
-        }
+        applyStrokeGeometry(style)
         // strokePath() consumes the current path.
         ctx.strokePath()
     }
@@ -172,41 +249,65 @@ public final class CGRenderer: Renderer {
     /// rect for `objectBoundingBox` (`!global`) resolution.
     private func fillGradientClipped(_ g: Gradient, rule: CGPathFillRule, alpha: Double, rect: CGRect?) {
         guard let grad = makeCGGradient(g, alpha: alpha) else { return }
+        paintThroughClip(currentPath, rule: rule) {
+            drawGradient(g, grad, rect: rect)
+        }
+    }
+
+    /// Clip to `path` and run `paint`, for the paints Core Graphics can only draw through a clip.
+    ///
+    /// Such a paint casts no shadow, because the clip is not a drawing source. When a shadow is set,
+    /// the painted area is composited as one transparency layer, which gives it the shadow canvas
+    /// `ctx.fillStyle = gradient; ctx.fill()` has. The layer is a bitmap that is allocated, cleared and
+    /// composited per call, so it is used only then and bounded to the path.
+    private func paintThroughClip(
+        _ path: CGPath, rule: CGPathFillRule = .winding, alpha: Double = 1, _ paint: () -> Void
+    ) {
+        // Clipping to an empty path leaves the clip unchanged, so the paint would flood the surface.
+        if path.isEmpty { return }
         ctx.saveGState()
-        // Core Graphics does not generate a path shadow when a gradient is painted by clipping and
-        // calling drawLinear/DrawRadialGradient: the clip itself is not a drawing source. Composite
-        // the clipped gradient as one transparency layer so the current canvas shadow is applied to
-        // the resulting alpha mask, matching `ctx.fillStyle = gradient; ctx.fill()`.
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        ctx.saveGState()
-        ctx.addPath(currentPath)
+        defer { ctx.restoreGState() }
+        if _state.hasShadow {
+            ctx.beginTransparencyLayer(in: path.boundingBoxOfPath.insetBy(dx: -1, dy: -1), auxiliaryInfo: nil)
+        }
+        if alpha != 1 {
+            // Inside a layer the global alpha starts at 1; the layer itself is composited with it.
+            ctx.setAlpha(CGFloat((_state.hasShadow ? 1 : _state.alpha) * alpha))
+        }
+        ctx.addPath(path)
         if rule == .evenOdd { ctx.clip(using: .evenOdd) } else { ctx.clip() }
-        drawGradient(g, grad, rect: rect)
-        ctx.restoreGState()
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
+        paint()
+        if _state.hasShadow { ctx.endTransparencyLayer() }
     }
 
     private func strokeWithPaint(_ style: PaintStyle) {
+        guard style.lineWidth > 0 else { return }
         ctx.saveGState()
         ctx.addPath(currentPath)
+        applyStrokeGeometry(style)
+        ctx.replacePathWithStrokedPath()
+        let outline = ctx.path
+        ctx.beginPath()
+        ctx.restoreGState()
+        guard let outline = outline else { return }
+
+        if let g = style.strokeGradient, let grad = makeCGGradient(g, alpha: style.strokeAlpha) {
+            paintThroughClip(outline) { drawGradient(g, grad, rect: style.boundingRect) }
+        }
+        else if let pat = style.strokePattern, let img = Self.resolvePatternImage(pat) {
+            paintThroughClip(outline, alpha: style.strokeAlpha) { Self.tilePattern(img, pattern: pat, into: ctx) }
+        }
+    }
+
+    /// Set the line parameters shared by plain and gradient / pattern strokes.
+    private func applyStrokeGeometry(_ style: PaintStyle) {
         ctx.setLineWidth(CGFloat(style.lineWidth))
         ctx.setLineCap(style.lineCap)
         ctx.setLineJoin(style.lineJoin)
         ctx.setMiterLimit(CGFloat(style.miterLimit))
-        if let dash = style.lineDash, !dash.isEmpty {
-            ctx.setLineDash(phase: CGFloat(style.lineDashOffset), lengths: dash.map { CGFloat($0) })
-        }
-        // Replace the current path with its stroked outline, then clip to it and paint.
-        ctx.replacePathWithStrokedPath()
-        ctx.clip()
-        if let g = style.strokeGradient, let grad = makeCGGradient(g, alpha: style.strokeAlpha) {
-            drawGradient(g, grad, rect: style.boundingRect)
-        }
-        else if let pat = style.strokePattern, let img = resolvePatternImage(pat) {
-            tilePattern(img, pattern: pat)
-        }
-        ctx.restoreGState()
+        ctx.setLineDash(
+            phase: CGFloat(style.lineDashOffset), lengths: (style.lineDash ?? []).map { CGFloat($0) }
+        )
     }
 
     /// Build a `CGGradient` from a `Gradient`'s `colorStops`, multiplying each stop alpha by
@@ -232,63 +333,30 @@ public final class CGRenderer: Renderer {
         )
     }
 
-    /// Draw `grad` into the current (clipped) region, positioned per the gradient geometry.
-    /// `.drawsBeforeStartLocation`/`.drawsAfterEndLocation` extend the end-stop colors to fill the
-    /// whole clip (canvas gradients are not "padded" the same way, but this is the closest match
-    /// to `fillStyle = gradient` over the path's bounds).
+    /// Draw `grad` into the current (clipped) region, positioned per the gradient geometry. The end
+    /// stops extend beyond the gradient, as in canvas.
     private func drawGradient(_ g: Gradient, _ grad: CGGradient, rect: CGRect?) {
         let opts: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-        if let lg = g as? LinearGradient {
-            // createLinearGradient (canvas/helper.ts)
-            var x = lg.x, y = lg.y, x2 = lg.x2, y2 = lg.y2
-            if !lg.global, let r = rect {
-                x = x * Double(r.width) + Double(r.minX)
-                x2 = x2 * Double(r.width) + Double(r.minX)
-                y = y * Double(r.height) + Double(r.minY)
-                y2 = y2 * Double(r.height) + Double(r.minY)
-            }
-            x = isSafeNum(x) ? x : 0
-            x2 = isSafeNum(x2) ? x2 : 1
-            y = isSafeNum(y) ? y : 0
-            y2 = isSafeNum(y2) ? y2 : 0
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: x, y: y),
-                end: CGPoint(x: x2, y: y2),
-                options: opts
-            )
-        }
-        else if let rg = g as? RadialGradient {
-            // createRadialGradient (canvas/helper.ts)
-            var x = rg.x, y = rg.y, r = rg.r
-            if !rg.global, let rect = rect {
-                let w = Double(rect.width), h = Double(rect.height)
-                let mn = Swift.min(w, h)
-                x = x * w + Double(rect.minX)
-                y = y * h + Double(rect.minY)
-                r = r * mn
-            }
-            x = isSafeNum(x) ? x : 0.5
-            y = isSafeNum(y) ? y : 0.5
-            r = (r >= 0 && isSafeNum(r)) ? r : 0.5
+        switch GradientGeometry(g, rect: rect) {
+        case .linear(let start, let end):
+            ctx.drawLinearGradient(grad, start: start, end: end, options: opts)
+        case .radial(let center, let radius):
             ctx.drawRadialGradient(
-                grad,
-                startCenter: CGPoint(x: x, y: y), startRadius: 0,
-                endCenter: CGPoint(x: x, y: y), endRadius: CGFloat(r),
-                options: opts
+                grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: opts
             )
+        case nil:
+            break
         }
     }
 
-    private func fillPatternClipped(_ img: CGImage, pattern: Pattern, rule: CGPathFillRule) {
-        ctx.saveGState()
-        ctx.addPath(currentPath)
-        if rule == .evenOdd { ctx.clip(using: .evenOdd) } else { ctx.clip() }
-        tilePattern(img, pattern: pattern)
-        ctx.restoreGState()
+    private func fillPatternClipped(_ img: CGImage, pattern: Pattern, rule: CGPathFillRule, alpha: Double) {
+        paintThroughClip(currentPath, rule: rule, alpha: alpha) {
+            Self.tilePattern(img, pattern: pattern, into: ctx)
+        }
     }
 
-    /// Tile `img` over the current clip region, honoring the pattern's full transform.
+    /// Tile `img` over the clip region of `ctx`, honoring the pattern's full transform. The current user
+    /// space has to be the pattern's, with y down.
     ///
     /// zrender's `createCanvasPattern` (canvas/graphic.ts:81-85) sets the canvas pattern's transform
     /// to `M = translate(x, y) · rotate(rotation) · scale(scaleX, scaleY)`, then tiles the RAW image
@@ -299,8 +367,7 @@ public final class CGRenderer: Renderer {
     /// The canvas `repeat` mode (Pattern.ts: `repeat`/`repeat-x`/`repeat-y`/`no-repeat`) bounds the
     /// per-axis tile range: a non-repeating axis draws a single tile at the pattern origin (local
     /// index 0) instead of tiling across the mapped clip extent.
-    private func tilePattern(_ img: CGImage, pattern: Pattern) {
-        // Callers (`fillPatternClipped` / `strokeWithPaint`) bracket this in save/clip/restore.
+    private static func tilePattern(_ img: CGImage, pattern: Pattern, into ctx: CGContext) {
         let bb = ctx.boundingBoxOfClipPath   // world-space (current user space) clip bounds
         let imgW = CGFloat(img.width), imgH = CGFloat(img.height)
         let sx = CGFloat(pattern.scaleX), sy = CGFloat(pattern.scaleY)
@@ -323,38 +390,87 @@ public final class CGRenderer: Renderer {
         // single tile at the pattern origin (local 0 → the half-open interval [0, imgW) / [0, imgH)).
         let tileX = pattern.`repeat` == .repeat || pattern.`repeat` == .repeatX
         let tileY = pattern.`repeat` == .repeat || pattern.`repeat` == .repeatY
-        let startX = tileX ? (local.minX / imgW).rounded(.down) * imgW : 0
-        let startY = tileY ? (local.minY / imgH).rounded(.down) * imgH : 0
-        let endX = tileX ? local.maxX : imgW
-        let endY = tileY ? local.maxY : imgH
-        var py = startY
-        while py < endY {
-            var px = startX
-            while px < endX {
-                // Draw upright (CGContext.draw paints bottom-up; the surrounding CTM is y-down).
-                ctx.saveGState()
-                ctx.translateBy(x: px, y: py + imgH)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(img, in: CGRect(x: 0, y: 0, width: imgW, height: imgH))
-                ctx.restoreGState()
-                px += imgW
-            }
-            py += imgH
+        // The part to paint, in whole pixels of the image. An axis that does not repeat has one tile, at the
+        // pattern origin.
+        let minX = tileX ? local.minX.rounded(.down) - 1 : 0, maxX = tileX ? local.maxX.rounded(.up) + 1 : imgW
+        let minY = tileY ? local.minY.rounded(.down) - 1 : 0, maxY = tileY ? local.maxY.rounded(.up) + 1 : imgH
+        let width = maxX - minX, height = maxY - minY
+
+        // CGContext.draw paints bottom-up, the surrounding CTM is y-down.
+        ctx.translateBy(x: minX, y: maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        let area = CGRect(x: 0, y: 0, width: width, height: height)
+        let firstTile = CGRect(x: -minX, y: maxY - imgH, width: imgW, height: imgH)
+        if area == firstTile {
+            ctx.draw(img, in: area)
+            return
         }
+
+        // Do not tile with `byTiling` under a scale: it rounds the tile to whole device pixels, which shifts the
+        // pattern and leaves out single pixels.
+        //
+        // How much of a device pixel one image pixel covers. About 1 for a decal.
+        let ctm = ctx.ctm
+        let pixelArea = abs(ctm.a * ctm.d - ctm.b * ctm.c)
+        if pixelArea >= 0.25, width * height <= maxTiledPixels,
+           let tiled = CGContext(
+               data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,
+               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+           ) {
+            // Put the tiles together pixel by pixel and draw the result once.
+            tiled.draw(img, in: firstTile, byTiling: true)
+            if let tiledImage = tiled.makeImage() { ctx.draw(tiledImage, in: area) }
+            return
+        }
+
+        // A tile smaller than one device pixel is a flat color, whatever its exact size.
+        if imgW * imgH * pixelArea < 1 {
+            ctx.draw(scaledDown(img, width: 1, height: 1), in: area)
+            return
+        }
+
+        // A picture that is scaled down has many more pixels than the area to paint: draw its tiles one by one.
+        // Two tiles share the device pixels at their common edge. Added up, their coverages are 1 again.
+        // iOS scales the whole picture again for every tile. Twice the size on the screen keeps it as sharp.
+        let small = scaledDown(
+            img, width: (imgW * 2 * hypot(ctm.a, ctm.b)).rounded(.up), height: (imgH * 2 * hypot(ctm.c, ctm.d)).rounded(.up)
+        )
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setBlendMode(.plusLighter)
+        let columns = Int((-firstTile.minX / imgW).rounded(.down))...Int(((width - firstTile.minX) / imgW).rounded(.up))
+        let rows = Int((-firstTile.minY / imgH).rounded(.down))...Int(((height - firstTile.minY) / imgH).rounded(.up))
+        for row in rows where tileY || row == 0 {
+            for column in columns where tileX || column == 0 {
+                let tile = firstTile.offsetBy(dx: CGFloat(column) * imgW, dy: CGFloat(row) * imgH)
+                if tile.intersects(area) { ctx.draw(small, in: tile) }
+            }
+        }
+        ctx.endTransparencyLayer()
     }
+
+    /// `img` with at most the given number of pixels in each direction.
+    private static func scaledDown(_ img: CGImage, width: CGFloat, height: CGFloat) -> CGImage {
+        let width = min(width, CGFloat(img.width)), height = min(height, CGFloat(img.height))
+        guard let context = CGContext(
+            data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return img }
+        context.interpolationQuality = .high
+        context.draw(img, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? img
+    }
+
+    /// 64 MB.
+    private static let maxTiledPixels: CGFloat = 4096 * 4096
 
     /// Resolve a `Pattern`'s image (`ImageSource`: a URL / file path / data-URI string, or an
     /// already-decoded native image) to a `CGImage`.
-    /// SVG patterns remain the deferred renderer seam (CONVENTIONS §9).
-    private func resolvePatternImage(_ pattern: Pattern) -> CGImage? {
+    /// An SVG pattern (`svgElement`) is not drawn, upstream's canvas painter does not either.
+    private static func resolvePatternImage(_ pattern: Pattern) -> CGImage? {
         switch pattern.image {
         case .url(let s):
-            // Route through the platform `loadImage` seam. NativePainter installs the native backing
-            // (`installNativePlatformAPI`), whose `loadImage` synchronously decodes the string source
-            // via `loadCGImage` and returns the `CGImage` as the opaque `ImageLike` handle. Fall back to
-            // the direct `loadCGImage` decode when the seam is still the nil-returning stub, so pattern
-            // fills do not depend on a `CALayerPainter` having been constructed first (its `init` is what
-            // installs the native backing).
+            // Fall back to `loadCGImage` for a platform API that has no `loadImage`, so pattern fills do not
+            // depend on `installNativePlatformAPI`.
             return asCGImage(platformApi.loadImage(s, {}, {})) ?? loadCGImage(s)
         case .image(let like):
             return asCGImage(like)
@@ -402,7 +518,7 @@ public final class CGRenderer: Renderer {
         // `kCTForegroundColorFromContextAttributeName` makes CTLineDraw honor the context's fill/stroke
         //   color (set below via setFillColor/setStrokeColor). Without it, Core Text bakes in its default
         //   BLACK foreground and ignores the context color — every glyph would render black regardless of
-        //   `style.fill`. (Was the cause of all text — pie inside labels, axis labels — rendering black.)
+        //   `style.fill`.
         let attr = NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
@@ -436,6 +552,9 @@ public final class CGRenderer: Renderer {
         // Glyphs are authored y-up; flip the text matrix so they render upright in the y-down CTM.
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+        ctx.setLineCap(style.lineCap)
+        ctx.setLineJoin(style.lineJoin)
+        ctx.setMiterLimit(CGFloat(style.miterLimit))
 
         let drawFill = {
             if let fill = style.fill {
@@ -479,12 +598,16 @@ public final class CGRenderer: Renderer {
     ///   the painter brackets each element in save/restore, so clip removal is handled there.
     public func setClip(_ path: PathRebuilder?) {
         guard let path = path as? CGPathRebuilder else { return }
-        ctx.addPath(path.path)
-        ctx.clip()
+        setClipPath(path.path)
     }
 
     /// Clip to an explicit CGPath at the current CTM (convenience used by the painter).
     public func setClipPath(_ cgPath: CGPath, rule: CGPathFillRule = .winding) {
+        if cgPath.isEmpty {
+            // Canvas clips everything away; Core Graphics would leave the clip unchanged.
+            ctx.clip(to: .zero)
+            return
+        }
         ctx.addPath(cgPath)
         if rule == .evenOdd {
             ctx.clip(using: .evenOdd)
@@ -506,25 +629,27 @@ public final class CGRenderer: Renderer {
     // MARK: - 7. Opacity
 
     public func opacity(_ alpha: Double) {
+        _state.alpha = alpha
         ctx.setAlpha(CGFloat(alpha))
     }
 
     // MARK: - 8. Shadow
 
     public func shadow(_ shadow: ShadowStyle?) {
+        _state.hasShadow = shadow != nil
         guard let shadow = shadow else {
             // Clear shadow.
             ctx.setShadow(offset: .zero, blur: 0, color: nil)
             return
         }
-        // the shadow offset is taken in device space, so under a y-down (flipped)
-        //   CTM a positive canvas `shadowOffsetY` (downward) is negated below to stay downward
-        //   on screen. The blur is not CTM-scaled (canvas `shadowBlur` is in device px — an
-        //   acceptable match for dpr-scaled rendering; revisit for non-uniform CTM scale).
+        // Canvas and Core Graphics both take the shadow in device pixels, independent of the current
+        // transform, so scale it by the device pixel ratio as upstream does (canvas/graphic.ts
+        // `ctx[propName] = ctx.dpr * style[propName]`). Device space is y-up: under a y-down
+        // (flipped) CTM a positive canvas `shadowOffsetY`, downward, has to be negated.
         let oy = self.flipped ? -shadow.offsetY : shadow.offsetY
         ctx.setShadow(
-            offset: CGSize(width: CGFloat(shadow.offsetX), height: CGFloat(oy)),
-            blur: CGFloat(shadow.blur),
+            offset: CGSize(width: shadow.offsetX * deviceScale, height: oy * deviceScale),
+            blur: CGFloat(shadow.blur * deviceScale),
             color: shadow.color
         )
     }
@@ -566,8 +691,59 @@ public final class CGRenderer: Renderer {
 
     // MARK: - GState bracketing (used by the painter per element)
 
-    public func save() { ctx.saveGState() }
-    public func restore() { ctx.restoreGState() }
+    public func save() {
+        _savedStates.append(_state)
+        ctx.saveGState()
+    }
+
+    public func restore() {
+        if let saved = _savedStates.popLast() { _state = saved }
+        ctx.restoreGState()
+    }
+}
+
+// MARK: - Gradient geometry
+
+/// Where a gradient runs, in the space of the painted path.
+private enum GradientGeometry {
+    case linear(start: CGPoint, end: CGPoint)
+    case radial(center: CGPoint, radius: CGFloat)
+
+    /// `createLinearGradient` / `createRadialGradient` (canvas/helper.ts). `rect` is the element-local
+    /// bounding rect the relative (`!global`) coordinates refer to.
+    init?(_ g: Gradient, rect: CGRect?) {
+        if let lg = g as? LinearGradient {
+            var x = lg.x, y = lg.y, x2 = lg.x2, y2 = lg.y2
+            if !lg.global, let r = rect {
+                x = x * Double(r.width) + Double(r.minX)
+                x2 = x2 * Double(r.width) + Double(r.minX)
+                y = y * Double(r.height) + Double(r.minY)
+                y2 = y2 * Double(r.height) + Double(r.minY)
+            }
+            x = isSafeNum(x) ? x : 0
+            x2 = isSafeNum(x2) ? x2 : 1
+            y = isSafeNum(y) ? y : 0
+            y2 = isSafeNum(y2) ? y2 : 0
+            self = .linear(start: CGPoint(x: x, y: y), end: CGPoint(x: x2, y: y2))
+        }
+        else if let rg = g as? RadialGradient {
+            var x = rg.x, y = rg.y, r = rg.r
+            if !rg.global, let rect = rect {
+                let w = Double(rect.width), h = Double(rect.height)
+                let mn = Swift.min(w, h)
+                x = x * w + Double(rect.minX)
+                y = y * h + Double(rect.minY)
+                r = r * mn
+            }
+            x = isSafeNum(x) ? x : 0.5
+            y = isSafeNum(y) ? y : 0.5
+            r = (r >= 0 && isSafeNum(r)) ? r : 0.5
+            self = .radial(center: CGPoint(x: x, y: y), radius: CGFloat(r))
+        }
+        else {
+            return nil
+        }
+    }
 }
 
 // MARK: - Style flattening (PathStyleProps -> PaintStyle)
@@ -624,8 +800,38 @@ public extension PaintStyle {
     }
 }
 
-/// Resolve a `ZRColor` to a `CGColor`. Solid string colors only this phase; gradients &
-/// patterns return `nil` (skipped). The string `'none'` (no paint) also returns `nil`.
+public extension PaintStyle {
+
+    /// The paint of `path` in its own coordinate space: its style plus what only the element knows.
+    /// `nil` when the path has no style.
+    static func from(_ path: Path) -> PaintStyle? {
+        guard let style = path.pathStyle else { return nil }
+        var out = from(style)
+
+        // strokeNoScale: the stroke keeps its authored width and dash whatever the element's scale
+        // (upstream `bindPathAndTextCommonStyle` and dashStyle.ts `getLineDash`). The element's
+        // transform is on the CTM when the path is stroked, so divide by its scale to cancel it —
+        // otherwise a symbol built as a 2×2 shape scaled by size/2 would stroke size/2× too thick.
+        if style.strokeNoScale == true {
+            let lineScale = path.getLineScale()
+            if lineScale > 1e-10 && lineScale != 1 {
+                out.lineWidth /= lineScale
+                out.lineDash = out.lineDash?.map { $0 / lineScale }
+                out.lineDashOffset /= lineScale
+            }
+        }
+
+        // zrender resolves gradient coordinates against the element's LOCAL bounding rect
+        // (canvas/graphic.ts `rect = el.getBoundingRect()`), the space of the replayed geometry.
+        if out.fillGradient != nil || out.strokeGradient != nil, let br = path.getBoundingRect() {
+            out.boundingRect = CGRect(x: br.x, y: br.y, width: br.width, height: br.height)
+        }
+        return out
+    }
+}
+
+/// Resolve a `ZRColor` to a `CGColor`. Solid string colors only; gradients & patterns return `nil`
+/// (see `resolvePaintObject`). The string `'none'` (no paint) also returns `nil`.
 func resolveColor(_ c: ZRColor?, multiplyAlpha: Double) -> CGColor? {
     guard let c = c else { return nil }
     switch c {
@@ -676,8 +882,7 @@ private let _cgImageDecodeCache = NSCache<NSString, CGImage>()
 #endif
 
 /// Decode a `string` image source (file path or `data:` URI) to a `CGImage` via ImageIO.
-/// TODO: this is the `string` arm of zrender's `ImageLike | string`; remote URL loading
-/// (`platform.loadImage`) and the cached `ImageLike` handle are the deferred renderer seam.
+/// TODO: a remote (http) URL gives `nil`. An app can load it itself in `platform.loadImage`.
 /// (public: shared with RasterizerPainter's image/pattern resolution.)
 public func loadCGImage(_ src: String) -> CGImage? {
     #if canImport(ImageIO)
@@ -726,7 +931,7 @@ public func loadCGImage(_ src: String) -> CGImage? {
 public extension TextStyle {
 
     /// Flatten a `TSpanStyleProps` into a Core Text paint descriptor. Resolves fill / stroke
-    /// (solid colors only — gradient/pattern text is a deferred note) and the font fields.
+    /// (solid colors only) and the font fields.
     static func from(_ s: TSpanStyleProps) -> TextStyle {
         var out = TextStyle()
         out.font = s.font
@@ -739,9 +944,12 @@ public extension TextStyle {
         let strokeOpacity = s.strokeOpacity ?? 1
         out.fill = resolveColor(s.fill, multiplyAlpha: fillOpacity)
         out.stroke = resolveColor(s.stroke, multiplyAlpha: strokeOpacity)
-        // TODO: gradient/pattern text fill (s.fill == .linearGradient/.radialGradient/.pattern)
-        //   is not painted — resolveColor returns nil for those arms (canvas supports it, deferred).
+        // Gradient / pattern text is not painted. Upstream's canvas painter does not support it either:
+        // `brushText` never assigns the gradient, so the text takes whatever fillStyle was set before.
         out.lineWidth = s.lineWidth ?? 1
+        out.lineCap = mapLineCap(s.lineCap)
+        out.lineJoin = mapLineJoin(s.lineJoin)
+        out.miterLimit = s.miterLimit ?? 10
         out.lineDashOffset = s.lineDashOffset ?? 0
         switch s.lineDash {
         case .some(.values(let values)) where !values.isEmpty:
@@ -757,121 +965,6 @@ public extension TextStyle {
         out.textBaseline = s.textBaseline
         out.strokeFirst = s.strokeFirst ?? false
         return out
-    }
-
-    /// Build a `CTFont` from the resolved fields, preferring the discrete `fontSize`/`fontFamily`
-    /// over the CSS `font` shorthand (which is parsed as a fallback by `parseCSSFont`).
-    func makeCTFont() -> CTFont {
-        var size = fontSize ?? 0
-        var family = fontFamily
-        var bold = self.bold
-        var italic = self.italic
-
-        if (size == 0 || family == nil), let f = font {
-            let parsed = parseCSSFont(f)
-            if size == 0 { size = parsed.size }
-            if family == nil { family = parsed.family }
-            bold = bold || parsed.bold
-            italic = italic || parsed.italic
-        }
-        if size == 0 { size = DEFAULT_FONT_SIZE }
-        let resolvedFamily = family ?? DEFAULT_FONT_FAMILY
-
-        var base = makeBaseFont(resolvedFamily, size: CGFloat(size))
-        // Apply bold / italic symbolic traits where the family doesn't already encode them.
-        var traits: CTFontSymbolicTraits = []
-        if bold { traits.insert(.traitBold) }
-        if italic { traits.insert(.traitItalic) }
-        if !traits.isEmpty,
-           let styled = CTFontCreateCopyWithSymbolicTraits(base, CGFloat(size), nil, traits, traits) {
-            base = styled
-        }
-        return base
-    }
-}
-
-/// Map a generic CSS family (sans-serif/serif/monospace) to a concrete font, else create by name;
-/// falls back to the system font.
-func makeBaseFont(_ family: String, size: CGFloat) -> CTFont {
-    let lower = family.lowercased()
-    // Generic families → platform system / standard faces.
-    if lower.contains("sans-serif") || lower.isEmpty {
-        // DELIBERATE: the CSS generic `sans-serif` (zrender's DEFAULT_FONT_FAMILY) resolves to
-        // HELVETICA, not the platform UI font — that is what the reference implementation does, and
-        // measured metrics confirm it: at 12px "2015/1/9" advances 46.7109pt under Helvetica, matching
-        // the browser oracle exactly, versus 48.30 under the system font (San Francisco).
-        //
-        // This is a product-level choice, so it is recorded rather than assumed. The system font makes
-        // charts look native but makes every text-driven layout — legend sizing, grid.containLabel,
-        // label truncation, calculateCategoryInterval's tick thinning — land on different values than
-        // the library this is a port OF. Measured over the 709-slot structural sweep against the
-        // previous state: Helvetica nets +1326 badness improvement (39 slots better / 51 worse, and the
-        // regressions are dominated by low-severity paint-order ripples — custom-error-scatter for
-        // instance stays 184/184 elements with zero unmatched — while the wins are real label-set
-        // convergence: grid-multiple 218→44, area-rainfall 122→44). The system font scored net −1928.
-        // The pixel oracle agrees: area-rainfall 22.58%→21.98%, grid-multiple 5.34%→4.63%,
-        // pie-simple 1.62%→1.22%, candlestick-sh-2015 unchanged.
-        //
-        // An embedder that wants the native look should set `textStyle.fontFamily` in the option
-        // rather than changing this generic mapping.
-        return CTFontCreateWithName("Helvetica" as CFString, size, nil)
-    }
-    if lower.contains("monospace") || lower.contains("mono") {
-        return CTFontCreateWithName("Menlo" as CFString, size, nil)
-    }
-    if lower.contains("serif") {
-        return CTFontCreateWithName("Times New Roman" as CFString, size, nil)
-    }
-    // Named family (strip quotes / take the first comma-separated candidate). Core Text silently
-    // substitutes Helvetica when a requested face is unavailable. CSS canvas does not: a valid font
-    // shorthand whose sole named family is missing falls through to the browser's default serif face.
-    // Detect Core Text's substitution and use Times New Roman, matching WebKit's canvas fallback.
-    let first = family.split(separator: ",").first.map(String.init) ?? family
-    let name = first.trimmingCharacters(in: CharacterSet(charactersIn: " '\""))
-    let requested = CTFontCreateWithName(name as CFString, size, nil)
-    let resolvedFamily = (CTFontCopyFamilyName(requested) as String).lowercased()
-    let requestedName = name.lowercased()
-    if !resolvedFamily.contains(requestedName) && !requestedName.contains(resolvedFamily) {
-        return CTFontCreateWithName("Times New Roman" as CFString, size, nil)
-    }
-    return requested
-}
-
-/// Parse a CSS font shorthand ("[style] [variant] [weight] <size>px [/lh] <family>") into the
-/// subset Core Text needs. note: a narrow parser — it scans for the `…px` size token, bold/
-/// italic keywords before it, and treats the remainder as the family (no line-height, %, em, etc.).
-func parseCSSFont(_ font: String) -> (size: Double, family: String?, bold: Bool, italic: Bool) {
-    let tokens = font.split(separator: " ").map(String.init)
-    var size: Double = 0
-    var bold = false
-    var italic = false
-    var sizeIndex = -1
-    for (i, tok) in tokens.enumerated() {
-        let t = tok.lowercased()
-        if t.hasSuffix("px") {
-            // `12px` or `12px/14` (line-height) — take the numeric prefix.
-            let num = t.dropLast(2).split(separator: "/").first.map(String.init) ?? ""
-            if let v = Double(num) { size = v; sizeIndex = i }
-        }
-        else if sizeIndex < 0 {
-            if t == "bold" || t == "bolder" { bold = true }
-            else if t == "italic" || t == "oblique" { italic = true }
-            else if let w = Double(t), w >= 600 { bold = true }
-        }
-    }
-    var family: String?
-    if sizeIndex >= 0 && sizeIndex + 1 < tokens.count {
-        family = tokens[(sizeIndex + 1)...].joined(separator: " ")
-    }
-    return (size, family, bold, italic)
-}
-
-/// `FontWeight` → bold predicate (bold / bolder, or a numeric weight ≥ 600).
-func fontWeightIsBold(_ w: FontWeight) -> Bool {
-    switch w {
-    case .bold, .bolder: return true
-    case .normal, .lighter: return false
-    case .number(let n): return n >= 600
     }
 }
 

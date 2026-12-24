@@ -30,8 +30,7 @@ import ZRenderKit
 //   import * as graphic from '../../util/graphic';
 //     -> `graphic.Group` / `graphic.Text` / `graphic.Rect` = ZRenderKit `Group` / `ZRText` / `Rect`.
 //        `graphic.updateProps` = `updateProps` (animation/basicTransition.swift).
-//        `graphic.createIcon` is NOT ported (util/graphic note); reproduced minimally as
-//        `scrollLegendCreateIcon` below (path:// / makePath branch — the only branch page icons use).
+//        `graphic.createIcon` -> `scrollLegendCreateIcon` below.
 //   import * as layoutUtil from '../../util/layout';               -> `layout.box` (util/layout.swift).
 //   import LegendView from './LegendView';                         -> `LegendView` (the base class).
 //   import { LegendSelectorButtonOption } from './LegendModel';    -> (type-only; `[Any]?`).
@@ -85,7 +84,7 @@ open class ScrollableLegendView: LegendView {
     // private _controllerGroup: graphic.Group;
     private var _controllerGroup: Group!
 
-    // private _currentIndex: number = 0;  (only read by the DEFERRED page-scroll interaction)
+    // private _currentIndex: number = 0;  (never read, as upstream)
     private var _currentIndex: Double = 0
 
     // private _showController: boolean;
@@ -186,16 +185,15 @@ open class ScrollableLegendView: LegendView {
         let iconArr = (icons[orientName] as? [Any]) ?? []
         let iconStr = (iconArr.count > iconIdx ? (iconArr[iconIdx] as? String) : nil) ?? ""
 
-        let icon = scrollLegendCreateIcon(
-            iconStr,
-            BoundingRect(-pageIconSizeArr[0] / 2, -pageIconSizeArr[1] / 2, pageIconSizeArr[0], pageIconSizeArr[1])
-        )
+        guard let icon = createIcon(
+            iconStr, nil, BoundingRect(-pageIconSizeArr[0] / 2, -pageIconSizeArr[1] / 2, pageIconSizeArr[0], pageIconSizeArr[1])
+        ) else { return }
         // icon.name = name;
         icon.name = name
         // onclick: zrUtil.bind(self._pageGo, self, pageDataIndexName, legendModel, api)
         //   The scroll view always renders a ScrollableLegendModel; cast to satisfy `_pageGo`.
         let scrollModel = legendModel as? ScrollableLegendModel
-        _ = icon.on("click", { [weak self] _, _ in
+        _ = icon.on("click", { [weak self, weak scrollModel] _, _ in
             if let scrollModel = scrollModel {
                 self?._pageGo(pageDataIndexName, scrollModel, api)
             }
@@ -227,11 +225,11 @@ open class ScrollableLegendView: LegendView {
             layout.box(
                 "horizontal",
                 selectorGroup,
-                scrollLegendAsDouble(legendModel.get("selectorItemGap", true)) ?? 0
+                number.optionNumber(legendModel.get("selectorItemGap", true)) ?? 0
             )
         }
 
-        let selectorButtonGap = scrollLegendAsDouble(legendModel.get("selectorButtonGap", true)) ?? 0
+        let selectorButtonGap = number.optionNumber(legendModel.get("selectorButtonGap", true)) ?? 0
         let selectorRect = selectorGroup.getBoundingRect() ?? BoundingRect(0, 0, 0, 0)
         var selectorPos: [Double] = [-selectorRect.x, -selectorRect.y]
 
@@ -311,7 +309,7 @@ open class ScrollableLegendView: LegendView {
         layout.box(
             (legendModel.get("orient") as? String) ?? "horizontal",
             contentGroup,
-            scrollLegendAsDouble(legendModel.get("itemGap")) ?? 0,
+            number.optionNumber(legendModel.get("itemGap")) ?? 0,
             orientIdx == 0 ? nil : maxSize.width,
             orientIdx == 0 ? maxSize.height : nil
         )
@@ -321,7 +319,7 @@ open class ScrollableLegendView: LegendView {
         layout.box(
             "horizontal",
             controllerGroup,
-            scrollLegendAsDouble(legendModel.get("pageButtonItemGap", true)) ?? 0
+            number.optionNumber(legendModel.get("pageButtonItemGap", true)) ?? 0
         )
 
         let contentRect = contentGroup.getBoundingRect() ?? BoundingRect(0, 0, 0, 0)
@@ -341,8 +339,8 @@ open class ScrollableLegendView: LegendView {
         var containerPos: [Double] = [0, 0]
         var controllerPos: [Double] = [-controllerRect.x, -controllerRect.y]
         // const pageButtonGap = retrieve2(get('pageButtonGap', true), get('itemGap', true));
-        let pageButtonGap = scrollLegendAsDouble(legendModel.get("pageButtonGap", true))
-            ?? scrollLegendAsDouble(legendModel.get("itemGap", true)) ?? 0
+        let pageButtonGap = number.optionNumber(legendModel.get("pageButtonGap", true))
+            ?? number.optionNumber(legendModel.get("itemGap", true)) ?? 0
 
         // Place containerGroup, controllerGroup and contentGroup.
         if showController {
@@ -452,11 +450,10 @@ open class ScrollableLegendView: LegendView {
         // each(['pagePrev', 'pageNext'], ...)
         for name in ["pagePrev", "pageNext"] {
             let canJump = (name == "pagePrev" ? pageInfo.pagePrevDataIndex : pageInfo.pageNextDataIndex) != nil
-            if let icon = controllerGroup.childOfName(name) as? Path {
+            if let icon = controllerGroup.childOfName(name) as? Displayable {
                 // icon.setStyle('fill', canJump ? pageIconColor : pageIconInactiveColor);
                 let colorKey = canJump ? "pageIconColor" : "pageIconInactiveColor"
-                icon.pathStyle.fill = scrollLegendZRColor(legendModel.get(colorKey, true))
-                icon.dirtyStyle()
+                icon.setStyle("fill", legendModel.get(colorKey, true))
                 // icon.cursor = canJump ? 'pointer' : 'default';
                 icon.cursor = canJump ? "pointer" : "default"
             }
@@ -499,7 +496,7 @@ open class ScrollableLegendView: LegendView {
     // _getPageInfo(legendModel): PageInfo
     private func _getPageInfo(_ legendModel: LegendModel) -> ScrollPageInfo {
         // const scrollDataIndex = legendModel.get('scrollDataIndex', true);
-        let scrollDataIndex = scrollLegendAsDouble(legendModel.get("scrollDataIndex", true)) ?? 0
+        let scrollDataIndex = number.optionNumber(legendModel.get("scrollDataIndex", true)) ?? 0
         let contentGroup = self.getContentGroup()
         let containerRectSize = self._containerRectSize ?? 0
         let orientIdx = Int(legendModel.getOrient().index)
@@ -622,9 +619,8 @@ open class ScrollableLegendView: LegendView {
 
 // ============================================================================
 // __legendDataIndex side table — upstream augments the item Element with `__legendDataIndex`.
-//   Element is not dynamically extensible in Swift, so the value lives in an inner-store table keyed
-//   by element identity. `LegendView._createItem` writes it via `legendItemDataIndexInner`; the
-//   scrollable view reads it via `legendItemDataIndex`.
+//   `LegendView._createItem` writes it via `legendItemDataIndexInner`; the scrollable view reads it via
+//   `legendItemDataIndex`.
 // ============================================================================
 final class LegendDataIndexBox { var value: Double? = nil }
 let legendItemDataIndexInner: (Element) -> LegendDataIndexBox = model.makeInner { LegendDataIndexBox() }
@@ -633,46 +629,18 @@ func legendItemDataIndex(_ el: Element) -> Double? {
 }
 
 // ============================================================================
-// note helpers — reproduce out-of-phase sibling APIs / JS idioms so the scroll legend compiles.
+// Helpers that are not part of ScrollableLegendView.ts.
 // ============================================================================
-
-// Faithful minimal reproduction of `graphic.createIcon` (util/graphic.ts) — path:// / SVG-path branch
-//   only (the branch the built-in page icons use). The 'image://' branch (ZRImage) is out of scope.
-//   upstream: makePath(iconStr.replace('path://', ''), {rectHover: true, style: {strokeNoScale: true}},
-//     rect, 'center'); onclick wiring is DEFERRED (interaction).
-private func scrollLegendCreateIcon(_ iconStr: String, _ rect: BoundingRect) -> SVGPath {
-    let pathData = iconStr.hasPrefix("path://") ? String(iconStr.dropFirst("path://".count)) : iconStr
-    let path = ZRenderKit.makePath(pathData, nil, rect, "center")
-    // style: { strokeNoScale: true }
-    path.pathStyle.strokeNoScale = true
-    path.dirtyStyle()
-    return path
-}
 
 // `pageIconSize` is `number | [number, number]`. Returns [width, height] (Int-vs-Double coerced).
 private func scrollLegendPageIconSizeArr(_ v: Any?) -> [Double] {
     if let arr = v as? [Any] {
-        let w = scrollLegendAsDouble(arr.count > 0 ? arr[0] : nil) ?? 0
-        let h = scrollLegendAsDouble(arr.count > 1 ? arr[1] : nil) ?? 0
+        let w = number.optionNumber(arr.count > 0 ? arr[0] : nil) ?? 0
+        let h = number.optionNumber(arr.count > 1 ? arr[1] : nil) ?? 0
         return [w, h]
     }
-    let d = scrollLegendAsDouble(v) ?? 0
+    let d = number.optionNumber(v) ?? 0
     return [d, d]
-}
-
-/// Coerce an option-bag number that may be boxed as `Int` OR `Double` (the recurring Int-vs-Double
-/// trap: `as? Double` returns nil on an Int literal).
-private func scrollLegendAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
-}
-
-/// Bridge a dynamic style-bag color value to `ZRColor` for a page-icon fill. Delegates to the shared
-///   gradient/pattern-aware paint bridge so `pageIconColor`/`pageIconInactiveColor` may be a solid
-///   string, a linear/radial gradient object, or an image pattern (not only string hex colors).
-private func scrollLegendZRColor(_ v: Any?) -> ZRenderKit.ZRColor? {
-    return zrPaintFromStyleValue(v)
 }
 
 // export default ScrollableLegendView; -> `open class ScrollableLegendView` above.

@@ -174,13 +174,18 @@ open class Transformable {
         // 保存这个变换矩阵
         self.transform = m
 
-        self.transform = self._resolveGlobalScaleRatio(m!)
+        if self.globalScaleRatio != 1 {
+            m = self._resolveGlobalScaleRatio(m!)
+            self.transform = m
+        }
 
-        self.invTransform = self.invTransform ?? matrix.create()
         // upstream: matrix.invert(this.invTransform, m) — return discarded; on a singular
         // matrix invert leaves `out` untouched, so we only overwrite when it succeeds.
-        if let inv = matrix.invert(self.transform!) {
+        if let inv = matrix.invert(m!) {
             self.invTransform = inv
+        }
+        else if self.invTransform == nil {
+            self.invTransform = matrix.create()
         }
     }
 

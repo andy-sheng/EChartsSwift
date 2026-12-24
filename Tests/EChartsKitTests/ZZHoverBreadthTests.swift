@@ -21,13 +21,6 @@ final class ZZHoverBreadthTests: XCTestCase {
         return found
     }
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(ScatterSeriesModel.self)
-        ComponentModel.registerClass(PieSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-    }
-
     // Center of a symbol/path element: its bounding rect center. Symbols carry no transform (position is
     // baked into the shape's absolute coords), so the local bounding rect is already grid-global.
     private func boundingCenter(_ el: Element) -> (Double, Double)? {

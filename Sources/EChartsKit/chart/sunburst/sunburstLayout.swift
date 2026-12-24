@@ -55,19 +55,13 @@ public func sunburstLayout(
         // upstream typed callback param `seriesModel: SunburstSeriesModel`.
         let seriesModel = seriesModelBase as! SunburstSeriesModel
 
-        var center = seriesModel.get("center")
-        var radius = seriesModel.get("radius")
+        let center = seriesModel.get("center")
+        let radius = seriesModel.get("radius")
 
         // if (!zrUtil.isArray(radius)) { radius = [0, radius]; }
-        if !util.isArray(radius) {
-            radius = [0, radius as Any] as [Any]
-        }
+        let radiusArr = util.isArray(radius) ? number.optionPair(radius) : [0.0, radius]
         // if (!zrUtil.isArray(center)) { center = [center, center]; }
-        if !util.isArray(center) {
-            center = [center as Any, center as Any] as [Any]
-        }
-        let radiusArr = (radius as? [Any]) ?? [0, "75%"]
-        let centerArr = (center as? [Any]) ?? ["50%", "50%"]
+        let centerArr = number.optionPair(center)
 
         let width = api.getWidth()
         let height = api.getHeight()
@@ -110,9 +104,9 @@ public func sunburstLayout(
         // const rPerLevel = (r - r0) / (levels || 1);
         let rPerLevel = (r - r0) / ((levels == 0 || levels.isNaN) ? 1 : levels)
 
-        let clockwise = (seriesModel.get("clockwise") as? Bool) ?? true
+        let clockwise = number.jsTruthy(seriesModel.get("clockwise"))
 
-        let stillShowZeroSum = (seriesModel.get("stillShowZeroSum") as? Bool) ?? false
+        let stillShowZeroSum = number.jsTruthy(seriesModel.get("stillShowZeroSum"))
 
         // const dir = clockwise ? 1 : -1;
         let dir: Double = clockwise ? 1 : -1
@@ -122,8 +116,9 @@ public func sunburstLayout(
          * @return increased angle
          */
         // upstream declares `const renderNode = function (node, startAngle) { ... }` (recursive).
-        var renderNode: ((TreeNode?, Double) -> Double)!
-        renderNode = { node, startAngle in
+        // note (ownership, PORTING §17): a nested func. A closure stored in the variable it calls keeps itself,
+        //   and with it the tree, alive forever.
+        func renderNode(_ node: TreeNode?, _ startAngle: Double) -> Double {
             // if (!node) { return; }
             //   (unreachable for real children — kept faithful; upstream returns undefined here.)
             guard let node = node else { return 0 }

@@ -9,11 +9,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ScatterLineFamilyRenderTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EffectScatterSeriesModel.self)
-        ComponentModel.registerClass(LinesSeriesModel.self)
-    }
 
     func testEffectScatterRendersOneSymbolPerDatum() {
         let ec = ECharts(width: 400, height: 300)

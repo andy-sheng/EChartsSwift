@@ -11,16 +11,12 @@ import ZRenderKit
 //     CoordinateSystemDataCoord
 // } from '../util/types';                                             -> util/types.swift
 //   NullUndefined collapses to Optional (CONVENTIONS §6).
-// import Axis from './Axis';                                          -> Axis (coord/Axis.swift, sibling this phase; type-only here)
+// import Axis from './Axis';                                          -> Axis (coord/Axis.swift)
 // import { BoundingRect } from '../util/graphic';                    -> BoundingRect (ZRenderKit)
 // import { MatrixArray } from 'zrender/src/core/matrix';             -> MatrixArray (ZRenderKit)
 // import ComponentModel from '../model/Component';                   -> ComponentModel (this module)
 // import { RectLike } from 'zrender/src/core/BoundingRect';          -> RectLike (ZRenderKit)
-// import type { PrepareCustomInfo } from '../chart/custom/CustomSeries';
-
-// PrepareCustomInfo (chart/custom/CustomSeries.ts) is a chart-view function type. The real typealias
-//   now lives in chart/custom/CustomSeries.swift (Phase 26). The `prepareCustoms` property below is
-//   typed against that function type.
+// import type { PrepareCustomInfo } from '../chart/custom/CustomSeries';  -> chart/custom/CustomSeries.swift
 
 
 public protocol CoordinateSystemCreator {
@@ -147,7 +143,7 @@ public protocol CoordinateSystemMaster: AnyObject {
     func getRect() -> RectLike?
 }
 // `model` / `boxCoordinateSystem` / `update` / `convert*` / `getAxes` / `axisPointerEnabled`
-//   / `getTooltipAxes` / `getRect` are upstream-optional (`?`). Modeled as protocol requirements with
+//   / `getTooltipAxes` are upstream-optional (`?`). Modeled as protocol requirements with
 //   nil / no-op defaults so conformers may omit them (Swift has no optional protocol members).
 public extension CoordinateSystemMaster {
     var model: ComponentModel? { get { nil } set {} }
@@ -165,7 +161,8 @@ public extension CoordinateSystemMaster {
     func getAxes() -> [Axis]? { nil }
     var axisPointerEnabled: Bool? { nil }
     func getTooltipAxes(_ dim: DimensionName) -> (baseAxes: [Axis], otherAxes: [Axis])? { nil }
-    func getRect() -> RectLike? { nil }
+    // `getRect` has no default, because Swift would prefer the default to the method of the class
+    //   in `(coordSys as? Grid)?.getRect()`, where the result is optional.
 }
 
 /**

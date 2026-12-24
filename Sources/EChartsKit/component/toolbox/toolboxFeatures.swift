@@ -60,11 +60,7 @@ public final class ToolboxDataViewPresentation {
 
 private func dataViewString(_ value: Any?) -> String {
     guard let value, !(value is NSNull) else { return "" }
-    if let string = value as? String { return string }
-    if let numberValue = value as? NSNumber {
-        return number.jsNumberString(numberValue.doubleValue)
-    }
-    return String(describing: value)
+    return number.jsString(value)
 }
 
 private func dataViewValues(_ value: Any?) -> [String] {
@@ -146,7 +142,7 @@ open class ToolboxDataViewFeature: ToolboxFeature {
         let model = self.model!
         let lang = (model.get("lang") as? [String]) ?? []
         let title = lang.first ?? (model.get("title") as? String) ?? "Data View"
-        let readOnly = (model.get("readOnly") as? Bool) ?? false
+        let readOnly = number.jsTruthy(model.get("readOnly"))
         let presentation = ToolboxDataViewPresentation(
             title: title, lang: lang, readOnly: readOnly, content: dataViewContent(ecModel)
         ) { editedContent in
@@ -288,6 +284,9 @@ open class ToolboxRestoreFeature: ToolboxFeature {
 // feature/MagicType.ts — class MagicType extends ToolboxFeature
 // ════════════════════════════════════════════════════════════════════════════════════════════
 
+// const INNER_STACK_KEYWORD = '__ec_magicType_stack__' as const;
+public let TOOLBOX_MAGIC_STACK_KEYWORD = "__ec_magicType_stack__"
+
 // const ICON_TYPES = ['line', 'bar', 'stack'];
 let TOOLBOX_MAGICTYPE_ICON_TYPES = ["line", "bar", "stack"]
 // const radioTypes = [ ['line', 'bar'], ['stack'] ];
@@ -330,14 +329,13 @@ open class ToolboxMagicTypeFeature: ToolboxFeature {
         return opt
     }
 
-    // onclick(ecModel, api, type) — builds the `newOption` that swaps every convertible series to
-    //   `type` and dispatches `changeMagicType`. PORT REDUCTION: the per-series `seriesOptGenreator`
-    //   (data/stack/markPoint/markLine carry-over + boundaryGap flip) is factored into the shared
-    //   `computeMagicTypeOption(ecModel, targetType)` (toolboxAction.swift) — see its header for the
-    //   documented scope (line↔bar + stack/tiled; data/marker carry-over deferred). The
-    //   `radioTypes`/`setIconStatus` bookkeeping + the stack↔tiled title flip are faithful below.
+    // onclick(ecModel, api, type)
     open override func onclick(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ type: String) {
         let model = self.model!
+        // Not supported magicType
+        if seriesOptGenreator[type] == nil {
+            return
+        }
 
         // each(radioTypes, radio => { if (indexOf(radio, type) >= 0) each(radio, item => setIconStatus(item,'normal')); });
         for radio in toolboxMagicRadioTypes where radio.contains(type) {
@@ -345,127 +343,294 @@ open class ToolboxMagicTypeFeature: ToolboxFeature {
                 toolboxSetIconStatus(model, item, "normal")
             }
         }
-        // model.setIconStatus(type, 'emphasis');
+
         toolboxSetIconStatus(model, type, "emphasis")
 
-        // For 'stack', upstream toggles based on the CURRENT stack state (stack ↔ tiled). Decide the
-        //   effective target so `computeMagicTypeOption` sets vs clears the shared stack key.
-        var currentType = type
-        if type == "stack" {
-            var isStacked = false
-            ecModel.eachSeries { seriesModel, _ in
-                if (seriesModel.get("stack") as? String) == TOOLBOX_MAGIC_STACK_KEYWORD {
-                    isStacked = true
-                }
-            }
-            // if (model.get(['iconStatus', type]) !== 'emphasis') currentType = 'tiled';
-            currentType = isStacked ? "tiled" : "stack"
-        }
+        let newOption = computeMagicTypeOption(ecModel, type, model)
 
-        // const newOption = { series: [...], [axisType]?: [...] };
-        let newOption = computeMagicTypeOption(ecModel, currentType)
+        var newTitle: [String: Any]?
+        var currentType = type
+        // Change title of stack
+        if type == "stack" {
+            // use titles in model instead of ecModel
+            // as stack and tiled appears in pair, just flip them
+            // no need of checking stack state
+            let title = (model.get("title") as? [String: Any]) ?? [:]
+            newTitle = title
+            newTitle?["stack"] = title["tiled"]
+            newTitle?["tiled"] = title["stack"]
+
+            if (model.get(["iconStatus", type]) as? String) != "emphasis" {
+                currentType = "tiled"
+            }
+        }
 
         // api.dispatchAction({ type:'changeMagicType', currentType, newOption, newTitle, featureName:'magicType' });
         var payload = Payload(type: "changeMagicType")
         payload.other["currentType"] = currentType
         payload.other["newOption"] = newOption
+        payload.other["newTitle"] = newTitle
         payload.other["featureName"] = "magicType"
-        // TODO: `newTitle` (the stack↔tiled title flip merged into the feature option,
-        //   FIX#11236) requires the consuming side ToolboxView payload.newTitle merge (ToolboxView.ts:152,
-        //   `featureOpt.title = payload.newTitle`), which is not ported — so emitting newTitle here would
-        //   be inert (no live title update). Wire once ToolboxView consumes payload.newTitle.
         api.dispatchAction(payload)
     }
 }
+
+/// The part of `MagicType.onclick` that makes the `newOption` of the action `changeMagicType`. An app can
+/// call it to change the type without an icon. `type` is 'line', 'bar' or 'stack'; 'stack' puts the series on
+/// top of each other, and beside each other again when they already are. `featureModel` provides
+/// `magicType.option` and `magicType.seriesIndex`.
+public func computeMagicTypeOption(
+    _ ecModel: GlobalModel, _ type: String, _ featureModel: ToolboxFeatureModel = Model()
+) -> [String: Any] {
+    let seriesIndex = featureModel.get(["seriesIndex", type])
+    var newOption: [String: Any] = [:]
+    var newSeriesOpts: [[String: Any]] = []
+    let generateNewSeriesTypes = { (seriesModel: SeriesModel) in
+        let seriesType = seriesModel.subType
+        let seriesId = seriesModel.id
+        if var newSeriesOpt = seriesOptGenreator[type]?(
+            seriesType, seriesId, seriesModel, featureModel
+        ) {
+            // PENDING If merge original option?
+            util.defaults(&newSeriesOpt, (seriesModel.option as? [String: Any]) ?? [:])
+            newSeriesOpts.append(newSeriesOpt)
+        }
+        // Modify boundaryGap
+        if let coordSys = seriesModel.coordinateSystem as? Cartesian2D, type == "line" || type == "bar" {
+            if let categoryAxis = coordSys.getAxesByScale("ordinal").first {
+                let axisDim = categoryAxis.dim
+                let axisType = axisDim + "Axis"
+                guard let axisModel = seriesModel.getReferringComponents(axisType, model.SINGLE_REFERRING).models.first
+                else { return }
+                let axisIndex = Int(axisModel.componentIndex)
+
+                var axisOpts = (newOption[axisType] as? [Any]) ?? []
+                // The axes in front of it stay holes, as upstream.
+                while axisOpts.count <= axisIndex {
+                    axisOpts.append(NSNull())
+                }
+                axisOpts[axisIndex] = ["boundaryGap": type == "bar"]
+                newOption[axisType] = axisOpts
+            }
+        }
+    }
+
+    ecModel.eachComponent(
+        QueryConditionKindA(
+            mainType: "series",
+            query: seriesIndex.map { ["seriesIndex": $0] }
+        )
+    ) { seriesModel, _ in
+        if let seriesModel = seriesModel as? SeriesModel { generateNewSeriesTypes(seriesModel) }
+    }
+
+    newOption["series"] = newSeriesOpts
+    return newOption
+}
+
+private typealias SeriesOptGenreator = (
+    _ seriesType: String,
+    _ seriesId: String,
+    _ seriesModel: SeriesModel,
+    _ model: ToolboxFeatureModel
+) -> [String: Any]?
+
+private let seriesOptGenreator: [String: SeriesOptGenreator] = [
+    "line": { seriesType, seriesId, seriesModel, model in
+        if seriesType == "bar" {
+            var newSeriesOpt: [String: Any] = ["id": seriesId, "type": "line"]
+            // Preserve data related option
+            newSeriesOpt["data"] = seriesModel.get("data")
+            newSeriesOpt["stack"] = seriesModel.get("stack")
+            newSeriesOpt["markPoint"] = seriesModel.get("markPoint")
+            newSeriesOpt["markLine"] = seriesModel.get("markLine")
+            return util.merge(&newSeriesOpt, (model.get(["option", "line"]) as? [String: Any]) ?? [:], true)
+        }
+        return nil
+    },
+    "bar": { seriesType, seriesId, seriesModel, model in
+        if seriesType == "line" {
+            var newSeriesOpt: [String: Any] = ["id": seriesId, "type": "bar"]
+            // Preserve data related option
+            newSeriesOpt["data"] = seriesModel.get("data")
+            newSeriesOpt["stack"] = seriesModel.get("stack")
+            newSeriesOpt["markPoint"] = seriesModel.get("markPoint")
+            newSeriesOpt["markLine"] = seriesModel.get("markLine")
+            return util.merge(&newSeriesOpt, (model.get(["option", "bar"]) as? [String: Any]) ?? [:], true)
+        }
+        return nil
+    },
+    "stack": { seriesType, seriesId, seriesModel, model in
+        let isStack = (seriesModel.get("stack") as? String) == TOOLBOX_MAGIC_STACK_KEYWORD
+        if seriesType == "line" || seriesType == "bar" {
+            toolboxSetIconStatus(model, "stack", isStack ? "normal" : "emphasis")
+            var newSeriesOpt: [String: Any] = ["id": seriesId, "stack": isStack ? "" : TOOLBOX_MAGIC_STACK_KEYWORD]
+            return util.merge(&newSeriesOpt, (model.get(["option", "stack"]) as? [String: Any]) ?? [:], true)
+        }
+        return nil
+    }
+]
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
 // feature/DataZoom.ts — class DataZoomFeature extends ToolboxFeature
 // ════════════════════════════════════════════════════════════════════════════════════════════
 
 // const ICON_TYPES = ['zoom', 'back'];
+//   `DATA_ZOOM_ID_BASE`, `makeAxisFinder` and the `registerInternalOptionCreator('dataZoom', ...)` call of
+//   this file are in component/dataZoom/SelectZoomModel.swift.
 open class ToolboxDataZoomFeature: ToolboxFeature {
 
-    // upstream: `_isZoomActive: boolean` (toggled by the `zoom` icon; enables the BrushController drag).
-    //   The port drives the actual box-drag from the live host (EChartsView) reading the driver-level
-    //   `dataZoomSelectActive` flag; this per-feature copy tracks the icon's emphasis state.
+    // _brushController: BrushController;
+    private(set) var _brushController: BrushController?
+
+    // _isZoomActive: boolean;
     var _isZoomActive: Bool = false
 
-    // getIcons() — same pattern as MagicType: filter the icon group by the enabled `type`s.
-    open override func getIcons() -> [String: String]? {
-        let availableIcons = (self.model.get("icon") as? [String: Any]) ?? [:]
-        var icons: [String: String] = [:]
-        let types = (self.model.get("type") as? [Any]) ?? ["zoom", "back"]
-        for t in types {
-            guard let type = t as? String else { continue }
-            if let icon = availableIcons[type] as? String {
-                icons[type] = icon
-            }
-        }
-        return icons
-    }
-
-    // render(featureModel, ecModel, api, payload) — upstream mounts the BrushController then
-    //   `updateZoomBtnStatus` + `updateBackBtnStatus`. PORT: the BrushController mount is DEFERRED (the
-    //   live host `EChartsView` owns the rect-drag); this keeps the icon-status bookkeeping faithful —
-    //   the `zoom` icon reflects the arm state (flipped by a `takeGlobalCursor` payload) and the `back`
-    //   icon is emphasized only while there is history to pop.
+    // render(featureModel, ecModel, api, payload)
     open override func render(
         _ featureModel: ToolboxFeatureModel, _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload
     ) {
-        // updateZoomBtnStatus
-        var zoomActive = _isZoomActive
-        if payload.type == "takeGlobalCursor" {
-            zoomActive = (payload.other["key"] as? String) == "dataZoomSelect"
-                ? ((payload.other["dataZoomSelectActive"] as? Bool) ?? false)
-                : false
+        // there is no zr if the chart is rendered without a host view.
+        if self._brushController == nil, let zr = api.getZr() {
+            let brushController = BrushController(zr)
+            brushController
+                .on("brush") { [weak self] _, args in
+                    if let eventParam = args.first as? BrushControllerBrushEvent { self?._onBrush(eventParam) }
+                    return nil
+                }
+                .mount()
+            self._brushController = brushController
         }
-        _isZoomActive = zoomActive
-        toolboxSetIconStatus(featureModel, "zoom", zoomActive ? "emphasis" : "normal")
-        // updateBackBtnStatus: history.count(ecModel) > 1 ? 'emphasis' : 'normal'
-        toolboxSetIconStatus(featureModel, "back", dataZoomHistoryCount(ecModel) > 1 ? "emphasis" : "normal")
+        updateZoomBtnStatus(featureModel, ecModel, self, payload, api)
+        updateBackBtnStatus(featureModel, ecModel)
     }
 
-    // onclick(ecModel, api, type) { handlers[type].call(this); }  // 'zoom' arms a box-select; 'back' pops history
+    // onclick(ecModel, api, type) { handlers[type].call(this); }
     open override func onclick(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ type: String) {
         switch type {
         case "zoom":
-            // handlers.zoom: `const nextActive = !this._isZoomActive; api.dispatchAction({type:
-            //   'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: nextActive});`
-            //   Read the CURRENT arm state off the driver (via the api) so the toggle is correct even
-            //   though the feature instance is rebuilt each render (its `_isZoomActive` would otherwise
-            //   reset). Falls back to the per-feature copy for a non-api.
-            let current = (api as? EChartsExtensionAPI)?.dataZoomSelectActiveValue ?? _isZoomActive
-            let nextActive = !current
-            _isZoomActive = nextActive
+            let nextActive = !self._isZoomActive
+
             var payload = Payload(type: "takeGlobalCursor")
             payload.other["key"] = "dataZoomSelect"
             payload.other["dataZoomSelectActive"] = nextActive
-            api.dispatchAction(payload)
+            self.api.dispatchAction(payload)
         case "back":
-            // handlers.back: `this._dispatchZoomAction(history.pop(this.ecModel));`
-            _dispatchZoomAction(dataZoomHistoryPop(ecModel), api)
+            self._dispatchZoomAction(dataZoomHistoryPop(self.ecModel))
         default:
             break
         }
     }
 
-    // dispose(ecModel, api) { this._brushController && this._brushController.dispose(); }
-    //   PORT: no live BrushController (the host owns the drag) → nothing to dispose.
+    // dispose(ecModel, api)
+    open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        self._brushController?.dispose()
+        self._brushController = nil
+    }
 
-    // _dispatchZoomAction(snapshot) — convert the { dataZoomId: batchItem } snapshot to a dataZoom
-    //   action batch and dispatch (upstream `this.api.dispatchAction({type:'dataZoom', from:uid, batch})`).
-    func _dispatchZoomAction(_ snapshot: DataZoomStoreSnapshot, _ api: ExtensionAPI) {
+    // private _onBrush(eventParam)
+    private func _onBrush(_ eventParam: BrushControllerBrushEvent) {
+        let areas = eventParam.areas
+        if !eventParam.isEnd || areas.isEmpty {
+            return
+        }
+        let snapshot = DataZoomStoreSnapshot()
+        let ecModel: GlobalModel = self.ecModel
+
+        _ = self._brushController?.updateCovers([]) // remove cover
+
+        // function findDataZoom(dimName, axisModel, ecModel): DataZoomModel
+        func findDataZoom(_ dimName: String, _ axisModel: ComponentModel, _ ecModel: GlobalModel) -> DataZoomModel? {
+            var found: DataZoomModel?
+            ecModel.eachComponent(QueryConditionKindA(mainType: "dataZoom", subType: "select")) { dzModel, _ in
+                guard let dzModel = dzModel as? DataZoomModel else { return }
+                if dzModel.getAxisModel(dimName, axisModel.componentIndex) != nil { found = dzModel }
+            }
+            return found
+        }
+
+        // function setBatch(dimName, coordSys, coordSysRect, minMax)
+        func setBatch(_ dimName: String, _ coordSys: Cartesian2D, _ coordSysRect: LayoutRect, _ minMax: [Double]?) {
+            var minMax = minMax ?? []
+            let axis: Axis2D? = coordSys.getAxis(dimName)
+            // without a dataZoom upstream throws (`toolbox.feature.dataZoom.xAxisIndex` may name only
+            //   some of the axes of the grid).
+            guard minMax.count == 2, let axis = axis, let axisModel = axis.model,
+                  let dataZoomModel = findDataZoom(dimName, axisModel, ecModel) else { return }
+
+            // Restrict range.
+            let minMaxSpan = dataZoomModel.findRepresentativeAxisProxy(axisModel)?.getMinMaxSpan()
+            let scaleExtent = axis.scale.getExtent()
+            if let minMaxSpan = minMaxSpan, minMaxSpan.minValueSpan != nil || minMaxSpan.maxValueSpan != nil {
+                sliderMove(
+                    0, &minMax, scaleExtent, .at(0),
+                    minMaxSpan.minValueSpan, minMaxSpan.maxValueSpan
+                )
+            }
+
+            // Round for displayable.
+            let precision = number.getAcceptableTickPrecision(
+                scaleExtent,
+                dimName == "x" ? coordSysRect.width : coordSysRect.height,
+                0.5
+            )
+
+            snapshot.set(dataZoomModel.id, [
+                "dataZoomId": dataZoomModel.id,
+                "startValue": precision.isFinite ? number.round(minMax[0], precision) : minMax[0],
+                "endValue": precision.isFinite ? number.round(minMax[1], precision) : minMax[1]
+            ])
+        }
+
+        let brushTargetManager = BrushTargetManager(
+            makeAxisFinder(self.model),
+            ecModel,
+            include: ["grid"]
+        )
+        brushTargetManager.matchOutputRanges(areas, ecModel) { _, area, coordRange, coordSys in
+            guard let coordSys = coordSys.asCartesian2D, let grid = coordSys.master as? Grid else {
+                return
+            }
+
+            let coordSysRect: LayoutRect = grid.getRect()
+
+            let brushType = area.brushType
+            if brushType == "rect" {
+                let ranges = coordRange as? [[Double]] ?? []
+                setBatch("x", coordSys, coordSysRect, ranges.first)
+                setBatch("y", coordSys, coordSysRect, ranges.last)
+            }
+            else {
+                setBatch(
+                    brushType == "lineX" ? "x" : "y",
+                    coordSys,
+                    coordSysRect,
+                    coordRange as? [Double]
+                )
+            }
+        }
+
+        dataZoomHistoryPush(ecModel, snapshot)
+
+        self._dispatchZoomAction(snapshot)
+    }
+
+    // _dispatchZoomAction(snapshot)
+    func _dispatchZoomAction(_ snapshot: DataZoomStoreSnapshot) {
         var batch: [PayloadItem] = []
-        for (_, batchItem) in snapshot {
+
+        // Convert from hash map to array.
+        snapshot.each { batchItem, _ in
             var item = PayloadItem()
             item.other = batchItem   // { dataZoomId, start/end | startValue/endValue }
             batch.append(item)
         }
+
         if !batch.isEmpty {
             var payload = Payload(type: "dataZoom")
             payload.other["from"] = self.uid
             payload.batch = batch
-            api.dispatchAction(payload)
+            self.api.dispatchAction(payload)
         }
     }
 
@@ -478,18 +643,70 @@ open class ToolboxDataZoomFeature: ToolboxFeature {
                 "zoom": "M0,13.5h26.9 M13.5,26.9V0 M32.1,13.5H58V58H13.5 V32.1",
                 "back": "M22,1.4L9.9,13.5l12.3,12.3 M10.3,13.5H54.9v44.6 H10.3v-26"
             ] as [String: Any],
-            // 'zoom' & 'back'
-            "type": ["zoom", "back"],
-            "filterMode": "filter"
+            "filterMode": "filter",
+            "brushStyle": [
+                "borderWidth": 0.0,
+                "color": tokens.color.backgroundTint
+            ] as [String: Any]
         ]
+        // `zoom`, `back`
         if let title = ecModel.getLocaleModel().get(["toolbox", "dataZoom", "title"]) {
             opt["title"] = title
         }
-        if let brushStyle = ecModel.getLocaleModel().get(["toolbox", "dataZoom", "brushStyle"]) {
-            opt["brushStyle"] = brushStyle
-        }
         return opt
     }
+}
+
+// function updateBackBtnStatus(featureModel, ecModel)
+private func updateBackBtnStatus(_ featureModel: ToolboxFeatureModel, _ ecModel: GlobalModel) {
+    toolboxSetIconStatus(
+        featureModel,
+        "back",
+        dataZoomHistoryCount(ecModel) > 1 ? "emphasis" : "normal"
+    )
+}
+
+// function updateZoomBtnStatus(featureModel, ecModel, view, payload, api)
+private func updateZoomBtnStatus(
+    _ featureModel: ToolboxFeatureModel,
+    _ ecModel: GlobalModel,
+    _ view: ToolboxDataZoomFeature,
+    _ payload: Payload,
+    _ api: ExtensionAPI
+) {
+    var zoomActive = view._isZoomActive
+
+    if payload.type == "takeGlobalCursor" {
+        zoomActive = (payload.other["key"] as? String) == "dataZoomSelect"
+            ? number.jsTruthy(payload.other["dataZoomSelectActive"]) : false
+    }
+
+    view._isZoomActive = zoomActive
+
+    toolboxSetIconStatus(featureModel, "zoom", zoomActive ? "emphasis" : "normal")
+
+    let brushTargetManager = BrushTargetManager(
+        makeAxisFinder(featureModel),
+        ecModel,
+        include: ["grid"]
+    )
+
+    let panels = brushTargetManager.makePanelOpts(api) { targetInfo in
+        return (targetInfo.xAxisDeclared && !targetInfo.yAxisDeclared)
+            ? "lineX"
+            : (!targetInfo.xAxisDeclared && targetInfo.yAxisDeclared)
+            ? "lineY"
+            : "rect"
+    }
+
+    var brushOption: BrushCoverCreatorConfig?
+    if zoomActive && !panels.isEmpty {
+        brushOption = BrushCoverCreatorConfig(brushType: "auto")
+        brushOption?.brushStyle = featureModel.getModel("brushStyle").getItemStyle()
+    }
+    view._brushController?
+        .setPanels(panels)
+        .enableBrush(brushOption)
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════

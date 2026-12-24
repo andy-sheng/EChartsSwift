@@ -1,7 +1,5 @@
-// Proves the Phase-3 deferred gap (PORT_STATUS §10 #8 / §11a) is CLOSED: `animateTo({shape:{…}})`
-// now drives the value-type RectShape's fields in place through ShapeAnimationAccessor, instead of
-// being inert. The Phase-3 ElementAnimation port had to skip exactly this (shape sub-bag not wired,
-// animators.count == 0); here we assert a real shape animator is created AND that stepping its Clip
+// `animateTo({shape:{…}})` drives the value-type RectShape's fields in place through
+// ShapeAnimationAccessor: we assert a real shape animator is created AND that stepping its Clip
 // interpolates `rect.shape.height` end-to-end (Animator + Track + Clip + linear easing → the live
 // value-type struct).
 

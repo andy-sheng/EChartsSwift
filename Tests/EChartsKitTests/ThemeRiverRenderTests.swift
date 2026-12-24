@@ -9,6 +9,15 @@ import XCTest
 import ZRenderKit
 @testable import EChartsKit
 
+extension ECPolygonShape {
+    private func pairs(_ values: [Double]) -> [VectorArray] {
+        return stride(from: 0, to: values.count, by: 2).map { VectorArray(values[$0], values[$0 + 1]) }
+    }
+    /// The edges of a band of the river: (x, y0) and (x, y0 + y).
+    var lowerPoints: [VectorArray] { return pairs(points) }
+    var upperPoints: [VectorArray] { return pairs(stackedOnPoints) }
+}
+
 final class ThemeRiverRenderTests: XCTestCase {
     func testTimeSingleAxisInheritsLabelAndSplitLineDefaults() {
         let ec = ECharts(width: 520, height: 380)
@@ -37,11 +46,11 @@ final class ThemeRiverRenderTests: XCTestCase {
         guard let axisModel = ec.getModel()?.getComponent("singleAxis", 0) as? SingleAxisModel else {
             return XCTFail("singleAxis model")
         }
-        XCTAssertEqual(axisModel.get(["axisLabel", "margin"]) as? Int, 8)
+        XCTAssertEqual(axisModel.get(["axisLabel", "margin"]) as? Double, 8)
         XCTAssertEqual(axisModel.get(["axisLabel", "color"]) as? String, tokens.color.axisLabel)
         XCTAssertEqual(axisModel.get(["splitLine", "lineStyle", "color"]) as? String,
                        tokens.color.axisSplitLine)
-        XCTAssertEqual(axisModel.get(["splitLine", "lineStyle", "width"]) as? Int, 1)
+        XCTAssertEqual(axisModel.get(["splitLine", "lineStyle", "width"]) as? Double, 1)
 
         var dashedSplitPaths = 0
         _ = ec.getRoot().traverse { element in
@@ -75,9 +84,9 @@ final class ThemeRiverRenderTests: XCTestCase {
         ])
 
         var axisLines = 0        // singleAxis backdrop: axisLine / tick / splitLine Line elements
-        var bands: [ThemeRiverBand] = [] // one ECPolygon-style band per layer (named "item")
+        var bands: [ECPolygon] = [] // one ECPolygon-style band per layer (named "item")
         _ = ec.getRoot().traverse { el in
-            if el.name == "item", let band = el as? ThemeRiverBand {
+            if el.name == "item", let band = el as? ECPolygon {
                 bands.append(band)
             }
             else if el is ZRenderKit.Line {
@@ -99,8 +108,8 @@ final class ThemeRiverRenderTests: XCTestCase {
         // group.y = rect.y + boundaryGap), so only finiteness + within-height are checked after adding the
         // group's y offset.
         for band in bands {
-            guard let shape = band.shape as? ThemeRiverBandShape else {
-                return XCTFail("band must carry a ThemeRiverBandShape")
+            guard let shape = band.shape as? ECPolygonShape else {
+                return XCTFail("band must carry a ECPolygonShape")
             }
             let points = shape.upperPoints + shape.lowerPoints
             XCTAssertEqual(shape.upperPoints.count, 5, "5 time points → 5 upper-edge vertices")
@@ -120,4 +129,45 @@ final class ThemeRiverRenderTests: XCTestCase {
             }
         }
     }
+
+    /// The control points stay between the values of the two points of their segment.
+    func testCurveOfABandStaysBetweenItsPoints() throws {
+        let ec = ECharts(width: 600, height: 400)
+        ec.setOption([
+            "singleAxis": ["type": "time"],
+            "series": [["type": "themeRiver", "data": [
+                ["2015/11/08", 1, "DQ"], ["2015/11/09", 2, "DQ"], ["2015/11/10", 3, "DQ"],
+                ["2015/11/08", 2, "TY"], ["2015/11/09", 3, "TY"], ["2015/11/10", 1, "TY"]
+            ]] as [String: Any]]
+        ])
+        let band = try XCTUnwrap(ec.getModel()?.getSeriesByIndex(0)?.getData().getItemGraphicEl(0) as? Path)
+        let recorder = CurveRecorder()
+        band.getUpdatedPathProxy().rebuildPath(recorder, 1)
+        // echarts.js 6.1.0
+        let expected = [
+            [30, 57.6, 191.104, 0, 300, 0], [407.104, 0, 570, 28.8, 570, 28.8],
+            [570, 201.6, 410.632, 115.2, 300, 115.2], [194.632, 115.2, 30, 115.2, 30, 115.2]
+        ]
+        XCTAssertEqual(recorder.curves.count, expected.count)
+        for (curve, values) in zip(recorder.curves, expected) {
+            for (a, b) in zip(curve, values) { XCTAssertEqual(a, b, accuracy: 0.001) }
+        }
+    }
+}
+
+private final class CurveRecorder: PathRebuilder {
+    var curves: [[Double]] = []
+    func moveTo(_ x: Double, _ y: Double) {}
+    func lineTo(_ x: Double, _ y: Double) {}
+    func bezierCurveTo(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double, _ x3: Double, _ y3: Double) {
+        curves.append([x, y, x2, y2, x3, y3])
+    }
+    func quadraticCurveTo(_ x: Double, _ y: Double, _ x2: Double, _ y2: Double) {}
+    func arc(_ cx: Double, _ cy: Double, _ r: Double, _ start: Double, _ end: Double, _ anticlockwise: Bool) {}
+    func ellipse(
+        _ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double, _ rotation: Double,
+        _ start: Double, _ end: Double, _ anticlockwise: Bool
+    ) {}
+    func rect(_ x: Double, _ y: Double, _ width: Double, _ height: Double) {}
+    func closePath() {}
 }

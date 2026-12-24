@@ -1,6 +1,6 @@
 // Ported from zrender/src/graphic/Image.ts — keep in sync with upstream
 //
-// PHASE-1 (render-only) PORT. `ZRImage extends Displayable<ImageProps>` — a Displayable for raster
+// `ZRImage extends Displayable<ImageProps>` — a Displayable for raster
 // images. The bounding rect (x/y/width/height, with width/height inferred from the image source's
 // natural size when omitted) is translated faithfully. The image SOURCE is a backend seam.
 //
@@ -10,23 +10,16 @@
 //   `HTMLImageElement` via `platform.loadImage` and caches it on `__image`. We model the union as a
 //   tagged `ImageSource` enum (`.url(String)` | `.image(ImageLike)`) and `ImageLike` as a small
 //   protocol exposing the natural `width` / `height` (the rest is the native image handle —
-//   `CGImage` on the painter side). The actual decode/cache lives in the renderer seam.
-//   TODO: native image loading via platform.loadImage (CONVENTIONS §9). `core/types.ts`'s
-//   `ImageLike` placeholder is realised here.
+//   `CGImage` on the painter side). The painter decodes a `.url` when it draws.
 //
 // STYLE DECISION (TS `ImageStyleProps extends CommonStyleProps` → Swift):
 //   Swift structs cannot subclass and Swift cannot RE-TYPE the inherited `Displayable.style`
 //   (`CommonStyleProps!`). Mirroring `Path` (see Path.swift STYLE DECISION), `ImageStyleProps`
 //   FLATTENS the CommonStyleProps fields plus the image fields, and `ZRImage` stores it in its OWN
-//   property `imageStyle` (upstream `this.style`). The common subset is mirrored into the inherited
-//   `self.style` via `_syncCommonStyle()` so the inherited machinery (shouldBePainted / getPaintRect)
-//   reads correct shadow / opacity / blend.
+//   property `imageStyle` (upstream `this.style`). The inherited `self.style` is overridden as a view of
+//   the common subset, so the inherited machinery (shouldBePainted / getPaintRect) reads correct
+//   shadow / opacity / blend.
 //
-// INHERITED from Displayable/Element:
-//   - the animation surface (getAnimationStyleProps returns the props bag; Animator landed in Phase 3).
-//   - the states machinery (landed in Phase 2).
-//   - note: the `onload` callback (fired by the painter after `platform.loadImage` resolves) is
-//     still the deferred renderer seam.
 
 import Foundation
 
@@ -38,19 +31,20 @@ import Foundation
 // import { defaults, createObject } from '../core/util';
 // import { ElementCommonState } from '../Element';
 
-// `ImageLike` (HTMLImageElement | HTMLCanvasElement | HTMLVideoElement) is already the
-//   deferred opaque seam `typealias ImageLike = Any` in `core/platform.swift` (CONVENTIONS §9); the
+// `ImageLike` (HTMLImageElement | HTMLCanvasElement | HTMLVideoElement) is the opaque
+//   `typealias ImageLike = Any` in `core/platform.swift` (CONVENTIONS §9); the
 //   decoded native handle (a `CGImage` on the painter side) flows through it. The only structural
 //   shape Image.ts reads off an `ImageLike` is its natural pixel size (`source.width`/`.height` in
 //   `isImageLike` / `_getSize`), so that subset is exposed here as a small seam protocol the painter
 //   conforms its native image wrapper to. `image: string | ImageLike` is modeled as `ImageSource`.
+//   TODO: nothing conforms to it (not even `CGImage`), so an image without `width` and `height` has the size 0
+//   and is not drawn.
 public protocol ImageNaturalSize {
     var width: Double { get }
     var height: Double { get }
 }
 
-// models the upstream union `string | ImageLike`. A `.url` is resolved to an `.image`
-//   by the painter via `platform.loadImage` (native image loading — renderer seam).
+// models the upstream union `string | ImageLike`.
 public enum ImageSource {
     case url(String)
     case image(ImageLike)   // ImageLike == Any (platform.swift seam)
@@ -84,6 +78,55 @@ public struct ImageStyleProps {
     public var sHeight: Double?
 
     public init() {}
+
+    // Keyed access for `attr`, `setStyle(key, …)`, animations and states (see PathStyleProps).
+    public func animationGet(_ key: String) -> Any? {
+        switch key {
+        case "image":
+            switch image {
+            case .none: return nil
+            case .some(.url(let url)): return url
+            case .some(.image(let image)): return image
+            }
+        case "x": return x
+        case "y": return y
+        case "width": return width
+        case "height": return height
+        case "sx": return sx
+        case "sy": return sy
+        case "sWidth": return sWidth
+        case "sHeight": return sHeight
+        default: return commonStyleGet(key)
+        }
+    }
+
+    public mutating func animationSet(_ key: String, _ value: Any?) {
+        switch key {
+        case "image": setStyleField(&image, value, imageSourceFromValue)
+        case "x": setStyleField(&x, value, util.numberValue)
+        case "y": setStyleField(&y, value, util.numberValue)
+        case "width": setStyleField(&width, value, util.numberValue)
+        case "height": setStyleField(&height, value, util.numberValue)
+        case "sx": setStyleField(&sx, value, util.numberValue)
+        case "sy": setStyleField(&sy, value, util.numberValue)
+        case "sWidth": setStyleField(&sWidth, value, util.numberValue)
+        case "sHeight": setStyleField(&sHeight, value, util.numberValue)
+        default: commonStyleSet(key, value)
+        }
+    }
+}
+
+extension ImageStyleProps: CommonStylePropsLike {}
+
+/// upstream `string | ImageLike` → ImageSource
+private func imageSourceFromValue(_ value: Any?) -> ImageSource? {
+    if let source = value as? ImageSource {
+        return source
+    }
+    if let url = value as? String {
+        return .url(url)
+    }
+    return util.isObject(value) ? .image(value!) : nil
 }
 
 // upstream: export const DEFAULT_IMAGE_STYLE = defaults({ x: 0, y: 0 }, DEFAULT_COMMON_STYLE);
@@ -106,7 +149,7 @@ public let DEFAULT_IMAGE_STYLE: ImageStyleProps = {
 
 // upstream `MapToType<ImageProps, boolean>` — recursive mapped utility type. Collapsed to
 //   a loose `[String: Any]` bag (matches Displayable's DEFAULT_COMMON_ANIMATION_PROPS). Only read by
-//   `getAnimationStyleProps` (animation surface deferred, Phase 3).
+//   `getAnimationStyleProps`.
 public let DEFAULT_IMAGE_ANIMATION_PROPS: [String: Any] = [
     "style": [
         // from DEFAULT_COMMON_ANIMATION_PROPS.style:
@@ -133,15 +176,15 @@ public let DEFAULT_IMAGE_ANIMATION_PROPS: [String: Any] = [
 //   fidelity dropped; `onload` is exposed as a stored property below.
 public typealias ImageProps = DisplayableProps
 
-// ImageState = Pick<ImageProps, DisplayableStatePropNames> & ElementCommonState — the
-//   states machinery is Phase 2; collapsed onto Displayable's ElementState-based stub.
+// ImageState = Pick<ImageProps, DisplayableStatePropNames> & ElementCommonState —
+//   collapsed onto Displayable's ElementState-based `DisplayableState`.
 public typealias ImageState = DisplayableState
 
 // upstream: function isImageLike(source): source is HTMLImageElement
 //   `!!(source && typeof source !== 'string' && source.width && source.height)`.
 //   Adapted to the `ImageSource` enum: returns the image's natural size when the source is an
 //   `.image` exposing a non-zero `width`/`height` (matching the JS-falsy `width && height` guard),
-//   else nil. TODO: relies on the native handle conforming to `ImageNaturalSize` (renderer seam).
+//   else nil.
 private func isImageLike(_ source: ImageSource?) -> ImageNaturalSize? {
     if case .some(.image(let img)) = source,
        let sized = img as? ImageNaturalSize,
@@ -160,13 +203,13 @@ public final class ZRImage: Displayable {
     public var imageStyle: ImageStyleProps!
 
     // FOR CANVAS RENDERER
-    // TODO: the decoded native image handle, populated by the painter after resolving a `.url`
-    //   source via `platform.loadImage`. Renderer seam (CONVENTIONS §9).
+    // TODO: the painter never sets it (`createOrUpdateImage` of zrender/src/graphic/helper/image.ts is not
+    //   ported): it decodes a `.url` itself.
     public var __image: ImageLike?
     // FOR SVG RENDERER
     public var __imageSrc: String?
 
-    // TODO: fired by the painter once a `string` source finishes loading. Renderer seam.
+    // TODO: the painter never calls it.
     public var onload: ((ImageLike) -> Void)?
 
     // upstream: `(symbolPath as ECSymbol).__isEmptyBrush` — set by util/symbol.createSymbol on an
@@ -192,8 +235,8 @@ public final class ZRImage: Displayable {
                     self.useStyle(s)
                 }
                 else {
-                    // non-ImageStyleProps `style` value — fall back to empty style.
                     self.useStyle(ImageStyleProps())
+                    self._setStyleObj(value)
                 }
             }
             else if key == "onload" {
@@ -222,30 +265,65 @@ public final class ZRImage: Displayable {
         return style
     }
 
+    // upstream has one `useStyle`: whatever the given object has, it replaces the style as a whole.
+    public override func useStyle(_ obj: CommonStyleProps) {
+        var style = ImageStyleProps()
+        style.commonStyle = obj
+        style.zrStyleMagic = false
+        self.useStyle(style)
+    }
+
     /// Replace style property. OVERLOAD of Displayable.useStyle(CommonStyleProps).
     public func useStyle(_ obj: ImageStyleProps) {
         var obj = obj
         if !obj.zrStyleMagic {
             obj = self.createStyle(obj)
         }
+        self._detachStyleAnimators()
         self.imageStyle = obj
-        self._syncCommonStyle()
         self.dirtyStyle()
     }
 
-    // Mirror the CommonStyleProps subset of `imageStyle` into the inherited `Displayable.style` so the
-    // inherited machinery (shouldBePainted / getPaintRect) reads correct shadow / opacity / blend.
-    // a Swift-only bridge — upstream has a single `this.style` object.
-    private func _syncCommonStyle() {
-        var c = CommonStyleProps()
-        c.shadowBlur = self.imageStyle.shadowBlur
-        c.shadowOffsetX = self.imageStyle.shadowOffsetX
-        c.shadowOffsetY = self.imageStyle.shadowOffsetY
-        c.shadowColor = self.imageStyle.shadowColor
-        c.opacity = self.imageStyle.opacity
-        c.blend = self.imageStyle.blend
-        c.zrStyleMagic = self.imageStyle.zrStyleMagic
-        self.style = c
+    // a view of `imageStyle` — upstream has a single `this.style` object (see Displayable.style).
+    public override var style: CommonStyleProps! {
+        get { return self.imageStyle?.commonStyle }
+        set {
+            if let newValue = newValue { self.imageStyle?.commonStyle = newValue }
+        }
+    }
+
+    internal override var _styleOpacity: Double? {
+        return self.imageStyle?.opacity
+    }
+
+    public override var styleBlend: String? {
+        get { return self.imageStyle?.blend }
+        set { self.imageStyle?.blend = newValue }
+    }
+
+    internal override var _styleObject: CommonStylePropsLike? {
+        get { return self.imageStyle }
+        set {
+            if let newValue = newValue as? ImageStyleProps { self.imageStyle = newValue }
+        }
+    }
+
+    internal override func _getStyleKV(_ key: String) -> Any? {
+        return self.imageStyle?.animationGet(key)
+    }
+
+    internal override func _setStyleKV(_ key: String, _ value: Any?) {
+        self.imageStyle?.animationSet(key, value)
+    }
+
+    internal override func _setStyleObj(_ value: Any?) {
+        if let s = value as? ImageStyleProps {
+            extendImageStyle(&self.imageStyle, s)
+            self.dirtyStyle()
+        }
+        else {
+            super._setStyleObj(value)
+        }
     }
 
     // upstream: private _getSize(dim: 'width' | 'height')

@@ -24,12 +24,12 @@ public struct PolygonShape: PathShape, PolyBuildPathShape {
     //   value-type `[VectorArray]` is exposed as a `[[Double]]` (the shape the Animator's 2D-array
     //   interpolation consumes — see Animator.interpolate2DArray) and accepts `[[Double]]` or
     //   `[VectorArray]` on set. This is the line/area morph case. `smooth` is a numeric field.
-    // `smoothConstraint` ([VectorArray]) is not exposed for keyed animation.
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "points":
-            guard let pts = points else { return nil }
-            return pts.map { [$0.x, $0.y] }
+            return points?.map { [$0.x, $0.y] }
+        case "smoothConstraint":
+            return smoothConstraint?.map { [$0.x, $0.y] }
         case "smooth": return smooth
         default: return nil
         }
@@ -38,12 +38,10 @@ public struct PolygonShape: PathShape, PolyBuildPathShape {
     public mutating func animationSet(_ key: String, _ value: Any?) {
         switch key {
         case "points":
-            if let arr = value as? [[Double]] {
-                points = arr.map { VectorArray($0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0) }
-            }
-            else if let arr = value as? [VectorArray] {
-                points = arr
-            }
+            if let pts = polyPointsFromValue(value) { points = pts }
+        case "smoothConstraint":
+            if let pts = polyPointsFromValue(value) { smoothConstraint = pts }
+            else if util.isNull(value) { smoothConstraint = nil }
         case "smooth":
             if let v = value as? Double { smooth = v }
         default: break

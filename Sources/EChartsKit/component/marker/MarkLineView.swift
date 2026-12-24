@@ -23,12 +23,7 @@ import ZRenderKit
 // import SeriesData from '../../data/SeriesData';                    -> EChartsKit `SeriesData`
 // import * as numberUtil from '../../util/number';                   -> EChartsKit `number`
 // import * as markerHelper from './markerHelper';                    -> sibling markerHelper.swift
-// import LineDraw from '../../chart/helper/LineDraw';
-//   -> TODO: the real `chart/helper/LineDraw` (+ `chart/helper/Line`, with enter/leave
-//      animation + emphasis/blur states) is not ported. A STATIC-SUBSET stand-in `LineDraw` is defined at the
-//      bottom of this file: it draws the from→to Polyline with the full `lineStyle` (dashed/width/
-//      opacity), the from/to end symbols (circle+arrow, tangent-rotated per Line.ts), and the default
-//      value label. Diff/enter-leave animation + emphasis are deferred.
+// import LineDraw from '../../chart/helper/LineDraw';                -> chart/helper/LineDraw.swift
 // import MarkerView from './MarkerView';                             -> sibling MarkerView.swift
 // import {getStackedDimension} from '../../data/helper/dataStackHelper'; -> EChartsKit `getStackedDimension`
 // import { CoordinateSystem, isCoordinateSystemType } from '../../coord/CoordinateSystem';
@@ -36,9 +31,7 @@ import ZRenderKit
 // import MarkLineModel, {...} from './MarkLineModel';                -> sibling MarkLineModel.swift
 // import { ScaleDataValue, ColorString } from '../../util/types';    -> util/types.swift
 // import SeriesModel from '../../model/Series';                      -> EChartsKit `SeriesModel`
-// import { getECData } from '../../util/innerStore';
-//   -> note: util/innerStore is ported (util/innerStore.swift, getECData); the ECData host-model
-//      tagging for tooltip is still deferred (see below).
+// import { getECData } from '../../util/innerStore';                 -> `innerStore.getECData`
 // import ExtensionAPI from '../../core/ExtensionAPI';                -> EChartsKit `ExtensionAPI`
 // import Cartesian2D from '../../coord/cartesian/Cartesian2D';       -> EChartsKit `Cartesian2D`
 // import GlobalModel from '../../model/Global';                      -> EChartsKit `GlobalModel`
@@ -48,17 +41,15 @@ import ZRenderKit
 // import { makeInner } from '../../util/model';                      -> EChartsKit `model.makeInner`
 // import { LineDataVisual } from '../../visual/commonVisualTypes';   -> util/types
 // import { getVisualFromData } from '../../visual/helper';
-//   -> TODO: requires visual/helper.getVisualFromData (not ported); approximated by the local `getVisualFromData` below.
+//   -> visual/visualHelper.swift
 // import Axis2D from '../../coord/cartesian/Axis2D';                 -> EChartsKit `Axis2D`
 // import SeriesDimensionDefine from '../../data/SeriesDimensionDefine'; -> EChartsKit `SeriesDimensionDefine`
 
 // Item option for configuring line and each end of symbol.
 // Line option. be merged from configuration of two ends.
 // type MarkLineMergedItemOption = MarkLine2DDataItemOption[number];
-//   -> the per-end option; modeled as `MarkerPositionOption` (position-only, see MarkerModel.swift).
-//   item-level style/label/symbol options in the raw `[String: Any]` data item are not
-//     carried onto `MarkerPositionOption`; where they are needed they are re-read via `getItemModel`
-//     (which falls back to the mark-line model option).
+//   -> the per-end option; modeled as `MarkerPositionOption`, which keeps the raw data item in
+//      `rawOption` (see MarkerModel.swift).
 
 // const inner = makeInner<{ from: SeriesData<MarkLineModel>, to: SeriesData<MarkLineModel> }, MarkLineModel>();
 // `makeInner` needs an `AnyObject` value; the `{ from, to }` bag is wrapped in a reference.
@@ -83,20 +74,22 @@ private func markLineTransform(
         // Special type markLine like 'min', 'max', 'average', 'median'
         let itemMpo = markerPositionOption(from: item) ?? MarkerPositionOption()
         let mlType = itemMpo.type
+        // Deviation: upstream fails on a series without a coordinate system. Its item is invalid data here.
         if
+            let coordSys = coordSys,
             mlType == .min || mlType == .max || mlType == .average || mlType == .median
-            // In case
-            // data: [{
-            //   yAxis: 10
-            // }]
-            || (itemMpo.xAxis != nil || itemMpo.yAxis != nil)
+                // In case
+                // data: [{
+                //   yAxis: 10
+                // }]
+                || (itemMpo.xAxis != nil || itemMpo.yAxis != nil)
         {
 
             var valueAxis: Axis?
             var value: Any?
 
             if itemMpo.yAxis != nil || itemMpo.xAxis != nil {
-                valueAxis = coordSys?.getAxis(itemMpo.yAxis != nil ? "y" : "x")
+                valueAxis = coordSys.getAxis(itemMpo.yAxis != nil ? "y" : "x")
                 // `util.retrieve<T>` becomes a nested Optional when `T == Any?`; assigning that result
                 // to `Any?` boxes the inner Optional and later string interpolation renders labels such
                 // as `Optional(50.0)`. Select explicitly so the concrete numeric value is preserved.
@@ -108,7 +101,7 @@ private func markLineTransform(
                 }
             }
             else {
-                let axisInfo = markerHelper.getAxisInfo(itemMpo, data, coordSys!, seriesModel)
+                let axisInfo = markerHelper.getAxisInfo(itemMpo, data, coordSys, seriesModel)
                 valueAxis = axisInfo.valueAxis
                 let valueDataDim = getStackedDimension(data, axisInfo.valueDataDim ?? "")
                 value = markerHelper.numCalculate(data, valueDataDim, mlType!)
@@ -128,11 +121,11 @@ private func markLineTransform(
             fromCoord[baseIndex] = -Double.infinity
             toCoord[baseIndex] = Double.infinity
 
-            let precision = (mlModel.get("precision") as? Double) ?? 0
+            let precision = util.isNull(mlModel.get("precision")) ? 0 : number.numberCoerce(mlModel.get("precision"))
             if precision >= 0 && util.isNumber(value) {
                 // value = +value.toFixed(Math.min(precision, 20));
-                let v = (value as? Double) ?? Double.nan
-                value = toFixedNumber(v, Int(Swift.min(precision, 20)))
+                let v = util.numberValue(value) ?? Double.nan
+                value = number.toFixedNumberJS(v, Swift.min(precision, 20))
             }
 
             fromCoord[valueIndex] = value
@@ -152,7 +145,7 @@ private func markLineTransform(
         else {
             // Invalid data
             if __DEV__ {
-                util.logError("Invalid markLine data.")
+                log.error("Invalid markLine data.")
             }
             itemArray = []
         }
@@ -193,7 +186,7 @@ private func markLineTransform(
 
 // function isInfinity(val) { return !isNaN(val as number) && !isFinite(val as number); }
 private func isInfinity(_ val: Any?) -> Bool {
-    guard let d = toNum(val) else { return false }   // non-numeric => isNaN true => false
+    guard let d = number.optionNumber(val) else { return false }   // non-numeric => isNaN true => false
     return !d.isNaN && !d.isFinite
 }
 
@@ -272,8 +265,9 @@ private func updateSingleMarkerEndLayout(
             )
         }
         else {
-            let x = data.get(dims[0], idx)
-            let y = data.get(dims[1], idx)
+            // Without a coordinate system there is no point.
+            let x = dims.count > 0 ? data.get(dims[0], idx) : nil
+            let y = dims.count > 1 ? data.get(dims[1], idx) : nil
             point = coordSys?.dataToPoint([(x as Any), (y as Any)], nil)
         }
 
@@ -323,13 +317,8 @@ final class MarkLineView: MarkerView {
     //   (Swift generics are invariant, so the map is not re-typed).
 
     // updateTransform(markLineModel, ecModel, api)
-    // this is the optional `ComponentView.updateTransform` hook (transform-only re-layout on
-    //   zoom/pan), now WIRED — the driver (`ECharts.updateTransform`, core/ECharts.swift) invokes the
-    //   base 4-param hook `updateTransform(_:_:_:_:) -> Bool?`, so this must override it exactly. The
-    //   narrower 3-param method declared here previously did NOT override it and was never called
-    //   (dead code); output stayed correct only because the base returns `nil` and the driver falls
-    //   back to a full render. Upstream types the first parameter as the concrete `MarkLineModel` via
-    //   declaration merging; Swift requires the base `ComponentModel` parameter type.
+    // The optional `ComponentView.updateTransform` hook (transform-only re-layout on zoom/pan). The
+    //   signature must be the one of the base class: a narrower method does not override it.
     //   Return tri-state (see `ComponentView.updateTransform` and `ECharts.updateTransform`):
     //     `nil`   == the BASE (no hook at all) → the driver falls back to a full render;
     //     `false` == upstream's `void` from an IMPLEMENTED hook — handled in place, view is NOT pushed
@@ -446,20 +435,20 @@ final class MarkLineView: MarkerView {
                 // `0` should be considered as a valid value, so use `retrieve2` instead of `||`
                 "symbolOffset": retrieve2Any(
                     itemModel.get("symbolOffset", true),
-                    symbolOffsetArr[isFrom ? 0 : 1]
+                    coordAt(symbolOffsetArr, isFrom ? 0 : 1)
                 ) as Any,
                 "symbolRotate": retrieve2Any(
                     itemModel.get("symbolRotate", true),
-                    symbolRotateArr[isFrom ? 0 : 1]
+                    coordAt(symbolRotateArr, isFrom ? 0 : 1)
                 ) as Any,
                 // TODO: when 2d array is supported, it should ignore parent
                 "symbolSize": retrieve2Any(
                     itemModel.get("symbolSize"),
-                    symbolSizeArr[isFrom ? 0 : 1]
+                    coordAt(symbolSizeArr, isFrom ? 0 : 1)
                 ) as Any,
                 "symbol": retrieve2Any(
                     itemModel.get("symbol", true),
-                    symbolTypeArr[isFrom ? 0 : 1]
+                    coordAt(symbolTypeArr, isFrom ? 0 : 1)
                 ) as Any,
                 "style": style
             ])
@@ -527,7 +516,7 @@ final class MarkLineView: MarkerView {
         self.markKeep(lineDraw)
 
         // lineDraw.group.silent = mlModel.get('silent') || seriesModel.get('silent');
-        lineDraw.group.silent = isTruthy(mlModel.get("silent")) || isTruthy((seriesModel as Model).get("silent"))
+        lineDraw.group.silent = number.jsTruthy(mlModel.get("silent")) || number.jsTruthy((seriesModel as Model).get("silent"))
     }
 }
 
@@ -546,9 +535,7 @@ private func createList(
             let md = data.mapDimension(coordDim)
             let base: SeriesDimensionDefine
             if let md = md {
-                // POTENTIAL-BUG: upstream's `|| {}` fallback when the dim info is genuinely absent is not
-                //   reproduced (SeriesData.getDimensionInfo force-unwraps internally); a truly absent dim
-                //   info would trap instead of yielding an empty define. `md` resolves in practice for markLine.
+                // `getDimensionInfo` gives an empty define for an unknown dimension (upstream `|| {}`).
                 base = SeriesDimensionDefine(data.getDimensionInfo(md))
             }
             else {
@@ -607,10 +594,8 @@ private func createList(
     })
     lineData.hasItemOption = true
 
-    // Stash the resolved line VALUE (the merged item[2].value) as an item visual so the LineDraw
-    //   stand-in can render the default label text (upstream Line.ts uses `seriesModel.getRawValue(idx)`
-    //   → the merged line-data item's value; `getRawValue`/`getFormattedLabel` are blocked here because
-    //   MarkerModel's DataFormatMixin conformance is deferred — see MarkerModel.swift).
+    // Stash the resolved line VALUE (the merged item[2].value) as an item visual: `ECLine` reads it for
+    //   the default label text, where upstream Line.ts uses `seriesModel.getRawValue(idx)`.
     for i in 0..<optData.count {
         let n2 = optData[i].count > 2 ? optData[i][2] : nil
         if let v = n2?.value {
@@ -712,30 +697,6 @@ private func retrieve2Any(_ value0: Any?, _ value1: Any?) -> Any? {
     return value0 != nil ? value0 : value1
 }
 
-// TODO: requires visual/helper.getVisualFromData (not ported); approximate the series
-//   'color' visual by reading `style.fill`, else the direct visual slot.
-private func getVisualFromData(_ data: SeriesData, _ key: String) -> Any? {
-    if key == "color", let style = data.getVisual("style") as? [String: Any], let fill = style["fill"] {
-        return fill
-    }
-    return data.getVisual(key)
-}
-
-// JS `+(x.toFixed(precision))` — format to `precision` decimals then reparse to a number.
-private func toFixedNumber(_ x: Double, _ precision: Int) -> Double {
-    if x.isNaN || x.isInfinite { return x }
-    let factor = pow(10.0, Double(Swift.max(0, precision)))
-    return (x * factor).rounded(.toNearestOrAwayFromZero) / factor
-}
-
-// Coerce a dynamic value to Double for numeric comparisons (nil if non-numeric).
-private func toNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 // Safe indexed access into a `[Any?]` coord array (JS reads out-of-range as `undefined`).
 private func coordAt(_ coord: [Any?], _ i: Int) -> Any? {
     return (i >= 0 && i < coord.count) ? coord[i] : nil
@@ -743,17 +704,8 @@ private func coordAt(_ coord: [Any?], _ i: Int) -> Any? {
 
 // JS `===` on the coord scalars: compare numerically when both are numbers, else identity-ish.
 private func looseEquals(_ a: Any?, _ b: Any?) -> Bool {
-    if let da = toNum(a), let db = toNum(b) { return da == db }
+    if let da = number.optionNumber(a), let db = number.optionNumber(b) { return da == db }
     if a == nil && b == nil { return true }
     if let sa = a as? String, let sb = b as? String { return sa == sb }
     return false
-}
-
-// JS truthiness for dynamic `get('silent')` results (CONVENTIONS §6).
-private func isTruthy(_ value: Any?) -> Bool {
-    guard let value = value else { return false }
-    if let b = value as? Bool { return b }
-    if let d = value as? Double { return d != 0 && !d.isNaN }
-    if let s = value as? String { return !s.isEmpty }
-    return true
 }

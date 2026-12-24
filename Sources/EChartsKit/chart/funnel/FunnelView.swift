@@ -23,30 +23,21 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as graphic from '../../util/graphic';
-//       -> `Polygon` / `Polyline` / `Text` (== ZRText) are the ZRenderKit shapes. initProps/updateProps/
-//          removeElementWithFadeOut ARE ported (animation/basicTransition.swift); initProps is wired below.
-//          Funnel's STATIC render still defers the updateProps-driven diff-update transitions (see the
-//          FunnelPiece deferral block).
-//   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//       -> util/states IS ported (util/states.swift); both are wired per-piece in render() below.
+//       -> `Polygon` / `Polyline` / `Text` (== ZRText) are the ZRenderKit shapes; initProps/updateProps/
+//          removeElementWithFadeOut are in animation/basicTransition.swift.
+//   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';  -> util/states.swift.
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import FunnelSeriesModel, {FunnelDataItemOption, SERIES_TYPE_FUNNEL} from './FunnelSeries';
-//       -> sibling FunnelSeries.swift.
+//       -> FunnelSeries.swift.
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
 //   import { ColorString } from '../../util/types';                -> util/types.swift.
 //   import { setLabelLineStyle, getLabelLineStatesModels } from '../../label/labelGuideHelper';
-//       -> BOTH helpers live in label/labelGuideHelper.swift
-//          (`labelGuideHelper.getLabelLineStatesModels` / `labelGuideHelper.setLabelLineStyle`) and
-//          ARE wired at the end of funnelUpdateLabel below (they replaced the former inline
-//          single-stroke leader-line drawing). Do NOT re-derive a second copy of the helper.
+//       -> `labelGuideHelper` (label/labelGuideHelper.swift).
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//       -> label/labelStyle IS ported (label/labelStyle.swift); both are wired in funnelUpdateLabel
-//          below, replacing the former inline plain-text reproduction.
-//   import { saveOldStyle } from '../../animation/basicTransition';  -> saveOldStyle IS ported
-//       (animation/basicTransition.swift) and IS wired: the diff-update path calls it before restyling a
-//       reused piece (so a merge-mode color change can tween through the style transition).
+//       -> label/labelStyle.swift.
+//   import { saveOldStyle } from '../../animation/basicTransition';  -> animation/basicTransition.swift.
 
 // const opacityAccessPath = ['itemStyle', 'opacity'] as const;
 private let opacityAccessPath = ["itemStyle", "opacity"]
@@ -56,22 +47,7 @@ private let opacityAccessPath = ["itemStyle", "opacity"]
 //
 // ZRenderKit's `Polygon` is `final` (it cannot be subclassed), so the upstream `FunnelPiece` (a Polygon
 // carrying a Text child + a labelLine Polyline) is collapsed into a plain `Polygon` built directly in
-// `FunnelView.render`, with `_updateLabel` reproduced as a free function below. This matches the
-// PieView/BarView collapse.
-//
-// PORT provenance (deferred subsystems below; a STATIC render faithfully omits them):
-//   - labelLine: `setTextGuideLine`/`getTextGuideLine` (Polyline) + `textGuideLineConfig` (the anchor
-//     turn-point) ARE wired, and so is the per-state label-line styling
-//     (`setLabelLineStyle` / `getLabelLineStatesModels`, labelGuideHelper.swift) at the end of
-//     funnelUpdateLabel.
-//   - Label EMPHASIS / states: `getLabelStatesModels`, `setStatesStylesFromModel`, `toggleHoverEmphasis`,
-//     the `{ normal: {...} }` states arg to `setLabelStyle`, and the label formatter (`labelFetcher`)
-//     ARE now wired (see render() + funnelUpdateLabel below); the plain `defaultText = data.getName(idx)`
-//     remains the fallback label text.
-//   - Animation: piece fade-in (opacity 0 → opacity) via `initProps` IS wired (see the firstCreate
-//     branch of `funnelPieceUpdateData`); the `updateProps`-driven diff-UPDATE transitions (shape.points
-//     + opacity tween) and `saveOldStyle` ARE now wired too — `render` diffs `_data` and reuses the
-//     retained Polygon on update (the reset-on-update fix), rather than rebuilding the group each render.
+// `FunnelView.render`, with `_updateLabel` reproduced as a free function below.
 // ================================================================================================
 
 // upstream: class FunnelView extends ChartView
@@ -105,20 +81,11 @@ open class FunnelView: ChartView {
 
         let group = self.group
 
-        // ------------------------------------------------------------------------------------------
         // upstream: data.diff(oldData).add(...).update(...).remove(...).execute();
-        //   The FunnelPiece lifecycle is diffed against the previous render so a merge-mode setOption
-        //   (upstream's refresh idiom) TWEENS each piece — `updateProps({shape:{points}, style:{opacity}})`
-        //   slides the polygon and the label to their new positions — instead of rebuilding the group and
-        //   replaying the enter (opacity 0 → opacity) animation. Retaining `_data` + reusing the retained
-        //   Polygon element (via `oldData.getItemGraphicEl`) is what fixes the reset-on-update bug (cf. the
-        //   GaugeView reset fix). `FunnelPiece` (a Polygon carrying a text child + a labelLine guide line)
-        //   is collapsed into a plain Polygon built by `funnelPieceUpdateData` below.
-        // ------------------------------------------------------------------------------------------
         data.diff(oldData)
             // .add(idx => { const funnelPiece = new FunnelPiece(data, idx); ... group.add(funnelPiece); })
             .add { newIdx in
-                if let piece = self.funnelPieceUpdateData(nil, data, seriesModel, newIdx, firstCreate: true) {
+                if let piece = self.funnelPieceUpdateData(nil, data, seriesModel, newIdx) {
                     data.setItemGraphicEl(newIdx, piece)
                     _ = group.add(piece)
                 }
@@ -127,7 +94,7 @@ open class FunnelView: ChartView {
             //     piece.updateData(data, newIdx); group.add(piece); data.setItemGraphicEl(newIdx, piece); })
             .update { newIdx, oldIdx in
                 let existing = oldData?.getItemGraphicEl(oldIdx) as? Polygon
-                if let piece = self.funnelPieceUpdateData(existing, data, seriesModel, newIdx, firstCreate: false) {
+                if let piece = self.funnelPieceUpdateData(existing, data, seriesModel, newIdx) {
                     _ = group.add(piece)
                     data.setItemGraphicEl(newIdx, piece)
                 }
@@ -146,12 +113,11 @@ open class FunnelView: ChartView {
 
     // upstream: FunnelPiece.constructor(data, idx) + FunnelPiece.updateData(data, idx, firstCreate?)
     //   ZRenderKit's `Polygon` is `final`, so the upstream FunnelPiece (a Polygon carrying a Text child +
-    //   a labelLine Polyline guide line) is reproduced here as a free function that BUILDS (firstCreate)
-    //   or REUSES (`polygonIn`) a plain Polygon. Returns nil when the datum has no layout.
+    //   a labelLine Polyline guide line) is reproduced here as a free function that REUSES `polygonIn`
+    //   or BUILDS a plain Polygon if there is none (`firstCreate`). Returns nil when the datum has no layout.
     @discardableResult
     private func funnelPieceUpdateData(
-        _ polygonIn: Polygon?, _ data: SeriesData, _ seriesModel: FunnelSeriesModel, _ idx: Int,
-        firstCreate: Bool
+        _ polygonIn: Polygon?, _ data: SeriesData, _ seriesModel: FunnelSeriesModel, _ idx: Int
     ) -> Polygon? {
         // const layout = data.getItemLayout(idx);
         guard let layout = data.getItemLayout(idx) as? [String: Any],
@@ -170,8 +136,15 @@ open class FunnelView: ChartView {
         let ptsVec: [VectorArray] = points.map { VectorArray($0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0) }
         let finalPoints: [[Double]] = points.map { [$0.count > 0 ? $0[0] : 0, $0.count > 1 ? $0[1] : 0] }
 
+        let firstCreate = polygonIn == nil
         let polygon: Polygon
-        if firstCreate {
+        if let polygonIn = polygonIn {
+            // upstream: `if (!firstCreate) { saveOldStyle(polygon); }` — snapshot the pre-update style so a
+            //   merge-mode color change can tween through the style transition.
+            polygon = polygonIn
+            saveOldStyle(polygon)
+        }
+        else {
             // upstream FunnelPiece ctor: new Polygon; setTextContent(new Text); setTextGuideLine(new Polyline).
             var polygonShape = PolygonShape()
             polygonShape.points = ptsVec
@@ -181,12 +154,6 @@ open class FunnelView: ChartView {
             // Name the piece 'item' (matches PieView/BarView per-datum element name; upstream leaves it
             //   unset — a harmless, non-load-bearing addition for hit-testing/debug parity).
             polygon.name = "item"
-        }
-        else {
-            // upstream: `if (!firstCreate) { saveOldStyle(polygon); }` — snapshot the pre-update style so a
-            //   merge-mode color change can tween through the style transition.
-            polygon = polygonIn!
-            saveOldStyle(polygon)
         }
 
         // polygon.useStyle(data.getItemVisual(idx, 'style'));  +  polygon.style.lineJoin = 'round';
@@ -209,9 +176,8 @@ open class FunnelView: ChartView {
         else {
             // upstream: polygon.useStyle(...); graphic.updateProps(polygon,
             //     { style: { opacity }, shape: { points } }, seriesModel, idx);
-            //   REUSE the retained polygon and TWEEN its opacity + shape.points to the new value (the
-            //   reset-on-update fix). Target points as `[[Double]]` — the shape the Animator's 2D-array
-            //   interpolation consumes; a `[VectorArray]` target is not recognised and SNAPS instead.
+            //   Target points as `[[Double]]` — the shape the Animator's 2D-array interpolation
+            //   consumes; a `[VectorArray]` target is not recognised and SNAPS instead.
             polygon.useStyle(style)
             updateProps(polygon, [
                 "style": ["opacity": opacity] as [String: Any],
@@ -233,7 +199,7 @@ open class FunnelView: ChartView {
 
         let focus: InnerFocus? = emphasisModel.get("focus")
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
         states.toggleHoverEmphasis(polygon, focus, blurScope, isDisabled)
 
         return polygon
@@ -250,25 +216,9 @@ open class FunnelView: ChartView {
 }
 
 // upstream: FunnelPiece._updateLabel(data: SeriesData, idx: number)
-//   Now routed through the SHARED LABEL CORE (`labelStyle.setLabelStyle` / `getLabelStatesModels`),
-//   replacing the previous inline plain-text reproduction. Faithful to upstream's `_updateLabel`:
-//     - setLabelStyle(labelText, getLabelStatesModels(itemModel),
-//         { labelFetcher: seriesModel, labelDataIndex: idx, defaultOpacity: style.opacity,
-//           defaultText: data.getName(idx) },
-//         { normal: { align: labelLayout.textAlign, verticalAlign: labelLayout.verticalAlign } })
-//       — upstream calls it on the ATTACHED `labelText` (a ZRText), i.e. the `isSetOnText` overload:
-//       "position will not be used in setLabelStyle" (funnel places the label by absolute x/y from the
-//       layout, below). This sets the normal text/font/fill AND the emphasis/blur/select per-state
-//       label styles on the ZRText (the previous inline code set only the normal text).
-//     - x/y          = labelLayout.x / y     (set AFTER setLabelStyle, which replaces the style)
-//     - rotation/originX/originY/z2 = labelLayout.rotation / x / y / 10
-//     - textConfig  = { local, inside, insideStroke, outsideFill } with overrideColor for 'inherit'
-//     - textGuideLineConfig = { anchor: linePoints ? new Point(linePoints[0][0], linePoints[0][1]) : null }
-//       IS wired (below) — the guide-line turn/anchor point.
-//     - setLabelLineStyle(polygon, getLabelLineStatesModels(itemModel), { stroke: visualColor })
-//       IS wired (last statement below) — it owns the leader line's per-state ignore/smooth/lineStyle,
-//       the mandatory `fill = null`, `textGuideLineConfig.showAbove` and the smooth-corner buildPath
-//       override, and REPLACED the former inline single-stroke drawing.
+//   upstream calls `setLabelStyle` on the ATTACHED `labelText` (a ZRText), i.e. the `isSetOnText`
+//   overload: "position will not be used in setLabelStyle" (funnel places the label by absolute x/y from
+//   the layout, below).
 private func funnelUpdateLabel(
     _ polygon: Polygon, _ seriesModel: FunnelSeriesModel, _ data: SeriesData, _ idx: Int,
     _ layout: [String: Any], _ firstCreate: Bool
@@ -292,7 +242,7 @@ private func funnelUpdateLabel(
     let labelLayout = (layout["label"] as? [String: Any]) ?? [:]
     // const style = data.getItemVisual(idx, 'style'); const visualColor = style.fill as ColorString;
     let visualStyle = data.getItemVisual(idx, "style")
-    let visualColor = funnelVisualFill(visualStyle)
+    let visualColor = (visualStyle as? [String: Any])?["fill"]
     // `style.opacity` (upstream `defaultOpacity`) read off the item visual 'style' bag.
     let styleOpacity: Double? = {
         guard let d = visualStyle as? [String: Any] else { return nil }
@@ -324,16 +274,16 @@ private func funnelUpdateLabel(
     // const labelColor = labelModel.get('color');
     // const overrideColor = labelColor === 'inherit' ? visualColor : null;
     let labelColor = labelModel.get("color")
-    let overrideColor: String? = (labelColor as? String) == "inherit" ? visualColor : nil
+    let overrideColor: String? = (labelColor as? String) == "inherit" ? labelStyle.textColorOf(visualColor) : nil
 
     // polygon.setTextConfig({ local: true, inside: !!labelLayout.inside, insideStroke: overrideColor,
     //   outsideFill: overrideColor });
-    var textConfig = ElementTextConfig()
+    var textConfig = polygon.textConfig ?? ElementTextConfig()
     textConfig.local = true
     textConfig.inside = (labelLayout["inside"] as? Bool) ?? false
     textConfig.insideStroke = overrideColor
     textConfig.outsideFill = overrideColor
-    polygon.setTextConfig(textConfig)
+    polygon.textConfig = textConfig
 
     // labelLine (leader) — funnelLayout already computed `linePoints`.
     //   upstream: labelLine.setShape({ points: linePoints });
@@ -363,8 +313,7 @@ private func funnelUpdateLabel(
 
     // "Make sure update style on labelText after setLabelStyle. Because setLabelStyle will replace a
     //   new style on it." graphic.updateProps(labelText, { style: { x, y } }, seriesModel, idx) —
-    //   on a REUSE (update) the label TWEENS to its new x/y; on firstCreate the position is set directly
-    //   (the enter tween for the label position is deferred, matching the prior static render).
+    //   on a REUSE (update) the label TWEENS to its new x/y; on firstCreate there is no previous position.
     if firstCreate {
         labelText.textStyle.x = labelLayout["x"] as? Double
         labelText.textStyle.y = labelLayout["y"] as? Double
@@ -392,12 +341,7 @@ private func funnelUpdateLabel(
     //   });
     var labelLineDefaultStyle = PathStyleProps()
     // Default use item visual color.
-    //   Upstream passes `style.fill` VERBATIM, so a gradient/pattern item fill strokes the leader line
-    //   too — hence the shared gradient-aware paint bridge (`zrPaintFromStyleValue`) rather than the
-    //   solid-only `funnelVisualFill` (which stays for `overrideColor`, genuinely typed ColorString
-    //   upstream). Without this a gradient item left the leader line with NO stroke at all
-    //   (DEFAULT_PATH_STYLE.stroke == nil and the funnel labelLine default sets only `width`).
-    if let stroke = zrPaintFromStyleValue((visualStyle as? [String: Any])?["fill"]) {
+    if let stroke = zrPaintFromStyleValue(visualColor) {
         labelLineDefaultStyle.stroke = stroke
     }
     labelGuideHelper.setLabelLineStyle(
@@ -405,15 +349,6 @@ private func funnelUpdateLabel(
         labelGuideHelper.getLabelLineStatesModels(itemModel),
         labelLineDefaultStyle
     )
-}
-
-// upstream `const visualColor = style.fill as ColorString`. Extracts the solid-color fill string from
-//   the item visual 'style' bag (stored as an EChartsKit `ZRColor.color` or a raw String).
-private func funnelVisualFill(_ style: Any?) -> String? {
-    guard let d = style as? [String: Any] else { return nil }
-    if let str = d["fill"] as? String { return str }
-    if let zr = d["fill"] as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
 }
 
 // export default FunnelView;  -> `open class FunnelView` above.

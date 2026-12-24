@@ -21,22 +21,16 @@
 import Foundation
 import ZRenderKit
 
-// PORT SCOPE (large-mode fast path): a scatter/effectScatter series with `large: true` (past
+// Large-mode fast path: a scatter/effectScatter series with `large: true` (past
 //   `largeThreshold`) is drawn as ONE `LargeSymbolPath` whose `buildPath` iterates the packed
 //   `points` array and re-emits the symbol geometry for every datum — instead of one `Symbol`
 //   Group per point (SymbolDraw). This is the performance path for thousands of points.
 //
-// DEVIATIONS (documented):
-//   - The canvas `fillRect` boost (`ctx && size[0] < BOOST_SIZE_THRESHOLD` → `afterBrush`) is a
-//     CanvasRenderingContext2D-only optimization; our renderer draws through `PathProxy`, so the
-//     boost branch never activates (there is no canvas `ctx` here). Every datum is emitted via the
-//     `symbolProxy.buildPath` loop (the non-boost path), which is the faithful geometry. The
-//     `_off`/`notClear` progressive cursor + `beforeBrush(reset)` are kept for provenance but stay
-//     inert (the driver has no incremental pipeline: `incremental == 0`), so the full point
-//     range is drawn in ONE pass — a deliberate deviation from the progressive `incrementalUpdate`.
-//   - `incrementalPrepareUpdate` / `incrementalUpdate` / `eachRendered` are ported (single-pass
-//     semantics) so the ISymbolDraw surface stays complete, but the Scheduler task graph that would
-//     call them is not ported (sub-project C).
+// DEVIATION: the canvas `fillRect` boost of `afterBrush` is `largeSymbolBoostRects()`, which the painter
+//   fills; `buildPath` itself always emits every datum through the `symbolProxy.buildPath` loop.
+// TODO: progressive rendering is not ported: nothing calls `incrementalPrepareUpdate` /
+//   `incrementalUpdate` / `eachRendered`, `incremental` stays 0 and the full point range is drawn in ONE
+//   pass, so `_off` / `notClear` are inert.
 
 // upstream: const BOOST_SIZE_THRESHOLD = 4;
 private let BOOST_SIZE_THRESHOLD: Double = 4
@@ -57,11 +51,6 @@ public final class LargeSymbolPath: Path {
     // upstream: symbolProxy: ECSymbol — the reusable symbol whose buildPath emits each point's shape.
     //   Stored as the concrete `Path` (its shape is mutated per-point and re-built into our PathProxy).
     public var symbolProxy: Path?
-    // Whether the proxy symbol is an "empty" (hollow) symbol — mirrors ECSymbol.__isEmptyBrush,
-    //   consumed by `setColor` (empty → stroke, else → fill).
-    private var _isEmptyBrush: Bool = false
-    // The proxy symbol's type ("line" strokes rather than fills — see `setColor`).
-    private var _proxySymbolType: String = ""
 
     // upstream: softClipShape: CoordinateSystemClipArea — a soft clip (points outside are skipped).
     public var softClipShape: SymbolClipShape? {
@@ -75,7 +64,7 @@ public final class LargeSymbolPath: Path {
     // upstream: hoverDataIdx — the datum index found by the last `contain` hit-test (for tooltip).
     public var hoverDataIdx: Int = -1
 
-    // upstream: notClear / _off — progressive draw cursor (inert here, see the deviation note).
+    // upstream: notClear / _off — progressive draw cursor (inert here, see the TODO above).
     //   `notClear` is inherited from Displayable (the incremental-layer keep-alive flag).
     private var _off: Int = 0
 
@@ -94,12 +83,10 @@ public final class LargeSymbolPath: Path {
         return LargeSymbolPathShape()
     }
 
-    // Configure the proxy symbol (from `data.getVisual('symbol')`). Sets the type / empty flag used
-    //   by `buildPath` + `setColor`. (Upstream assigns `symbolProxy` + borrows its `setColor`.)
-    func setSymbolProxy(_ proxy: Path, isEmptyBrush: Bool, symbolType: String) {
+    // Configure the proxy symbol (from `data.getVisual('symbol')`) used by `buildPath`. (Upstream
+    //   assigns `symbolProxy` + borrows its `setColor`.)
+    func setSymbolProxy(_ proxy: Path) {
         self.symbolProxy = proxy
-        self._isEmptyBrush = isEmptyBrush
-        self._proxySymbolType = symbolType
         self._chunks = nil
     }
 
@@ -109,8 +96,8 @@ public final class LargeSymbolPath: Path {
         self._off = 0
     }
 
-    // upstream: buildPath(path, shape) — the per-point loop. `canBoost`/afterBrush (canvas fillRect)
-    //   is omitted (no canvas ctx here); we always take the symbolProxy.buildPath loop.
+    // upstream: buildPath(path, shape) — the per-point loop. `canBoost`/afterBrush is
+    //   `largeSymbolBoostRects()` below.
     public override func buildPath(_ path: PathProxy, _ shapeIn: PathShape, _ inBatch: Bool) {
         self._buildSymbols(shapeIn) { _ in path }
     }
@@ -206,21 +193,10 @@ public final class LargeSymbolPath: Path {
         return out
     }
 
-    // upstream: setColor (borrowed from symbolProxy). Runs with `this` == the LargeSymbolPath, so it
-    //   paints THIS path's style (empty → stroke + inner fill; 'line' → stroke; else → fill).
+    // upstream: setColor (borrowed from symbolProxy). Runs with `this` == the LargeSymbolPath, which has
+    //   neither `__isEmptyBrush` nor `shape.symbolType`, so every symbol is filled, an empty one too.
     public func setColor(_ color: ZRenderKit.ZRColor, _ innerColor: ZRenderKit.ZRColor? = nil) {
-        if self.type == "image" { return }
-        if self._isEmptyBrush {
-            self.pathStyle.stroke = color
-            self.pathStyle.fill = innerColor ?? .string("#fff")
-            self.pathStyle.lineWidth = 2
-        }
-        else if self._proxySymbolType == "line" {
-            self.pathStyle.stroke = color
-        }
-        else {
-            self.pathStyle.fill = color
-        }
+        self.pathStyle.fill = color
         self.markRedraw()
     }
 
@@ -343,8 +319,8 @@ public final class LargeSymbolDraw {
         self._clear()
     }
 
-    // upstream: incrementalUpdate(...) — the driver has no task graph, so this renders the given
-    //   range as a single path in one pass (the merge-into-lastAdded / Float32Array split is dropped).
+    // upstream: incrementalUpdate(...) — renders a single path in one pass (the merge-into-lastAdded /
+    //   Float32Array split is dropped).
     public func incrementalUpdate(_ data: SeriesData, _ start: Int, _ end: Int, _ opt: SymbolDrawUpdateOpt? = nil) {
         let symbolEl = self._create()
         symbolEl.startIndex = start
@@ -395,13 +371,7 @@ public final class LargeSymbolDraw {
         let symbolType = (data.getVisual("symbol") as? String) ?? "circle"
         let proxyEC = symbol.createSymbol(symbolType, 0, 0, 0, 0)
         if let proxyPath = proxyEC as? Path {
-            symbolEl.setSymbolProxy(
-                proxyPath,
-                isEmptyBrush: proxyEC.__isEmptyBrush,
-                symbolType: symbolType.hasPrefix("empty")
-                    ? String(symbolType.dropFirst(5)).prefix(1).lowercased() + String(symbolType.dropFirst(6))
-                    : symbolType
-            )
+            symbolEl.setSymbolProxy(proxyPath)
         }
 
         // upstream: const extrudeShadow = symbolEl.shape.size[0] < BOOST_SIZE_THRESHOLD;

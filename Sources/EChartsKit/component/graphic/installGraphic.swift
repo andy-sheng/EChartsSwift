@@ -22,10 +22,9 @@ import Foundation
 import ZRenderKit
 
 // import { isArray } from 'zrender/src/core/util';                    -> `util.isArray` (ZRenderKit).
-// import { EChartsExtensionInstallRegisters } from '../../extension'; -> note: registers/install
-//   boilerplate deferred to the Orchestrate driver (matches component/grid/installSimple.swift).
-// import { GraphicComponentModel, GraphicComponentOption } from './GraphicModel'; -> sibling GraphicModel.swift.
-// import { GraphicComponentView } from './GraphicView';               -> sibling GraphicView.swift.
+// import { EChartsExtensionInstallRegisters } from '../../extension'; -> not used, see below.
+// import { GraphicComponentModel, GraphicComponentOption } from './GraphicModel'; -> GraphicModel.swift.
+// import { GraphicComponentView } from './GraphicView';               -> GraphicView.swift.
 
 // upstream:
 //   export function install(registers: EChartsExtensionInstallRegisters) {
@@ -34,11 +33,8 @@ import ZRenderKit
 //       registers.registerPreprocessor(function (option) { ... });
 //   }
 //
-// registration boilerplate (registerComponentModel / registerComponentView /
-//   registerPreprocessor) lives in the driver (`core/ECharts.swift` registers `GraphicComponentModel`
-//   + the `graphic` view + calls `graphicOptionPreprocessor`), not this render-layer file.
-//   The preprocessor is real option-normalization logic, ported as the standalone
-//   `graphicOptionPreprocessor` function below for the driver to register.
+// core/ECharts.swift registers the model and the view, and calls the preprocessor
+//   (`graphicOptionPreprocessor` below).
 
 /// Normalizes the `graphic` option into its canonical `[{ elements: [...] }]` shape. Mutates the raw
 /// top-level option bag in place (upstream mutates `option.graphic`).
@@ -58,7 +54,7 @@ public func graphicOptionPreprocessor(_ option: inout [String: Any]) {
         // if (!graphicOption[0] || !graphicOption[0].elements)
         let first = arr.first
         let firstHasElements = ((first as? [String: Any])?["elements"]) != nil
-        if first == nil || !firstHasElements || !jsTruthyPreproc(first) {
+        if first == nil || !firstHasElements || !number.jsTruthy(first) {
             option["graphic"] = [["elements": arr]]
         }
         else {
@@ -71,15 +67,5 @@ public func graphicOptionPreprocessor(_ option: inout [String: Any]) {
         && ((graphicOption as? [String: Any])?["elements"]) == nil {
         // graphicOption && !graphicOption.elements
         option["graphic"] = [["elements": [graphicOption as Any]]]
-    }
-}
-
-// JS truthiness for `graphicOption[0]` (an object/nil).
-private func jsTruthyPreproc(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    default: return true
     }
 }

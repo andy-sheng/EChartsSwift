@@ -29,15 +29,14 @@ import ZRenderKit
 //          `isString` collapse to native Swift iteration / `as?` casts.
 //   import GlobalModel from '../model/Global';                     -> `GlobalModel`.
 //   import { deprecateReplaceLog, deprecateLog } from '../util/log';
-//       -> `log.deprecateReplaceLog` / `log.deprecateLog` — gated on `__DEV__` upstream; the port has no
-//          `__DEV__` flag wired, so the dev-only deprecation logs are skipped (see sunburstAction.swift).
+//       -> `log.deprecateReplaceLog` / `log.deprecateLog` (util/log.swift).
 //   import Eventful from 'zrender/src/core/Eventful';              -> the INTERNAL bus is `MessageCenter`
 //          (ECharts.swift; upstream `class MessageCenter extends Eventful`).
 //   import type { EChartsType, registerAction } from '../core/echarts';
 //       -> `ECharts` (the concrete driver — `EChartsType` is an empty marker protocol here) / the
 //          two-arg `registerAction(type, handler)` arm (core/action.swift).
 //   import { queryDataIndex } from '../util/model';                -> `model.queryDataIndex`
-//       (upstream aliased the import `modelUtil`, but the ported caseless enum is `model`; modelUtil.swift:451).
+//       (upstream aliased the import `modelUtil`, but the ported caseless enum is `model`).
 //   import ExtensionAPI from '../core/ExtensionAPI';               -> `ExtensionAPI`.
 
 // Legacy data selection action.
@@ -49,13 +48,9 @@ public enum dataSelectAction {
 
     // export function createLegacyDataSelectAction(seriesType, ecRegisterAction: typeof registerAction)
     //   `ecRegisterAction` is the two-arg `registerAction(type, handler)` arm (the only one used here).
-    // note (registration site): upstream calls this from the map and pie installs
-    //   (`createLegacyDataSelectAction('map'/'pie', registers.registerAction)` — chart/map/install.ts:37,
-    //   chart/pie/install.ts:33). In this port the `*Install.swift` files are commented-only diffable
-    //   surface; the ACTUAL install() bodies are inlined in `ECharts.installOnce()` (the geo/heatmap
-    //   convention), so both calls live there — pie next to `ComponentModel.registerClass(PieSeriesModel)`
-    //   and map next to `ComponentModel.registerClass(MapSeriesModel)`. `ecRegisterAction` is passed as a
-    //   closure forwarding to the free two-arg `registerAction` (overload disambiguation).
+    // note (registration site): both calls of upstream's map and pie installs are in
+    //   `ECharts.installOnce()`. `ecRegisterAction` is passed as a closure forwarding to the free
+    //   two-arg `registerAction` (overload disambiguation).
     public static func createLegacyDataSelectAction(
         _ seriesType: String,
         _ ecRegisterAction: (String, @escaping ActionHandler) -> Void
@@ -88,8 +83,9 @@ public enum dataSelectAction {
                 // payload = extend({}, payload);  — `Payload` is a value type, so a `var` copy IS the clone.
                 var payload = payload
 
-                // if (__DEV__) { deprecateReplaceLog(payload.type, eventsMap[1]); }
-                //   dev-only deprecation log skipped (no `__DEV__` flag wired; see the import note above).
+                if __DEV__ {
+                    log.deprecateReplaceLog(payload.type, eventsMap.1)
+                }
 
                 // api.dispatchAction(extend(payload, { type: eventsMap[1], seriesIndex: getSeriesIndices(...) }));
                 //   `seriesIndex` is a dynamic payload field → `payload.other` (mirrors sunburstAction.swift).
@@ -118,8 +114,9 @@ public enum dataSelectAction {
         let legacyEventName = type + eventPostfix
         // if (!ecIns.isSilent(legacyEventName)) {
         if !ecIns.isSilent(legacyEventName) {
-            // if (__DEV__) { deprecateLog(`event ${legacyEventName} is deprecated.`); }
-            //   dev-only deprecation log skipped (see the import note above).
+            if __DEV__ {
+                log.deprecateLog("event \(legacyEventName) is deprecated.")
+            }
 
             // ecModel.eachComponent({ mainType: 'series', subType: 'pie' }, cb)
             //   note (upstream quirk, faithful — do NOT "fix"): `subType` is hardcoded 'pie' even when
@@ -145,21 +142,15 @@ public enum dataSelectAction {
                         let data = seriesModel.getData()
                         // const dataIndex = queryDataIndex(data, payload.fromActionPayload);
                         //   note (divergence, intentional): the `?? Payload(type: "")` fallback and the
-                        //   `arr.isEmpty` guard below are safety hardening not present upstream (which
+                        //   `arr.isEmpty` guard below are not present upstream (which
                         //   passes a possibly-undefined payload and unconditionally reads `dataIndex[0]`).
-                        //   Both are non-crashing; kept for defensiveness.
                         let dataIndex = model.queryDataIndex(data, payload.fromActionPayload ?? Payload(type: ""))
                         // name: isArray(dataIndex) ? data.getName(dataIndex[0]) : data.getName(dataIndex)
-                        //   `queryDataIndex` yields an `Int` (or `[Int]`); `ecEventNumber` coerces the boxing.
-                        //   note (divergence, intentional): `Int(Double)` TRAPS on NaN/infinity, and
-                        //   `queryDataIndex`'s first branch (modelUtil.swift:1114) returns the RAW
-                        //   user-supplied `payload.other["dataIndexInside"]` un-coerced — so a hostile/blank
-                        //   payload could otherwise reach `Int(Double.nan)` and SIGTRAP. Non-finite values
-                        //   collapse to -1, the correct JS-`undefined` analogue (`getName(-1)` is bounds-safe:
-                        //   DataStore.getRawIndex -> -1, DataStore.get guarded).
+                        //   `queryDataIndex` returns the raw user-supplied `dataIndexInside`, so
+                        //   `number.optionInt` guards against NaN and infinity. They collapse to -1, the
+                        //   analogue of JS `undefined` (`getName(-1)` is bounds-safe).
                         func finiteIndex(_ boxed: Any?) -> Int {
-                            guard let n = ecEventNumber(boxed), n.isFinite else { return -1 }
-                            return Int(n)
+                            return number.optionInt(boxed) ?? -1
                         }
                         let name: String
                         if let arr = dataIndex as? [Any] {
@@ -204,43 +195,14 @@ public enum dataSelectAction {
     ) {
         // messageCenter.on('selectchanged', function (params: SelectChangedEvent) { ... });
         //
-        // note (real gap — read this before "fixing" the cast): 'selectchanged' IS published on the
-        //   bus TODAY and this handler DOES run on every select/unselect/toggleSelect. It is not dormant.
-        //   actionRegister.swift:48 registers those three actions with `event = SELECT_CHANGED_EVENT_TYPE`
-        //   and `refineEvent == nil`, so action.swift's `nonRefinedEventType` resolves to 'selectchanged'
-        //   (not the action type), and ECharts.doDispatchAction (ECharts.swift:2606) triggers it carrying
-        //   an `ECActionEvent` — NOT a `SelectChangedEvent`. A bare `as? SelectChangedEvent` therefore
-        //   silently DROPPED every event. Both shapes are accepted below.
-        //
-        // REMAINING GAP (owned by the refineEvent row, not this one): that `ECActionEvent` is replicated
-        //   from the raw select PAYLOAD, so it carries no `selected` array — that field is computed by
-        //   `refineEvent` (`makeSelectChangedEvent`), still DEFERRED (ECharts.swift:2595 /
-        //   actionRegister.swift:52) even though its dependency `states.getAllSelectedIndices`
-        //   (states.swift:799) is already ported. Until it lands `selected` reconstructs EMPTY, so
-        //   `handleSeriesLegacySelectEvents`'s inner loop matches nothing and no legacy event is emitted.
-        //   The legacy events begin firing the moment `makeSelectChangedEvent` is wired — nothing further
-        //   is needed HERE.
+        // The flat event object of upstream is an `ECActionEvent` here.
         messageCenter.on("selectchanged") { [weak ecIns, weak api] _, args in
-            guard let ecIns = ecIns, let api = api else { return nil }
-            let raw = args.first.flatMap({ $0 })
-            let params: SelectChangedEvent
-            if let refined = raw as? SelectChangedEvent {
-                // Fast path: a future `refineEvent` publishing the struct directly.
-                params = refined
-            }
-            else if let actionEvent = raw as? ECActionEvent {
-                // Today's path: rebuild the upstream field set out of the dynamic `eventData` bag.
-                var rebuilt = SelectChangedEvent()
-                rebuilt.type = actionEvent.type
-                rebuilt.isFromClick = (actionEvent.eventData["isFromClick"] as? Bool) ?? false
-                rebuilt.fromAction = (actionEvent.eventData["fromAction"] as? String) ?? ""
-                rebuilt.fromActionPayload = actionEvent.eventData["fromActionPayload"] as? Payload
-                rebuilt.selected = (actionEvent.eventData["selected"] as? [SelectedItem]) ?? []
-                params = rebuilt
-            }
-            else {
-                return nil
-            }
+            guard let ecIns = ecIns, let api = api, let event = args.first as? ECActionEvent else { return nil }
+            var params = SelectChangedEvent()
+            params.isFromClick = event.eventData["isFromClick"] as? Bool ?? false
+            params.fromAction = event.eventData["fromAction"] as? String ?? ""
+            params.fromActionPayload = event.eventData["fromActionPayload"] as? Payload
+            params.selected = event.eventData["selected"] as? [SelectedItem] ?? []
             // const ecModel = api.getModel();
             let ecModel = api.getModel()
             if params.isFromClick {

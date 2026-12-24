@@ -8,7 +8,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class SymbolDrawTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(ScatterSeriesModel.self) }
 
     private func symbolGroups(_ ec: ECharts) -> [Symbol] {
         var out: [Symbol] = []
@@ -91,7 +90,6 @@ import NativePainter
 @testable import ZRenderKit
 
 final class SymbolFadeOutLeaveTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(ScatterSeriesModel.self) }
 
     private func firstSymbol(_ ec: ECharts) -> Symbol? {
         var out: Symbol?
@@ -118,7 +116,7 @@ final class SymbolFadeOutLeaveTests: XCTestCase {
         defer { zr.dispose() }
         zr.add(ec.getRoot())   // every element gets a non-nil __zr → the leave really animates
 
-        guard let sym = firstSymbol(ec), let path = sym.getSymbolPath() else {
+        guard let sym = firstSymbol(ec), let path = sym.getSymbolPath() as? ZRenderKit.Path else {
             return XCTFail("no symbol")
         }
         let parent = sym.parent as? Group
@@ -142,6 +140,25 @@ final class SymbolFadeOutLeaveTests: XCTestCase {
         XCTAssertEqual(path.pathStyle.opacity ?? -1, 0.0, accuracy: 1e-6, "leave tweens style.opacity -> 0")
     }
 
+    /// A symbol that is an image scales and fades in like any other. The values are those of echarts.js.
+    func test_an_image_symbol_scales_and_fades_in() throws {
+        let view = EChartsView(width: 600, height: 400)
+        defer { view.dispose() }
+        view.zr.animation.onStartLoop = {}
+        view.setOption([
+            "animationDuration": 100.0, "animationEasing": "linear",
+            "xAxis": [String: Any](), "yAxis": [String: Any](),
+            "series": [["type": "scatter", "symbolSize": 20.0, "itemStyle": ["opacity": 0.8], "data": [[1.0, 1.0]],
+                        "symbol": "image://data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs="] as [String: Any]]
+        ])
+        let image = try XCTUnwrap(firstSymbol(view.ec)?.getSymbolPath() as? ZRImage)
+        for (time, scale, opacity) in [(0.0, 0.0, 0.0), (50.0, 5.0, 0.4), (100.0, 10.0, 0.8)] {
+            for clip in image.animators.compactMap({ $0.getClip() }) { _ = clip.step(time, 50) }
+            XCTAssertEqual(image.scaleX, scale, accuracy: 1e-9)
+            XCTAssertEqual(try XCTUnwrap(image.imageStyle.opacity), opacity, accuracy: 1e-9)
+        }
+    }
+
     /// Without a zr (the headless oracle and every other test) the leave is settled synchronously by
     /// `animateOrSetProps`, so the callback fires at once and the symbol leaves the scene immediately —
     /// otherwise removed symbols would linger forever.
@@ -154,7 +171,7 @@ final class SymbolFadeOutLeaveTests: XCTestCase {
             "series": [["type": "scatter", "symbolSize": 16.0,
                         "data": [[10.0, 10.0]]] as [String: Any]]
         ])
-        guard let sym = firstSymbol(ec), let path = sym.getSymbolPath() else {
+        guard let sym = firstSymbol(ec), let path = sym.getSymbolPath() as? ZRenderKit.Path else {
             return XCTFail("no symbol")
         }
         let parent = sym.parent as? Group

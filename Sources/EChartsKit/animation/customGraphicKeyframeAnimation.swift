@@ -31,10 +31,6 @@
 import Foundation
 import ZRenderKit
 
-// upstream: import { ELEMENT_ANIMATABLE_PROPS } from './customGraphicTransition';
-//   Now provided by animation/customGraphicTransition.swift (public top-level `let`, same module).
-//   The former local duplicate was removed — customGraphicTransition is the SINGLE OWNER.
-
 // upstream: const KEYFRAME_EXCLUDE_KEYS = ['percent', 'easing', 'shape', 'style', 'extra'];
 private let KEYFRAME_EXCLUDE_KEYS: Set<String> = ["percent", "easing", "shape", "style", "extra"]
 
@@ -44,24 +40,6 @@ private final class KeyframeStateToRestore {
     var props: [String: Any] = [:]
 }
 private let getStateToRestore: (Element) -> KeyframeStateToRestore = model.makeInner { KeyframeStateToRestore() }
-
-// JS truthiness helper for the dynamic option bag values used here.
-private func kfTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-private func kfDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
 
 // upstream `(el as any)[targetPropName]` existence test: does the element carry this animatable sub-bag?
 private func kfElHasProp(_ el: Element, _ prop: String) -> Bool {
@@ -106,7 +84,7 @@ public func stopPreviousKeyframeAnimationAndRestore(_ el: Element) {
 
 // upstream: export function applyKeyframeAnimation(el, animationOpts, animatableModel)
 public func applyKeyframeAnimation(_ el: Element, _ animationOptsAny: Any?, _ animatableModel: Model) {
-    if animatableModel.isAnimationEnabled() != true || !kfTruthy(animationOptsAny) {
+    if animatableModel.isAnimationEnabled() != true || !number.jsTruthy(animationOptsAny) {
         return
     }
 
@@ -120,7 +98,7 @@ public func applyKeyframeAnimation(_ el: Element, _ animationOptsAny: Any?, _ an
     guard let animationOpts = animationOptsAny as? [String: Any] else { return }
 
     let keyframes = animationOpts["keyframes"] as? [[String: Any]]
-    var duration = kfDouble(animationOpts["duration"])
+    var duration = number.optionNumber(animationOpts["duration"])
 
     if duration == nil {
         // Default to use duration of config.
@@ -133,14 +111,14 @@ public func applyKeyframeAnimation(_ el: Element, _ animationOptsAny: Any?, _ an
         return
     }
 
-    let loop = animationOpts["loop"] as? Bool
-    let delay = kfDouble(animationOpts["delay"]) ?? 0
+    let loop = number.jsTruthy(animationOpts["loop"])
+    let delay = number.optionNumber(animationOpts["delay"]) ?? 0
     let optEasing = (animationOpts["easing"] as? String).map { AnimationEasing.named($0) }
 
     let stateToRestore = getStateToRestore(el)
 
     // Sort keyframes by percent (once — shared across all animatable-prop passes).
-    let sortedKeyframes = keyframesUnwrapped.sorted { (kfDouble($0["percent"]) ?? 0) < (kfDouble($1["percent"]) ?? 0) }
+    let sortedKeyframes = keyframesUnwrapped.sorted { (number.optionNumber($0["percent"]) ?? 0) < (number.optionNumber($1["percent"]) ?? 0) }
 
     for targetPropName in ELEMENT_ANIMATABLE_PROPS {
         // upstream: if (targetPropName && !(el as any)[targetPropName]) return;  (skip absent sub-bag)
@@ -205,7 +183,7 @@ public func applyKeyframeAnimation(_ el: Element, _ animationOptsAny: Any?, _ an
             }
 
             let kfEasing = (kf["easing"] as? String).map { AnimationEasing.named($0) }
-            _ = animator!.whenWithKeys(durationUnwrapped * (kfDouble(kf["percent"]) ?? 0), kfValuesUnwrapped, propKeys, kfEasing)
+            _ = animator!.whenWithKeys(durationUnwrapped * (number.optionNumber(kf["percent"]) ?? 0), kfValuesUnwrapped, propKeys, kfEasing)
         }
 
         guard let animatorUnwrapped = animator else { continue }

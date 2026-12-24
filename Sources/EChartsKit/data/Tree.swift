@@ -60,7 +60,8 @@ public final class TreeNode {
 
     // upstream declares `parentNode: TreeNode` (non-optional) but leaves it undefined
     //   for the root and relies on `while (node)`; modeled as Optional.
-    public var parentNode: TreeNode?
+    // note (ownership, PORTING §17): weak. A node owns its children, and the tree owns all nodes.
+    public weak var parentNode: TreeNode?
     /**
      * Reference to list item.
      * Do not persistent dataIndex outside,
@@ -78,8 +79,9 @@ public final class TreeNode {
 
     public var isExpand: Bool = false
 
-    // The tree owns all of its nodes. This inverse edge is non-owning to avoid tree -> node -> tree.
-    public unowned let hostTree: Tree
+    // note (ownership, PORTING §17): weak. The tree owns all of its nodes. A node may be held longer than its
+    //   tree (by a view between two updates, or by the user), so this is not `unowned`.
+    public private(set) weak var hostTree: Tree!
 
     public init(_ name: String, _ hostTree: Tree) {
         // this.name = name || '';
@@ -248,7 +250,7 @@ public final class TreeNode {
         // data.getStore().get(data.getDimensionIndex(dimension || 'value'), this.dataIndex)
         //   JS `||` treats a falsy `dimension` (nil / 0 / "") as absent → default to "value";
         //   Swift `??` only substitutes nil, so use jsTruthy to match the falsy fall-through.
-        let dim: DimensionLoose = jsTruthy(dimension) ? dimension! : "value"
+        let dim: DimensionLoose = number.jsTruthy(dimension) ? dimension! : "value"
         return data.getStore().get(data.getDimensionIndex(dim), self.dataIndex)
     }
 
@@ -272,27 +274,8 @@ public final class TreeNode {
         if self.dataIndex < 0 {
             return nil
         }
-        let hostTree = self.hostTree
+        let hostTree = self.hostTree!
         let itemModel = hostTree.data.getItemModel(self.dataIndex)
-        // Faithful port of the TreemapSeries `beforeLink` `wrapMethod('getItemModel')` injection
-        // (upstream reassigns `model.parentModel = levelModels[node.depth] || designatedVisualModel`).
-        // The port's `SeriesData.getItemModel` does not invoke wrapMethod injections, so the per-depth
-        // level-model parenting is applied here instead: the freshly-created item model is reparented
-        // onto its depth's level model so `levels[n]` config (color / colorMappingBy / itemStyle
-        // borderWidth·gapWidth·borderColor(Saturation) / upperLabel) is inherited through the chain.
-        // Only TreemapSeriesModel populates `hostTree.levelModels`; tree/sunburst leave it nil (they use
-        // their own `_levelModels`), so their node models are untouched by this branch.
-        if let levelModels = hostTree.levelModels {
-            let idx = Int(self.depth)
-            if idx >= 0 && idx < levelModels.count {
-                itemModel.parentModel = levelModels[idx]
-            }
-            else if let designated = hostTree.designatedVisualModel {
-                // Depth beyond the configured levels: fall back to the designated-visual model
-                // (whose own parent is the series), mirroring `levelModels[depth] || designatedVisualModel`.
-                itemModel.parentModel = designated
-            }
-        }
         if let path = path {
             return itemModel.getModel(path)
         }
@@ -403,13 +386,14 @@ public final class Tree: LinkableStruct {
     // SeriesData owns the linked Tree; this is the inverse link.
     public weak var data: SeriesData!
 
-    public var hostModel: Model
+    // note (ownership, PORTING §17): until a series has taken the list over (`takeData`), the tree that
+    //   `createTree` returned is its only owner.
+    private var _createdData: SeriesData?
+
+    // note (ownership, PORTING §17): weak. The host model owns the data and the data owns the tree.
+    public weak var hostModel: Model!
 
     public var levelModels: [Model]?
-
-    // the fallback parent for nodes deeper than the configured `levelModels` (upstream
-    //   `levelModels[depth] || designatedVisualModel`). Only TreemapSeriesModel sets it; nil otherwise.
-    public var designatedVisualModel: Model?
 
     private var _nodes: [TreeNode] = []
 
@@ -524,8 +508,9 @@ public final class Tree: LinkableStruct {
                 for i in 0..<children.count {
                     // upstream `dataNode.children` is typed `TreeNodeOption[]`; in Swift the
                     //   children arrive in the dynamic option bag as `[Any]`, so cast each element back
-                    //   to `TreeNodeOption` (semantically equivalent to upstream's static typing).
-                    buildHierarchy(children[i] as! TreeNodeOption, node)
+                    //   to `TreeNodeOption`. Anything else becomes a node without name and value; upstream
+                    //   throws for some of these.
+                    buildHierarchy(children[i] as? TreeNodeOption ?? [:], node)
                 }
             }
         }
@@ -544,6 +529,7 @@ public final class Tree: LinkableStruct {
         let dimensions = schema.dimensions
 
         let list = SeriesData(dimensions, hostModel)
+        tree._createdData = list
         list.initData(listData)
 
         beforeLink?(list)
@@ -557,6 +543,14 @@ public final class Tree: LinkableStruct {
         tree.update()
 
         return tree
+    }
+
+    /// upstream: `tree.data`, read right after `createTree`.
+    // note (ownership, PORTING §17): hands the list over to the caller, which becomes its owner.
+    func takeData() -> SeriesData {
+        let data = self.data!
+        self._createdData = nil
+        return data
     }
 
 }
@@ -574,16 +568,4 @@ private func addChild(_ child: TreeNode, _ node: TreeNode) {
 
     node.children.append(child)   // children.push(child)
     child.parentNode = node
-}
-
-// Mirrors JavaScript `||`/`&&` truthiness for a dynamic `Any?` value (nil / NSNull / false /
-// 0 / NaN / "" are falsy). Used by `TreeNode.getValue` to reproduce `dimension || 'value'`.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

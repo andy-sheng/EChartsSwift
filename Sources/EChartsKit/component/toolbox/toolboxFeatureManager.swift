@@ -56,8 +56,10 @@ open class ToolboxFeature {
     open func getIcons() -> [String: String]? { return nil }
 
     // upstream: onclick(ecModel, api, type, event): void  — `type` is the clicked icon name.
-    //   PORT: the `event: ZRElementEvent` arg is deferred (interaction detail); the two features that
-    //   need only the icon name (restore/magicType) are wired end-to-end.
+    open func onclick(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ type: String, _ event: ElementEvent) {
+        self.onclick(ecModel, api, type)
+    }
+    // For the features that do not read the event, which are all of the built-in ones.
     open func onclick(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ type: String) {}
 
     // upstream (optional): dispose?(ecModel, api): void
@@ -74,21 +76,28 @@ open class ToolboxFeature {
     ) {}
 }
 
-// upstream: `export interface UserDefinedToolboxFeature { uid; model; ecModel; api; featureName?; onclick() }`.
-//   A user-defined (`my*`) toolbox feature is NOT a subclass of `ToolboxFeature`; it is a plain object that
-//   carries the injected view context (uid/model/ecModel/api) plus an optional `featureName` and a zero-arg
-//   `onclick`. Modeled as a protocol (CONVENTIONS §2 — interface -> protocol) so the toolbox view can adopt it
-//   for `my*` features. No concrete conformer is registered via `registerFeature` (these come from the option).
-public protocol UserDefinedToolboxFeature: AnyObject {
-    var uid: String { get set }
+/// `toolbox.feature.my*.onclick`. The callback receives the feature as its JS `this` equivalent and then what
+/// upstream passes: ecModel, api, the name of the clicked icon and the event. A `() -> Void` is accepted, too.
+/// `toolboxSetIconStatus(feature.model, iconName, "emphasis")` highlights the icon.
+public typealias UserDefinedToolboxFeatureOnclick =
+    (UserDefinedToolboxFeature, GlobalModel, ExtensionAPI, String, ElementEvent) -> Void
 
-    var model: ToolboxFeatureModel { get set }
-    var ecModel: GlobalModel { get set }
-    var api: ExtensionAPI { get set }
+// upstream: `export interface UserDefinedToolboxFeature { uid; model; ecModel; api; featureName?; onclick() }`,
+//   a plain object that the view makes for a feature called `my*`. Here it is a subclass of `ToolboxFeature`, so
+//   that the view keeps one kind of feature. The methods it inherits do nothing, as upstream, where the view
+//   calls `getIcons`, `render`, `updateView` and `dispose` only on an `instanceof ToolboxFeature`.
+public final class UserDefinedToolboxFeature: ToolboxFeature {
+    public let featureName: String
+    private let _onclick: UserDefinedToolboxFeatureOnclick
 
-    var featureName: String? { get set }
+    init(featureName: String, onclick: @escaping UserDefinedToolboxFeatureOnclick) {
+        self.featureName = featureName
+        self._onclick = onclick
+    }
 
-    func onclick()
+    public override func onclick(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ type: String, _ event: ElementEvent) {
+        self._onclick(self, ecModel, api, type, event)
+    }
 }
 
 // upstream: `type ToolboxFeatureCtor = { new(): ToolboxFeature; defaultOption?; getDefaultOption?; }`.
@@ -127,6 +136,9 @@ public func getFeature(_ name: String) -> ToolboxFeatureRegistration? {
 
 final class ToolboxIconPaths {
     var paths: [String: Displayable] = [:]
+    // Where the option of the feature comes from, see `toolboxSetFeatureOption`.
+    weak var toolboxModel: ToolboxModel?
+    var featureName = ""
 }
 let toolboxIconPathsInner: (Model) -> ToolboxIconPaths = model.makeInner { ToolboxIconPaths() }
 
@@ -141,9 +153,25 @@ public func toolboxSetIconStatus(_ featureModel: Model, _ iconName: String, _ st
     iconStatus[iconName] = status
     option["iconStatus"] = iconStatus
     featureModel.option = option
+    let inner = toolboxIconPathsInner(featureModel)
+    if let toolboxModel = inner.toolboxModel {
+        toolboxSetFeatureOption(toolboxModel, inner.featureName, "iconStatus", iconStatus)
+    }
     // (status === 'emphasis' ? enterEmphasis : leaveEmphasis)(iconPaths[iconName]);  — flip the live icon.
-    if let path = toolboxIconPathsInner(featureModel).paths[iconName] {
+    if let path = inner.paths[iconName] {
         if status == "emphasis" { states.enterEmphasis(path) }
         else { states.leaveEmphasis(path) }
     }
+}
+
+// In upstream the option of a feature model is the object in the option of the toolbox, so what is written into
+//   the former is there in the next render. Here it is a copy.
+func toolboxSetFeatureOption(_ toolboxModel: ToolboxModel, _ featureName: String, _ key: String, _ value: Any) {
+    guard var option = toolboxModel.option as? [String: Any], var features = option["feature"] as? [String: Any],
+          var feature = features[featureName] as? [String: Any]
+    else { return }
+    feature[key] = value
+    features[featureName] = feature
+    option["feature"] = features
+    toolboxModel.option = option
 }

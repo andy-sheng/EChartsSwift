@@ -235,7 +235,7 @@ public func brushVisual(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: 
         // }
         if brushIndex == 0 {
             throttleType = brushOption["throttleType"] as? String
-            throttleDelay = brushCoerceDouble(brushOption["throttleDelay"])
+            throttleDelay = number.optionNumber(brushOption["throttleDelay"])
         }
 
         // Add boundingRect and selectors to range.
@@ -263,7 +263,7 @@ public func brushVisual(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: 
         // zrUtil.isArray(brushLink) && zrUtil.each(brushLink, seriesIndex => { linkedSeriesMap[seriesIndex] = 1; });
         if let linkArr = brushLink as? [Any] {
             util.each(linkArr) { si, _ in
-                if let i = brushCoerceInt(si) { linkedSeriesMap[i] = true }
+                if let i = number.optionInt(si) { linkedSeriesMap[i] = true }
             }
         }
 
@@ -397,7 +397,7 @@ public func brushVisual(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: 
             let getValueState: (Any?) -> String
             if linkOthers(seriesIndex) {
                 getValueState = { valueOrIndex in
-                    let dataIndex = brushCoerceInt(valueOrIndex) ?? 0
+                    let dataIndex = number.optionInt(valueOrIndex) ?? 0
                     if selectedDataIndexForLink[dataIndex] ?? false {
                         seriesBrushSelected.dataIndex.append(data.getRawIndex(dataIndex))
                         return "inBrush"
@@ -407,7 +407,7 @@ public func brushVisual(_ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: 
             }
             else {
                 getValueState = { valueOrIndex in
-                    let dataIndex = brushCoerceInt(valueOrIndex) ?? 0
+                    let dataIndex = number.optionInt(valueOrIndex) ?? 0
                     if let brushSelector = brushSelector,
                        checkInRange(brushSelector, rangeInfoList, data, dataIndex) {
                         seriesBrushSelected.dataIndex.append(data.getRawIndex(dataIndex))
@@ -587,9 +587,9 @@ private func brushModelNotControll(_ brushModel: BrushModel, _ seriesIndex: Int)
     if seriesIndices == nil || seriesIndices is NSNull { return false }
     if let s = seriesIndices as? String, s == "all" { return false }
     if let arr = seriesIndices as? [Any] {
-        return util.indexOf(arr.compactMap { brushCoerceInt($0) }, seriesIndex) < 0
+        return util.indexOf(arr.compactMap { number.optionInt($0) }, seriesIndex) < 0
     }
-    if let single = brushCoerceInt(seriesIndices) {
+    if let single = number.optionInt(seriesIndices) {
         return seriesIndex != single
     }
     return false

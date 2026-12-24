@@ -24,26 +24,14 @@ import ZRenderKit
 // upstream imports:
 //   import SeriesModel from '../../model/Series';                    -> SeriesModel (model/Series.swift).
 //   import {WhiskerBoxCommonMixin} from '../helper/whiskerBoxCommon';
-//     -> chart/helper/whiskerBoxCommon.ts is NOT ported as a standalone file. Upstream applies it with
-//        `mixin(CandlestickSeriesModel, WhiskerBoxCommonMixin, true)`; per CONVENTIONS §2 a `mixin(...)`
-//        has no Swift equivalent, so its members (`_hasEncodeRule`, `getInitialData`, `getBaseAxis`,
-//        `getWhiskerBoxesLayout`, the `_baseAxisDim`/`_layout` fields) are INLINED into this class below,
-//        tagged `// from whiskerBoxCommon.ts`. When boxplot (the mixin's other client) is ported, extract
-//        it into a shared chart/helper/whiskerBoxCommon.swift. `resolveNormalBoxClipping` (also in that
-//        file, consumed by the View) is deferred with the View stage.
+//     -> chart/helper/whiskerBoxCommon.swift.
 //   import { OptionDataValue, ... } from '../../util/types';         -> util/types.swift (type-only surface).
 //   import SeriesData from '../../data/SeriesData';                  -> SeriesData (data/SeriesData.swift).
 //   import Cartesian2D from '../../coord/cartesian/Cartesian2D';     -> Cartesian2D (coord/cartesian/Cartesian2D.swift).
 //   import { BrushCommonSelectorsForSeries } from '../../component/brush/selector';
-//     -> TODO: `BrushCommonSelectorsForSeries` IS ported (brushVisual.swift), but the
-//        central brush dispatch (`brushSelectorSupported`) does not yet enable candlestick, so the
-//        per-series `brushSelector` below stays deferred (see below).
-//   import { mixin } from 'zrender/src/core/util';                   -> see the mixin note above.
+//     -> `BrushCommonSelectorsForSeries` (component/brush/selector.swift).
+//   import { mixin } from 'zrender/src/core/util';                   -> protocol conformance (no runtime mixin).
 //   import type Axis2D from '../../coord/cartesian/Axis2D';          -> Axis2D (coord/cartesian/Axis2D.swift).
-//   import CartesianAxisModel from '../../coord/cartesian/AxisModel';  (via whiskerBoxCommon) -> CartesianAxisModel.
-//   import createSeriesDataSimply from '../helper/createSeriesDataSimply';  (via whiskerBoxCommon).
-//   import {getDimensionTypeByAxis} from '../../data/helper/dimensionHelper';  (via whiskerBoxCommon).
-//   import {makeSeriesEncodeForAxisCoordSys} from '../../data/helper/sourceHelper';  (via whiskerBoxCommon).
 
 // upstream: type CandlestickDataValue = OptionDataValue[];
 // upstream interfaces `CandlestickItemStyleOption` / `CandlestickStateOption` /
@@ -57,8 +45,7 @@ import ZRenderKit
 public let SERIES_TYPE_CANDLESTICK = "candlestick"
 
 // upstream: class CandlestickSeriesModel extends SeriesModel<CandlestickSeriesOption>
-//   (+ mixin WhiskerBoxCommonMixin — inlined, see header note).
-open class CandlestickSeriesModel: SeriesModel {
+open class CandlestickSeriesModel: SeriesModel, WhiskerBoxCommonMixin {
 
     // upstream: static readonly type = 'series.' + SERIES_TYPE_CANDLESTICK; readonly type = ...
     open override class var type: ComponentFullType { return "series." + SERIES_TYPE_CANDLESTICK }
@@ -155,220 +142,26 @@ open class CandlestickSeriesModel: SeriesModel {
         }
     }
 
-    // ========================================================================================
-    // from whiskerBoxCommon.ts — WhiskerBoxCommonMixin (inlined; see header note).
-    // ========================================================================================
+    // ========================================================================
+    // upstream: mixin(CandlestickSeriesModel, WhiskerBoxCommonMixin, true)  -> chart/helper/whiskerBoxCommon.swift
+    // ========================================================================
 
     // upstream: private _baseAxisDim: string;
-    private var _baseAxisDim: String?
+    public var _baseAxisDim: String = ""
 
-    // upstream: private _layout: CommonOption['layout'];   (computed layout: 'horizontal' | 'vertical')
-    private var _layout: String?
+    // upstream: private _layout: CommonOption['layout'];
+    public var _layout: String?
 
-    /**
-     * @private
-     */
-    // upstream: _hasEncodeRule(key: string) { const encodeRules = this.getEncode();
-    //   return encodeRules && encodeRules.get(key) != null; }
-    open func _hasEncodeRule(_ key: String) -> Bool {
-        let encodeRules = self.getEncode()
-        return encodeRules != nil && encodeRules!.get(key) != nil
-    }
-
-    /**
-     * @override
-     */
-    // upstream: getInitialData(option: Opts, ecModel: GlobalModel): SeriesData
     open override func getInitialData(_ option: ModelOption?, _ ecModel: GlobalModel?) -> SeriesData? {
-        // When both types of xAxis and yAxis are 'value', layout is
-        // needed to be specified by user. Otherwise, layout can be
-        // judged by which axis is category.
-
-        // let ordinalMeta;
-        var ordinalMeta: OrdinalMeta?
-
-        let ecModel = ecModel!
-        // const xAxisModel = ecModel.getComponent('xAxis', this.get('xAxisIndex')) as CartesianAxisModel;
-        let xAxisModel = ecModel.getComponent("xAxis", candlestickIndexNum(self.get("xAxisIndex"))) as! CartesianAxisModel
-        let yAxisModel = ecModel.getComponent("yAxis", candlestickIndexNum(self.get("yAxisIndex"))) as! CartesianAxisModel
-        let xAxisType = xAxisModel.get("type") as? String
-        let yAxisType = yAxisModel.get("type") as? String
-        // let addOrdinal;
-        var addOrdinal = false
-
-        // Theoretically, if `encode` and/or `layout` are not specified, they can be derived from
-        // the specified one (also according to axis types). However, only the logic for deriving
-        // `encode` from `layout` is implemented; the reverse direction is not implemented yet,
-        // due to its complexity and low priority.
-        // let layout = option.layout;
-        var layout = (option as? [String: Any])?["layout"] as? String
-        // 'category' axis has historically been enforcing `layout` regardless of its presence.
-        // This behavior is preserved until it causes problems.
-        if xAxisType == "category" {
-            layout = "horizontal"
-            // upstream's generated `CartesianAxisModel` implements `AxisModelExtendedInCreator`
-            //   (getOrdinalMeta); the port supplies that surface via the axisModelCreator-generated subclass
-            //   (the driver's EChartsXAxisModel), reachable through the protocol. Cast through it here.
-            ordinalMeta = (xAxisModel as? AxisModelExtendedInCreator)?.getOrdinalMeta()
-            addOrdinal = !self._hasEncodeRule("x")
-        }
-        else if yAxisType == "category" {
-            layout = "vertical"
-            ordinalMeta = (yAxisModel as? AxisModelExtendedInCreator)?.getOrdinalMeta()
-            addOrdinal = !self._hasEncodeRule("y")
-        }
-        // if (!layout) { layout = yAxisType === 'time' ? 'vertical' : 'horizontal'; }
-        if layout == nil || layout!.isEmpty {
-            layout = yAxisType == "time" ? "vertical" : "horizontal"
-            // It is theoretically possible for an axis with type "time" to serve as the "value axis".
-            // `layout` can be explicitly specified for that case.
-        }
-        // Do not assign the computed `layout` to `option.layout`, otherwise the idempotent may be broken.
-        self._layout = layout
-
-        let coordDims = ["x", "y"]
-        let baseAxisDimIndex = layout == "horizontal" ? 0 : 1
-        let baseAxisDim = coordDims[baseAxisDimIndex]
-        self._baseAxisDim = baseAxisDim
-        let otherAxisDim = coordDims[1 - baseAxisDimIndex]
-        let axisModels = [xAxisModel, yAxisModel]
-        let baseAxisType = axisModels[baseAxisDimIndex].get("type") as? String
-        let otherAxisType = axisModels[1 - baseAxisDimIndex].get("type") as? String
-        // const data = option.data as WhiskerBoxCommonData;
-        let data = (option as? [String: Any])?["data"] as? [Any]
-
-        // Clone a new data for next setOption({}) usage.
-        // Avoid modifying current data will affect further update.
-        if let data = data, addOrdinal {
-            // Value-semantics port of upstream's dual-alias trick. Upstream keeps two aliases of each
-            //   data item: it mutates the SOURCE-referenced originals in place (`item.unshift(index)` /
-            //   `item.value.unshift(index)`) so the Source sees the base-category index, while assigning
-            //   `option.data = newOptionData` (clones WITHOUT the index) for setOption idempotency.
-            //   Swift `[Any]`/`[String:Any]` are value types, and the ported `Source` holds a value copy
-            //   of `option.data` captured at `prepareSource()` — so an in-place mutation can not reach it.
-            //   Equivalent modeling: (1) write the INDEX-PREPENDED items into `self.option["data"]` and
-            //   re-prepare the SourceManager, so the freshly cached Source captures the index-prepended
-            //   data as its own value copy; (2) restore `self.option["data"]` to the ORIGINAL non-indexed
-            //   data afterwards, leaving the option bag idempotent. The already-cached Source is unaffected
-            //   by step (2), so a later `mergeOption` re-running getInitialData will not double-prepend —
-            //   matching upstream's `option.data = newOptionData` guarantee.
-            var indexedData: [Any] = []
-            util.each(data) { item, index in
-                if util.isArray(item) {
-                    // newItem = item.slice(); item.unshift(index);
-                    var arr = (item as? [Any]) ?? []
-                    arr.insert(Double(index), at: 0)
-                    indexedData.append(arr)
-                }
-                else if var itemObj = item as? [String: Any], util.isArray(itemObj["value"]) {
-                    // newItem = extend({}, item); newItem.value = newItem.value.slice(); item.value.unshift(index);
-                    var valueArr = (itemObj["value"] as? [Any]) ?? []
-                    valueArr.insert(Double(index), at: 0)
-                    itemObj["value"] = valueArr
-                    indexedData.append(itemObj)
-                }
-                else {
-                    // newItem = item;
-                    indexedData.append(item)
-                }
-            }
-            // Write the index-prepended data to the option bag the Source reads from, then re-prepare
-            //   so the freshly cached Source captures a value copy of the indexed data.
-            if var opt = self.option as? [String: Any] {
-                opt["data"] = indexedData
-                self.option = opt
-            }
-            let sm = self.getSourceManager()
-            sm.dirty()
-            sm.prepareSource()
-            // upstream: `option.data = newOptionData` (the un-indexed clones) — restore the option bag to
-            //   the ORIGINAL non-indexed data for setOption idempotency. The Source cached above already
-            //   holds its own value copy of the indexed data, so this restore does not affect it.
-            if var opt = self.option as? [String: Any] {
-                opt["data"] = data
-                self.option = opt
-            }
-        }
-
-        // const defaultValueDimensions = this.defaultValueDimensions;
-        let defaultValueDimensions = self.defaultValueDimensions
-        // const coordDimensions: CoordDimensionDefinition[] = [{...}, {...}];
-        var baseDimDef = CoordDimensionDefinition()
-        baseDimDef.name = baseAxisDim
-        baseDimDef.type = getDimensionTypeByAxis(baseAxisType ?? "")
-        baseDimDef.ordinalMeta = ordinalMeta
-        // otherDims: { tooltip: false, itemName: 0 }
-        var baseOtherDims = DataVisualDimensions()
-        baseOtherDims.tooltip = false
-        baseOtherDims.itemName = 0
-        baseDimDef.otherDims = baseOtherDims
-        baseDimDef.dimsDef = ["base"]
-
-        var otherDimDef = CoordDimensionDefinition()
-        otherDimDef.name = otherAxisDim
-        otherDimDef.type = getDimensionTypeByAxis(otherAxisType ?? "")
-        // dimsDef: defaultValueDimensions.slice()
-        otherDimDef.dimsDef = defaultValueDimensions.map { $0 as Any }
-
-        let coordDimensions: [CoordDimensionDefinitionLoose] = [baseDimDef, otherDimDef]
-
-        // return createSeriesDataSimply(this, {
-        //     coordDimensions, dimensionsCount: defaultValueDimensions.length + 1,
-        //     encodeDefaulter: zrUtil.curry(makeSeriesEncodeForAxisCoordSys, coordDimensions, this) });
-        var opt = PrepareSeriesDataSchemaParams(
-            coordDimensions: coordDimensions,
-            dimensionsCount: Double(defaultValueDimensions.count + 1)
-        )
-        // curry(makeSeriesEncodeForAxisCoordSys, coordDimensions, this): the curried defaulter is
-        //   `(source, dimCount) -> OptionEncode`; the trailing `dimCount` is ignored. `SeriesEncodeInternal`
-        //   ([String:[DimensionIndex]]) is widened to `OptionEncode`. (Same wrapping as createSeriesData.swift.)
-        opt.encodeDefaulter = { (src: Source, _: Double) -> OptionEncode in
-            let internalEncode = sourceHelper.makeSeriesEncodeForAxisCoordSys(coordDimensions, self, src)
-            return internalEncode.mapValues { $0 as Any } as OptionEncode
-        }
-        return createSeriesDataSimply(self, opt)
+        return self.whiskerBoxGetInitialData(option, ecModel)
     }
 
-    /**
-     * If horizontal, base axis is x, otherwise y.
-     * @override
-     */
-    // upstream: getBaseAxis(): Axis2D {
-    //   const dim = this._baseAxisDim;
-    //   return (this.ecModel.getComponent(dim + 'Axis', this.get(dim + 'AxisIndex')) as CartesianAxisModel).axis;
-    // }
     open override func getBaseAxis() -> Any? {
-        let dim = self._baseAxisDim!
-        let axisModel = self.ecModel!.getComponent(
-            dim + "Axis", candlestickIndexNum(self.get(dim + "AxisIndex"))
-        ) as! CartesianAxisModel
-        return axisModel.axis as! Axis2D
-    }
-
-    // upstream: getWhiskerBoxesLayout() { return this._layout; }
-    open func getWhiskerBoxesLayout() -> String? {
-        return self._layout
+        return self.whiskerBoxGetBaseAxis()
     }
 }
 
 // export default CandlestickSeriesModel;  -> `open class CandlestickSeriesModel` above.
 
-// Coerce an `*AxisIndex` option-bag value (`number | undefined`) to `Double?` for `getComponent`.
-//   The dynamic bag may hold the number as `Int` or `Double`; both are accepted (nil -> first axis).
-//   Not an upstream symbol.
-private func candlestickIndexNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 // SeriesModel.registerClass(CandlestickSeriesModel) is a side-effecting import-time registration upstream;
-//   Swift has no import-time hook, so it is exposed as an idempotent static bootstrap the Integrate stage
-//   invokes once (mirrors BaseBarSeriesModel.registerSeriesModelClass()).
-extension CandlestickSeriesModel {
-    @discardableResult
-    public static func registerSeriesModelClass() -> Constructor {
-        return SeriesModel.registerClass(CandlestickSeriesModel.self)
-    }
-}
+//   Swift has no import-time hook. ECharts.swift registers the class itself.

@@ -22,10 +22,7 @@ import Foundation
 import ZRenderKit
 
 // import SeriesModel from '../../model/Series';                       -> SeriesModel (model/Series.swift)
-// import createSeriesData from '../helper/createSeriesData';          -> createSeriesData IS ported
-//   (chart/helper/createSeriesData.swift). Referenced by its conventional public API
-//   `createSeriesData(sourceRaw, seriesModel, opt)` (called in getInitialData below); the former local
-//   stub has been removed (see the note at the bottom of this file).
+// import createSeriesData from '../helper/createSeriesData';          -> createSeriesData (chart/helper/createSeriesData.swift)
 // import {
 //     SeriesOption, SeriesOnCartesianOptionMixin, SeriesOnPolarOptionMixin, ScaleDataValue,
 //     DefaultStatesMixin, StatesMixinBase
@@ -34,9 +31,7 @@ import ZRenderKit
 // import Cartesian2D from '../../coord/cartesian/Cartesian2D';        -> Cartesian2D (coord/cartesian/Cartesian2D.swift)
 // import SeriesData from '../../data/SeriesData';                     -> SeriesData (data/SeriesData.swift)
 // import {dimPermutations} from '../../component/marker/MarkAreaView';
-//   -> MarkAreaView IS ported (component/marker/MarkAreaView.swift), which exports `dimPermutations`
-//      (the 4 x/y start/end permutations); the `dims` param of `getMarkerPosition` is typed `[String]?`
-//      until the marker component lands.
+//   -> only typeof; the `dims` param of `getMarkerPosition` is typed `[String]?`.
 // import { each } from 'zrender/src/core/util';                       -> util.each (ZRenderKit)
 // import type Axis2D from '../../coord/cartesian/Axis2D';             -> Axis2D (coord/cartesian/Axis2D.swift)
 // import type Model from '../../model/Model';                         -> Model (model/Model.swift)
@@ -90,9 +85,7 @@ open class BaseBarSeriesModel: SeriesModel {
     ) -> [Double] {
         // const coordSys = this.coordinateSystem;
         // if (coordSys && coordSys.clampData) { ... }
-        // upstream duck-types `coordSys.clampData`; SCOPE is cartesian only, so we narrow
-        //   `coordinateSystem` (typed `Any?` on SeriesModel) to `Cartesian2D` (which provides
-        //   clampData/dataToPoint/getAxes/getBaseAxis). Polar (which also has clampData) is out of scope.
+        // upstream duck-types `coordSys.clampData`; only `Cartesian2D` has it.
         if let coordSys = self.coordinateSystem as? Cartesian2D {
             // PENDING if clamp ?
             let clampData = coordSys.clampData(value)!
@@ -108,7 +101,7 @@ open class BaseBarSeriesModel: SeriesModel {
                         var targetTickId = clampData[idx]
                         // The index of rightmost tick of markArea is 1 larger than x1/y1 index
                         let isEnd = dims![idx] == "x1" || dims![idx] == "y1"
-                        if isEnd && !((alignTicksWithLabel as? Bool) ?? false) {
+                        if isEnd && !number.jsTruthy(alignTicksWithLabel) {
                             targetTickId += 1
                         }
 
@@ -193,7 +186,7 @@ open class BaseBarSeriesModel: SeriesModel {
     // __requireStartValue(axis: Axis): boolean
     open func __requireStartValue(_ axis: Axis) -> Bool {
         // return this.getBaseAxis() !== axis;
-        // SeriesModel.getBaseAxis() returns `Any?` (coord layer stub); compare by identity.
+        // SeriesModel.getBaseAxis() returns `Any?`; compare by identity.
         return (self.getBaseAxis() as AnyObject?) !== (axis as AnyObject)
     }
 
@@ -225,19 +218,6 @@ open class BaseBarSeriesModel: SeriesModel {
 }
 
 // SeriesModel.registerClass(BaseBarSeriesModel);
-// upstream runs this side-effecting registration at module import time. Swift libraries have
-//   no import-time hook, so it is exposed as an idempotent static bootstrap the EChartsKit registration
-//   entry point must invoke once (mirrors the scale/*.swift `registerScaleClass` precedent).
-extension BaseBarSeriesModel {
-    @discardableResult
-    public static func registerSeriesModelClass() -> Constructor {
-        return SeriesModel.registerClass(BaseBarSeriesModel.self)
-    }
-}
+// Not registered: ECharts.swift registers the concrete series models.
 
 // export default BaseBarSeriesModel;  -> `open class BaseBarSeriesModel` above.
-
-
-// chart/helper/createSeriesData.ts is now the REAL ported free function `createSeriesData(...)`
-// (+ `CreateSeriesDataOpt`) in chart/helper/createSeriesData.swift. The former local stub declared
-// here was removed per its own note note.

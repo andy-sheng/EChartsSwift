@@ -8,7 +8,6 @@ public protocol EChartsExtension {
 }
 
 private var extensions: [ObjectIdentifier] = []
-private let extensionRegisters = EChartsExtensionInstallRegisters()
 
 extension EChartsExtensionInstallRegisters {
     public func registerPainter(_ painterType: String, _ PainterCtor: @escaping PainterBaseCtor) {
@@ -26,8 +25,8 @@ extension echarts {
         let identity = ObjectIdentifier(ext)
         if extensions.contains(identity) { return }
         extensions.append(identity)
-        ext.install(extensionRegisters)
+        ext.install(ECharts._registers)
     }
-    // TODO: JS function installers and registrars other than the existing processor
-    // registrar and registerPainter are not yet exposed by this native extension entry point.
+    // TODO: only `registerPainter` and the `overallReset` of `registerProcessor` work in an extension. Function
+    // installers and the other registrars are missing.
 }

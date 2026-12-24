@@ -7,11 +7,6 @@ import EChartsDemoCore
 /// remained disabled: official-pictorialBar-spirit and official-matrix-mbti.
 final class OfficialNativeCoverageTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(PictorialBarSeriesModel.self)
-    }
-
     func testCirclePackingRecomputesPerRenderAndCreatesOfficialShapeUpdateTween() throws {
         let demo = try XCTUnwrap(EChartsDemoRegistry.byName("official-circle-packing-with-d3"))
         let view = EChartsView(width: demo.width, height: demo.height)
@@ -105,12 +100,13 @@ final class OfficialNativeCoverageTests: XCTestCase {
         guard case let .number(restoredFontSize)? = label.textStyle?.fontSize else {
             return XCTFail("globalOut must restore the normal numeric fontSize")
         }
-        XCTAssertEqual(restoredFontSize, normalFontSize)
+        // The size is animated back, so it ends at `(normal - emphasis) * 1 + emphasis`.
+        XCTAssertEqual(restoredFontSize, normalFontSize, accuracy: 1e-9)
         XCTAssertEqual(label.textStyle?.overflow, "truncate")
         XCTAssertEqual(label.textStyle?.opacity ?? 1, 1)
         _ = view.zr.storage.getDisplayList(true)
         let restoredSpan = try XCTUnwrap(label.childrenRef().compactMap { $0 as? TSpan }.first)
-        XCTAssertEqual(restoredSpan.tspanStyle.fontSize, normalFontSize)
+        XCTAssertEqual(try XCTUnwrap(restoredSpan.tspanStyle.fontSize), normalFontSize, accuracy: 1e-9)
     }
 
     func testFixedImagePictorialBarClipsForegroundAndFormatsBackgroundLabel() {
@@ -264,7 +260,7 @@ final class OfficialNativeCoverageTests: XCTestCase {
             view.ec.getModel()?.getComponent("axisPointer") as? AxisPointerModel
         )
         let collected = try XCTUnwrap(axisPointer.coordSysAxesInfo as? CollectionResult)
-        let tooltipAxes = collected.axesInfo.values.filter { $0.triggerTooltip }
+        let tooltipAxes = collected.axesInfo.map(\.value).filter { $0.triggerTooltip }
         XCTAssertEqual(tooltipAxes.count, 4,
                        "each matrix-placed grid must contribute one base tooltip axis")
         XCTAssertTrue(tooltipAxes.allSatisfy { !$0.seriesModels.isEmpty },

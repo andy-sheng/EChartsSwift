@@ -87,4 +87,56 @@ final class MarkerHoverTests: XCTestCase {
         XCTAssertFalse(area.currentStates.contains("emphasis"), "mouseout restores")
         XCTAssertEqual(fillString(area), normalFill, "fill restored after mouseout")
     }
+
+    private func markedChart() -> EChartsView {
+        let v = EChartsView(width: 400, height: 300)
+        v.setOption([
+            "animation": false,
+            "grid": ["left": 50.0, "right": 50.0, "top": 50.0, "bottom": 50.0] as [String: Any],
+            "xAxis": ["type": "category", "data": (0..<10).map { "c\($0)" }] as [String: Any],
+            "yAxis": ["type": "value"] as [String: Any],
+            "series": [[
+                "type": "line", "data": [3.0, 5, 2, 8, 6, 9, 1, 4, 7, 10],
+                "markArea": ["data": [
+                    [["xAxis": "c1", "name": "zone"], ["xAxis": "c3"]],
+                    [["xAxis": "c5", "itemStyle": ["color": "#0f0"]] as [String: Any], ["xAxis": "c6"]]
+                ] as [Any]] as [String: Any],
+                "markLine": ["data": [["type": "average", "name": "avg"]]] as [String: Any],
+                "markPoint": ["data": [["type": "max", "name": "mx"]]] as [String: Any]
+            ] as [String: Any]] as [Any]
+        ])
+        _ = v.zr.storage.getDisplayList(true)
+        return v
+    }
+
+    /// The color of the series comes from the palette. An area without a color of its own gets it with alpha 0.4.
+    func testMarkAreaOfPaletteColorIsTranslucent() {
+        let v = markedChart()
+        let fills = v.zr.storage.getDisplayList(true).compactMap { fillString($0 as? ZRenderKit.Polygon) }
+        XCTAssertEqual(fills, ["rgba(80,112,221,0.4)", "#0f0"])
+        v.dispose()
+    }
+
+    /// The events of a marker tell the marker component and the series that it belongs to.
+    func testMouseEventsOfMarkers() {
+        let v = markedChart()
+        var events: [String] = []
+        for type in ["mouseover", "click"] {
+            v.on(type) { e in
+                events.append("\(type) \(e.componentType ?? "nil") \(e.componentIndex ?? -1) \(e.seriesIndex ?? -1) "
+                    + "\(e.dataIndex ?? -1) \(e.name ?? "nil")")
+            }
+        }
+        for (x, y) in [(130.0, 100.0), (200.0, 140.0), (335.0, 40.0)] {
+            for type in ["mousemove", "mousedown", "mouseup", "click"] {
+                v._injectPointerForTest(type: type, zrX: x, zrY: y)
+            }
+        }
+        XCTAssertEqual(events, [
+            "mouseover markArea 0.0 0.0 0.0 zone", "click markArea 0.0 0.0 0.0 zone",
+            "mouseover markLine 0.0 0.0 0.0 avg", "click markLine 0.0 0.0 0.0 avg",
+            "mouseover markPoint 0.0 0.0 0.0 mx", "click markPoint 0.0 0.0 0.0 mx"
+        ])
+        v.dispose()
+    }
 }

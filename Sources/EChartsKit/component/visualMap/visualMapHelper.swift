@@ -23,10 +23,7 @@ import ZRenderKit
 
 // import * as zrUtil from 'zrender/src/core/util';        -> `util.each` (ZRenderKit).
 // import {getLayoutRect} from '../../util/layout';        -> `layout.getLayoutRect` (util/layout.swift).
-// import VisualMapModel from './VisualMapModel';
-//   -> note: VisualMapModel is ported (component/visualMap/VisualMapModel.swift). BOTH
-//      helpers below hard-depend on it (`visualMapModel.option`, `.padding`, `.componentIndex`); they are
-//      reproduced (module-internal) in ContinuousView.swift and used live, so the copy here is reference source.
+// import VisualMapModel from './VisualMapModel';          -> component/visualMap/VisualMapModel.swift.
 // import ExtensionAPI from '../../core/ExtensionAPI';      -> `ExtensionAPI` (core/ExtensionAPI.swift).
 // import { Payload } from '../../util/types';              -> `Payload` (util/types.swift).
 
@@ -34,7 +31,6 @@ import ZRenderKit
 //     ['left', 'right', 'width'],
 //     ['top', 'bottom', 'height']
 // ] as const;
-// consumed by `getItemAlign` (reproduced in ContinuousView.swift; the copy below is reference source).
 let visualMapParamsSet: [[String]] = [
     ["left", "right", "width"],
     ["top", "bottom", "height"]
@@ -52,65 +48,78 @@ public typealias ItemAlign = String
  * @param itemSize always [short, long]
  * @return {string} 'left' or 'right' or 'top' or 'bottom'
  */
-// getItemAlign is reproduced (module-internal) in ContinuousView.swift and used live; VisualMapModel
-//   is ported. Faithful upstream source preserved here for reference. It reads
-//   `modelOption.align`, `.orient`, the `paramsSet` position keys, and `.padding`, then runs
-//   `layout.getLayoutRect(layoutInput, ecSize, modelOption.padding)` and compares the mid-point of the
-//   laid-out rect against the container mid-point to auto-pick the side.
-//
-//   export function getItemAlign(
-//       visualMapModel: VisualMapModel,
-//       api: ExtensionAPI,
-//       itemSize: number[]
-//   ): ItemAlign {
-//       const modelOption = visualMapModel.option;
-//       const itemAlign = modelOption.align;
-//
-//       if (itemAlign != null && itemAlign !== 'auto') {
-//           return itemAlign as ItemAlign;
-//       }
-//
-//       // Auto decision align.
-//       const ecSize = {width: api.getWidth(), height: api.getHeight()};
-//       const realIndex = modelOption.orient === 'horizontal' ? 1 : 0;
-//
-//       const reals = paramsSet[realIndex];
-//       const fakeValue = [0, null, 10];
-//
-//       const layoutInput = {} as Record<ItemAlign, number | string>;
-//       for (let i = 0; i < 3; i++) {
-//           layoutInput[paramsSet[1 - realIndex][i]] = fakeValue[i];
-//           layoutInput[reals[i]] = i === 2 ? itemSize[0] : modelOption[reals[i]];
-//       }
-//
-//       const rParam = ([['x', 'width', 3], ['y', 'height', 0]] as const)[realIndex];
-//       const rect = getLayoutRect(layoutInput, ecSize, modelOption.padding);
-//
-//       return reals[
-//           (rect.margin[rParam[2]] || 0) + rect[rParam[0]] + rect[rParam[1]] * 0.5
-//               < ecSize[rParam[1]] * 0.5 ? 0 : 1
-//       ];
-//   }
+// export function getItemAlign(visualMapModel, api, itemSize): ItemAlign
+func getItemAlign(_ visualMapModel: VisualMapModel, _ api: ExtensionAPI, _ itemSize: [Double]) -> ItemAlign {
+    let itemAlign = visualMapModel.get("align") as? String
+
+    // if (itemAlign != null && itemAlign !== 'auto') { return itemAlign as ItemAlign; }
+    if let itemAlign = itemAlign, itemAlign != "auto" {
+        return itemAlign
+    }
+
+    // Auto decision align.
+    let ecSize = BoundingRect(0, 0, api.getWidth(), api.getHeight())
+    let realIndex = (visualMapModel.get("orient") as? String) == "horizontal" ? 1 : 0
+
+    let reals = visualMapParamsSet[realIndex]
+    let fakeValue: [Any?] = [0.0, nil, 10.0]
+
+    var layoutInput: [String: Any] = [:]
+    for i in 0..<3 {
+        layoutInput[visualMapParamsSet[1 - realIndex][i]] = fakeValue[i]
+        layoutInput[reals[i]] = i == 2 ? itemSize[0] : visualMapModel.get(reals[i])
+    }
+
+    let margin = normalizeVisualMapPadding(visualMapModel.get("padding"))
+    let rect = layout.getLayoutRect(layoutInput as Any?, ecSize, margin)
+
+    // const rParam = ([['x', 'width', 3], ['y', 'height', 0]] as const)[realIndex];
+    // (rect.margin[rParam[2]] || 0) + rect[rParam[0]] + rect[rParam[1]] * 0.5 < ecSize[rParam[1]] * 0.5
+    //   (`getLayoutRect` returns no margin, so it is taken from the padding.)
+    let isBefore = realIndex == 0
+        ? margin[3] + rect.x + rect.width * 0.5 < ecSize.width * 0.5
+        : margin[0] + rect.y + rect.height * 0.5 < ecSize.height * 0.5
+    return reals[isBefore ? 0 : 1]
+}
 
 /**
  * Prepare dataIndex for outside usage, where dataIndex means rawIndex, and
  * dataIndexInside means filtered index.
  */
-// `makeHighDownBatch` is reproduced (module-internal) in ContinuousView.swift and used live;
-//   VisualMapModel is ported. It rewrites a highlight/downplay `Payload['batch']`, moving `dataIndex` to
-//   `dataIndexInside` and stamping a `highlightKey` derived from `visualMapModel.componentIndex`. It is
-//   part of the hover-indicator interaction path (wired in ContinuousView.swift). In the Swift `Payload`/`PayloadItem` model
-//   the `dataIndex`/`dataIndexInside`/`highlightKey` fields live in the dynamic `other` bag. Faithful
-//   upstream source preserved:
-//
-//    // TODO: TYPE more specified payload types.
-//    export function makeHighDownBatch(batch: Payload['batch'], visualMapModel: VisualMapModel): Payload['batch'] {
-//        zrUtil.each(batch || [], function (batchItem) {
-//            if (batchItem.dataIndex != null) {
-//                batchItem.dataIndexInside = batchItem.dataIndex;
-//                batchItem.dataIndex = null;
-//            }
-//            batchItem.highlightKey = 'visualMap' + (visualMapModel ? visualMapModel.componentIndex : '');
-//        });
-//        return batch;
-//    }
+// export function makeHighDownBatch(batch: Payload['batch'], visualMapModel: VisualMapModel): Payload['batch']
+//   Upstream changes the items in place, here a `BatchItem` becomes a `PayloadItem`.
+func makeHighDownBatch(_ batch: [BatchItem], _ visualMapModel: VisualMapModel) -> [PayloadItem] {
+    var out: [PayloadItem] = []
+    for item in batch {
+        var p = PayloadItem()
+        p.other["seriesId"] = item.seriesId
+        // batchItem.dataIndexInside = batchItem.dataIndex; batchItem.dataIndex = null;
+        p.other["dataIndexInside"] = item.dataIndex
+        p.other["highlightKey"] = "visualMap" + String(Int(visualMapModel.componentIndex))
+        out.append(p)
+    }
+    return out
+}
+
+// The result of `findTargetDataIndices` ([{seriesId, dataIndex: number[]}]) as `BatchItem`s.
+func targetDataIndicesToBatchItems(_ list: [[String: Any]]) -> [BatchItem] {
+    return list.compactMap { dict in
+        guard let seriesId = dict["seriesId"] else { return nil }
+        let dataIndex = dict["dataIndex"] ?? ([] as [Double])
+        return BatchItem(seriesId: seriesId, dataIndex: dataIndex)
+    }
+}
+
+/// `formatUtil.normalizeCssArray(padding || 0)` on the dynamic `number | number[]` option value.
+func normalizeVisualMapPadding(_ v: Any?) -> [Double] {
+    if let arr = v as? [Double] {
+        return format.normalizeCssArray(arr)
+    }
+    if let arr = v as? [Any] {
+        return format.normalizeCssArray(arr.map { number.optionNumber($0) ?? 0 })
+    }
+    if let d = number.optionNumber(v) {
+        return format.normalizeCssArray(d)
+    }
+    return format.normalizeCssArray(0.0)
+}

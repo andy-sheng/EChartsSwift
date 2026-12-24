@@ -7,7 +7,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class CustomRenderTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(CustomSeriesModel.self) }
 
     func testRenderItemContextIsSharedWithinOneRenderAndResetOnUpdate() {
         let ec = ECharts(width: 240, height: 160)
@@ -521,10 +520,7 @@ final class CustomRenderTests: XCTestCase {
         }
         let label = try XCTUnwrap(host?.getTextContent())
         let emphasis = try XCTUnwrap(label.states[DisplayState.emphasis.rawValue])
-        guard case let .number(storedSize)? = emphasis.textStyle?.fontSize else {
-            return XCTFail("textContent.emphasis.style.fontSize must be stored on the attached text")
-        }
-        XCTAssertEqual(storedSize, 24.0)
+        XCTAssertEqual(emphasis.style?["fontSize"] as? Double, 24.0)
 
         _ = label.useState(DisplayState.emphasis.rawValue, false, true)
         guard case let .number(appliedSize)? = label.textStyle?.fontSize else {

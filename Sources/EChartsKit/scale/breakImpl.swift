@@ -21,7 +21,7 @@
 import Foundation
 import ZRenderKit
 
-// upstream imports (resolved to sibling ported modules / Tier1 types):
+// upstream imports:
 //   import { assert, clone, each, filter, find, isString, map, trim } from 'zrender/src/core/util'
 //                                                                    -> ZRenderKit `util`
 //   import { NullUndefined, ParsedAxisBreak, ParsedAxisBreakList, AxisBreakOption,
@@ -33,7 +33,7 @@ import ZRenderKit
 //     BreakScaleMapper, ParseBreakOptionOpt } from './break'         -> scale/break.swift
 //   import { mathMax, mathMin, mathRound } from '../util/number'      -> EChartsKit `number.mathMax/...`
 //   import { AxisLabelFormatterExtraParams } from '../coord/axisCommonTypes'
-//                                                                    -> break.swift placeholder struct
+//                                                                    -> scale/break.swift
 //   import { DecoratedScaleMapperMethods, decorateScaleMapper, enableScaleMapperFreeze,
 //     initLinearScaleMapper, SCALE_EXTENT_KIND_EFFECTIVE, SCALE_MAPPER_DEPTH_OUT_OF_BREAK,
 //     ScaleMapper, ScaleMapperTransformOutOpt } from './scaleMapper' -> scale/scaleMapper.swift
@@ -128,22 +128,24 @@ final class BreakScaleMapperImpl: BreakScaleMapper {
     //   as `OrdinalScale.decoratedMethods`. Member order below mirrors upstream's object literal; the
     //   `DecoratedScaleMapperMethods.init` argument order is (needTransform, normalize, scale,
     //   transformIn, transformOut, contain, getExtent, getExtentUnsafe, setExtent, setExtent2).
+    // note (ownership, PORTING §17): the closures are stored on `this`, so they capture it unowned
+    //   (they never outlive the host), as `LogScale.mapperMethods` does.
     static func decoratedMethods(_ this: BreakScaleMapperImpl) -> DecoratedScaleMapperMethods {
         return DecoratedScaleMapperMethods(
 
-            needTransform: {
+            needTransform: { [unowned this] in
                 return this._breaks.isEmpty
             },
 
-            normalize: { val in
+            normalize: { [unowned this] val in
                 return this._linear.normalize(this.transformIn(val, nil))
             },
 
-            scale: { val in
+            scale: { [unowned this] val in
                 return this.transformOut(this._linear.scale(val), nil)
             },
 
-            transformIn: { val, opt in
+            transformIn: { [unowned this] val, opt in
                 if let opt = opt, opt.depth == SCALE_MAPPER_DEPTH_OUT_OF_BREAK {
                     return val
                 }
@@ -174,7 +176,7 @@ final class BreakScaleMapperImpl: BreakScaleMapper {
                 return elapsedVal
             },
 
-            transformOut: { elapsedVal, opt in
+            transformOut: { [unowned this] elapsedVal, opt in
                 if let opt = opt, opt.depth == SCALE_MAPPER_DEPTH_OUT_OF_BREAK {
                     return elapsedVal
                 }
@@ -207,25 +209,25 @@ final class BreakScaleMapperImpl: BreakScaleMapper {
                 return unelapsedVal
             },
 
-            contain: { val in
+            contain: { [unowned this] val in
                 return this._outOfBrk.contain(val)
             },
 
-            getExtent: {
+            getExtent: { [unowned this] in
                 return this._outOfBrk.getExtent()
             },
 
-            getExtentUnsafe: { kind, depth in
+            getExtentUnsafe: { [unowned this] kind, depth in
                 return (depth == nil || depth == SCALE_MAPPER_DEPTH_OUT_OF_BREAK)
                     ? this._outOfBrk.getExtentUnsafe(kind, nil)
                     : this._linear.getExtentUnsafe(kind, nil)
             },
 
-            setExtent: { start, end in
+            setExtent: { [unowned this] start, end in
                 this.setExtent2(SCALE_EXTENT_KIND_EFFECTIVE, start, end)
             },
 
-            setExtent2: { kind, start, end in
+            setExtent2: { [unowned this] kind, start, end in
                 if model.isValidBoundsForExtent(start, end) {
                     if kind == SCALE_EXTENT_KIND_EFFECTIVE {
                         updateAxisBreakGapReal(this, [start, end])
@@ -485,7 +487,7 @@ private func parseAxisBreakOptionImpl(
 
     util.each(breakOptionList) { brkOption, _ in
         // upstream: if (!brkOption || brkOption.start == null || brkOption.end == null) { error; return; }
-        if isNullish(brkOption.start) || isNullish(brkOption.end) {
+        if util.isNull(brkOption.start) || util.isNull(brkOption.end) {
             if __DEV__ {
                 log.error("The input axis breaks start/end should not be empty.")
             }
@@ -503,7 +505,16 @@ private func parseAxisBreakOptionImpl(
             gapReal: nil
         )
 
-        if !isNullish(brkOption.gap) {
+        // Deviation: upstream goes on with NaN and fails in an `assert` of the scale (in the page that
+        //   set the option). Skip a break whose bounds cannot be read, as one without bounds.
+        if parsedBrk.vmin.isNaN || parsedBrk.vmax.isNaN {
+            if __DEV__ {
+                log.error("The input axis breaks start/end can not be parsed.")
+            }
+            return
+        }
+
+        if !util.isNull(brkOption.gap) {
             var isPrct = false
             if util.isString(brkOption.gap) {
                 let trimmedGap = number._trim(brkOption.gap as! String)
@@ -553,6 +564,14 @@ private func parseAxisBreakOptionImpl(
             parsedBrk.vmin = tmp
         }
 
+        // Deviation: as above, for a break that starts at -Infinity, or at 0 on a log axis.
+        if parsedBrk.vmin.isInfinite || (opt?.noNegative == true && parsedBrk.vmin <= 0) {
+            if __DEV__ {
+                log.error("The start of the input axis breaks must be finite, and positive on a log axis.")
+            }
+            return
+        }
+
         parsedBreaks.append(parsedBrk)
     }
 
@@ -587,7 +606,7 @@ private func identifyAxisBreakImpl(
 private func serializeAxisBreakIdentifierImpl(_ identifier: AxisBreakOptionIdentifierInAxis) -> String {
     // We use user input start/end to identify break. Theoretically `Scale#parse` should be used here,
     // but simply converting to string happens to be correct and reduces dependencies.
-    return "\(scaleDataValueToString(identifier.start))_\u{0}_\(scaleDataValueToString(identifier.end))"
+    return "\(number.jsToString(identifier.start))_\u{0}_\(number.jsToString(identifier.end))"
 }
 
 /**
@@ -808,25 +827,6 @@ public func installScaleBreakHelper() {
 }
 
 // ---- small port-local helpers ----
-
-// upstream `brkOption.start == null` etc. — `ScaleDataValue` is `Any`; treat Swift `nil`/`NSNull` as null.
-private func isNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
-// upstream `identifier.start + '_\0_' + identifier.end` — JS string coercion of a ScaleDataValue.
-private func scaleDataValueToString(_ v: ScaleDataValue) -> String {
-    if let d = v as? Double {
-        return number.jsString(d)
-    }
-    if let i = v as? Int {
-        return number.jsString(Double(i))
-    }
-    if let s = v as? String {
-        return s
-    }
-    return "\(v)"
-}
 
 // upstream `find(list, pred)` returning the item; here we need the INDEX into `idxPairList` to append.
 private func firstIndexWhere<T>(_ arr: [T], _ pred: (T) -> Bool) -> Int? {

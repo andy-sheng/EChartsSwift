@@ -24,7 +24,7 @@ import ZRenderKit
 // upstream imports:
 //   import { extend, retrieve3 } from 'zrender/src/core/util';
 //       -> `extend` == building a SectorShape from the layout dict + merging cornerRadius (see below);
-//          `retrieve3` only feeds the DEFERRED label formatter.
+//          `retrieve3` == the `??` chain of the label formatter.
 //   import * as graphic from '../../util/graphic';                 -> ZRenderKit `Sector` / `ZRText`;
 //       `graphic.updateProps` is the update animation helper. Chord entrance is intentionally NOT a
 //       per-sector sweep: upstream installs the final sector shape immediately and ChordView scales the
@@ -32,18 +32,14 @@ import ZRenderKit
 //   import SeriesData from '../../data/SeriesData';                -> `SeriesData`.
 //   import { getSectorCornerRadius } from '../helper/sectorHelper';-> `getSectorCornerRadius` (chart/helper/sectorHelper.swift).
 //   import ChordSeriesModel, { ChordNodeItemOption } from './ChordSeries';
-//       -> sibling `ChordSeriesModel` (assumed ported alongside — the ChordSeries.swift port).
+//       -> sibling `ChordSeriesModel` (ChordSeries.swift).
 //   import type Model from '../../model/Model';                    -> `Model`.
 //   import type { GraphNode } from '../../data/Graph';             -> data/Graph.swift `GraphNode`.
 //   import { getLabelStatesModels, setLabelStyle } from '../../label/labelStyle';
-//       -> label/labelStyle.swift (getLabelStatesModels:404, setLabelStyle:303). Both ARE ported, but this
-//          view still inlines a minimal NORMAL-state label in `_updateLabel` below: upstream wraps
-//          setLabelStyle in a CUSTOM `labelFetcher` (a retrieve3 name-formatter fallback + dataType 'node')
-//          plus a 'startArc' outside position, none of which are wired here yet (see note in `_updateLabel`).
-//   import type { BuiltinTextPosition } from 'zrender/src/core/types'; -> the `defaultOutsidePosition`
-//       only feeds the DEFERRED setLabelStyle.
+//       -> `labelStyle.*` (label/labelStyle.swift).
+//   import type { BuiltinTextPosition } from 'zrender/src/core/types'; -> String.
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//       -> note: util/states.swift is ported; states/emphasis is just not wired here yet (DEFERRED per CONVENTIONS §5).
+//       -> `states.*` (util/states.swift).
 //   import { getECData } from '../../util/innerStore';             -> `innerStore.getECData`.
 
 // upstream: export default class ChordPiece extends graphic.Sector
@@ -91,7 +87,7 @@ open class ChordPiece: Sector {
         //   `GraphNode.getModel()` is `Model?` (nil for dataIndex < 0); guard.
         guard let itemModel = node.getModel() else { return }
         // const emphasisModel = itemModel.getModel('emphasis');
-        _ = itemModel.getModel("emphasis")   // consumed by the DEFERRED emphasis wiring below.
+        let emphasisModel = itemModel.getModel("emphasis")
 
         // layout position is the center of the sector
         // const layout = data.getItemLayout(idx) as graphic.Sector['shape'];
@@ -144,7 +140,7 @@ open class ChordPiece: Sector {
         // sector.useStyle(data.getItemVisual(idx, 'style'));
         sector.useStyle(barStyleFromDict(data.getItemVisual(idx, "style")))
         // setStatesStylesFromModel(sector, itemModel);
-        // per-state itemStyle (emphasis/blur/select) not wired here yet (util/states.swift is ported).
+        //   done below, after `toggleHoverEmphasis`.
 
         // this._updateLabel(seriesModel, itemModel, node);
         self._updateLabel(seriesModel, itemModel, node)
@@ -154,16 +150,15 @@ open class ChordPiece: Sector {
         // Also tag the element's ecData dataIndex (needed for blurSeries's getData(dataType) lookup).
         innerStore.getECData(el).dataIndex = Double(idx)
 
-        // Phase 46: setStatesStylesFromModel(el, itemModel, 'itemStyle') + the emphasis focus handling
+        // setStatesStylesFromModel(el, itemModel, 'itemStyle') + the emphasis focus handling
         //   (upstream ChordPiece.updateData). The node sector is a highDown dispatcher; `focus:'adjacency'`
         //   resolves to the node's adjacency index set (bridged to the `{node,edge}` dict blurSeries reads).
-        let emphasisModel = itemModel.getModel("emphasis")
         let focusRaw: InnerFocus? = emphasisModel.get("focus")
         let focus: InnerFocus? = (focusRaw as? String) == "adjacency"
             ? chordFocusDict(node.getAdjacentDataIndices())
             : focusRaw
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
         // Qualify the `states` enum — inside a Sector subclass the bare name resolves to `self.states`.
         EChartsKit.states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
         EChartsKit.states.setStatesStylesFromModel(el, itemModel)
@@ -179,12 +174,12 @@ open class ChordPiece: Sector {
         guard let label = self.getTextContent() else { return }
         // const layout = node.getLayout();
         let layout = chordLayoutDict(node.getLayout())
-        let startAngle = chordNum(layout["startAngle"]) ?? 0
-        let endAngle = chordNum(layout["endAngle"]) ?? 0
-        let cx = chordNum(layout["cx"]) ?? 0
-        let cy = chordNum(layout["cy"]) ?? 0
-        let rLayout = chordNum(layout["r"]) ?? 0
-        let r0Layout = chordNum(layout["r0"]) ?? 0
+        let startAngle = number.optionNumber(layout["startAngle"]) ?? 0
+        let endAngle = number.optionNumber(layout["endAngle"]) ?? 0
+        let cx = number.optionNumber(layout["cx"]) ?? 0
+        let cy = number.optionNumber(layout["cy"]) ?? 0
+        let rLayout = number.optionNumber(layout["r"]) ?? 0
+        let r0Layout = number.optionNumber(layout["r0"]) ?? 0
         // const midAngle = (layout.startAngle + layout.endAngle) / 2;
         let midAngle = (startAngle + endAngle) / 2
         // const dx = Math.cos(midAngle); const dy = Math.sin(midAngle);
@@ -194,7 +189,7 @@ open class ChordPiece: Sector {
         // const normalLabelModel = itemModel.getModel('label');
         let normalLabelModel = itemModel.getModel("label")
         // label.ignore = !normalLabelModel.get('show');
-        label.ignore = !(jsTruthy(normalLabelModel.get("show")))
+        label.ignore = !(number.jsTruthy(normalLabelModel.get("show")))
 
         // Set label style
         // const labelStateModels = getLabelStatesModels(itemModel);
@@ -204,39 +199,33 @@ open class ChordPiece: Sector {
         // setLabelStyle(label, labelStateModels, { labelFetcher: {...}, labelDataIndex,
         //     defaultText: node.dataIndex + '', inheritColor: style.fill, defaultOpacity: style.opacity,
         //     defaultOutsidePosition: 'startArc' });
-        //   upstream passes a CUSTOM inline labelFetcher whose getFormattedLabel forces
-        //   `dataType: 'node'` and a `retrieve3(formatter, normal formatter, itemModel name)` formatter
-        //   fallback. Port the observable behaviour instead: pass `seriesModel` as the fetcher (its
-        //   getFormattedLabel
-        //   honours `label.formatter`; the node data is the default data here, so the forced 'node'
-        //   dataType resolves to the same SeriesData) and fold upstream's `itemModel.name`
-        //   formatter-fallback into `defaultText` — when no formatter yields text the node name (id) is
-        //   used, else the data-index string (upstream's `node.dataIndex + ''`). This now wires the full
-        //   setLabelStyle machinery: per-state (emphasis/blur/select) label styles + defaultOpacity +
-        //   inheritColor. (`defaultOutsidePosition: 'startArc'` is passed for fidelity but is inert on a
-        //   ZRText target — setLabelStyle's `isSetOnText` branch skips createTextConfig — and the outside
-        //   position is overridden below by the explicit x/y placement, as upstream also does.)
-        //   FOLLOW-UP: `SetLabelStyleOpt.labelFetcher` is now the `LabelFetcher` protocol (a real,
-        //   dynamically-dispatched requirement witnessed by `DataFormatMixin`), so the faithful form —
-        //   `opt.labelFetcher = LabelFetcherFn { idx, status, _, dimIdx, fmt, ext in
-        //   seriesModel.getFormattedLabel(idx, status, .node, dimIdx, fmt, ext) }` plus the retrieve3
-        //   formatter fallback — IS now expressible; wiring it is owned by the chord consumer lane.
+        //   (`defaultOutsidePosition: 'startArc'` is inert on a ZRText target: setLabelStyle's `isSetOnText`
+        //   branch skips createTextConfig, and the outside position is given by the explicit x/y below.)
         var opt = SetLabelStyleOpt()
-        opt.labelFetcher = seriesModel
+        opt.labelFetcher = LabelFetcherFn { [weak seriesModel] dataIndex, stateName, _, labelDimIndex, formatter, extendParams in
+            seriesModel?.getFormattedLabel(
+                dataIndex, stateName, .node,
+                labelDimIndex,
+                // ensure edgeLabel formatter is provided
+                // to prevent the inheritance from `label.formatter` of the series
+                formatter ?? labelStateModels[.normal]?.get("formatter") ?? itemModel.get("name"),
+                extendParams
+            )
+        }
         opt.labelDataIndex = Double(node.dataIndex)
-        opt.defaultText = node.id.isEmpty ? String(node.dataIndex) : node.id
-        opt.inheritColor = chordColorString(style["fill"])
-        opt.defaultOpacity = chordNum(style["opacity"])
+        opt.defaultText = String(node.dataIndex)
+        opt.inheritColor = style["fill"]
+        opt.defaultOpacity = number.optionNumber(style["opacity"])
         opt.defaultOutsidePosition = "startArc"
         labelStyle.setLabelStyle(label, labelStateModels, opt)
 
         // Set label position
         // const labelPosition = normalLabelModel.get('position') || 'outside';
-        let labelPosition = (jsTruthy(normalLabelModel.get("position"))
+        let labelPosition = (number.jsTruthy(normalLabelModel.get("position"))
             ? (normalLabelModel.get("position") as? String) : nil) ?? "outside"
         // const labelPadding = normalLabelModel.get('distance') || 0;
-        let labelPadding = jsTruthy(normalLabelModel.get("distance"))
-            ? (chordNum(normalLabelModel.get("distance")) ?? 0) : 0
+        let labelPadding = number.jsTruthy(normalLabelModel.get("distance"))
+            ? (number.optionNumber(normalLabelModel.get("distance")) ?? 0) : 0
 
         // let r; if (labelPosition === 'outside') { r = layout.r + labelPadding; } else { r = (layout.r + layout.r0) / 2; }
         let r: Double
@@ -271,13 +260,9 @@ open class ChordPiece: Sector {
 
         // label.attr({ x: dx * r + layout.cx, y: dy * r + layout.cy, rotation: 0, style: { align, verticalAlign } });
         //   `style: { align, verticalAlign }` is a MERGE-set onto the style `setLabelStyle` just built —
-        //   ZRText has no field-merge `setStyle` counterpart (see setLabelText note), so read the
-        //   current style, mutate just align/verticalAlign, then `useStyle` (full replace); every other
-        //   field carries over unchanged.
-        var mergedStyle = label.textStyle ?? TextStyleProps()
-        mergedStyle.align = align
-        mergedStyle.verticalAlign = verticalAlign
-        label.useStyle(mergedStyle)
+        //   the style stays the same object, so an animation of it goes on.
+        label.textStyle.align = align
+        label.textStyle.verticalAlign = verticalAlign
         label.x = dx * r + cx
         label.y = dy * r + cy
         label.rotation = 0
@@ -285,7 +270,7 @@ open class ChordPiece: Sector {
     }
 }
 
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
+// ---- helpers (not upstream functions) --------------------------------------------------------------
 
 // Node layouts are stored by the chord layout as a `[String: Any]` Sector shape
 //   (cx/cy/r0/r/startAngle/endAngle/clockwise). `getItemLayout`/`getLayout` return `Any?`.
@@ -293,28 +278,14 @@ func chordLayoutDict(_ v: Any?) -> [String: Any] {
     return (v as? [String: Any]) ?? [:]
 }
 
-// Phase 46: bridge the chord node/edge `GraphDataIndices` → the `{node:[…], edge:[…]}` dict form that
+// Bridge the chord node/edge `GraphDataIndices` → the `{node:[…], edge:[…]}` dict form that
 //   `states.blurSeries`'s object-focus branch consumes (chord uses the shared Graph like sankey).
 func chordFocusDict(_ ix: GraphDataIndices) -> [String: Any] {
     return ["node": ix.node, "edge": ix.edge]
 }
 
-// TRAP #1 GUARD: `[String: Any]` layout/option values store numbers as bare `Int` OR `Double` OR
-//   `NSNumber`. `as? Double` alone SILENTLY DROPS an Int. Coerce all three (nil for genuinely absent /
-//   non-numeric — so `isNaN` reads on a truly missing angle stay faithful to upstream's NaN guard).
-func chordNum(_ v: Any?) -> Double? {
-    switch v {
-    case nil: return nil
-    case is NSNull: return nil
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
-}
-
 // The raw solid-color string of a visual color (used to bridge `style.fill` — a ZRColor `.color(String)`
-//   OR a raw `String` — to a plain color string). Gradient/pattern visual colors out of scope.
+//   OR a raw `String` — to a plain color string).
 func chordColorString(_ v: Any?) -> String? {
     if let str = v as? String { return str }
     if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
@@ -326,20 +297,19 @@ func chordColorString(_ v: Any?) -> String? {
 //   the upstream `isNaN(shape.startAngle)` NaN-data guard fires (mirrors JS reading an absent field).
 private func sectorShapeFromChordLayout(_ layout: [String: Any]) -> SectorShape {
     var shape = SectorShape()
-    shape.cx = chordNum(layout["cx"]) ?? 0
-    shape.cy = chordNum(layout["cy"]) ?? 0
-    shape.r0 = chordNum(layout["r0"]) ?? 0
-    shape.r = chordNum(layout["r"]) ?? 0
-    shape.startAngle = chordNum(layout["startAngle"]) ?? Double.nan
-    shape.endAngle = chordNum(layout["endAngle"]) ?? Double.nan
+    shape.cx = number.optionNumber(layout["cx"]) ?? 0
+    shape.cy = number.optionNumber(layout["cy"]) ?? 0
+    shape.r0 = number.optionNumber(layout["r0"]) ?? 0
+    shape.r = number.optionNumber(layout["r"]) ?? 0
+    shape.startAngle = number.optionNumber(layout["startAngle"]) ?? Double.nan
+    shape.endAngle = number.optionNumber(layout["endAngle"]) ?? Double.nan
     shape.clockwise = (layout["clockwise"] as? Bool) ?? true
     return shape
 }
 
 // The animatable numeric fields of a `SectorShape` as a `[String: Any]` dict — the form
 //   `updateProps(el, { shape: … })` requires (the animator tweens keyed numeric fields; a full
-//   SectorShape struct is opaque to it). `clockwise`/`cornerRadius` are not tweened (matching
-//   SectorShape.animationGet), and are carried by the unconditional `setShape` that follows.
+//   SectorShape struct is opaque to it). `clockwise` never changes.
 private func chordShapeProps(_ shape: SectorShape) -> [String: Any] {
     return [
         "cx": shape.cx,
@@ -347,20 +317,9 @@ private func chordShapeProps(_ shape: SectorShape) -> [String: Any] {
         "r0": shape.r0,
         "r": shape.r,
         "startAngle": shape.startAngle,
-        "endAngle": shape.endAngle
+        "endAngle": shape.endAngle,
+        "cornerRadius": shape.cornerRadius
     ]
-}
-
-// JS `||` / `!x` falsiness (TRAP #1 companion). Mirrors the file-local `jsTruthy` in the sibling ports
-//   (SankeyLayout / GraphSeries / TreeSeries): 0 / NaN / "" / null / undefined / false are falsy.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }
 
 // export default ChordPiece;  -> `open class ChordPiece` above.

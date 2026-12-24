@@ -28,7 +28,7 @@ import ZRenderKit
 //   import { PathProps, PathStyleProps } from 'zrender/src/graphic/Path';      -> ZRenderKit (type-only).
 //   import { ZRenderType } from 'zrender/src/zrender';                   -> `Any?` (getZr() return; ZRenderType facade).
 //   import { BarGridLayoutOptionForCustomSeries, BarGridLayoutResultForCustomSeries } from '../../layout/barGrid';
-//       -> note: layout/barGrid.swift is ported (BarGridLayoutOptionForCustomSeries / ...Result); the `barLayout` API here is still typed `Any`.
+//       -> layout/barGrid.swift; the `barLayout` API here is typed `Any`.
 //   import { ...many... } from '../../util/types';                        -> util/types.swift (type-only; the dynamic
 //       option tree is the `[String: Any]` bag per CONVENTIONS §2).
 //   import Element from 'zrender/src/Element';                            -> ZRenderKit.Element.
@@ -45,11 +45,10 @@ import ZRenderKit
 //   import { GroupProps } from 'zrender/src/graphic/Group';               -> ZRenderKit (type-only).
 //   import { TransitionOptionMixin, TransitionBaseDuringAPI, TransitionDuringAPI }
 //       from '../../animation/customGraphicTransition';
-//       -> TODO: requires animation/customGraphicTransition (NOT ported — enter/update/leave
-//          transition, per the CUSTOM port brief). The `during` / transition option shapes are documentation-only.
+//       -> animation/customGraphicTransition.swift.
 //   import { TransformProp } from 'zrender/src/core/Transformable';       -> ZRenderKit (type-only).
 //   import { ElementKeyframeAnimationOption } from '../../animation/customGraphicKeyframeAnimation';
-//       -> TODO: requires animation/customGraphicKeyframeAnimation (keyframe animation NOT ported).
+//       -> animation/customGraphicKeyframeAnimation.swift.
 
 // export type CustomExtraElementInfo = Dictionary<unknown>;
 public typealias CustomExtraElementInfo = [String: Any]
@@ -84,7 +83,7 @@ public let NON_STYLE_VISUAL_PROPS: [String: Double] = [
 // (`CustomElementOption`, `CustomRootElementOption`) name that bag so call sites read faithfully.
 // ============================================================================
 //
-// type ShapeMorphingOption = { morph?: boolean };  // only available on path. TODO: shape morphing.
+// type ShapeMorphingOption = { morph?: boolean };  // only available on path. TODO: `morph: false` is ignored.
 //
 // interface CustomBaseElementOption extends Partial<Pick<Element,
 //     TransformProp | 'silent' | 'ignore' | 'textConfig'>> {
@@ -96,7 +95,7 @@ public let NON_STYLE_VISUAL_PROPS: [String: Double] = [
 //     clipPath?: CustomBaseZRPathOption | false; // `false` means remove the clipPath
 //     tooltipDisabled?: boolean; // `false` means not show tooltip
 //     extra?: Dictionary<unknown> & TransitionOptionMixin;
-//     during?(params: TransitionBaseDuringAPI): void;   // updateDuringAnimation. TODO: requires customGraphicTransition.
+//     during?(params: TransitionBaseDuringAPI): void;   // updateDuringAnimation.
 //     enterAnimation?: AnimationOption
 //     updateAnimation?: AnimationOption
 //     leaveAnimation?: AnimationOption
@@ -162,7 +161,7 @@ public typealias CustomElementOption = [String: Any]
 //     blurScope?: BlurScope
 //     emphasisDisabled?: boolean
 // };   // Can only set focus, blur on the root element.
-//   -> same dynamic bag; `focus`/`blurScope`/`emphasisDisabled` are extra keys (emphasis states DEFERRED).
+//   -> same dynamic bag; `focus`/`blurScope`/`emphasisDisabled` are extra keys.
 public typealias CustomRootElementOption = [String: Any]
 
 // export type CustomElementOptionOnState = CustomDisplayableOptionOnState | CustomImageOptionOnState;
@@ -171,7 +170,7 @@ public typealias CustomElementOptionOnState = [String: Any]
 
 // -----------------------------------------------------------------------------
 // The renderItem API. Upstream declares these as `interface`s that the CustomView constructs a concrete
-// object for. Ported as protocols so the (DEFERRED) `CustomView` can implement them and the user's
+// object for. Ported as protocols so `CustomView` can implement them and the user's
 // `renderItem` closure can call through them. Optional TS methods (`size`, `layout`) get protocol-
 // extension defaults, documenting that upstream marks them optional.
 // -----------------------------------------------------------------------------
@@ -242,7 +241,7 @@ public protocol CustomSeriesRenderItemAPI: CustomSeriesRenderItemCoordinateSyste
     func visual(_ visualType: String, _ dataIndexInside: Double?) -> Any?
 
     // barLayout(opt: BarGridLayoutOptionForCustomSeries): BarGridLayoutResultForCustomSeries;
-    //   layout/barGrid custom types are ported (barGrid.swift); opt/result kept `Any` here.
+    //   opt/result kept `Any` here.
     func barLayout(_ opt: Any?) -> Any?
 
     // currentSeriesIndices(): number[];
@@ -321,7 +320,7 @@ public struct CustomSeriesRenderItemParams {
 
 // export type CustomSeriesRenderItemReturn = CustomRootElementOption | undefined | null;
 //   -> the returned element spec, or nil. Modeled as `Any?` so the closure may also return an array of
-//      specs / a group bag (CONVENTIONS §2 dynamic union), matching the CUSTOM port brief.
+//      specs / a group bag (CONVENTIONS §2 dynamic union).
 public typealias CustomSeriesRenderItemReturn = Any?
 
 // export type CustomSeriesRenderItem = (params, api) => CustomSeriesRenderItemReturn;
@@ -384,8 +383,6 @@ open class CustomSeriesModel: SeriesModel {
     public override class var type: ComponentFullType { return "series.custom" }
 
     // static dependencies = ['grid', 'polar', 'geo', 'singleAxis', 'calendar', 'matrix'];
-    //   TODO: only grid/cartesian2d + polar coord systems are renderable now (geo/singleAxis/
-    //   calendar/matrix not ported); the list is kept verbatim so registration/topo order matches upstream.
     public override class var dependencies: [String] {
         return ["grid", "polar", "geo", "singleAxis", "calendar", "matrix"]
     }
@@ -469,8 +466,9 @@ open class CustomSeriesModel: SeriesModel {
     // -----------------------------------------------------------------------------
     // The `renderItem` option accessor. Upstream has no method for this — CustomView reads
     // `customSeries.get('renderItem')`. Exposed here as a stored-closure accessor: the user sets the
-    // Swift closure on the series option under key "renderItem"; this returns it (falling back to the
-    // by-type registry is done by the DEFERRED CustomView via `getCustomSeries(self.subType)`).
+    // Swift closure on the series option under key "renderItem"; this returns it. CustomView falls back to
+    // `getCustomSeries(self.subType)`.
+    // TODO: a name as `renderItem` ('xxx' of `registerCustomSeries('xxx', ...)`) is not looked up.
     // -----------------------------------------------------------------------------
     open func getRenderItem() -> CustomSeriesRenderItem? {
         // this.get('renderItem') — the option bag stores the raw closure.
@@ -485,7 +483,6 @@ open class CustomSeriesModel: SeriesModel {
 //     api: CustomSeriesRenderItemCoordinateSystemAPI
 // };
 //   The coord-sys → (params-coordSys, coord-API) preparer registered by each coordinate system.
-//   Consumed by the DEFERRED CustomView.
 public typealias PrepareCustomInfo = (_ coordSys: Any?) -> (
     coordSys: CustomSeriesRenderItemParamsCoordSys,
     api: CustomSeriesRenderItemCoordinateSystemAPI
@@ -495,9 +492,5 @@ public typealias PrepareCustomInfo = (_ coordSys: Any?) -> (
 // as `number`; an Int-boxed default must not drop to nil — CONVENTIONS INT-vs-DOUBLE trap). Not an
 // upstream symbol; file-private per port convention.
 private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let d = Double(s) { return d }
-    return 0
+    return number.optionNumber(v) ?? 0
 }

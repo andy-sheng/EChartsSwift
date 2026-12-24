@@ -21,26 +21,24 @@
 import Foundation
 import ZRenderKit
 
-// PORT-SCOPE NOTE:
-//   Upstream echarts 6.1 renders axis breaks as a full "break area" (a gap between two split lines
-//   whose facing borders are drawn as a zigzag `Polyline`), laid out in `component/axis/AxisView` +
-//   `AxisBuilder` via `axisBreakHelper`/`retrieveAxisBreakPairs`. That break-area subsystem is DEFERRED
-//   (large; couples split-area, split-line, and label-overlap resolution).
-//   This file implements the CORE deliverable: the small zigzag glyph placed AT the break position on
-//   the axis line so a broken axis is visually distinguishable. The value mapping itself (removing the
-//   [start,end] interval, shifting values above the break down) is fully faithful and lives in the
-//   scale layer (`scale/breakImpl.swift` + the `BreakScaleMapper` composition). This marker is a
-//   minimal, self-contained addition (guarded by `hasBreaks`), so NON-broken axes are untouched.
+// Not in upstream: a small zigzag glyph at each break on the axis line. Upstream breaks the axis line
+//   itself (`buildAxisBreakLine`, see the TODO in AxisBuilder.swift). The break area is
+//   drawn by `rectCoordBuildBreakAxis` in CartesianAxisView.swift.
 
 // Geometry of one zigzag glyph, in axis-local space (x = coord along the axis, y = perpendicular).
 private let AXIS_BREAK_MARKER_HALF_WIDTH: Double = 5
 let AXIS_BREAK_MARKER_AMPLITUDE: Double = 4
 
-func axisBreakStyleNumber(_ value: Any?) -> Double? {
-    if let value = value as? Double { return value }
-    if let value = value as? Int { return Double(value) }
-    if let value = value as? NSNumber { return value.doubleValue }
-    return nil
+/// The breaks inside the extent of the scale, cut off at its ends, as `axisBreakHelperImpl.ts` retrieves them.
+func getVisibleBreaks(_ scale: Scale) -> [ParsedAxisBreak] {
+    // A category scale has no breaks, and a tick for each of its categories.
+    guard let scaleBreakHelper = getScaleBreakHelper(), !helper.isOrdinalScale(scale), !scale.isBlank() else { return [] }
+    var opt = ScaleGetTicksOpt()
+    opt.breakTicks = "only_break"
+    let breakPairs = scaleBreakHelper.retrieveAxisBreakPairs(
+        scale.getTicks(opt), { (tick: ScaleTick) in tick.break }, false
+    )
+    return breakPairs.compactMap { ($0[0] as? ScaleTick)?.break?.parsedBreak }
 }
 
 /// Build a zigzag break-marker glyph for every parsed break of `axis.scale`, positioned at the
@@ -50,7 +48,7 @@ func axisBreakStyleNumber(_ value: Any?) -> Double? {
 /// - `transformMatrix`: the axis transform (same one `createTicks` applies to tick endpoints); when
 ///   present the local zigzag points are mapped through it so the glyph aligns with the axis line.
 /// - `lineStyle`: the axis-line style; the marker reuses its stroke (fill is cleared — a stroke-only
-///   open polyline must NOT inherit the default black fill, see CLAUDE.md trap).
+///   open polyline must NOT inherit the default black fill).
 @discardableResult
 func buildAxisBreakMarker(
     _ axis: Axis,
@@ -62,7 +60,8 @@ func buildAxisBreakMarker(
     let scale = axis.scale
     // `zigzagAmplitude: 0` is the public way to request a flat break edge. In that mode ECharts
     // does not leave a separate zigzag glyph on the axis line either (intraday-breaks-2).
-    if !hasBreaks(scale) || amplitude <= 0 {
+    let breaks = amplitude > 0 ? getVisibleBreaks(scale) : []
+    if breaks.isEmpty {
         return []
     }
 
@@ -71,7 +70,6 @@ func buildAxisBreakMarker(
     markerStyle.fill = .string("none")
 
     var result: [Polyline] = []
-    let breaks = getBreaksUnsafe(scale)
     util.each(breaks) { brk, _ in
         // `brk.vmin`/`vmax` are in the outermost (business) value space; `dataToCoord` runs them
         // through `scale.normalize` (which applies the break transform) → the compressed pixel position.

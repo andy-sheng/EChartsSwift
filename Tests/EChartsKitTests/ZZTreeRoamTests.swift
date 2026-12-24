@@ -1,7 +1,7 @@
 // L3 Roam — TREE pan/zoom end-to-end. Builds a `roam:true` tree through EChartsView, injects a real
 // drag / wheel through the live Handler, and asserts the tree's VIEW GROUP actually SHIFTS (pan) and
 // SCALES (zoom). Tree is not on a coord system, so the roam is a transform on the main group (unlike
-// graph, whose nodes re-lay-out) — see roamHelperViewGroup.swift.
+// graph, whose nodes re-lay-out) — see component/helper/roamHelper.swift.
 //
 //     _injectPointerForTest("mousedown"/"mousemove"/"mouseup", ...)   (drag)
 //       -> zr Handler -> RoamController uniform fan-out -> 'pan' -> updateTreeRoamControllerSimply
@@ -40,7 +40,7 @@ final class ZZTreeRoamTests: XCTestCase {
     private func treeGroup(_ view: EChartsView) -> Group? {
         guard let sm = treeSeries(view),
               let v = view.ec.api.getViewOfSeriesModel(sm) as? TreeView else { return nil }
-        return v._mainGroupForTest
+        return v.group
     }
 
     // A drag over the tree must shift its view group by exactly the drag delta (pan).

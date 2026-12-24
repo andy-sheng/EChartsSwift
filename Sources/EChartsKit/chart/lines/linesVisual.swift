@@ -89,19 +89,19 @@ public let linesVisual: StageHandler = {
             let symbolSize = normalize(itemModel.getShallow("symbolSize", true))
 
             // symbolType[0] && data.setItemVisual(idx, 'fromSymbol', symbolType[0]);
-            if symbolType.count > 0, isTruthy(symbolType[0]) {
+            if symbolType.count > 0, number.jsTruthy(symbolType[0]) {
                 data.setItemVisual(idx, "fromSymbol", symbolType[0])
             }
             // symbolType[1] && data.setItemVisual(idx, 'toSymbol', symbolType[1]);
-            if symbolType.count > 1, isTruthy(symbolType[1]) {
+            if symbolType.count > 1, number.jsTruthy(symbolType[1]) {
                 data.setItemVisual(idx, "toSymbol", symbolType[1])
             }
             // symbolSize[0] && data.setItemVisual(idx, 'fromSymbolSize', symbolSize[0]);
-            if symbolSize.count > 0, isTruthy(symbolSize[0]) {
+            if symbolSize.count > 0, number.jsTruthy(symbolSize[0]) {
                 data.setItemVisual(idx, "fromSymbolSize", symbolSize[0])
             }
             // symbolSize[1] && data.setItemVisual(idx, 'toSymbolSize', symbolSize[1]);
-            if symbolSize.count > 1, isTruthy(symbolSize[1]) {
+            if symbolSize.count > 1, number.jsTruthy(symbolSize[1]) {
                 data.setItemVisual(idx, "toSymbolSize", symbolSize[1])
             }
         }
@@ -118,18 +118,3 @@ public let linesVisual: StageHandler = {
 // export default linesVisual;  -> `public let linesVisual` above.
 
 // ─── JS coercion shims (not upstream symbols) ─────────────────────────────────────────────────────
-
-// JS falsy semantics (nil/0/""/false/NaN) for the guarded per-item `x && ...` short-circuits.
-// Byte-identical to the sibling shim in chart/graph/edgeVisual.swift (same upstream three lines) —
-// same name + same switch form on purpose, so the two symbol-visual ports read identically.
-private func isTruthy(_ value: Any?) -> Bool {
-    switch value {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}

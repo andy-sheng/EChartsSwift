@@ -100,9 +100,7 @@ public enum markerHelper {
 
         let seriesModel = data.hostModel as! SeriesModel
         // const dataIndex = seriesModel.indicesOfNearest(axisDim, calcDataDim, value)[0];
-        //   `SeriesModel.indicesOfNearest` is now implemented (model/Series.swift, via the Phase-51
-        //   Cartesian2D `getAxis`/`dataToCoord` witnesses); `.first ?? 0` mirrors JS `[0]` (`[]` → the
-        //   Cartesian anchor falls back to index 0 exactly as upstream reads `undefined`-safe here).
+        //   `.first ?? 0`: JS `[0]` of an empty list is `undefined`, here it is the index 0.
         let dataIndex = seriesModel.indicesOfNearest(axisDim, calcDataDim, value).first ?? 0
         let idx = Int(dataIndex)
 
@@ -115,19 +113,10 @@ public enum markerHelper {
         if precision >= 0 {
             // coordArr[targetCoordIndex] = +(coordArr[targetCoordIndex] as number).toFixed(precision);
             let raw = (coordArr[Int(targetCoordIndex)] as? Double) ?? Double.nan
-            coordArr[Int(targetCoordIndex)] = toFixedNumber(raw, Int(precision))
+            coordArr[Int(targetCoordIndex)] = number.toFixedNumberJS(raw, precision)
         }
 
         return (coordArr, coordArrValue)
-    }
-
-    // JS `+(x.toFixed(precision))` — round to `precision` decimals then keep it numeric.
-    private static func toFixedNumber(_ x: Double, _ precision: Int) -> Double {
-        if x.isNaN || x.isInfinite {
-            return x
-        }
-        let factor = pow(10.0, Double(Swift.max(0, precision)))
-        return (x * factor).rounded(.toNearestOrAwayFromZero) / factor
     }
 
     // TODO Specified percent
@@ -219,7 +208,7 @@ public enum markerHelper {
         else {
             // Each coord support max, min, average
             var coord = item.coord!
-            for i in 0..<2 {
+            for i in 0..<Swift.min(2, coord.count, dims!.count) {
                 // if (markerTypeCalculator[coord[i] as MarkerStatisticType])
                 if let key = coord[i] as? String, markerTypeCalculator[key] != nil,
                    let type = MarkerStatisticType(rawValue: key) {
@@ -228,6 +217,8 @@ public enum markerHelper {
             }
             item.coord = coord
         }
+        // Reading a missing entry gives `undefined`.
+        while item.coord!.count < 2 { item.coord!.append(nil) }
         return item
     }
 
@@ -237,10 +228,6 @@ public enum markerHelper {
         _ coordSys: CoordinateSystem,
         _ seriesModel: SeriesModel
     ) -> MarkerAxisInfo {
-        // Phase 51 reconciled the coord-system protocol witnesses: `Cartesian2D` now declares the
-        //   delegating `getAxis(_ dim: DimensionName?) -> Axis?` / `getOtherAxis(_ baseAxis: Axis) -> Axis?`
-        //   overloads that witness the `CoordinateSystem` requirements, so axis resolution through the
-        //   erased `coordSys` here resolves the real axes (no longer the nil-returning default).
         var ret = MarkerAxisInfo()   // {} as MarkerAxisInfo
 
         if item.valueIndex != nil || item.valueDim != nil {
@@ -330,6 +317,11 @@ public enum markerHelper {
         _ valueDataDim: String,
         _ type: MarkerStatisticType
     ) -> Double {
+        // Upstream throws here.
+        if data.getDimensionIndex(valueDataDim) < 0 {
+            log.error("Unknown dimension \"\(valueDataDim)\" of a marker of type \"\(type.rawValue)\".")
+            return Double.nan
+        }
         if type == .average {
             var sum = 0.0
             var count = 0.0

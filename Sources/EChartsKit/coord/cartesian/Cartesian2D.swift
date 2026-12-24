@@ -28,7 +28,7 @@ import ZRenderKit  // upstream: BoundingRect, matrix.invert, vector.applyTransfo
 // import { CoordinateSystem } from '../CoordinateSystem';             -> CoordinateSystem (coord/CoordinateSystem.swift)
 // import GridModel, { COORD_SYS_TYPE_CARTESIAN_2D } from './GridModel';
 //   -> GridModel / COORD_SYS_TYPE_CARTESIAN_2D (coord/cartesian/GridModel.swift, same module)
-// import Grid from './Grid';                                          -> Grid (coord/cartesian/Grid.swift, sibling this tier)
+// import Grid from './Grid';                                          -> Grid (coord/cartesian/Grid.swift)
 // import Scale from '../../scale/Scale';                              -> Scale (scale/Scale.swift)
 // import { invert } from 'zrender/src/core/matrix';                   -> matrix.invert (ZRenderKit)
 // import { applyTransform } from 'zrender/src/core/vector';           -> vector.applyTransform (ZRenderKit)
@@ -54,8 +54,7 @@ public typealias Cartesian2DArea = BoundingRect
 
 // upstream: BoundingRect is the concrete return of `getArea`, which the `CoordinateSystem` interface
 //   types as `CoordinateSystemClipArea`. BoundingRect already exposes `x/y/width/height/contain`, so the
-//   conformance is empty. Retroactive conformance is declared here (nearest user); move to ZRenderKit
-//   or a shared coord file if another coord system needs it.
+//   conformance is empty.
 extension BoundingRect: CoordinateSystemClipArea {}
 
 // upstream: class Cartesian2D extends Cartesian<Axis2D> implements CoordinateSystem
@@ -73,12 +72,14 @@ open class Cartesian2D: Cartesian<Axis2D>, CoordinateSystem {
     // upstream: master: Grid;  (injected outside; a `CoordinateSystemMaster`)
     // concrete upstream type is `Grid`; stored as the protocol type `CoordinateSystemMaster?`
     //   to satisfy `CoordinateSystem.master` cleanly. Narrow via `as? Grid` at call sites.
-    public var master: CoordinateSystemMaster?
+    // note (ownership, PORTING §17): weak. The grid owns its cartesians.
+    public weak var master: CoordinateSystemMaster?
 
     // upstream: model: GridModel;  (injected outside; a `ComponentModel`)
     // concrete upstream type is `GridModel`; stored as the protocol type `ComponentModel?`
     //   to satisfy `CoordinateSystem.model` cleanly. Narrow via `as? GridModel` at call sites.
-    public var model: ComponentModel?
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    public weak var model: ComponentModel?
 
     private var _transform: [Double]?
     private var _invTransform: [Double]?
@@ -230,11 +231,12 @@ open class Cartesian2D: Cartesian<Axis2D>, CoordinateSystem {
         let x = xScale.parse(data[0])
         let y = yScale.parse(data[1])
         var out: [Double] = [0, 0]
-        out[0] = Swift.min(
+        // `Math.min` and `Math.max` keep NaN.
+        out[0] = x.isNaN ? x : Swift.min(
             Swift.max(Swift.min(xAxisExtent[0], xAxisExtent[1]), x),
             Swift.max(xAxisExtent[0], xAxisExtent[1])
         )
-        out[1] = Swift.min(
+        out[1] = y.isNaN ? y : Swift.min(
             Swift.max(Swift.min(yAxisExtent[0], yAxisExtent[1]), y),
             Swift.max(yAxisExtent[0], yAxisExtent[1])
         )
@@ -260,20 +262,15 @@ open class Cartesian2D: Cartesian<Axis2D>, CoordinateSystem {
     }
 
     // upstream: getOtherAxis(axis: Axis2D): Axis2D
-    // upstream param/return are `Axis2D`; kept faithful. Because the param is more specific
-    //   than the protocol's `getOtherAxis(baseAxis: Axis)`, this does not satisfy that (optional)
-    //   requirement — the protocol default is used at protocol dispatch; concrete callers get the real one.
+    // upstream param/return are `Axis2D`; kept faithful. The protocol witness is the overload below.
     public func getOtherAxis(_ axis: Axis2D) -> Axis2D {
         return self.getAxis(axis.dim == "x" ? "y" : "x")!
     }
 
-    // Phase 51: the PROTOCOL-WITNESSING overloads for `CoordinateSystem.getAxis(_:)` / `getOtherAxis(_:)`.
-    //   The concrete methods above take the NARROWER `Axis2D` (param/return), which does NOT witness the
-    //   protocol requirements (`getAxis(_ dim: DimensionName?) -> Axis?`, `getOtherAxis(_ baseAxis: Axis)
-    //   -> Axis?`) — so a call through a `CoordinateSystem`-typed reference hit the nil-returning DEFAULT
-    //   (the [[swift-protocol-witness-trap]]), silently blocking markers (markerHelper reads
-    //   `coordSys.getAxis`/`getOtherAxis`). These delegating overloads satisfy the protocol; concrete
-    //   callers still bind the exact-match `Axis2D` versions above.
+    // The protocol witnesses for `CoordinateSystem.getAxis(_:)` / `getOtherAxis(_:)`. The concrete methods
+    //   above take the NARROWER `Axis2D` and are no witnesses: without these overloads a call through a
+    //   `CoordinateSystem`-typed reference (e.g. in markerHelper) would hit the nil-returning DEFAULT.
+    //   Concrete callers still bind the exact-match `Axis2D` versions above.
     public func getAxis(_ dim: DimensionName?) -> Axis? {
         guard let dim = dim else { return nil }
         return self.getAxis(dim) as Axis?

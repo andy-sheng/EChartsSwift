@@ -62,7 +62,9 @@ private func getDividingGrids(_ dimSize: [Double], _ rowDim: Int, _ count: Doubl
     }
 
     var grids: [Double] = []
-    for _ in 0..<Int(rowCount) {
+    // a shape without a size has a NaN ratio. The loops compare with it, as upstream does,
+    //   and build no grid; `Int(rowCount)` would trap.
+    while Double(grids.count) < rowCount {
         grids.append(columnCount)
     }
     let currentCount = rowCount * columnCount
@@ -332,7 +334,7 @@ public func clone(_ path: Path, _ count: Double) -> [Path] {
 private func copyPathProps(_ source: Path, _ target: Path) {
     // upstream: target.setStyle(source.style);
     // our rich style is `pathStyle` (PathStyleProps); mirror clonePath's approach
-    //   (useStyle round-trips the magic style by value). Merge-vs-replace edge cases deferred.
+    //   (useStyle round-trips the magic style by value).
     target.useStyle(source.pathStyle)
     target.z = source.z
     target.z2 = source.z2

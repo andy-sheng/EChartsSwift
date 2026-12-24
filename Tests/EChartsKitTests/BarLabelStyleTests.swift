@@ -13,8 +13,6 @@ import ZRenderKit
 
 final class BarLabelStyleTests: XCTestCase {
 
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     private func barChartOptionWithLabel() -> [String: Any] {
         return [
             "grid": ["left": 50.0, "top": 20.0, "width": 300.0, "height": 200.0] as [String: Any],

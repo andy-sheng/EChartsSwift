@@ -31,7 +31,7 @@ import ZRenderKit
 // import { GeoProjection, NameMap } from './geoTypes';                  -> GeoProjection / NameMap (coord/geo/geoTypes.swift)
 // import GlobalModel from '../../model/Global';                         -> GlobalModel (model/Global.swift)
 // import geoSourceManager from './geoSourceManager';                    -> geoSourceManager (coord/geo/geoSourceManager.swift)
-// import tokens from '../../visual/tokens';                             -> tokens.* (visual/tokens.ts not ported yet; inlined below)
+// import tokens from '../../visual/tokens';                             -> tokens.* (visual/tokens.swift; values inlined below, see NOTE)
 //
 //   `geoSourceManager` (coord/geo/geoSourceManager.swift), `geoCreator` (coord/geo/geoCreator.swift, the
 //   singleton `geoCreator`), and `Geo` (coord/geo/Geo.swift, the GEO coordinate-system master — the 7th
@@ -40,9 +40,8 @@ import ZRenderKit
 //   `coordinateSystem: CoordinateSystemMaster?` slot required by `CoordinateSystemHostModel` holds it
 //   at runtime (assigned by geoCreator.create); narrow via `as? Geo` / `as! Geo` at use (as GeoView does).
 
-// NOTE: visual/tokens.ts is not ported yet. The `tokens.*` values consumed by `defaultOption` / `init` are
-// inlined verbatim as their resolved constants (mirrors CalendarModel / axisDefault). Re-wire to the real
-// `tokens` namespace once visual/tokens.swift lands:
+// NOTE: the `tokens.*` values consumed by `defaultOption` / `init` are inlined verbatim as their
+// resolved constants (mirrors CalendarModel / axisDefault). They have to follow visual/tokens.swift:
 //   tokens.color.tertiary       = color.neutral60 = '#6d6e73'
 //   tokens.color.border         = color.neutral30 = '#b7b9be'
 //   tokens.color.primary        = color.neutral80 = '#3c3c41'
@@ -75,11 +74,7 @@ public typealias RegoinOption = RegionOption
 // upstream: class GeoModel extends ComponentModel<GeoOption> implements RoamHostModel { ... }
 //   Component reference type -> `final class : ComponentModel, CoordinateSystemHostModel` (mirrors RadarModel;
 //   its `coordinateSystem: Geo` satisfies CoordinateSystemHostModel since Geo is a CoordinateSystemMaster).
-//   TODO: requires the ROAM interaction module (RoamHostModel). Upstream also
-//   `implements RoamHostModel` (via `__ownRoamView()` below). ROAM (pan/zoom)
-//   interaction is DEFERRED per the phase brief; the `RoamHostModel` conformance (whose `__ownRoamView`
-//   returns a `View?`) is not declared here until View/Geo land — the method is kept below, staged.
-public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
+public final class GeoModel: ComponentModel, CoordinateSystemHostModel, RoamHostModel {
 
     // static type = 'geo';
     // readonly type = GeoModel.type;  (the instance `type` mirrors the static via ComponentModel's `type`.)
@@ -213,7 +208,7 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
                 if itemStyle["color"] == nil {
                     // option.defaultItemStyleColor || tokens.color.backgroundTint
                     let defaultItemStyleColor = opt["defaultItemStyleColor"]
-                    itemStyle["color"] = jsTruthy(defaultItemStyleColor)
+                    itemStyle["color"] = number.jsTruthy(defaultItemStyleColor)
                         ? defaultItemStyleColor!
                         : "rgba(234,237,245,0.5)"     // tokens.color.backgroundTint
                 }
@@ -284,9 +279,10 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
         for regionOpt in regions {
             let regionName = regionOpt["name"] as? String
             if let regionName = regionName, !regionName.isEmpty {   // `if (regionName)` — truthy string
-                optionModelMap[regionName] = Model(regionOpt, self, self.ecModel)
+                // note (ownership, PORTING §17): `holdParentWeakly`, because `self` keeps the model.
+                optionModelMap[regionName] = Model(regionOpt, self, self.ecModel).holdParentWeakly()
                 // if (regionOpt.selected)
-                if jsTruthy(regionOpt["selected"]) {
+                if number.jsTruthy(regionOpt["selected"]) {
                     selectedMap[regionName] = true
                 }
             }
@@ -294,7 +290,7 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
         self._optionModelMap = optionModelMap
 
         // if (!option.selectedMap) { option.selectedMap = selectedMap; }
-        if !jsTruthy(option["selectedMap"]) {
+        if !number.jsTruthy(option["selectedMap"]) {
             option["selectedMap"] = selectedMap
         }
 
@@ -317,8 +313,7 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
      */
     // getFormattedLabel(name: string, status?: DisplayState) { ... }
     //   returns `string | undefined` -> `String?`. Upstream `status` is `DisplayState`, a string-union
-    //   ('normal' | 'emphasis' | ...); typed `String?` here (its underlying representation) so the raw-string
-    //   caller (GeoView passes `"normal"`) resolves, matching upstream's string semantics (`status === 'normal'`).
+    //   ('normal' | 'emphasis' | ...); typed `String?` here, its raw value.
     public func getFormattedLabel(_ name: String, _ status: String? = nil) -> String? {
         // const regionModel = this.getRegionModel(name);
         let regionModel = self.getRegionModel(name)
@@ -367,7 +362,7 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
         // const selectedMode = option.selectedMode;
         let selectedMode = option["selectedMode"]
         // if (!selectedMode) { return; }
-        if !jsTruthy(selectedMode) {
+        if !number.jsTruthy(selectedMode) {
             return
         }
         // if (selectedMode !== 'multiple') { option.selectedMap = null; }
@@ -422,24 +417,10 @@ public final class GeoModel: ComponentModel, CoordinateSystemHostModel {
     }
 
     // __ownRoamView() { return this.coordinateSystem.view; }
-    //   ROAM (pan/zoom) interaction is DEFERRED per the phase brief; this returns the owning
-    //   `View` of the geo coord system. Typed `Any?` (mirrors SankeySeries) since the `RoamHostModel`
-    //   conformance — whose `__ownRoamView` returns `View?` — is not declared on this class yet.
-    public func __ownRoamView() -> Any? {
+    public func __ownRoamView() -> View? {
         // return self.coordinateSystem.view
         return (self.coordinateSystem as? Geo)?.view
     }
 }
 
 // export default GeoModel;  -> `public final class GeoModel` above.
-
-// Replicates JS truthiness for the dynamic option bag (mirrors the file-scope helper used across the port).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}

@@ -23,9 +23,9 @@ import ZRenderKit
 
 // upstream imports:
 //   import { assert, isArray, eqNaN, isFunction, each, HashMap, createHashMap } from 'zrender/src/core/util';
-//       -> `util.*` (ZRenderKit Core/util.swift, re-exported); HashMap/createHashMap from util/modelUtil.swift shim.
+//       -> `util.*` (ZRenderKit Core/util.swift, re-exported); HashMap/createHashMap from util/modelUtil.swift.
 //   import Scale from '../scale/Scale';                     -> scale/Scale.swift (same module)
-//   import { AxisBaseModel } from './AxisBaseModel';        -> AxisBaseModel (model/referHelper.swift placeholder; real type = Phase 6b)
+//   import { AxisBaseModel } from './AxisBaseModel';        -> coord/AxisBaseModel.swift
 //   import { parsePercent } from 'zrender/src/contain/text';-> `text.parsePercent` (ZRenderKit Contain/ContainText.swift)
 //   import { NumericAxisBaseOptionCommon, NumericAxisBoundaryGapOptionItemValue } from './axisCommonTypes';
 //       -> option interfaces not ported; dynamic option bag read via `model.get` (Any?).
@@ -40,20 +40,17 @@ import ZRenderKit
 //          `model` parameter of several functions here; util-namespace calls are qualified as
 //          `EChartsKit.model.*` to disambiguate.
 //   import { discourageOnAxisZero, getDataDimensionsOnAxis, isAxisOnBand } from './axisHelper';
-//       -> coord/axisHelper.swift is ported; called at the getDataDimensionsOnAxis/isAxisOnBand/discourageOnAxisZero sites below.
+//       -> `axisHelper.*` (coord/axisHelper.swift)
 //   import { getCoordForCoordSysUsageKindBox } from '../core/CoordinateSystem';
-//       -> `getCoordForCoordSysUsageKindBox` is ported (core/CoordinateSystemManager.swift); the box-coord-sys branch here is now ported too (see ~698).
+//       -> core/CoordinateSystemManager.swift
 //   import type GlobalModel from '../model/Global';         -> model/Global.swift (same module)
 //   import { error } from '../util/log';                    -> `log.error` (util/log.swift)
-//   import type Axis from './Axis';                         -> the `Axis` placeholder in coord/axisStatistics.swift
+//   import type Axis from './Axis';                         -> coord/Axis.swift
 //   import { isNullableNumberFinite, mathMax, mathMin } from '../util/number';   -> `number.*` (util/number.swift)
 //   import { SCALE_EXTENT_KIND_MAPPING } from '../scale/scaleMapper';            -> scale/scaleMapper.swift (top-level `let`)
 //   import { AxisStatKey, eachKeyOnAxis, eachSeriesOnAxis } from './axisStatistics';  -> coord/axisStatistics.swift
 
 
-// NOTE: `getCategories` now lives on the real `AxisBaseModel` (coord/AxisBaseModel.swift) as an
-//   `open` base member (overridden by the generated `AxisModel`); the former forward-reference shim
-//   here was removed once that landed.
 
 
 /**
@@ -151,7 +148,8 @@ public struct ScaleRawExtentResultOthers {
 //   (CONVENTIONS §4).
 final class ScaleRawExtentInternal {
 
-    var scale: Scale
+    // note (ownership, PORTING §17): unowned. Only the scale itself holds this object (`Scale.rawExtentInfo`).
+    unowned var scale: Scale
 
     // The effective min max before `dataZoom` being applied.
     // "effective" means `SCALE_EXTENT_KIND_EFFECTIVE`.
@@ -245,9 +243,9 @@ public final class ScaleRawExtentInfo {
             // FIXME: there is a flaw here: if there is no "block" data processor like `dataZoom`,
             // and progressive rendering is using, here the category result might just only contain
             // the processed chunk rather than the entire result.
-            // BUGFIX (dataset category axis): `model.getCategories()` reads only the axis `data` OPTION,
-            //   which is absent for a dataset-sourced category axis — so the axis was flagged `isBlank`
-            //   (label suppression) + got a NaN extent. Fall back to the scale's `OrdinalMeta` category
+            // The x/y axis models (core/ECharts.swift) read only the axis `data` OPTION in `getCategories()`,
+            //   which is absent for a dataset-sourced category axis; the axis would be `isBlank` (label
+            //   suppression) with a NaN extent. Fall back to the scale's `OrdinalMeta` category
             //   count, which reflects the categories COLLECTED from the series' category dimension.
             ? Double(model.getCategories()?.count
                      ?? (scale as? OrdinalScale)?.getOrdinalMeta().categories.count
@@ -596,9 +594,13 @@ private func parseBoundaryGapOption(
             ? (boundaryGap as! [Any?])
             : [boundaryGap, boundaryGap]
     }
+    // `arr[idx]` past the end is `undefined` upstream, e.g. `boundaryGap: []`.
+    func item(_ idx: Int) -> Any? {
+        return idx < boundaryGapOptionArr.count ? boundaryGapOptionArr[idx] : nil
+    }
     return [
-        parseBoundaryGapOptionItem(boundaryGapOptionArr[0]),
-        parseBoundaryGapOptionItem(boundaryGapOptionArr[1]),
+        parseBoundaryGapOptionItem(item(0)),
+        parseBoundaryGapOptionItem(item(1)),
     ]
 }
 
@@ -873,12 +875,10 @@ public func adoptScaleRawExtentInfoAndPrepare(
 
     scale.setBlank(rawExtentResult.isBlank)
 
-    // JS truthy check on `ecModel.get('legacyMinMaxDontInverseAxis')`.
     let legacyOpt = ecModel != nil ? ecModel!.get("legacyMinMaxDontInverseAxis") : nil
-    let legacyTruthy = (legacyOpt as? Bool) ?? (legacyOpt != nil && !(legacyOpt is NSNull))
     if let axis = axis,
         rawExtentResult.tggAxInv,
-        ecModel != nil && !legacyTruthy
+        ecModel != nil && !number.jsTruthy(legacyOpt)
     {
         axis.inverse = !axis.inverse
     }
@@ -896,9 +896,7 @@ private func determineRequireContainShape(
     if (modelContainShape == nil || modelContainShape is NSNull) && !onBand {
         modelContainShape = true
     }
-    // if (!modelContainShape) — JS falsy guard.
-    let containShapeTruthy = (modelContainShape as? Bool) ?? (modelContainShape != nil && !(modelContainShape is NSNull))
-    if !containShapeTruthy {
+    if !number.jsTruthy(modelContainShape) {
         return false
     }
     var requireContainShape = false

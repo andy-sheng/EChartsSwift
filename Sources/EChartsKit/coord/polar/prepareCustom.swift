@@ -22,17 +22,10 @@ import Foundation
 import ZRenderKit
 
 // import * as zrUtil from 'zrender/src/core/util';                    -> util.* (ZRenderKit)
-// import Polar from './Polar';                                        -> Polar (coord/polar/Polar.swift; the coord-sys master, sibling this phase)
-// import RadiusAxis from './RadiusAxis';                              -> RadiusAxis (coord/polar/RadiusAxis.swift; sibling this phase)
+// import Polar from './Polar';                                        -> Polar (coord/polar/Polar.swift)
+// import RadiusAxis from './RadiusAxis';                              -> RadiusAxis (coord/polar/RadiusAxis.swift)
 // import { calcBandWidth } from '../axisBand';                        -> calcBandWidth (coord/axisBand.swift)
 // // import AngleAxis from './AngleAxis';                             (commented out upstream too)
-//
-// `Polar` / `RadiusAxis` / `AngleAxis` (coord/polar/{Polar,RadiusAxis,AngleAxis}.swift) are
-//   the polar coordinate-system classes ported alongside this file in the same phase. They expose:
-//     Polar:      cx, cy, getRadiusAxis(), getAngleAxis(), coordToPoint([radius, angle]) -> [Double]
-//     RadiusAxis: dataToRadius(_), getExtent() -> [Double], dataToCoord(_) , type  (extends Axis)
-//     AngleAxis:  dataToAngle(_) , dataToCoord(_) , type                          (extends Axis)
-//   Re-narrow / re-wire once those siblings land if their surface differs.
 
 // upstream:
 // function dataToCoordSize(this: Polar, dataSize: number[], dataItem: number[]) { ... }
@@ -120,9 +113,7 @@ public func polarPrepareCustom(_ coordSys: Polar) -> [String: Any] {
     ]
 }
 
-// JS truthiness for the `dataItem || [0, 0]` guard: a nil/empty `dataItem` is falsy.
-// mirrors the jsTruthy helpers used across the port (CONVENTIONS §6); an empty array is
-//   truthy in JS (only nil/undefined here triggers the fallback), so only nil is treated as falsy.
+// JS truthiness for the `dataItem || [0, 0]` guard: only nil/undefined is falsy, an empty array is truthy.
 private func jsTruthyArray(_ value: [Double]?) -> Bool {
     return value != nil
 }

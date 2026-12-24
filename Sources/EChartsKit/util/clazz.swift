@@ -24,7 +24,7 @@ import ZRenderKit
 // import * as zrUtil from 'zrender/src/core/util';   -> ZRenderKit `util`
 // import { Dictionary } from 'zrender/src/core/types';
 // import { ComponentFullType, ComponentTypeInfo, ComponentMainType, ComponentSubType } from './types';
-//   -> now owned by util/types.swift (same module); no re-declaration needed.
+//   -> util/types.swift (same module).
 
 // upstream: type Constructor = new (...args: any) => any;
 //
@@ -84,8 +84,7 @@ public enum clazz {
     ///            copies a proto bag onto the prototype, mounts extend/superCall/
     ///            superApply/superClass, tags IS_EXTENDED_CLASS). In Swift this is
     ///            replaced by native subclassing (`class Series: Component`) and
-    ///            `super.method(...)`. Kept as a callable no-op so call sites that
-    ///            still invoke it during porting compile.
+    ///            `super.method(...)`. Kept as a no-op.
     public static func enableClassExtend(_ rootClz: Any, _ mandatoryMethods: [String]? = nil) {
         // no-op — see note above
     }
@@ -117,7 +116,7 @@ public enum clazz {
     /// mounts a hidden boolean on the prototype + an `isInstance()` static
     ///            that checks it (a cross-realm-safe `instanceof`). Swift type identity
     ///            is process-local and reliable, so use `obj is Clz` / `obj as? Clz`
-    ///            at call sites instead. Kept as a callable no-op for porting.
+    ///            at call sites instead. Kept as a no-op.
     public static func enableClassCheck(_ target: Any) {
         // no-op — see note above
     }
@@ -144,7 +143,8 @@ public enum clazz {
 // (`.container`) instead of a magic key stored alongside the subclasses.
 private enum StorageValue {
     case clz(Constructor)
-    case container([ComponentSubType: Constructor])   // implies IS_CONTAINER
+    // `HashMap` keeps the insertion order that upstream gets from a JS object.
+    case container(HashMap<Constructor>)              // implies IS_CONTAINER
 }
 
 public protocol ClassManager: AnyObject {
@@ -167,7 +167,10 @@ public final class ClassManagement: ClassManager {
     /// value:
     ///     componentClass, when componentType is 'a'
     ///     or Object.<subKey, componentClass>, when componentType is 'a.b'
-    private var storage: [ComponentMainType: StorageValue] = [:]
+    // the registration order is visible to callers (`getAllClassMainTypes` decides the
+    //   creation and paint order of components), so this is an insertion-ordered map like the JS
+    //   object upstream uses, not a Swift Dictionary whose order changes on every launch.
+    private let storage: HashMap<StorageValue> = createHashMap()
 
     public init() {}
 
@@ -195,18 +198,15 @@ public final class ClassManagement: ClassManager {
 
             if componentTypeInfo.sub.isEmpty {
                 #if DEBUG
-                if storage[componentTypeInfo.main] != nil {
+                if storage.hasKey(componentTypeInfo.main) {
                     print(componentTypeInfo.main + " exists.")
                 }
                 #endif
-                storage[componentTypeInfo.main] = .clz(clz)
+                storage.set(componentTypeInfo.main, .clz(clz))
             }
             else if componentTypeInfo.sub != clazz.IS_CONTAINER {
-                var container = makeContainer(componentTypeInfo)
-                container[componentTypeInfo.sub] = clz
-                // Deviation §value-semantics: Swift dictionaries are value types, so
-                // write the mutated container back into storage.
-                storage[componentTypeInfo.main] = .container(container)
+                let container = makeContainer(componentTypeInfo)
+                container.set(componentTypeInfo.sub, clz)
             }
         }
         return clz
@@ -219,19 +219,20 @@ public final class ClassManagement: ClassManager {
     ) -> Constructor? {
         var clz: Constructor? = nil
 
-        switch storage[mainType] {
+        switch storage.get(mainType) {
         case .clz(let c):
             clz = c
         case .container(let cont):
-            clz = (subType != nil) ? cont[subType!] : nil
+            clz = (subType != nil) ? cont.get(subType!) : nil
         case nil:
             break
         }
 
         if throwWhenNotFound && clz == nil {
-            // upstream `throw new Error(...)`; faithful failure surfaced as
-            //            a fatalError (no throwing signature to keep the API ergonomic).
-            fatalError(
+            // upstream `throw new Error(...)`. A misspelt or unsupported component
+            //            type in the option must not stop the host app, so the error is logged
+            //            and the caller skips the component (as upstream does for a series).
+            log.error(
                 subType == nil
                     ? mainType + "." + "type should be specified."
                     : "Component " + mainType + "." + (subType ?? "") + " is used but not imported."
@@ -245,12 +246,12 @@ public final class ClassManagement: ClassManager {
         let componentTypeInfo = clazz.parseClassType(componentType)
 
         var result: [Constructor] = []
-        let obj = storage[componentTypeInfo.main]
+        let obj = storage.get(componentTypeInfo.main)
 
         switch obj {
         case .container(let cont):
             // upstream skips the IS_CONTAINER key; here there is no such key to skip.
-            for (_, o) in cont {
+            cont.each { o, _ in
                 result.append(o)
             }
         case .clz(let c):
@@ -268,16 +269,13 @@ public final class ClassManagement: ClassManager {
     public func hasClass(_ componentType: ComponentFullType) -> Bool {
         // Just consider componentType.main.
         let componentTypeInfo = clazz.parseClassType(componentType)
-        return storage[componentTypeInfo.main] != nil
+        return storage.hasKey(componentTypeInfo.main)
     }
 
     /// @return Like ['aa', 'bb'], but can not be ['aa.xx']
     public func getAllClassMainTypes() -> [ComponentMainType] {
         var types: [String] = []
-        // upstream iterates with zrUtil.each preserving insertion order;
-        //            Swift Dictionary key order is unspecified. Callers treat the result
-        //            as an unordered set of main types.
-        for (type, _) in storage {
+        storage.each { _, type in
             types.append(type)
         }
         return types
@@ -286,18 +284,18 @@ public final class ClassManagement: ClassManager {
     /// If a main type is container and has sub types
     public func hasSubTypes(_ componentType: ComponentFullType) -> Bool {
         let componentTypeInfo = clazz.parseClassType(componentType)
-        if case .container = storage[componentTypeInfo.main] {
+        if case .container = storage.get(componentTypeInfo.main) {
             return true
         }
         return false
     }
 
-    private func makeContainer(_ componentTypeInfo: ComponentTypeInfo) -> [ComponentSubType: Constructor] {
-        if case .container(let container)? = storage[componentTypeInfo.main] {
+    private func makeContainer(_ componentTypeInfo: ComponentTypeInfo) -> HashMap<Constructor> {
+        if case .container(let container)? = storage.get(componentTypeInfo.main) {
             return container
         }
-        let container: [ComponentSubType: Constructor] = [:]
-        storage[componentTypeInfo.main] = .container(container)
+        let container: HashMap<Constructor> = createHashMap()
+        storage.set(componentTypeInfo.main, .container(container))
         return container
     }
 }

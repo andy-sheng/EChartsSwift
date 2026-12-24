@@ -14,17 +14,9 @@
 //     (seed 1, x = x*1664525 + 1013904223 mod 2^32) in the SAME call order — including the fact
 //     that the `i === j ? 1 : ...` ternary short-circuits, so no random is drawn on the 8 diagonal
 //     cells. Everything else in the data loop (the i >= j filter, the value expression) is verbatim.
-//   - series.label.formatter is a JS closure: kept verbatim in the web pane, omitted in the native
-//     option (see note). The native pane therefore labels the cells with echarts' default
-//     (the raw value) rather than `toFixed(2)`.
-//   - NATIVE PANE IS PARTIAL — the same gap official-matrix-simple / official-matrix-covariance
-//     carry, and nothing about this option causes it. EChartsKit registers the matrix coord +
-//     MatrixView, so the native pane draws the table backdrop (the X/Y headers, dividers, border)
-//     and the visualMap bar — but NOT the 36 heatmap cells: `HeatmapView.render` only wires the
-//     cartesian2d / calendar / geo branches and a matrix coordSys falls into the `else`
-//     (group.removeAll() → nothing drawn). Kept `nativeSupported: true` on purpose: this diff IS
-//     the gap the gallery exists to surface. The web pane is fully correct. Lights up when
-//     HeatmapView's `_renderOnGridLike` matrix branch lands.
+import Foundation
+import EChartsKit
+
 extension EChartsDemoRegistry {
     static let official_matrix_correlation_heatmap = EChartsDemo(
         name: "official-matrix-correlation-heatmap", category: "matrix",
@@ -120,20 +112,22 @@ option = {
                 "top": 5.0,
                 "left": "center"
             ] as [String: Any],
-            // draws the matrix BACKDROP ONLY today — HeatmapView.render has no matrix branch
-            // (cartesian2d / calendar / geo only), so these 36 cells render nothing on the native pane.
-            // The option is complete and correct; it lights up when that branch lands. See header.
             "series": [
                 "type": "heatmap",
                 "coordinateSystem": "matrix",
                 "data": matrixCorrelationHeatmapData,
                 "label": [
-                    "show": true
-                    // label.formatter omitted — `params => params.value[2].toFixed(2)`,
-                    // which prints the cell's correlation (data dim 2) rounded to 2 decimals.
+                    "show": true,
+                    "formatter": matrixCorrelationHeatmapLabel
                 ] as [String: Any]
             ] as [String: Any]
         ])
+}
+
+/// `params => params.value[2].toFixed(2)`
+private let matrixCorrelationHeatmapLabel: (CallbackDataParams) -> String = { params in
+    guard let row = params.value as? [Any], row.count > 2, let value = row[2] as? Double else { return "" }
+    return String(format: "%.2f", value)
 }
 
 // MARK: - generated data (mirrors the example's preamble; see DEVIATIONS above)

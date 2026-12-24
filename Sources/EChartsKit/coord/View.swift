@@ -27,7 +27,7 @@ import ZRenderKit
 //       -> ZRenderKit (all present).
 //   import Transformable, { copyTransform, transformableCreate, transformableGetLocalTransform }
 //       from 'zrender/src/core/Transformable';                          -> ZRenderKit.
-//   import Element from 'zrender/src/Element';                          -> ZRenderKit (roam/animation only, DEFERRED).
+//   import Element from 'zrender/src/Element';                          -> ZRenderKit.
 //   import { CoordinateSystemMaster, CoordinateSystem } from './CoordinateSystem';
 //       -> coord/CoordinateSystem.swift. See CONFORMANCE note on the class below.
 //   import GlobalModel from '../model/Global';                          -> GlobalModel.
@@ -35,26 +35,19 @@ import ZRenderKit
 //   import { isPositionSizeOptionPercent, mathAbs, parsePercent } from '../util/number';
 //       -> number.swift (`number.parsePercent` / `number.isPositionSizeOptionPercent` / `number.mathAbs`).
 //   import { AnimationOptionMixin, ChartComponentRoamHostView, NullUndefined, RoamHostComponentOrSeries,
-//       RoamOptionMixin, RoamPayload } from '../util/types';            -> util/types.swift (roam types DEFERRED).
+//       RoamOptionMixin, RoamPayload } from '../util/types';            -> util/types.swift.
 //   import { assert, each } from 'zrender/src/core/util';               -> ZRenderKit.util.
 //   import ExtensionAPI, { getViewOfComponentOrSeries } from '../core/ExtensionAPI';  -> core/ExtensionAPI.swift.
 //   import { decomposeTransform, payloadDisableAnimation, updateProps, WH, XY } from '../util/graphic';
 //       -> `decomposeTransform` reproduced privately below (util/graphic.swift has not landed it yet;
 //          reproducing here avoids a cross-file basename dependency). `updateProps` IS ported and IS
 //          used here (animation/basicTransition.swift:174, called from applyViewCoordSysTransToElement
-//          below). `payloadDisableAnimation` is roam-only (DEFERRED). `WH`/`XY` used only by roam
-//          sync-back (DEFERRED).
+//          below). `payloadDisableAnimation` is in component/helper/roamHelper.swift, `WH`/`XY` are
+//          written out.
 //   import type ComponentModel from '../model/Component';               -> ComponentModel.
 //   import type Model from '../model/Model';                            -> Model.
 //   import { MatrixArray, invert, mul, create, copy } from 'zrender/src/core/matrix';  -> ZRenderKit.matrix.
 //   import { applyTransform, copy, set } from 'zrender/src/core/vector';                -> ZRenderKit.vector.
-
-// -----------------------------------------------------------------------------------------------------
-// PORT SCOPE (CONVENTIONS §5): only the STATIC transform machinery of View is ported here —
-//   the VIEW_COORD_SYS_TRANS_RAW / _ROAM / _OVERALL transform chain and the raw-rect -> view-rect
-//   linear map that `dataToPoint`/`pointToData` rely on. ROAM interaction (pan/zoom actions), the
-//   sync-back to model, and roaming animation are DEFERRED. See note markers below.
-// -----------------------------------------------------------------------------------------------------
 
 // upstream: VIEW_COORD_SYS_TRANS_RAW / _ROAM / _OVERALL — index into `ViewInner['trans']`.
 public let VIEW_COORD_SYS_TRANS_RAW = 0
@@ -118,13 +111,13 @@ open class View: Transformable {
     //   legacyGeo → view.lgGeo = geo). note: upstream holds a plain (strong) reference.
     weak var lgGeo: Transformable?
 
-    // upstream: centerOption: RoamOptionMixin['center'] | NullUndefined;  (ROAM input, DEFERRED — stays nil)
+    // upstream: centerOption: RoamOptionMixin['center'] | NullUndefined;
     var centerOption: [Any]?
 
     // upstream: zoom: RoamOptionMixin['zoom'];
     var zoom: Double = 1
 
-    // upstream: zoomLimit: RoamOptionMixin['scaleLimit'] | NullUndefined;  (ROAM input, DEFERRED — stays nil)
+    // upstream: zoomLimit: RoamOptionMixin['scaleLimit'] | NullUndefined;
     var zoomLimit: RoamOptionMixin.ScaleLimit?
 
     // upstream: trans: Transformable[];  (indexed by VIEW_COORD_SYS_TRANS_RAW/_ROAM/_OVERALL)
@@ -141,15 +134,16 @@ open class View: Transformable {
     var viewRect: BoundingRect?
 
     // upstream: syncBackEl: Element | NullUndefined;
-    var syncBackEl: Element?
+    // note (ownership, PORTING §17): weak. A view owns the element, a model owns this instance.
+    weak var syncBackEl: Element?
 
     // upstream: syncBackType: typeof VIEW_COORD_SYS_TRANS_ROAM | typeof VIEW_COORD_SYS_TRANS_OVERALL;
     // Optional so that "never assigned" stays distinguishable from ROAM. Upstream's
     //   `ViewInner` is a `makeInner` bag whose `syncBackType` is `undefined` until
     //   `applyViewCoordSysTransToElement` writes it, and upstream relies on that: `viewCoordSysSyncBack`
     //   asserts `viewInner.syncBackType != null` (View.ts:653). A defaulted non-Optional Int would let
-    //   an unset view read as a plausible ROAM and make the deferred `calcOverallTransFromSyncBackEl`
-    //   (View.ts:387-402) pick the wrong trans slot.
+    //   an unset view read as a plausible ROAM and make `calcOverallTransFromSyncBackEl` pick the wrong
+    //   trans slot.
     var syncBackType: Int?
 
     // upstream: constructor(invertY?, legacyCenterBase?, legacyGeo?) { super(); ... }
@@ -588,24 +582,24 @@ func transformablePropsDict(_ t: Transformable) -> [String: Any] {
 // upstream: function parseCenterOption(out, viewInner, centerOption): boolean { ... }
 //   Returns the parsed center in `dataRect` space, or nil when no valid center (upstream `false`).
 //   The `out`-param + boolean-return pattern collapses to an `Optional` (nil == false).
-//   ROAM path: `centerOption` is nil in the static render, so this returns nil.
 private func parseCenterOption(_ view: View, _ centerOption: [Any]?) -> [Double]? {
     let dataRect = view.dataRect
     guard let centerOption = centerOption else {
         // upstream: if (!centerOption) { return false; }
         return nil
     }
+    let centerPair = number.optionPair(centerOption)
     // #16904 percentage is based on `ViewInner['dataRect'].width/height` since v6.
     if let lgCt = view.lgCt {
         return [
-            number.parsePercent(centerOption[0], lgCt.w),
-            number.parsePercent(centerOption[1], lgCt.h)
+            number.parsePercent(centerPair[0], lgCt.w),
+            number.parsePercent(centerPair[1], lgCt.h)
         ]
     }
     else if let dataRect = dataRect {
         return [
-            number.parsePercent(centerOption[0], dataRect.width, dataRect.x),
-            number.parsePercent(centerOption[1], dataRect.height, dataRect.y)
+            number.parsePercent(centerPair[0], dataRect.width, dataRect.x),
+            number.parsePercent(centerPair[1], dataRect.height, dataRect.y)
         ]
     }
     // upstream reaches `return true` even without lgCt/dataRect, but `out` would be unset.
@@ -654,7 +648,7 @@ private func invertToPercentPerCenterDim(
        dimIdx < lastCenterOption.count,
        number.isPositionSizeOptionPercent(lastCenterOption[dimIdx]) {
         // upstream: ((center - dataRect.xy) / dataRect.wh * 100) + '%'
-        return jsNumberToString((center[dimIdx] - xy) / wh * 100) + "%"
+        return number.jsNumberString((center[dimIdx] - xy) / wh * 100) + "%"
     }
     return center[dimIdx]
 }
@@ -668,7 +662,7 @@ public func useLegacyViewCoordSysCenterBase(
     _ ecModel: GlobalModel?, _ api: ExtensionAPI?
 ) -> ViewCoordSysLegacyCenterBase? {
     if let api = api, let ecModel = ecModel,
-       jsTruthy(ecModel.getShallow("legacyViewCoordSysCenterBase")) {
+       number.jsTruthy(ecModel.getShallow("legacyViewCoordSysCenterBase")) {
         return ViewCoordSysLegacyCenterBase(w: api.getWidth(), h: api.getHeight())
     }
     return nil
@@ -694,102 +688,231 @@ public func clampByZoomLimit(
     return zoom
 }
 
-// =====================================================================================================
-// ROAM (pan/zoom) — the value-based subset of upstream's roam interaction flow (geo/map roam, Phase 40).
-//   Upstream stores roam center/zoom on the host MODEL option (`syncBackRoamOptionToRoamHostModel`) and
-//   re-reads them via `viewCoordSysSetRoamOptionFromModel`. The port keeps roam state in a per-host-model
-//   inner store (see roamHelperGeo) — same lifetime — so these two entry points take VALUES rather than a
-//   model: `viewCoordSysSetRoamOption` (re-apply center/zoom, mirrors viewCoordSysSetRoamOptionFromModel)
-//   and `viewCoordSysApplyRoamPayloadSyncBack` (apply a pan/zoom payload to the OVERALL trans, then invert
-//   back to a data-space center + zoom, mirrors viewCoordSysSyncBack minus the roaming-animation syncBackEl).
-// =====================================================================================================
-
-// upstream: viewCoordSysSetRoamOptionFromModel(viewCoordSys, hostModel) — but reading VALUES (the port's
-//   roam state store) instead of `hostModel.getShallow('center'|'zoom'|'scaleLimit')`.
-//     viewInner.centerOption = center; viewInner.zoomLimit = zoomLimit;
-//     viewInner.zoom = clampByZoomLimit(zoomOption || 1, zoomLimit) || 1;
-//     if (viewCoordSysIsInputReady(viewInner)) { viewCoordSysUpdateTransform(viewInner); }
-public func viewCoordSysSetRoamOption(
-    _ viewCoordSys: View, _ centerOption: [Any]?, _ zoomOption: Double?, _ zoomLimit: RoamOptionMixin.ScaleLimit?
+// upstream: export function viewCoordSysSetRoamOptionFromModel(viewCoordSys, hostModel): void
+public func viewCoordSysSetRoamOptionFromModel(
+    _ viewCoordSys: View, _ hostModel: ComponentModel
 ) {
-    viewCoordSys.centerOption = centerOption
+    viewCoordSys.centerOption = hostModel.getShallow("center") as? [Any]
+    let zoomLimit = parseScaleLimitOption(hostModel.getShallow("scaleLimit"))
     viewCoordSys.zoomLimit = zoomLimit
+    let zoomOption = number.optionNumber(hostModel.getShallow("zoom"))
+
     viewCoordSys.zoom = jsNumOr(clampByZoomLimit(jsNumOr(zoomOption, 1), zoomLimit), 1)
+
     if viewCoordSysIsInputReady(viewCoordSys) {
         viewCoordSysUpdateTransform(viewCoordSys)
     }
 }
 
-// upstream: getZoomFromRoamTrans(trans) { return trans.scaleX; }
-//   (scaleX == scaleY, see VIEW_COORD_SYS_APPLY_ROAM_CENTER_AND_ZOOM.)
-private func getZoomFromRoamTrans(_ trans: Transformable) -> Double {
-    return trans.scaleX
+// `{min?, max?}` of the option bag as the struct that `clampByZoomLimit` reads.
+private func parseScaleLimitOption(_ option: Any?) -> RoamOptionMixin.ScaleLimit? {
+    guard let option = option as? [String: Any] else { return nil }
+    var zoomLimit = RoamOptionMixin.ScaleLimit()
+    zoomLimit.min = number.optionNumber(option["min"])
+    zoomLimit.max = number.optionNumber(option["max"])
+    return zoomLimit
 }
 
-// upstream: calcRoamTransFromOverallTrans(out, viewInner, overallTrans) {
-//     transformableGetLocalTransform(overallTrans, tmpMtRTO);
-//     matrixMul(tmpMtRTO, tmpMtRTO, viewInner.mtRawInv);   // roamTrans = overallTrans * invert(rawTrans)
-//     decomposeTransform(out, tmpMtRTO);
-// }
+// upstream: function calcOverallTransFromSyncBackEl(out, viewInner, syncBackEl, syncBackType): void
+private func calcOverallTransFromSyncBackEl(
+    _ out: Transformable, _ view: View, _ syncBackEl: Transformable, _ syncBackType: Int?
+) {
+    if syncBackType == VIEW_COORD_SYS_TRANS_ROAM {
+        calcOverallTrans(
+            out,
+            view.trans[VIEW_COORD_SYS_TRANS_RAW],
+            syncBackEl
+        )
+    }
+    else {
+        copyTransform(out, syncBackEl)
+    }
+}
+
+// upstream: function calcRoamTransFromOverallTrans(out, viewInner, overallTrans): void
 private func calcRoamTransFromOverallTrans(_ out: Transformable, _ view: View, _ overallTrans: Transformable) {
     let mt = transformableGetLocalTransform(overallTrans)
-    let m = matrix.mul(mt, view.mtRawInv)   // matrix.mul(a, b) == a * b (see calcOverallTrans)
+    // roamTrans = overallTrans * invert(rawTrans)
+    let m = matrix.mul(mt, view.mtRawInv)
     _ = decomposeTransform(out, m)
 }
 
-// upstream: applyRoamPayloadToOverallTrans(targetOverallTrans, roamTrans, viewInner, payload)
-//   NOTE: payload.dx/dy are always applied in pixel space (i.e., to overallTrans).
+/**
+ * FIXME: [FIXME_VIEW_COORD_SYS_SYNC_BACK]
+ *  Currently the "sync back" is only performed on roam action. But these cases are not
+ *  covered:
+ *  1. Consider both center change and series data adding is requested via `setOption`
+ *    and animation is not finished, the new added series symbols should lay out based
+ *    on the "intermediate state" rather than the "final state" of the VIEW_COORD_SYS,
+ *    otherwise, visual artifacts can arise.
+ *  2. See the case of FIXME_SYMBOL_CLIP_CONSIDERING_COORD_SYS_ALIGNMENT_DURING_ANIMATION .
+ */
+// upstream: function viewCoordSysSyncBack(viewCoordSys, hostModel, otherModelsToSync, payload): void
+private func viewCoordSysSyncBack(
+    _ viewCoordSys: View,
+    _ hostModel: ComponentModel,
+    _ otherModelsToSync: [ComponentModel]?,
+    _ payload: RoamPayload
+) {
+    let tmpTransSB1 = transformableCreate()
+    let tmpTransSB2 = transformableCreate()
+
+    if let syncBackEl = viewCoordSys.syncBackEl {
+        if __DEV__ {
+            util.assert(viewCoordSys.syncBackType != nil)
+        }
+        // @see VIEW_COORD_SYS_ANIMATION_INTERRUPTION
+        _ = syncBackEl.stopAnimation()
+        // syncBackEl may have been changed regardless of animation,
+        // therefore, need to sync back.
+        calcOverallTransFromSyncBackEl(tmpTransSB1, viewCoordSys, syncBackEl, viewCoordSys.syncBackType)
+    }
+    else {
+        copyTransform(tmpTransSB1, viewCoordSys.trans[VIEW_COORD_SYS_TRANS_OVERALL])
+    }
+
+    // Sync back to model.
+    calcRoamTransFromOverallTrans(tmpTransSB2, viewCoordSys, tmpTransSB1)
+    applyRoamPayloadToOverallTrans(tmpTransSB1, tmpTransSB2, viewCoordSys, payload)
+    calcRoamTransFromOverallTrans(tmpTransSB1, viewCoordSys, tmpTransSB1)
+    syncBackToRoamOptionFromRoamTrans(viewCoordSys, hostModel, otherModelsToSync, tmpTransSB1)
+}
+
+/**
+ * Invert to `center` and `zoom` of VIEW_COORD_SYS and host models based on
+ *  - `syncBackEl` or VIEW_COORD_SYS_TRANS_OVERALL
+ *  - Delta in `payload`.
+ *
+ * Should be only called in action handlers.
+ *
+ * @see RoamHostView['__updateOnOwnRoam']
+ */
+// upstream: export function ownRoamModelCoordSysUpdateInAction(payload, hostModel, otherModelsToSync?): void
+public func ownRoamModelCoordSysUpdateInAction(
+    _ payload: RoamPayload,
+    _ hostModel: ComponentModel,
+    // This is only used for MAP_SERIES_GROUP, where the change need to sync to all series,
+    // otherwise when legend filter some series and the other series take the responsibility
+    // to draw map, or roam then legend restored, the result will be incorrect.
+    _ otherModelsToSync: [ComponentModel]? = nil
+) {
+    // NOTE: VIEW_COORD_SYS instances are depended on by this action handler.
+    // Under the current design, actions should not be triggered before `setOption`
+    // being called, therefore coord sys instances always exist.
+    if let viewCoordSys = getOwnRoamViewCoordSys(hostModel) {
+        // Sync back to model.
+        viewCoordSysSyncBack(viewCoordSys, hostModel, otherModelsToSync, payload)
+        // Recalculate from model.
+        viewCoordSysSetRoamOptionFromModel(viewCoordSys, hostModel)
+    }
+}
+
+// upstream: export function getOwnRoamViewCoordSys(hostModel): View | NullUndefined
+public func getOwnRoamViewCoordSys(_ hostModel: ComponentModel) -> View? {
+    return (hostModel as? RoamHostModel)?.__ownRoamView()
+}
+
+// upstream: export function ownRoamViewUpdateDirectlyInAction(payload, componentOrSeries, ecModel, api): void
+public func ownRoamViewUpdateDirectlyInAction(
+    _ payload: Payload,
+    _ componentOrSeries: ComponentModel,
+    _ ecModel: GlobalModel,
+    _ api: ExtensionAPI
+) {
+    // Tricky: disable animation in `updateProps` of `graphic.ts`.
+    ecModel.setUpdatePayload(payloadDisableAnimation(payload))
+
+    if let view = getViewOfComponentOrSeries(api, componentOrSeries) as? RoamHostView {
+        view.__updateOnOwnRoam(RoamPayload(payload), componentOrSeries, api)
+    }
+}
+
+// upstream: function applyRoamPayloadToOverallTrans(targetOverallTrans, roamTrans, viewInner, payload): void
 private func applyRoamPayloadToOverallTrans(
     _ targetOverallTrans: Transformable,
     _ roamTrans: Transformable,
     _ view: View,
-    _ dx: Double?, _ dy: Double?, _ zoom: Double?, _ originX: Double, _ originY: Double
+    _ payload: RoamPayload
 ) {
-    if let dx = dx, let dy = dy {
+    // NOTE: payload.dx/dy should always applied to pixel space, i.e., "overallTrans".
+    if let dx = payload.dx, let dy = payload.dy {
         targetOverallTrans.x += dx
         targetOverallTrans.y += dy
     }
-    if let deltaZoom = zoom {
+    if let deltaZoom = payload.zoom {
+        // Although `zoomOption` is defined on roamTrans
         let oldZoom = getZoomFromRoamTrans(roamTrans)
         let newZoom = clampByZoomLimit(oldZoom * deltaZoom, view.zoomLimit)
-        let deltaZoom2 = oldZoom != 0 ? newZoom / oldZoom : 1
+        // `payload` is an user input. A zoom to 0 can not be left again, and an origin that is not given
+        //   makes all of the transform NaN upstream.
+        guard oldZoom != 0, newZoom != 0, newZoom.isFinite else { return }
+        let deltaZoom2 = newZoom / oldZoom
+
         // Keep the mouse center when scaling.
-        targetOverallTrans.x -= (originX - targetOverallTrans.x) * (deltaZoom2 - 1)
-        targetOverallTrans.y -= (originY - targetOverallTrans.y) * (deltaZoom2 - 1)
+        targetOverallTrans.x -= ((payload.originX ?? 0) - targetOverallTrans.x) * (deltaZoom2 - 1)
+        targetOverallTrans.y -= ((payload.originY ?? 0) - targetOverallTrans.y) * (deltaZoom2 - 1)
+        // Although `zoomOption` is defined on roamTrans,
+        // deltaZoom can be applied to overallTrans directly.
         targetOverallTrans.scaleX *= deltaZoom2
         targetOverallTrans.scaleY *= deltaZoom2
     }
 }
 
-// upstream: viewCoordSysSyncBack(viewCoordSys, hostModel, otherModelsToSync, payload) +
-//   syncBackToRoamOptionFromRoamTrans — but RETURNING (center, zoom) instead of writing the model option
-//   (the port stores roam state in an inner store). The roaming-animation `syncBackEl` branch is DEFERRED,
-//   so the OVERALL trans is read directly (upstream's `else` branch: copyTransform(sb1, trans[OVERALL])).
-//   `center` is returned via `invertBackToCenterOption` — i.e. in DATA space (numeric) unless the last
-//   `centerOption` was a percent string, in which case the matching dim round-trips back to a "xx%" String
-//   (hence the `[Any]` element type). The roaming-animation `syncBackEl` branch stays DEFERRED.
-public func viewCoordSysApplyRoamPayloadSyncBack(
-    _ viewCoordSys: View, _ dx: Double?, _ dy: Double?, _ zoom: Double?, _ originX: Double, _ originY: Double
-) -> (center: [Any], zoom: Double) {
-    // sb1 = current overall trans; sb2 = roamTrans derived from it (for the old zoom).
-    let sb1 = copyTransform(transformableCreate(), viewCoordSys.trans[VIEW_COORD_SYS_TRANS_OVERALL])
-    let sb2 = transformableCreate()
-    calcRoamTransFromOverallTrans(sb2, viewCoordSys, sb1)
-    // Apply the payload to the OVERALL trans, then re-derive roamTrans into sb1.
-    applyRoamPayloadToOverallTrans(sb1, sb2, viewCoordSys, dx, dy, zoom, originX, originY)
-    calcRoamTransFromOverallTrans(sb1, viewCoordSys, sb1)
+// upstream: function getZoomFromRoamTrans(trans): number
+private func getZoomFromRoamTrans(_ trans: Transformable) -> Double {
+    if __DEV__ {
+        // scaleX and scaleY should be the same even during animation.
+        // See VIEW_COORD_SYS_APPLY_ROAM_CENTER_AND_ZOOM .
+        // relative to the zoom, because the wheel can zoom without any limit.
+        util.assert(!(abs(trans.scaleX - trans.scaleY) >= 1e-5 * Swift.max(1, abs(trans.scaleX))))
+    }
+    return trans.scaleX
+}
 
-    // syncBackToRoamOptionFromRoamTrans: invert roamTrans → (center in data space, zoom).
-    let viewRectCenter = viewCoordSysGetViewRectCenter(viewCoordSys)
-    let z = getZoomFromRoamTrans(sb1)
-    let notZoomNearZero = abs(z) > 1e-6
-    let cvx = notZoomNearZero ? (viewRectCenter[0] - sb1.x) / z : viewRectCenter[0]
-    let cvy = notZoomNearZero ? (viewRectCenter[1] - sb1.y) / z : viewRectCenter[1]
-    let cData = vector.applyTransform(VectorArray(cvx, cvy), viewCoordSys.mtRawInv)
-    // upstream: const centerOption = invertBackToCenterOption(viewInner, tmpCenterITR);
-    //   Preserve a percent centerOption round-trip when the last center was a percent string.
-    let centerOption = invertBackToCenterOption(viewCoordSys, [cData[0], cData[1]])
-    return (centerOption, z)
+/**
+ * @see VIEW_COORD_SYS_ANIMATION_INTERRUPTION
+ */
+// upstream: function syncBackToRoamOptionFromRoamTrans(viewInner, hostModel, otherModelsToSync, roamTrans): void
+private func syncBackToRoamOptionFromRoamTrans(
+    _ view: View,
+    _ hostModel: ComponentModel,
+    _ otherModelsToSync: [ComponentModel]?,
+    _ roamTrans: Transformable
+) {
+    // This is the inverse operation of `viewCoordSysSetRoamOptionFromModel`.
+    let viewRectCenter = viewCoordSysGetViewRectCenter(view)
+    let zoom = getZoomFromRoamTrans(roamTrans)
+    let notZoomNearZero = abs(zoom) > 1e-6
+    let centerX = notZoomNearZero
+        ? (viewRectCenter[0] - roamTrans.x) / zoom
+        : viewRectCenter[0] // Unlikely to occur.
+    let centerY = notZoomNearZero
+        ? (viewRectCenter[1] - roamTrans.y) / zoom
+        : viewRectCenter[1] // Unlikely to occur.
+
+    let tmpCenterITR = vector.applyTransform(VectorArray(centerX, centerY), view.mtRawInv)
+
+    let centerOption = invertBackToCenterOption(view, [tmpCenterITR[0], tmpCenterITR[1]])
+    syncBackRoamOptionToRoamHostModel(hostModel, centerOption, zoom)
+    for otherModel in otherModelsToSync ?? [] where otherModel !== hostModel {
+        syncBackRoamOptionToRoamHostModel(otherModel, centerOption, zoom)
+    }
+}
+
+/**
+ * Models should be updated, otherwise consequent `setOption()` can cause outdated `center`
+ * and `zoom` to be used.
+ */
+// upstream: function syncBackRoamOptionToRoamHostModel(hostModel, center, zoom): void
+private func syncBackRoamOptionToRoamHostModel(
+    _ hostModel: ComponentModel,
+    _ center: [Any],
+    _ zoom: Double
+) {
+    var option = (hostModel.option as? [String: Any]) ?? [:]
+    option["center"] = center
+    option["zoom"] = zoom
+    hostModel.option = option
 }
 
 // upstream: export function calcCompensationScaleToPreserveNodeSize(viewCoordSys, model) {
@@ -799,23 +922,16 @@ public func viewCoordSysApplyRoamPayloadSyncBack(
 //     return ((viewInner.zoom - 1) * nodeScaleRatio + 1)
 //         / (viewInner.trans[VIEW_COORD_SYS_TRANS_OVERALL].scaleX || 1);
 // }
-//   Standalone transform read (no roam-interaction module needed): graph/tree/sankey use it to keep
-//   node symbol size constant while the view is zoomed. `nodeScaleRatio` is boxed as Int/Double in the
-//   option bag (see Int-vs-Double option-read trap) → coerce via anyToDouble before the JS `|| 1`.
+//   graph and tree use it to keep the node symbol size while the view is zoomed. `nodeScaleRatio` is boxed as Int/Double in the
+//   option bag (see Int-vs-Double option-read trap) → coerce via number.optionNumber before the JS `|| 1`.
 public func calcCompensationScaleToPreserveNodeSize(
     _ viewCoordSys: View, _ model: Model
 ) -> Double {
-    let nodeScaleRatio = jsNumOr(anyToDouble(model.getShallow("nodeScaleRatio", true)), 1)
+    let nodeScaleRatio = jsNumOr(number.optionNumber(model.getShallow("nodeScaleRatio", true)), 1)
     // Scale node when zoom changes
     return ((viewCoordSys.zoom - 1) * nodeScaleRatio + 1)
         / jsNumOr(viewCoordSys.trans[VIEW_COORD_SYS_TRANS_OVERALL].scaleX, 1)
 }
-
-// TODO: requires the ROAM interaction module. The following upstream exports are part of the roam interaction /
-//   roaming-animation / sync-back flow and are NOT ported in this phase (CONVENTIONS §5):
-//     ownRoamModelCoordSysUpdateInAction, getOwnRoamViewCoordSys,
-//     ownRoamViewUpdateDirectlyInAction, calcOverallTransFromSyncBackEl,
-//     syncBackToRoamOptionFromRoamTrans (model write-back), syncBackRoamOptionToRoamHostModel.
 
 // ===== Private helpers =====
 
@@ -842,46 +958,12 @@ private func decomposeTransform(_ out: Transformable, _ mt: MatrixArray?) -> Tra
     return out
 }
 
-// Coerce an option-bag value (ModelOption = Any) to a Double, or nil when non-numeric.
-//   Numbers are boxed as Int or Double in the option bag (see Int-vs-Double option-read trap).
-private func anyToDouble(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let f as Float: return Double(f)
-    default: return nil
-    }
-}
-
-// JS `value + ''` for a number (used by invertToPercentPerCenterDim's `... + '%'`). Integers render
-//   without a decimal point (`50` → "50"); non-integers keep their shortest decimal form.
-//   not a full ECMAScript Number→String (no exponent form).
-private func jsNumberToString(_ v: Double) -> String {
-    if v.isNaN { return "NaN" }
-    if v == v.rounded() && Swift.abs(v) < 1e15 {
-        return String(Int(v))
-    }
-    return String(v)
-}
-
 // JS `x || fallback` for a numeric optional (undefined/0/NaN are falsy → fallback).
 private func jsNumOr(_ x: Double?, _ fallback: Double) -> Double {
     guard let x = x, x != 0, !x.isNaN else {
         return fallback
     }
     return x
-}
-
-// JS truthiness for an `Any?` option value (util/graphic-style; see other ported call sites).
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
 }
 
 // export default View;  -> `open class View` above.

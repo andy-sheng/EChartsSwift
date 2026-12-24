@@ -4,12 +4,10 @@
 // Upstream `Draggable` is already a standalone class that Handler *composes* (Handler keeps a
 // private `_draggingMgr = new Draggable(this)`), not a method-set mixed into Handler's prototype.
 // So the faithful Swift port is a `final class Draggable` (reference type — it holds drag state
-// across events). Because the concrete `Handler` lives at the native-event seam and is not yet
-// translated (its DOM proxy, `dom/HandlerProxy.ts`, is replaced by a hand-written UIKit bridge —
-// see CONVENTIONS §9), Draggable depends on Handler through the minimal `DraggableHandler`
+// across events). Draggable depends on Handler through the minimal `DraggableHandler`
 // protocol below: exactly the three Handler members Draggable calls (`on`, `dispatchToElement`,
-// `findHover`). When `Handler` is ported it conforms to `DraggableHandler`, and Handler's ctor
-// creates `Draggable(self)` just like upstream.
+// `findHover`). `Handler` conforms to it, and Handler's ctor creates `Draggable(self)` just like
+// upstream.
 //
 // The `handler` back-reference is `unowned` to break the Handler→Draggable→Handler retain cycle
 // (Handler strongly owns its `_draggingMgr`, and Handler always outlives it). // note: verify capture
@@ -56,7 +54,10 @@ public final class Draggable {
 
     unowned let handler: DraggableHandler
 
-    var _draggingTarget: Element?
+    var _draggingTarget: Element? {
+        didSet { self._draggingAncestors = eventAncestors(self._draggingTarget) }
+    }
+    private var _draggingAncestors: [Element] = []
     var _dropTarget: Element?
 
     var _x: Double = 0

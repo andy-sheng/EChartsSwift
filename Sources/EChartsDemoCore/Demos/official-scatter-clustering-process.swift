@@ -47,12 +47,7 @@
 //         (EcStatHierarchicalKMeansStepper, ecStatClusteringTransform.swift — also backs the general
 //         `ecStat:clustering` dataset-transform registration) and driven step-by-step exactly like the
 //         JS's `for (...; !(stepResult = step.next()).isEnd; ...)` loop, building all 6 timeline frames.
-//     note (framework gap, out of scope here): CustomView's shape registry
-//     (makeShapeElement/applyShape) doesn't have an `"ellipse"` case yet, so `renderBoundary`'s ellipse
-//     renders as an empty path if invoked. This never affects the STILL FRAME this gallery diffs (step 0
-//     has zero boundary-series rows, so renderBoundary is never called there) — it would only show up if
-//     someone scrubs the interactive gallery's timeline to steps 1-5.
-//     note 2 (framework gap, out of scope here): the verified target is the SCATTER FIELD — at step 0
+//     note (framework gap, out of scope here): the verified target is the SCATTER FIELD — at step 0
 //     both panes draw the identical 60 grey circles at identical positions (the renderItemPoint closure +
 //     frame data ported here). The vertical Timeline CHROME still differs: SliderTimelineView lays a
 //     vertical (`orient: 'vertical'`) timeline on the LEFT rather than honouring `right: 50`, and its

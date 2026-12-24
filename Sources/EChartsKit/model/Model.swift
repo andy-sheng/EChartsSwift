@@ -28,7 +28,7 @@ import ZRenderKit
 // import TextStyleMixin from './mixin/textStyle';               -> TextStyleMixin  (sibling model/mixin/textStyle.swift)
 // import {LineStyleMixin} from './mixin/lineStyle';             -> LineStyleMixin: ported as a direct `extension Model` (sibling model/mixin/lineStyle.swift)
 // import {ItemStyleMixin} from './mixin/itemStyle';             -> ItemStyleMixin  (sibling model/mixin/itemStyle.swift)
-// import GlobalModel from './Global';                           -> GlobalModel     (sibling model/Global.swift; currently a placeholder protocol in util/types.swift)
+// import GlobalModel from './Global';                           -> GlobalModel     (sibling model/Global.swift)
 // import { AnimationOptionMixin, ModelOption } from '../util/types'; -> AnimationOptionMixin / ModelOption (EChartsKit util/types.swift)
 // import { Dictionary } from 'zrender/src/core/types';          -> Dictionary<T> = [String: T] (ZRenderKit core/types)
 // import { mixin, clone, merge } from 'zrender/src/core/util';  -> util.mixin / util.clone / util.merge (ZRenderKit)
@@ -74,8 +74,37 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     // `{label: {color: ...}}` inherit `show`/`formatter` from the series through it. Making this
     // reference weak drops the temporary parent before the child is consumed and silently disables
     // inheritance. `ecModel`, in contrast, is a true back-reference to the owning global model.
-    public var parentModel: Model?
+    //
+    // note (ownership, PORTING §17): two kinds of parent own the child and are therefore held weakly: a
+    //   GlobalModel (it owns every component) and, after `holdParentWeakly()`, a component that keeps the
+    //   child in one of its own properties.
+    public var parentModel: Model? {
+        get { return self._parentModel ?? self._owningParentModel }
+        set {
+            if self._parentIsOwner || newValue is GlobalModel {
+                self._parentModel = nil
+                self._owningParentModel = newValue
+            }
+            else {
+                self._parentModel = newValue
+                self._owningParentModel = nil
+            }
+        }
+    }
+    private var _parentModel: Model?
+    private weak var _owningParentModel: Model?
+    private var _parentIsOwner: Bool = false
     public weak var ecModel: GlobalModel?
+
+    /// To be called on a child model that its own parent (or something the parent owns) keeps in a property.
+    /// It applies to the present parent and to every parent assigned later.
+    @discardableResult
+    func holdParentWeakly() -> Self {
+        let parentModel = self.parentModel
+        self._parentIsOwner = true
+        self.parentModel = parentModel
+        return self
+    }
 
     // TODO Opt should only be object.
     // upstream `option: Opt` (Opt = ModelOption = Dictionary<any> | any[] | string |
@@ -101,9 +130,9 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     //   declare their own designated init already override this as `required` (e.g. ComponentModel);
     //   those without one inherit it.
     public required init(_ option: ModelOption? = nil, _ parentModel: Model? = nil, _ ecModel: GlobalModel? = nil) {
-        self.parentModel = parentModel
         self.ecModel = ecModel
         self.option = option
+        self.parentModel = parentModel
 
         // Simple optimization
         // if (this.init) {
@@ -131,7 +160,7 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
         //   dynamic option bag is `Any?`. Both are cast; when either is not a dict the merge is a
         //   no-op — semantically equivalent to upstream, whose `merge(target, null)` is likewise a
         //   no-op (post-init `self.option` is always a dict). The null/undefined-guard nuance lives
-        //   in `util.merge` itself (see PORT_STATUS §4 #7), not in this delegating call.
+        //   in `util.merge` itself, not in this delegating call.
         guard var target = self.option as? [String: Any],
               let source = option as? [String: Any] else {
             return
@@ -174,6 +203,9 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
 
         // upstream: let val = option == null ? option : option[key];
         var val: ModelOption? = (option == nil) ? option : (option as? [String: Any])?[key]
+        if util.isNull(val) {
+            val = nil
+        }
         if val == nil && !(ignoreParent ?? false) {
             let parentModel = self.parentModel
             if let parentModel = parentModel {
@@ -258,16 +290,14 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
     open func isAnimationEnabled() -> Bool? {
         if let override = isAnimationEnabledOverride { return override() }
         // upstream: if (!env.node && this.option) { ... }
-        // `env` is module-internal to ZRenderKit (not importable here), and the
-        //   ZRenderKit port hardcodes `env.node = true` (windowless branch) — which would
-        //   disable animation on an interactive native client. We treat the native client as
-        //   browser-like (`!env.node` == true) so animation can be enabled; revisit once a public
-        //   `env` accessor lands. The `this.option` truthiness becomes a dict cast below.
+        // `env` is module-internal to ZRenderKit, and `env.node` is true there (no window), which would
+        //   disable every animation. A native client counts as a browser here (`!env.node` == true).
+        //   The `this.option` truthiness becomes a dict cast below.
         if let option = self.option as? [String: Any] {
             // upstream: if ((this.option as AnimationOptionMixin).animation != null)
-            if let animation = option["animation"] {
+            if let animation = option["animation"], !util.isNull(animation) {
                 // upstream: return !!(this.option as AnimationOptionMixin).animation;
-                return modelOptionTruthy(animation)
+                return number.jsTruthy(animation)
             }
             else if let parentModel = self.parentModel {
                 return parentModel.isAnimationEnabled()
@@ -301,7 +331,9 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
             else {
                 obj = nil
             }
-            if obj == nil {
+            // A JSON null in the option counts as not given, as `== null` in upstream.
+            if util.isNull(obj) {
+                obj = nil
                 break
             }
         }
@@ -314,16 +346,6 @@ open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: T
 
         return obj
     }
-}
-
-// upstream: `!!value` — JS truthiness of the resolved `animation` option value.
-//   nil / false / 0 / NaN / "" are falsy; every other value is truthy.
-private func modelOptionTruthy(_ value: ModelOption?) -> Bool {
-    guard let value = value else { return false }
-    if let b = value as? Bool { return b }
-    if let n = value as? Double { return n != 0 && !n.isNaN }
-    if let s = value as? String { return !s.isEmpty }
-    return true
 }
 
 // type ModelConstructor = typeof Model

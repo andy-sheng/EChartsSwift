@@ -1,32 +1,7 @@
-// Ported from echarts/test/ut/spec/api/{converter,containPixel}.test.ts (cartesian cases) — keep in
-// sync with upstream. PLUS two project-authored oracle tests (component instantiation + dataToPoint)
-// that exercise the ported model → coord/cartesian pipeline directly (no chart-view/orchestrator).
-//
-// WHY DIRECT (not createChart): the upstream cartesian converter/containPixel specs drive a full
-// `echarts` instance (`createChart` → ChartView map + Scheduler + data pipeline). That orchestrator
-// is Phase 6b and not ported, so those `it` cases are preserved as XCTSkip at the bottom. The two
-// oracle tests below build a `GlobalModel` from a raw bar-chart option and run `Grid.create`
-// directly, which IS ported.
-//
-// TEST-SIDE WORKAROUNDS for CURRENT Sources STUBS (each is a REAL faithfulness bug in Sources, NOT
-// papered over — see the report; the test works around them only so the coord math is reachable):
-//   (B1) `util.isFunction` (ZRenderKit Core/util.swift:304) always returns `false`, so
-//        `DataStore.initData`'s __DEV__ assert (`isFunction(provider.getItem) && isFunction(count)`)
-//        can never pass → the series-data pipeline is unreachable in a test build. The probe series
-//        below feeds an empty `DataStore` (the `data as? DataStore` branch of `SeriesData.initData`
-//        skips the provider assert) purely so the series MODEL instantiates.
-//   (B2) `queryReferringComponents` (util/modelUtil.swift:1256-1298) is stubbed to always return
-//        `models: []` (since resolved — `GlobalModel.getComponent`/`queryComponents` now exist and the
-//        stub has been replaced), so
-//        `CartesianAxisModel.getCoordSysModel().models[0]` crashes (index out of range), taking down
-//        the whole Grid pipeline. The probe axis models override `getCoordSysModel()` to resolve the
-//        grid via `ecModel.getComponent("grid", ...)` — exactly what the un-stubbed resolver would do.
-//   (B3) `OrdinalMeta.createByAxisModel` (data/OrdinalMeta.swift:90) ignores its `axisModel` arg, so
-//        category axes never pick up `xAxis.data`. The oracle test sets the ordinal scale extent by
-//        hand to stand in for the (blocked) data-collection stage.
-//   (B4) `ComponentModel.getBoxLayoutParams()` (model/Component.swift:349) returns an empty bag, so
-//        the grid rect always fills the whole container regardless of `grid.left/width/...`. The
-//        oracle documents/asserts the resulting full-container extents rather than the option values.
+// Project-authored tests (no upstream spec): the components of a bar chart option are instantiated,
+// and `Grid.create` + `dataToPoint` / `pointToData` give the pixels that the documented arithmetic gives.
+// They drive GlobalModel and Grid directly, without a chart instance; the converters of a complete chart
+// are tested in ConverterUnitTests.swift and ContainPixelUnitTests.swift.
 
 import XCTest
 import ZRenderKit
@@ -47,63 +22,13 @@ private final class TestExtensionAPI: ExtensionAPI {
 }
 private final class TestEChartsInstance: EChartsType {}
 
-// xAxis/yAxis component models. `axisModelCreator`'s registrar is a no-op in this port, so we
-// register CartesianAxisModel subclasses directly. `getCoordSysModel` is overridden per (B2), and
-// `AxisModelExtendedInCreator` is implemented so `createScaleByModel` can build a category scale.
-private final class TestXAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
-    override class var type: ComponentFullType { return "xAxis" }
-    private var __ordinalMeta: OrdinalMeta!
-    override func getCoordSysModel() -> Any? {
-        return self.ecModel?.getComponent("grid", (self.option as? [String: Any])?["gridIndex"] as? Double ?? 0)
-    }
-    override func optionUpdated(_ n: ModelOption?, _ isInit: Bool) {
-        if (self.option as? [String: Any])?["type"] as? String == "category" {
-            __ordinalMeta = OrdinalMeta.createByAxisModel(self)
-        }
-    }
-    override func getCategories(_ rawData: Bool?) -> [OrdinalRawValue]? {
-        return (self.option as? [String: Any])?["data"] as? [OrdinalRawValue]
-    }
-    func getOrdinalMeta() -> OrdinalMeta { return __ordinalMeta }
-    func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult { AxisBreakUpdateResult(breaks: []) }
-}
-private final class TestYAxisModel: CartesianAxisModel, AxisModelExtendedInCreator {
-    override class var type: ComponentFullType { return "yAxis" }
-    override func getCoordSysModel() -> Any? {
-        return self.ecModel?.getComponent("grid", (self.option as? [String: Any])?["gridIndex"] as? Double ?? 0)
-    }
-    override func getCategories(_ rawData: Bool?) -> [OrdinalRawValue]? { nil }
-    func getOrdinalMeta() -> OrdinalMeta { OrdinalMeta.createByAxisModel(self) }
-    func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult { AxisBreakUpdateResult(breaks: []) }
-}
-/// A `series.bar` model. `getInitialData` returns an (empty) DataStore-backed SeriesData so the
-/// model instantiates without hitting the blocked provider path — see (B1).
-private final class TestBarSeriesModel: SeriesModel {
-    override class var type: ComponentFullType { return "series.bar" }
-    override func getInitialData(_ option: ModelOption?, _ ecModel: GlobalModel?) -> SeriesData? {
-        let d = SeriesData(["x", "y"], self)
-        d.initData(DataStore())
-        return d
-    }
-}
-
 final class CartesianCoordTests: XCTestCase {
-
-    private static var registered = false
-    private static func registerModelsOnce() {
-        if registered { return }
-        registered = true
-        ComponentModel.registerClass(GridModel.self)
-        ComponentModel.registerClass(TestXAxisModel.self)
-        ComponentModel.registerClass(TestYAxisModel.self)
-        ComponentModel.registerClass(TestBarSeriesModel.self)
-    }
 
     /// A minimal bar-chart option: { xAxis:{category,data}, yAxis:{value}, series:[{bar,data}] }.
     private func barChartOption() -> [String: Any] {
         return [
             "grid": ["left": 50.0, "top": 20.0, "width": 300.0, "height": 200.0] as [String: Any],
-            "xAxis": ["type": "category", "data": ["A", "B", "C", "D"]] as [String: Any],
+            "xAxis": ["type": "category", "data": ["A", "B", "C", "D"], "boundaryGap": false] as [String: Any],
             "yAxis": ["type": "value"] as [String: Any],
             "series": [["type": "bar", "data": [10.0, 20.0, 30.0, 40.0]] as [String: Any]]
         ]
@@ -112,7 +37,7 @@ final class CartesianCoordTests: XCTestCase {
     /// Build a GlobalModel from a raw option, driving the real OptionManager → _mergeOption →
     /// component-instantiation pipeline (Global.swift:537). Returns the model + a fixed-size API.
     private func buildModel(width: Double = 400, height: Double = 300) -> (GlobalModel, ExtensionAPI) {
-        CartesianCoordTests.registerModelsOnce()
+        ECharts.installOnce()
         let api = TestExtensionAPI(width: width, height: height)
         let om = OptionManager(api)
         let ecModel = GlobalModel()
@@ -121,17 +46,17 @@ final class CartesianCoordTests: XCTestCase {
         return (ecModel, api)
     }
 
-    // MARK: 1. Component instantiation — eachSeries/getComponent return REAL models (not the old stub)
+    // MARK: 1. Component instantiation
 
     func testComponentInstantiationReturnsRealModels() {
         let (ecModel, _) = buildModel()
 
-        // grid → a real GridModel (was an empty/inert stub before instantiation was wired).
+        // grid → a GridModel.
         let gridComp = ecModel.getComponent("grid", 0)
         XCTAssertNotNil(gridComp, "grid component should be instantiated from the option tree")
         XCTAssertTrue(gridComp is GridModel, "grid component should be a real GridModel, got \(String(describing: gridComp))")
         XCTAssertEqual(gridComp?.mainType, "grid")
-        // The option bag really flowed into the model (keyed access works even though B4 drops it from layout).
+        // The option bag really flowed into the model.
         XCTAssertEqual(gridComp?.get("left") as? Double, 50.0)
 
         // xAxis / yAxis → real CartesianAxisModel instances.
@@ -142,11 +67,11 @@ final class CartesianCoordTests: XCTestCase {
         XCTAssertEqual(xAxisComp?.get("type") as? String, "category")
         XCTAssertEqual(yAxisComp?.get("type") as? String, "value")
 
-        // series → real SeriesModel via eachSeries (was inert before instantiation was wired).
+        // series → a real SeriesModel via eachSeries.
         var seriesModels: [SeriesModel] = []
         ecModel.eachSeries { s, _ in seriesModels.append(s) }
         XCTAssertEqual(seriesModels.count, 1, "one bar series should be instantiated")
-        XCTAssertTrue(seriesModels.first is TestBarSeriesModel, "series should be a real (bar) SeriesModel")
+        XCTAssertTrue(seriesModels.first is BarSeriesModel, "series should be a real (bar) SeriesModel")
         XCTAssertEqual(seriesModels.first?.subType, "bar")
         // getSeriesByType also finds it.
         XCTAssertEqual(ecModel.getSeriesByType("bar").count, 1)
@@ -155,18 +80,16 @@ final class CartesianCoordTests: XCTestCase {
     // MARK: 2. dataToPoint oracle
 
     // Oracle arithmetic (documented):
-    //   Container = 400 × 300. getBoxLayoutParams now reads the grid option
-    //   (grid: { left: 50, top: 20, width: 300, height: 200 }, see barChartOption), so the grid rect
-    //   is { x: 50, y: 20, w: 300, h: 200 } — the layout is APPLIED (this is what fixing B4 buys us;
-    //   verified against the grid option below). Grid.resize sets each axis PIXEL extent to [0, gridWH]:
+    //   Container = 400 × 300, grid option { left: 50, top: 20, width: 300, height: 200 }, so the grid
+    //   rect is { x: 50, y: 20, w: 300, h: 200 }. Grid.resize sets each axis PIXEL extent to [0, gridWH]:
     //       xAxis (horizontal, bottom): pixel extent [0, 300], toGlobalCoord(c) = c + gridX = c + 50
     //       yAxis (vertical,   left):   pixel extent [0, 200], axisExtentSum = 0 + 200 = 200,
     //                                   toGlobalCoord(c) = axisExtentSum − c + gridY = 200 − c + 20 = 220 − c
-    //   DATA extents are normally filled by the data-processing stage (blocked here — B1/B3), so we
-    //   set them by hand as the stand-in:
+    //   The DATA extents are set by hand (upstream: `Grid#update`, which also makes them nice), so that
+    //   the arithmetic stays simple:
     //       yAxis value scale extent = [0, 100]   → dataToCoord(v) = linearMap(v, [0,100], [0,200]) = 2v
-    //       xAxis ordinal scale extent = [0, 3]   (N = 4 categories; onBand=false because the category
-    //                                   `boundaryGap` default is not merged via CartesianAxisModel)
+    //       xAxis ordinal scale extent = [0, 3]   (N = 4 categories; onBand=false because of
+    //                                   `boundaryGap: false`)
     //                                   → dataToCoord(rank) = linearMap(rank, [0,3], [0,300]) = rank/3·300
     //   Composed pixel:
     //       X(rank) = rank/3 · 300 + 50
@@ -184,15 +107,14 @@ final class CartesianCoordTests: XCTestCase {
         let xAxis = c.getAxis("x")!
         let yAxis = c.getAxis("y")!
 
-        // Confirm the grid-option PIXEL extents the oracle math relies on: gridWidth=300, gridHeight=200
-        // (grid.left=50/top=20/width=300/height=200 is now applied — the B4 fix).
+        // Confirm the PIXEL extents the oracle math relies on: gridWidth=300, gridHeight=200.
         XCTAssertEqual(xAxis.getExtent(), [0.0, 300.0], "x pixel extent (grid width)")
         XCTAssertEqual(yAxis.getExtent(), [0.0, 200.0], "y pixel extent (grid height)")
         XCTAssertEqual(xAxis.type, "category")
         XCTAssertEqual(yAxis.type, "value")
-        XCTAssertFalse(xAxis.onBand, "category boundaryGap default is not merged via CartesianAxisModel (B4-adjacent)")
+        XCTAssertFalse(xAxis.onBand, "boundaryGap: false")
 
-        // Stand in for the blocked data-processing stage: set DATA-space scale extents.
+        // DATA-space scale extents, see above.
         yAxis.scale.setExtent(0, 100)   // value axis: [0, 100]
         xAxis.scale.setExtent(0, 3)     // ordinal axis: ranks 0..3 (4 categories)
         XCTAssertEqual((xAxis.scale as? OrdinalScale)?.count(), 4.0, "ordinal count = 4 categories")
@@ -258,19 +180,4 @@ final class CartesianCoordTests: XCTestCase {
         XCTAssertEqual(actual[0], expected[0], accuracy: acc, "x pixel", file: file, line: line)
         XCTAssertEqual(actual[1], expected[1], accuracy: acc, "y pixel", file: file, line: line)
     }
-
-    // MARK: 3. Ported upstream cartesian coord specs (need createChart / orchestrator → skipped)
-
-    // Ported from echarts/test/ut/spec/api/converter.test.ts `it('cartesian', ...)` and
-    // echarts/test/ut/spec/api/containPixel.test.ts `it('cartesian', ...)`. Both build a full ECharts
-    // instance via `createChart(...)` and assert `chart.convertToPixel/convertFromPixel/containPixel`
-    // over multi-grid / multi-axis (incl. `inverse`) cartesians. `createChart` (ChartView map +
-    // Scheduler + data pipeline) is Phase 6b and not ported, so these are kept as explicit skips.
-    // NOTE: the underlying `Grid.convertToPixel/convertFromPixel` ARE ported (Grid.swift) and are
-    // exercised transitively by the oracle above; only the chart-level facade is missing.
-    private static let orchestratorReason =
-        "Needs createChart + ChartView map + Scheduler + data pipeline (chart.convertToPixel/convertFromPixel) — Phase 6b."
-
-    func test_api_converter_cartesian() throws { throw XCTSkip(CartesianCoordTests.orchestratorReason) }
-    func test_api_containPixel_cartesian() throws { throw XCTSkip(CartesianCoordTests.orchestratorReason) }
 }

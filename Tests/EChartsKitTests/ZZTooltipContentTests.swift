@@ -16,12 +16,6 @@ import ZRenderKit
 
 final class ZZTooltipContentTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-    }
-
     private func makeBarChart() -> ECharts {
         let ec = ECharts(width: 400, height: 300)
         ec.setOption([

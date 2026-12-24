@@ -6,15 +6,9 @@
 // linear midpoint == arithmetic mean; eased midpoint == easing(0.5) applied; channel-wise color
 // lerp). It validates Animator + easing + color.lerp end-to-end.
 //
-// NOTE on the seam this exercises: upstream `Element.animateTo({ shape/style })` routes a Path's
-// style/shape *sub-bags* through `animateToShallow`, whose animate target must be a reference-type
-// keyed `AnimationTarget`. The ported Path exposes `style`/`shape` as VALUE-type structs
-// (PathStyleProps / PathShape) that do NOT yet expose keyed `animationGet`/`animationSet`, so the
-// high-level `path.animateTo(style:)`/`(shape:)` sub-bag path is a deferred surface (PORT_STATUS
-// §10 #8, §11a). This test therefore builds a real Path (to anchor to the task) but drives the
-// Animator directly on a conforming `AnimationTarget` — exactly the seam Path's style/shape will
-// plug into once they expose keyed access — so the Track/Clip/easing/color.lerp logic is what is
-// under test, end-to-end.
+// The Animator is driven directly on a conforming `AnimationTarget`, so the Track/Clip/easing/
+// color.lerp logic is what is under test. The way from `Element.animateTo({ shape/style })` to such a
+// target is covered by ShapeAnimationWiringTests and ElementAnimationUnitTests.
 
 import XCTest
 import Foundation
@@ -23,7 +17,7 @@ import Foundation
 final class AnimationSmokeTests: XCTestCase {
 
     /// A minimal reference-type keyed animate target (the AnimationTarget seam the Animator
-    /// reads/writes through). Stands in for a Path's keyed style/shape access (deferred).
+    /// reads/writes through).
     private final class TweenTarget: AnimationTarget {
         var values: [String: Any]
         init(_ values: [String: Any]) { self.values = values }

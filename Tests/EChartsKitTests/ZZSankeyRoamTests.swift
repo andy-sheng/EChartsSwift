@@ -1,8 +1,6 @@
 // L3 Roam — SANKEY pan/zoom end-to-end. Builds a `roam:true` sankey through EChartsView, injects a real
 // drag / wheel through the live Handler, and asserts the sankey's VIEW GROUP actually SHIFTS (pan) and
-// SCALES (zoom). Sankey is not on a coord system, so the roam is a transform on the main group — see
-// roamHelperViewGroup.swift. (Upstream sankey supports roam via a View coord sys; the port applies the
-// group transform, mirroring tree/treemap.)
+// SCALES (zoom).
 import XCTest
 import ZRenderKit
 @testable import EChartsKit
@@ -33,7 +31,7 @@ final class ZZSankeyRoamTests: XCTestCase {
     private func sankeyGroup(_ view: EChartsView) -> Group? {
         guard let sm = sankeySeries(view),
               let v = view.ec.api.getViewOfSeriesModel(sm) as? SankeyView else { return nil }
-        return v._mainGroupForTest
+        return v.group
     }
 
     func testDragPansGroup() {

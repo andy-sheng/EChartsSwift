@@ -13,14 +13,6 @@ import ZRenderKit
 
 final class ZZTopologyFocusTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(GraphSeriesModel.self)
-        ComponentModel.registerClass(TreeSeriesModel.self)
-        ComponentModel.registerClass(SankeySeriesModel.self)
-        ComponentModel.registerClass(ChordSeriesModel.self)
-    }
-
     private func highlightNode(_ view: EChartsView, seriesIndex: Int, dataIndex: Int) {
         var p = Payload(type: "highlight")
         p.other["seriesIndex"] = Double(seriesIndex)

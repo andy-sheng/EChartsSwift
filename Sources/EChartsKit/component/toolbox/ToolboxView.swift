@@ -22,18 +22,15 @@ import Foundation
 import ZRenderKit
 
 // upstream imports (mapped to this port):
-//   import * as textContain from 'zrender/src/contain/text';   -> `text.getBoundingRect` (title-overflow adjust block).
-//   import * as graphic from '../../util/graphic';             -> `createIcon` reproduced via `makePath`
-//     (util/graphic.ts createIcon not ported as a namespace; same seam as ScrollableLegendView /
-//     SliderTimelineView). `graphic.setTooltipConfig` is the file-scope `setTooltipConfig`
-//     (util/graphic.swift; ported) — wired at the per-icon tooltip config below.
+//   import * as textContain from 'zrender/src/contain/text';   -> `text.getBoundingRect`.
+//   import * as graphic from '../../util/graphic';             -> `createIcon` / `setTooltipConfig`
+//     (util/graphic.swift).
 //   import { enterEmphasis, leaveEmphasis } from '../../util/states';  -> `states.enterEmphasis` /
-//     `states.leaveEmphasis` (ported; applied per iconStatus below).
+//     `states.leaveEmphasis`.
 //   import Model from '../../model/Model';                     -> `Model`.
-//   import DataDiffer from '../../data/DataDiffer';            -> DROPPED: the feature DIFF is reduced to a
-//     rebuild-each-render (no view reuse across setOption — same reduction as the other ported views).
+//   import DataDiffer from '../../data/DataDiffer';            -> DROPPED: `render` compares the names itself.
 //   import * as listComponentHelper from '../helper/listComponent'; -> `makeBackground` reproduced below
-//     (component/helper/listComponent not ported — same note as LegendView).
+//     (component/helper/listComponent.ts has no file of its own in this port).
 //   import ComponentView from '../../view/Component';          -> `ComponentView`.
 //   import ToolboxModel from './ToolboxModel';                 -> `ToolboxModel`.
 //   import { getFeature, ToolboxFeature, ... } from './featureManager'; -> `getFeature` / `ToolboxFeature`
@@ -53,8 +50,7 @@ open class ToolboxView: ComponentView {
     open var type: String { return ToolboxView.type }
 
     // upstream: `_features: HashMap<...>` + `_featureNames: string[]` — carried across renders for the
-    //   DataDiffer add/update/remove + dispose. The port rebuilds each render (no reuse), so only a
-    //   plain per-render dict of live features is kept (used by `updateView`/`dispose`).
+    //   DataDiffer add/update/remove + dispose. The names are the keys here.
     //   (internal getter so a headless test can reach a live feature's onclick — e.g. saveAsImage).
     private(set) var _features: [String: ToolboxFeature] = [:]
 
@@ -68,7 +64,7 @@ open class ToolboxView: ComponentView {
         _ = group.removeAll()
 
         // if (!toolboxModel.get('show')) return;
-        if !toolboxTruthy(toolboxModel.get("show")) {
+        if !number.jsTruthy(toolboxModel.get("show")) {
             return
         }
 
@@ -105,33 +101,41 @@ open class ToolboxView: ComponentView {
             if let newTitle = payload.other["newTitle"],
                (payload.other["featureName"] as? String) == featureName {
                 featureOpt["title"] = newTitle
+                toolboxSetFeatureOption(toolboxModel, featureName, "title", newTitle)
             }
 
             // const featureModel = new Model(featureOpt, toolboxModel, ecModel);
             let featureModel = Model(featureOpt, toolboxModel, ecModel)
             // const isFeatureShow = featureModel && featureModel.get('show');
-            let isFeatureShow = toolboxTruthy(featureModel.get("show"))
+            let isFeatureShow = number.jsTruthy(featureModel.get("show"))
             if !isFeatureShow {
                 continue
             }
 
             let feature: ToolboxFeature
-            if isUserFeatureName(featureName) {
-                // UserDefinedToolboxFeature { onclick: featureModel.option.onclick, featureName }.
-                // TODO: the user `my*` feature's `onclick` closure carried on the
-                //   option bag is not modeled (no on-canvas dispatch target — requires interaction dispatch). Skip.
-                continue
+            // A feature lives as long as its name is there and shown: the dataZoom feature keeps its brush, a
+            //   user-defined one its `onclick`.
+            if let oldFeature = self._features[featureName] {
+                feature = oldFeature
             }
             else {
-                // const Feature = getFeature(featureName); if (!Feature) return; feature = new Feature();
-                guard let registration = getFeature(featureName) else {
-                    continue
+                if isUserFeatureName(featureName) {
+                    // feature = { onclick: featureModel.option.onclick, featureName: featureName };
+                    let onclick = (featureModel.option as? [String: Any])?["onclick"]
+                    feature = UserDefinedToolboxFeature(
+                        featureName: featureName, onclick: toolboxOnclick(onclick, featureName)
+                    )
                 }
-                feature = registration.create()
+                else {
+                    // const Feature = getFeature(featureName); if (!Feature) return; feature = new Feature();
+                    guard let registration = getFeature(featureName) else {
+                        continue
+                    }
+                    feature = registration.create()
+                }
+                feature.uid = component.getUID("toolbox-feature")
             }
 
-            // feature.uid = getUID('toolbox-feature');
-            feature.uid = component.getUID("toolbox-feature")
             feature.model = featureModel
             feature.ecModel = ecModel
             feature.api = api
@@ -145,15 +149,12 @@ open class ToolboxView: ComponentView {
             features[featureName] = feature
 
             // if (isTooltipFeature(feature) && feature.render) feature.render(featureModel, ecModel, api, payload);
-            //   PORT: the only feature with a `render` is DataZoom (mounts its BrushController) — DEFERRED
-            //   (the base `render` is a no-op), so this call is harmless. Kept for the diffable surface.
             feature.render(featureModel, ecModel, api, payload)
         }
 
         // Diff-remove (upstream DataDiffer `.remove(curry(processFeature, null))`): any feature that was
         //   live in the previous render but is gone or now `show:false` this render must be disposed
-        //   (`if (isDiffRemove || !isFeatureShow) { feature.dispose(ecModel, api); }`). The port rebuilds
-        //   fresh features each render, so compare the retained set against the previous `_features`.
+        //   (`if (isDiffRemove || !isFeatureShow) { feature.dispose(ecModel, api); }`).
         for (name, oldFeature) in self._features where features[name] == nil {
             oldFeature.dispose(ecModel, api)
         }
@@ -284,6 +285,8 @@ open class ToolboxView: ComponentView {
 
         let iconPathsStore = toolboxIconPathsInner(featureModel)
         iconPathsStore.paths = [:]
+        iconPathsStore.toolboxModel = toolboxModel
+        iconPathsStore.featureName = featureName
 
         // Grouped features also use ordered JS objects upstream. Preserve their semantic type order
         // (dataZoom: zoom/back, magicType: the user-specified type list) instead of Dictionary order.
@@ -299,22 +302,15 @@ open class ToolboxView: ComponentView {
         for iconName in orderedIconNames {
             guard let iconStr = iconsMap[iconName] else { continue }
             // const path = graphic.createIcon(iconStr, {}, { x:-itemSize/2, y:-itemSize/2, width:itemSize, height:itemSize });
-            let path = toolboxCreateIcon(
-                iconStr,
-                BoundingRect(-itemSize / 2, -itemSize / 2, itemSize, itemSize)
-            )
-            // path.setStyle(iconStyleModel.getItemStyle());  (createIcon default strokeNoScale is kept)
-            var style = iconStyleModel.getItemStyle()
-            style["strokeNoScale"] = true
-            path.useStyle(barStyleFromDict(style))
-            path.pathStyle.strokeNoScale = true
-            path.dirtyStyle()
+            guard let path = createIcon(
+                iconStr, nil, BoundingRect(-itemSize / 2, -itemSize / 2, itemSize, itemSize)
+            ) else { continue }
+            path.attr(["style": iconStyleModel.getItemStyle()])
 
             // const pathEmphasisState = path.ensureState('emphasis');
             // pathEmphasisState.style = iconStyleEmphasisModel.getItemStyle();
-            //   Wired: the icon's emphasis (hover) recolour is the emphasis icon style. `useStates` reads
-            //   this view-defined state directly (the highDown proxy only ADDS a default lift), and Path's
-            //   `PathStyleAnimationAccessor` writes the fill/stroke into `pathStyle` on state entry.
+            //   `useStates` reads this view-defined state directly (the highDown proxy only ADDS a default
+            //   lift), and Path's `StyleAnimationAccessor` writes the fill/stroke into `pathStyle` on state entry.
             path.ensureState("emphasis").style = iconStyleEmphasisModel.getItemStyle()
 
             // Text position calculation → the title text content (hidden until hover).
@@ -365,12 +361,10 @@ open class ToolboxView: ComponentView {
             let hoverStyle = iconStyleEmphasisModel.getItemStyle()
             // fill: iconStyleEmphasisModel.get('textFill') || hoverStyle.fill || hoverStyle.stroke
             //       || tokens.color.neutral99
-            let titleFill = (iconStyleEmphasisModel.get("textFill") as? String)
-                ?? (hoverStyle["fill"] as? String)
-                ?? (hoverStyle["stroke"] as? String)
-                ?? tokens.color.neutral99
+            let titleFill = [iconStyleEmphasisModel.get("textFill"), hoverStyle["fill"], hoverStyle["stroke"]]
+                .first(where: number.jsTruthy)
             var emphasisTextStyle = TextStyleProps()
-            emphasisTextStyle.fill = titleFill
+            emphasisTextStyle.fill = labelStyle.textColorOf(titleFill ?? tokens.color.neutral99)
             if let bg = iconStyleEmphasisModel.get("textBackgroundColor") as? String {
                 emphasisTextStyle.backgroundColor = .string(bg)
             }
@@ -379,31 +373,30 @@ open class ToolboxView: ComponentView {
 
             // Title default position. Upstream sets `path.setTextConfig({position})` on mouseover; the
             //   default is bottom (horizontal) / right (vertical) unless the toolbox is anchored there.
-            //   TODO: the emphasis title-overflow reposition (the `emphasisState
-            //   .textConfig` block in render()) reads api.getWidth/Height; the default position is used.
             let defaultTextPosition: String = isVertical
                 ? ((toolboxModel.get("right") == nil && (toolboxModel.get("left") as? String) != "right")
                     ? "right" : "left")
                 : ((toolboxModel.get("bottom") == nil && (toolboxModel.get("top") as? String) != "bottom")
                     ? "bottom" : "top")
             var titleTextConfig = ElementTextConfig()
-            titleTextConfig.position = (iconStyleEmphasisModel.get("textPosition") as? String) ?? defaultTextPosition
+            let textPosition = iconStyleEmphasisModel.get("textPosition")
+            titleTextConfig.position = number.jsTruthy(textPosition) ? textPosition : defaultTextPosition
             path.setTextConfig(titleTextConfig)
 
-            // Mark the icon a highDown dispatcher so a live-host hover (mouseover → enterEmphasisWhenMouseOver)
-            //   enters emphasis (recolouring the icon + revealing the title). Replaces upstream's per-icon
-            //   mouseover/mouseout handlers with the ported states-engine hover binding (EChartsView).
-            states.toggleHoverEmphasis(path, nil, nil, false)
+            path.on("mouseover", { [weak path, weak textContent, weak toolboxModel] _, _ in
+                guard let path = path else { return nil }
+                textContent?.ignore = !number.jsTruthy(toolboxModel?.get("showTitle"))
 
-            // Upstream owns title visibility in the icon's mouseover/mouseout callbacks independently
-            // from `iconStatus`. Keep that separation so an active tool can stay emphasized while its
-            // title is hidden. The chart-level hover binding still owns enter/leave-emphasis and refresh.
-            path.on("mouseover", { _, _ in
-                textContent.show()
+                // Use enterEmphasis and leaveEmphasis provide by ec.
+                // There are flags managed by the echarts.
+                api.enterEmphasis(path)
                 return nil
             })
-            path.on("mouseout", { _, _ in
-                textContent.hide()
+            path.on("mouseout", { [weak path, weak textContent, weak featureModel] _, _ in
+                if let path = path, (featureModel?.get(["iconStatus", iconName]) as? String) != "emphasis" {
+                    api.leaveEmphasis(path)
+                }
+                textContent?.hide()
                 return nil
             })
 
@@ -419,10 +412,9 @@ open class ToolboxView: ComponentView {
             _ = group.add(path)
 
             // path.on('click', bind(feature.onclick, feature, ecModel, api, iconName));
-            //   Wired faithfully: a live-host click dispatches the feature's action (restore / magicType
-            //   are pure option/dispatch → end-to-end). The headless render pipeline never fires it.
-            path.on("click", { [weak feature] _, _ in
-                feature?.onclick(ecModel, api, iconName)
+            path.on("click", { [weak feature, weak ecModel] _, args in
+                guard let ecModel = ecModel, let event = args.first as? ElementEvent else { return nil }
+                feature?.onclick(ecModel, api, iconName, event)
                 return nil
             })
 
@@ -452,34 +444,20 @@ private func isUserFeatureName(_ featureName: String) -> Bool {
     return featureName.hasPrefix("my")
 }
 
+/// `toolbox.feature.my*.onclick`: with everything upstream passes, or without parameters.
+private func toolboxOnclick(_ onclick: Any?, _ featureName: String) -> UserDefinedToolboxFeatureOnclick {
+    if let onclick = onclick as? UserDefinedToolboxFeatureOnclick { return onclick }
+    if let onclick = onclick as? () -> Void { return { _, _, _, _, _ in onclick() } }
+    // upstream throws an error.
+    log.error("toolbox.feature.\(featureName).onclick is not a function, a click on the icon does nothing.")
+    return { _, _, _, _, _ in }
+}
+
 // export default ToolboxView;  -> `open class ToolboxView` above.
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
-// note helpers — NOT part of toolbox/ToolboxView.ts upstream. They reproduce out-of-phase
-// sibling APIs / JS idioms so the static toolbox render compiles. Delete each when its real sibling
-// lands and call the sibling directly.
+// Helpers — NOT part of toolbox/ToolboxView.ts upstream.
 // ════════════════════════════════════════════════════════════════════════════════════════════
-
-/// Reproduce `graphic.createIcon`'s `path://` / direct-svg branch: `makePath(str.replace('path://',''),
-///   {rectHover:true, style:{strokeNoScale:true}}, rect, 'center')`. (The `image://` branch is DEFERRED.)
-private func toolboxCreateIcon(_ iconStr: String, _ rect: BoundingRect) -> SVGPath {
-    // TODO: `image://` icons (a ZRImage) — requires the ZRImage icon branch; only path/svg reproduced.
-    let pathData = iconStr.hasPrefix("path://") ? String(iconStr.dropFirst("path://".count)) : iconStr
-    let path = ZRenderKit.makePath(pathData, nil, rect, "center")
-    path.pathStyle.strokeNoScale = true
-    path.dirtyStyle()
-    return path
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!x`). (CONVENTIONS §6.)
-private func toolboxTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
 
 /// Coerce a `number | number[]` option value into `TextStyleProps.borderRadius`/`padding`
 ///   (the title-chip fields). Mirrors `labelStyle._coerceNumberOrNumberArray` (file-private there).
@@ -491,7 +469,7 @@ private func toolboxNumberOrArray(_ v: Any?) -> NumberOrNumberArray? {
     return nil
 }
 
-/// `+toolboxModel.get('itemSize')` — coerce an option number boxed as Int OR Double (CRITICAL trap #2).
+/// `+toolboxModel.get('itemSize')`: a number, or a string such as `"15"`.
 func toolboxNum(_ v: Any?) -> Double? {
     if let d = v as? Double { return d }
     if let i = v as? Int { return Double(i) }
@@ -499,8 +477,7 @@ func toolboxNum(_ v: Any?) -> Double? {
     return nil
 }
 
-/// Faithful minimal reproduction of `component/helper/listComponent.makeBackground` (same note as
-///   LegendView.makeBackground). Delete when component/helper/listComponent.swift lands.
+/// Reproduction of `component/helper/listComponent.makeBackground` (as `LegendView`'s `makeBackground`).
 private func toolboxMakeBackground(_ rect: BoundingRect, _ componentModel: ComponentModel) -> Rect {
     let padding = toolboxNormalizeCssArray(componentModel.get("padding"))
     var style = componentModel.getItemStyle(["color", "opacity"])

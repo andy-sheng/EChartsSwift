@@ -342,10 +342,10 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
     var cx = 0.0
     var cy = 0.0
     var hasLabelRotate = false
-    let minShowLabelRadian = (pieAsDouble(seriesModel.get("minShowLabelAngle")) ?? 0) * RADIAN
+    let minShowLabelRadian = (number.optionNumber(seriesModel.get("minShowLabelAngle")) ?? 0) * RADIAN
 
     guard let viewRect = data.getLayout("viewRect") as? BoundingRect else { return }
-    let r = pieAsDouble(data.getLayout("r")) ?? 0
+    let r = number.optionNumber(data.getLayout("r")) ?? 0
     let viewWidth = viewRect.width
     let viewLeft = viewRect.x
     let viewTop = viewRect.y
@@ -380,10 +380,10 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
         // Use position in normal or emphasis
         let labelPosition = (labelModel.get("position") as? String)
             ?? (itemModel.get(["emphasis", "label", "position"]) as? String)
-        let labelDistance = pieAsDouble(labelModel.get("distanceToLabelLine")) ?? 0
+        let labelDistance = number.optionNumber(labelModel.get("distanceToLabelLine")) ?? 0
         let labelAlignTo = (labelModel.get("alignTo") as? String) ?? "none"
         let edgeDistance = number.parsePercent(labelModel.get("edgeDistance"), viewWidth)
-        var bleedMargin = pieAsDouble(labelModel.get("bleedMargin"))
+        var bleedMargin = number.optionNumber(labelModel.get("bleedMargin"))
         if bleedMargin == nil {
             // An arbitrary strategy for small viewRect (pie in calendar / matrix coord sys).
             bleedMargin = Swift.min(viewWidth, viewHeight) > 200 ? 10 : 2
@@ -462,7 +462,7 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
         let PI = Double.pi
         var labelRotate = 0.0
         let rotate = labelModel.get("rotate")
-        if let rotateNum = pieAsDouble(rotate), !(rotate is String) {
+        if let rotateNum = number.optionNumber(rotate), !(rotate is String) {
             labelRotate = rotateNum * (PI / 180)
         }
         else if labelPosition == "center" {
@@ -505,8 +505,8 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
                 position: labelPosition,
                 len: labelLineLen,
                 len2: labelLineLen2,
-                minTurnAngle: pieAsDouble(labelLineModel.get("minTurnAngle")) ?? 0,
-                maxSurfaceAngle: pieAsDouble(labelLineModel.get("maxSurfaceAngle")) ?? 0,
+                minTurnAngle: number.optionNumber(labelLineModel.get("minTurnAngle")) ?? 0,
+                maxSurfaceAngle: number.optionNumber(labelLineModel.get("maxSurfaceAngle")) ?? 0,
                 surfaceNormal: Point(nx, ny),
                 linePoints: linePoints,
                 textAlign: textAlign,
@@ -533,7 +533,7 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
         sector.setTextConfig(tc)
     }
 
-    if !hasLabelRotate && (seriesModel.get("avoidLabelOverlap") as? Bool) != false {
+    if !hasLabelRotate && number.jsTruthy(seriesModel.get("avoidLabelOverlap")) {
         avoidOverlap(labelLayoutList, cx, cy, r, viewWidth, viewHeight, viewLeft, viewTop)
     }
 
@@ -592,12 +592,4 @@ func pieLabelLayout(_ seriesModel: PieSeriesModel) {
 // upstream `label.__hostTarget` — the sector hosting this label. Used to stamp textGuideLineConfig.
 private func sectorTextGuideHost(_ label: ZRText) -> Element? {
     return label.__hostTarget
-}
-
-// Numeric coercion (defaultOptions box numbers as Int OR Double — see the Int-vs-Double trap).
-//   Module-internal so the sibling pie files (PieView) share ONE copy instead of re-deriving it.
-func pieAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
 }

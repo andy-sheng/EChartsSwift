@@ -22,7 +22,7 @@
 //   import { DataTransformOption, ExternalDataTransform, ExternalDataTransformResultItem }
 //       from '../../data/helper/transform';
 //     -> `DataTransformOption` / `ExternalDataTransform` / `ExternalDataTransformResultItem`
-//        (data/helper/transform.swift — Phase 27).
+//        (data/helper/transform.swift).
 //   import { DimensionLoose, DimensionIndex, OptionDataValue, SOURCE_FORMAT_ARRAY_ROWS,
 //       SOURCE_FORMAT_OBJECT_ROWS } from '../../util/types';
 //     -> util/types.swift (`DimensionLoose` = Any, `DimensionIndex` = Double,
@@ -33,7 +33,7 @@
 //   import { RawValueParserType, getRawValueParser, SortOrderComparator }
 //       from '../../data/helper/dataValueHelper';
 //     -> `RawValueParserType` / `dataValueHelper.getRawValueParser` / `SortOrderComparator`
-//        (data/helper/dataValueHelper.swift — REUSED, not reimplemented).
+//        (data/helper/dataValueHelper.swift).
 
 import Foundation
 import ZRenderKit
@@ -148,10 +148,7 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
             if __DEV__ {
                 errMsg = "Empty `config` in sort transform."
             }
-            // PORT: the `transform` closure type is non-throwing; upstream `throwError` throws an
-            //   uncaught Error that halts the pipeline. `try!` reproduces that fatal-on-invalid-config
-            //   behavior (the branch is only reached on user misconfiguration).
-            try! log.throwError(errMsg)
+            try log.throwError(errMsg)
         }
 
         var orderDefList: [OrderDef] = []
@@ -164,11 +161,11 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
             let incomparable = orderExpr.incomparable // upstream: orderExpr.incomparable
 
             // upstream: if (dimLoose == null) { ... throwError }
-            if isNullish(dimLoose) {
+            if util.isNull(dimLoose) {
                 if __DEV__ {
                     errMsg = "Sort transform config must has \"dimension\" specified." + sampleLog
                 }
-                try! log.throwError(errMsg)
+                try log.throwError(errMsg)
             }
 
             // upstream: if (order !== 'asc' && order !== 'desc') { ... throwError }
@@ -176,18 +173,18 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
                 if __DEV__ {
                     errMsg = "Sort transform config must has \"order\" specified." + sampleLog
                 }
-                try! log.throwError(errMsg)
+                try log.throwError(errMsg)
             }
 
             // upstream: if (incomparable && (incomparable !== 'min' && incomparable !== 'max')) { ... }
             //   JS truthiness on a string: nil/"" are falsy — use `jsTruthy`.
-            if jsTruthy(incomparable) && (incomparable != "min" && incomparable != "max") {
+            if number.jsTruthy(incomparable) && (incomparable != "min" && incomparable != "max") {
                 var errMsg = ""
                 if __DEV__ {
                     errMsg = "incomparable must be \"min\" or \"max\" rather than \""
                         + (incomparable ?? "") + "\"."
                 }
-                try! log.throwError(errMsg)
+                try log.throwError(errMsg)
             }
             // upstream: (duplicated order check) if (order !== 'asc' && order !== 'desc') { ... }
             if order != "asc" && order != "desc" {
@@ -195,7 +192,7 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
                 if __DEV__ {
                     errMsg = "order must be \"asc\" or \"desc\" rather than \"" + order + "\"."
                 }
-                try! log.throwError(errMsg)
+                try log.throwError(errMsg)
             }
 
             // upstream: const dimInfo = upstream.getDimensionInfo(dimLoose);
@@ -204,28 +201,27 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
                 // upstream: if (!dimInfo) { ... makePrintable(...); throwError }
                 if __DEV__ {
                     errMsg = log.makePrintable(
-                        "Can not find dimension info via: " + jsToDisplayString(dimLoose) + ".\n",
+                        "Can not find dimension info via: " + number.jsToString(dimLoose) + ".\n",
                         "Existing dimensions: ", upstream.cloneAllDimensionInfo(), ".\n",
                         "Illegal config:", orderExprAny, ".\n"
                     )
                 }
-                try! log.throwError(errMsg)
-                // unreachable: throwError always throws.
-                fatalError("unreachable")
+                try log.throwError(errMsg)
+                continue   // unreachable: throwError always throws.
             }
 
             // upstream: const parser = parserName ? getRawValueParser(parserName) : null;
             //   JS truthiness on `parserName` (nil/"" falsy) — use `jsTruthy`.
-            let parser = jsTruthy(parserName) ? dataValueHelper.getRawValueParser(parserName!) : nil
+            let parser = number.jsTruthy(parserName) ? dataValueHelper.getRawValueParser(parserName!) : nil
             // upstream: if (parserName && !parser) { ... throwError }
-            if jsTruthy(parserName) && parser == nil {
+            if number.jsTruthy(parserName) && parser == nil {
                 if __DEV__ {
                     errMsg = log.makePrintable(
                         "Invalid parser name " + (parserName ?? "") + ".\n",
                         "Illegal config:", orderExprAny, ".\n"
                     )
                 }
-                try! log.throwError(errMsg)
+                try log.throwError(errMsg)
             }
 
             // upstream: orderDefList.push({ dimIdx: dimInfo.index, parser, comparator: new SortOrderComparator(order, incomparable) });
@@ -245,7 +241,7 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
             if __DEV__ {
                 errMsg = "sourceFormat \"" + sourceFormat + "\" is not supported yet"
             }
-            try! log.throwError(errMsg)
+            try log.throwError(errMsg)
         }
 
         // Other upstream format are all array.
@@ -256,11 +252,9 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
         let len = Int(upstream.count())
         var i = 0
         while i < len {
-            // PORT: `getRawDataItem` is a `throws` stored closure, but for a BUILT-IN transform it is
-            //   overridden with the (non-throwing) raw-source getter, so `try!` never actually traps.
-            //   A nil item is normalized to `NSNull` (JS `null`) so `result.data` stays a `[Any]`
+            // A nil item is normalized to `NSNull` (JS `null`) so `result.data` stays a `[Any]`
             //   (downstream `detectSourceFormat` / header-concat casts to `[Any]`).
-            let item = try! upstream.getRawDataItem(Double(i))
+            let item = try upstream.getRawDataItem(Double(i))
             resultData.append(item ?? NSNull())
             i += 1
         }
@@ -301,7 +295,7 @@ public let sortTransform: ExternalDataTransform = ExternalDataTransform(
 
 
 // ============================================================================
-// Local helpers (not part of upstream): config field reads + JS value coercions.
+// Local helpers (not part of upstream): config field reads.
 // ============================================================================
 
 // Read an order expression from either an `OrderExpression` struct (typed/programmatic path) or a
@@ -321,29 +315,4 @@ private func readOrderExpr(_ raw: Any) -> OrderExpression {
     // Neither struct nor dict: an order with no dimension (fails the `dimLoose == null` guard, matching
     // upstream reading properties off a non-object).
     return OrderExpression(order: "")
-}
-
-// JS `x == null` (null or undefined). NSNull models an explicit JS `null`.
-private func isNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
-// JS truthiness for the string-typed config fields reached here (nil / "" are falsy).
-private func jsTruthy(_ v: String?) -> Bool {
-    guard let v = v else { return false }
-    return !v.isEmpty
-}
-
-// Best-effort JS `'' + value` for the dev-only error message (dimension is a string or number).
-private func jsToDisplayString(_ v: Any?) -> String {
-    switch v {
-    case nil: return "undefined"
-    case is NSNull: return "null"
-    case let s as String: return s
-    case let d as Double:
-        if d == d.rounded() && Swift.abs(d) < 1e15 { return String(Int(d)) }
-        return String(d)
-    case let i as Int: return String(i)
-    default: return String(describing: v!)
-    }
 }

@@ -25,7 +25,7 @@ import ZRenderKit
 //
 // The `InsideDataZoomOption` interface (disabled/zoomLock/zoomOnMouseWheel/moveOnMouseMove/
 // moveOnMouseWheel/preventDefaultMouseMove/cursorGrab/cursorGrabbing) is modeled by the `[String: Any]`
-// bag (CONVENTIONS §2); only the defaultOption is emitted. The VIEW/roam logic is DEFERRED.
+// bag (CONVENTIONS §2); only the defaultOption is emitted.
 
 // class InsideZoomModel extends DataZoomModel<InsideDataZoomOption>
 open class InsideZoomModel: DataZoomModel {

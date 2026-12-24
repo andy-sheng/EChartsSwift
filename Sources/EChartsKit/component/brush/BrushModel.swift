@@ -55,7 +55,7 @@ public typealias BrushAreaParam = [String: Any]
 //   -> the internal area bag produced by `generateBrushOption` (area merged with the brush option).
 public typealias BrushAreaParamInternal = [String: Any]
 //
-// export type BrushToolboxIconType = BrushType | 'keep' | 'clear';  -> String (toolbox DEFERRED)
+// export type BrushToolboxIconType = BrushType | 'keep' | 'clear';  -> String
 //
 // interface BrushOption extends ComponentOption, ModelFinderObject { ... }
 //   -> the dynamic brush option bag.
@@ -118,13 +118,13 @@ open class BrushModel: ComponentModel {
         }
 
         // const inBrush = thisOption.inBrush = thisOption.inBrush || {};
-        var inBrush = brushJsTruthy(thisOption["inBrush"])
+        var inBrush = number.jsTruthy(thisOption["inBrush"])
             ? ((thisOption["inBrush"] as? [String: Any]) ?? [:])
             : [:]
 
         // Always give default visual, consider setOption at the second time.
         // thisOption.outOfBrush = thisOption.outOfBrush || {color: this.option.defaultOutOfBrushColor};
-        if !brushJsTruthy(thisOption["outOfBrush"]) {
+        if !number.jsTruthy(thisOption["outOfBrush"]) {
             thisOption["outOfBrush"] = ["color": thisOption["defaultOutOfBrushColor"] ?? NSNull()] as [String: Any]
         }
 
@@ -204,13 +204,3 @@ private func generateBrushOption(_ option: [String: Any], _ brushOption: [String
 // export default BrushModel; -> `open class BrushModel` above.
 
 // ---- port-local helpers (not in upstream) ----
-
-// JS truthiness of an `Any?` bag value (for `thisOption.inBrush || {}`, `... || {...}`).
-fileprivate func brushJsTruthy(_ value: Any?) -> Bool {
-    guard let value = value, !(value is NSNull) else { return false }
-    if let b = value as? Bool { return b }
-    if let n = value as? Double { return n != 0 && !n.isNaN }
-    if let i = value as? Int { return i != 0 }
-    if let s = value as? String { return !s.isEmpty }
-    return true
-}

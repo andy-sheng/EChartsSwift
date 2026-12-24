@@ -48,7 +48,7 @@ import ZRenderKit
 //   import { injectCoordSysByOption, simpleCoordSysInjectionProvider } from '../../core/CoordinateSystem';
 //       -> injectCoordSysByOption / simpleCoordSysInjectionProvider (core/CoordinateSystemManager.swift).
 //
-// Sibling matrix-module contracts this keystone relies on (all landed in coord/matrix/):
+// Sibling matrix-module contracts this keystone relies on (coord/matrix/):
 //     - `MatrixDim` (final class): `let dim: String`, `let dimIdx: Int`, `func shouldShow() -> Bool`,
 //         `func getLocatorCount(_ dimIdx: Int) -> Int`,
 //         `func getUnitLayoutInfo(_ dimIdx: Int, _ locator: Double) -> MatrixCellLayoutInfo?`,
@@ -74,16 +74,10 @@ import ZRenderKit
 // note (XY/WH): upstream `graphic.ts` exports `XY = ['x','y']` and `WH = ['width','height']`, used to
 //   index a `RectLike`/`Point` by dynamic string key. Swift `RectLike`/`Point` have named members, so the
 //   string-key indexing `obj[XY[i]]` / `obj[WH[i]]` is realized via the `rectGetXY`/`rectSetXY`/
-//   `rectGetWH`/`rectSetWH`/`pointGetXY` dim-accessors at the bottom of this file (should be hoisted to
-//   util/graphic.swift once the rest of the matrix module lands).
+//   `rectGetWH`/`rectSetWH`/`pointGetXY` dim-accessors at the bottom of this file.
 
 // upstream: class Matrix implements CoordinateSystem, CoordinateSystemMaster { ... }
-//   Reference type → `public final class`. Conforms to `CoordinateSystemMaster` only (dropping the
-//   `CoordinateSystem` conformance) for the same reason as Calendar/Single/Polar/Radar: Matrix's
-//   `dataToPoint(data, opt?)` / `dataToLayout(data, opt?)` / `pointToData(point, opt?)` carry
-//   matrix-specific `opt`/return signatures that do NOT match the `CoordinateSystem` protocol
-//   requirements. Those converters are therefore plain concrete methods; `CoordinateSystemMaster` is
-//   what the coord-sys registry / convert* pipeline need.
+//   Reference type → `public final class`. The extension at the end of this file adds `CoordinateSystem`.
 public final class Matrix: CoordinateSystemMaster {
 
     // upstream: static readonly dimensions = ['x', 'y', 'value'];
@@ -110,7 +104,8 @@ public final class Matrix: CoordinateSystemMaster {
     public let type = "matrix"
 
     // upstream: private _model: MatrixModel;
-    private var _model: MatrixModel!
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _model: MatrixModel!
     // upstream: private _dimModels: { x: MatrixDimensionModel; y: MatrixDimensionModel };
     private var _dimModels: MatrixDimModelPair!
     // upstream: private _dims: MatrixDimPair;
@@ -172,13 +167,17 @@ public final class Matrix: CoordinateSystemMaster {
     }
 
     // upstream: getRect(): LayoutRect { return this._rect; }
-    //   POTENTIAL-BUG: upstream returns the concrete `LayoutRect`; the optional protocol requirement
-    //   `CoordinateSystemMaster.getRect(): RectLike?` therefore resolves to its nil default when Matrix
-    //   is held as the protocol (mirroring Calendar/Single/Grid.getRect). Concrete-typed holders get the real
-    //   rect, but any caller reaching Matrix through the protocol gets nil instead of the rect — a
     //   protocol-witness gap shared across these coord systems; fix systemically, not per-coord-system.
     public func getRect() -> LayoutRect {
         return self._rect
+    }
+
+    // `CoordinateSystemMaster.getRect` for a caller that does not know the class. Swift does not accept
+    //   the method above for it, because the type of its result is not optional.
+    @_disfavoredOverload
+    public func getRect() -> RectLike? {
+        let rect: LayoutRect = self.getRect()
+        return rect
     }
 
     // upstream: private _resize(matrixModel: MatrixModel, api: ExtensionAPI) { ... }
@@ -286,9 +285,7 @@ public final class Matrix: CoordinateSystemMaster {
 
         // parseCoordRangeOption(outLocRange, null, data, dims, retrieve2(opt && opt.clamp, MatrixClampOption.none));
         //   `MatrixXYLocatorRange` is a value-type `[[Double]]`, and upstream mutates `locOut`
-        //   in place — so the faithful Swift form is `inout` (as `expandRangeByCellMerge` already is). The
-        //   sibling `parseCoordRangeOption` now declares `_ locOut: inout MatrixXYLocatorRange` accordingly;
-        //   this call passes `&outLocRange`.
+        //   in place, so it is `inout` here.
         var reasonOut: [String]? = nil
         parseCoordRangeOption(
             &outLocRange,
@@ -302,11 +299,11 @@ public final class Matrix: CoordinateSystemMaster {
         if opt == nil || !(opt!.ignoreMergeCells ?? false) {
             // if (!opt || opt.clamp !== MatrixClampOption.corner) this._model.getBody().expandRangeByCellMerge(outLocRange);
             if opt == nil || opt!.clamp != MatrixClampOption.corner {
-                self._model.getBody().expandRangeByCellMerge(&outLocRange)
+                self._model?.getBody().expandRangeByCellMerge(&outLocRange)
             }
             // if (!opt || opt.clamp !== MatrixClampOption.body) this._model.getCorner().expandRangeByCellMerge(outLocRange);
             if opt == nil || opt!.clamp != MatrixClampOption.body {
-                self._model.getCorner().expandRangeByCellMerge(&outLocRange)
+                self._model?.getCorner().expandRangeByCellMerge(&outLocRange)
             }
         }
 
@@ -888,11 +885,9 @@ private func isCoordInRect(_ coord: Double, _ rect: RectLike, _ dimIdx: Int) -> 
     return rectGetXY(rect, dimIdx) <= coord && coord <= rectGetXY(rect, dimIdx) + rectGetWH(rect, dimIdx)
 }
 
-// upstream: `class Matrix implements CoordinateSystem, CoordinateSystemMaster`. The port declared ONLY
-//   `CoordinateSystemMaster` above, so `matrix as? CoordinateSystem` failed — which broke
-//   `simpleCoordSysInjectionProvider` (`coordinateSystem as? CoordinateSystem`) so a grid placed with
-//   `coordinateSystem:'matrix'` never received its `boxCoordinateSystem`, and every cell grid resolved to
-//   the full viewport (all sparklines stacked — official-matrix-sparkline). Adopt `CoordinateSystem` here:
+// upstream: `class Matrix implements CoordinateSystem, CoordinateSystemMaster`.
+//   `simpleCoordSysInjectionProvider` (`coordinateSystem as? CoordinateSystem`) needs this conformance to set the
+//   `boxCoordinateSystem` of a component placed with `coordinateSystem: 'matrix'`.
 //   `type`/`dimensions`/`containPoint` are already members; only the two coord-typed methods need bridging
 //   to Matrix's own (whose `opt` is `MatrixDataToLayoutOpt`, not the protocol's `Any?`). The rest of the
 //   protocol has extension defaults (coord/CoordinateSystem.swift), matching upstream's optional methods.

@@ -38,8 +38,6 @@ private let transformPropNamesStr = TRANSFORMABLE_PROPS.joined(separator: ", ")
 
 // upstream: export const ELEMENT_ANIMATABLE_PROPS = ['', 'style', 'shape', 'extra'] as const;
 //   '' means root (targets the element's transform props); the others target the like-named sub-bag.
-//   SINGLE OWNER: this replaces the former non-public duplicate in customGraphicKeyframeAnimation.swift
-//   (which imported it from this module upstream). Widened to `public` deliberately.
 public let ELEMENT_ANIMATABLE_PROPS: [String] = ["", "style", "shape", "extra"]
 
 // upstream: type TransitionProps = string | string[];  (modeled as `Any?`: a String or [String].)
@@ -73,8 +71,14 @@ public protocol TransitionDuringAPI: AnyObject {
 //   `makeInner` needs a class payload, so the two fields live on a small reference holder.
 final class TransitionInnerStore {
     var leaveToProps: [String: Any]?
-    var userDuring: ((TransitionDuringAPI) -> Void)?
+    var userDuring: UserDuring?
     init() {}
+}
+/// A Swift closure has no identity, so the `during` of every render gets one here. In JS the same function
+///   given again keeps the running animators calling it; here it counts as a new one.
+final class UserDuring {
+    let call: (TransitionDuringAPI) -> Void
+    init(_ call: @escaping (TransitionDuringAPI) -> Void) { self.call = call }
 }
 private let transitionInnerStore: (Element) -> TransitionInnerStore = model.makeInner { TransitionInnerStore() }
 
@@ -118,8 +122,12 @@ private func getElementAnimationConfig(
         // For simplicity, if during not specified, the previous during will not work any more.
         //   upstream: config.during = userDuring ? bind(duringCall, { el, userDuring }) : null;
         if let userDuring = userDuring {
-            config.during = { _ in duringCall(el, userDuring) }
-        } else {
+            // Weak: `el` owns the animator that stores this callback.
+            config.during = { [weak el] _ in
+                if let el = el { duringCall(el, userDuring) }
+            }
+        }
+        else {
             config.during = nil
         }
         config.setToFinal = true
@@ -129,11 +137,11 @@ private func getElementAnimationConfig(
     // extend(config, elOption[animationProp]) — an AnimationOption override bag. Upstream copies ALL own
     //   keys of the AnimationOption ({ duration?, easing?, delay?, additive? }), so `additive` is included.
     if let anim = elOption[animationPropKey(animationType)] as? [String: Any] {
-        if let d = toDouble(anim["duration"]) { config.duration = d }
-        if let dl = toDouble(anim["delay"]) { config.delay = dl }
+        if let d = number.optionNumber(anim["duration"]) { config.duration = d }
+        if let dl = number.optionNumber(anim["delay"]) { config.delay = dl }
         if let e = anim["easing"] as? String { config.easing = .named(e) }
         else if let e = anim["easing"] as? AnimationEasing { config.easing = e }
-        if let a = anim["additive"] as? Bool { config.additive = a }
+        if let a = anim["additive"] { config.additive = number.jsTruthy(a) }
     }
     return config
 }
@@ -154,7 +162,7 @@ public func applyUpdateTransition(
     // Save the meta info for further morphing. Like apply on the sub morphing elements.
     let store = transitionInnerStore(el)
     let styleOpt = elOption["style"] as? [String: Any]
-    store.userDuring = elOption["during"] as? ((TransitionDuringAPI) -> Void)
+    store.userDuring = (elOption["during"] as? ((TransitionDuringAPI) -> Void)).map(UserDuring.init)
 
     var transFromProps: [String: Any] = [:]
     var propsToSet: [String: Any] = [:]
@@ -162,13 +170,22 @@ public func applyUpdateTransition(
     prepareTransformAllPropsFinal(el, elOption, &propsToSet)
 
     if el.type == "compound" {
-        // We cannot directly clone shape for compoundPath, because it makes the path to be an object
-        //   instead of a Path instance, and thus missing `buildPath` method.
-        // TODO: compound-path branch. Upstream writes a `.shape` dict directly onto each child
-        //   `Path` element (`prepareShapeOrExtraAllPropsFinal('shape', optionPaths[i], paths[i])`),
-        //   relying on Path's dynamic-object `shape`. Path.shape is a typed value-struct here, so the
-        //   per-child final-shape application needs a typed bridge (as in CustomView.applyShape). Rare
-        //   (compound custom elements); deferred — the non-compound path below is fully wired.
+        /**
+         * We cannot directly clone shape for compoundPath,
+         * because it makes the path to be an object instead of a Path instance,
+         * and thus missing `buildPath` method.
+         */
+        let paths = ((el as? Path)?.shape as? CompoundPathShape)?.paths ?? []
+        let optionPaths = (elOption["shape"] as? [String: Any])?["paths"] as? [Any] ?? []
+        // upstream throws for more paths than the element has been created with.
+        for (path, option) in zip(paths, optionPaths) {
+            var props: [String: Any] = [:]
+            prepareShapeOrExtraAllPropsFinal("shape", option as? [String: Any] ?? [:], &props)
+            if props["shape"] != nil {
+                // The shape is replaced, not merged.
+                _ = path.setShape(path.getDefaultShape()).attr(props)
+            }
+        }
     }
     else {
         prepareShapeOrExtraAllPropsFinal("shape", elOption, &propsToSet)
@@ -205,7 +222,8 @@ public func applyUpdateTransition(
                     }
                 }
             }
-            let config = getElementAnimationConfig(.enter, el, elOption, animatableModel, dataIndex)
+            var config = getElementAnimationConfig(.enter, el, elOption, animatableModel, dataIndex)
+            config.keyOrder = ELEMENT_ANIMATABLE_PROPS
             if (config.duration ?? 0) > 0 {
                 el.animateFrom(enterFromProps, config)
             }
@@ -266,6 +284,7 @@ public func applyLeaveTransition(
         //   to `el.animateTo` below, so a strong capture would form el -> animator -> done -> el, a cycle
         //   that only breaks when the animation completes; a chart disposed mid-leave-transition would leak
         //   the whole element subtree. Upstream relies on JS GC and has no equivalent hazard.
+        config.keyOrder = ELEMENT_ANIMATABLE_PROPS
         config.done = { [weak el, weak parent] in
             if let el = el {
                 parent?.remove(el)
@@ -295,25 +314,24 @@ private func applyPropsDirectly(
         if clearStyle == true {
             disp.useStyle(CommonStyleProps())
 
-            // When style object changed, how to trade the existing animation? See upstream comment: to
-            //   continue an in-flight `style` init animation the animator must be re-pointed at the new
-            //   style object after `useStyle`.
-            let animators = el.animators
-            for i in 0..<animators.count {
-                let animator = animators[i]
-                if animator.targetName == "style" {
-                    // TODO: animator.changeTarget((el as Displayable).style). The Swift style
-                    //   accessor is a per-Displayable reference bridge (PathStyleAnimationAccessor); a
-                    //   faithful retarget needs that accessor exposed. Rare (mid-init style clear);
-                    //   deferred.
-                    _ = animator
-                }
-            }
+            // When style object changed, how to trade the existing animation?
+            // It is probably complicated and not needed to cover all the cases.
+            // But still need consider the case:
+            // (1) When using init animation on `style.opacity`, and before the animation
+            //     ended users triggers an update by mousewhel. At that time the init
+            //     animation should better be continued rather than terminated.
+            //     So after `useStyle` called, we should change the animation target manually
+            //     to continue the effect of the init animation.
+            // (2) PENDING: If the previous animation targeted at a `val1`, and currently we need
+            //     to update the value to `val2` and no animation declared, should be terminate
+            //     the previous animation or just modify the target of the animation?
+            //     Therotically That will happen not only on `style` but also on `shape` and
+            //     `transfrom` props. But we haven't handle this case at present yet.
+            // (3) PENDING: Is it proper to visit `animators` and `targetName`?
+            changeTargetOfStyleAnimators(disp)
         }
         // (el as Displayable).setStyle(styleOpt) — merge the style dict into the typed style bag.
-        //   Routed through `attr(["style": dict])` (Path.attrKV merges a partial style dict, coercing
-        //   Int→Double). note: a non-Path Displayable (Text/Image) types `style` as CommonStyleProps
-        //   and only round-trips the shared keys — the same typed-struct FRAMEWORK GAP the consumers note.
+        //   `attr(["style": dict])` merges a partial style dict and coerces Int→Double.
         _ = disp.attr(["style": styleOpt])
     }
 
@@ -322,6 +340,17 @@ private func applyPropsDirectly(
     _ = el.attr(allPropsFinal)
     if let styleOpt = styleOpt {
         allPropsFinal["style"] = styleOpt
+    }
+}
+
+// upstream inlines this into `applyPropsDirectly`. CustomView also replaces the style.
+func changeTargetOfStyleAnimators(_ el: Displayable) {
+    guard let target = el.animationGet("style") else { return }
+    for animator in el.animators {
+        // targetName is the "topKey".
+        if animator.targetName == "style" {
+            animator.changeTarget(target)
+        }
     }
 }
 
@@ -334,7 +363,9 @@ private func applyPropsTransition(
     _ transFromProps: [String: Any]?
 ) {
     if let transFromProps = transFromProps {
-        let config = getElementAnimationConfig(.update, el, elOption, model, dataIndex)
+        var config = getElementAnimationConfig(.update, el, elOption, model, dataIndex)
+        // The order in which `applyUpdateTransition` prepares them.
+        config.keyOrder = ["shape", "extra", "style"]
         if (config.duration ?? 0) > 0 {
             el.animateFrom(transFromProps, config)
         }
@@ -346,13 +377,13 @@ private func applyMiscProps(
     _ elOption: [String: Any]
 ) {
     // Merge by default.
-    if elOption["silent"] != nil, let v = elOption["silent"] as? Bool { el.silent = v }
-    if elOption["ignore"] != nil, let v = elOption["ignore"] as? Bool { el.ignore = v }
+    if let v = elOption["silent"], !util.isNull(v) { el.silent = number.jsTruthy(v) }
+    if let v = elOption["ignore"], !util.isNull(v) { el.ignore = number.jsTruthy(v) }
     if let disp = el as? Displayable {
-        if elOption["invisible"] != nil, let v = elOption["invisible"] as? Bool { disp.invisible = v }
+        if let v = elOption["invisible"], !util.isNull(v) { disp.invisible = number.jsTruthy(v) }
     }
     if let path = el as? Path {
-        if elOption["autoBatch"] != nil, let v = elOption["autoBatch"] as? Bool { path.autoBatch = v }
+        if let v = elOption["autoBatch"], !util.isNull(v) { path.autoBatch = number.jsTruthy(v) }
     }
 }
 
@@ -396,10 +427,7 @@ private final class TransitionDuringAPIImpl: TransitionDuringAPI {
         return self
     }
     func getStyle(_ key: String) -> Any? {
-        if let text = tmpDuringScope.el as? ZRText {
-            return (text.animationGet("style") as? AnimationTarget)?.animationGet(key)
-        }
-        return (tmpDuringScope.el as? Displayable)?.style?.animationGet(key)
+        return (tmpDuringScope.el as? Displayable).flatMap { looseStyleValue($0, key) }
     }
     func setExtra(_ key: String, _ val: Any?) -> TransitionDuringAPI {
         var extra = tmpDuringScope.el?.extra ?? [:]
@@ -413,15 +441,34 @@ private final class TransitionDuringAPIImpl: TransitionDuringAPI {
 }
 private let transitionDuringAPI: TransitionDuringAPI = TransitionDuringAPIImpl()
 
-private func duringCall(_ el: Element, _ userDuring: @escaping (TransitionDuringAPI) -> Void) {
-    // Do not provide "percent" until some requirements come (see upstream comment).
-    // If el is removed from zr by reason like legend, during still needs to be called.
-    // TODO: upstream releases the scope when `transitionInnerStore(el).userDuring !== scopeUserDuring`
-    //   to ensure a during is only called once per frame. Swift closures are not identity-comparable, so
-    //   that de-dup guard is dropped; the user during may fire once per active animator in a frame.
+private func duringCall(_ el: Element, _ scopeUserDuring: UserDuring) {
+    // Do not provide "percent" until some requirements come.
+    // Because consider thies case:
+    // enterFrom: {x: 100, y: 30}, transition: 'x'.
+    // And enter duration is different from update duration.
+    // Thus it might be confused about the meaning of "percent" in during callback.
+
+    // If el is remove from zr by reason like legend, during still need to called,
+    // because el will be added back to zr and the prop value should not be incorrect.
+
+    let latestUserDuring = transitionInnerStore(el).userDuring
+    // Ensured a during is only called once in each animation frame.
+    // If a during is called multiple times in one frame, maybe some users' calculation logic
+    // might be wrong (not sure whether this usage exists).
+    // The case of a during might be called twice can be: by default there is a animator for
+    // 'x', 'y' when init. Before the init animation finished, call `setOption` to start
+    // another animators for 'style'/'shape'/'extra'.
+    if latestUserDuring !== scopeUserDuring {
+        return
+    }
+
     tmpDuringScope.el = el
+
     // Give no `this` to user in "during" calling.
-    userDuring(transitionDuringAPI)
+    scopeUserDuring.call(transitionDuringAPI)
+
+    // FIXME: if in future meet the case that some prop will be both modified in `during` and `state`,
+    // consider the issue that the prop might be incorrect when return to "normal" state.
 }
 
 private func prepareShapeOrExtraTransitionFrom(
@@ -436,8 +483,7 @@ private func prepareShapeOrExtraTransitionFrom(
     }
 
     // upstream: `const elPropsInAttr = (fromEl as LooseElementProps)[mainAttr];` — the element's live
-    //   'shape' / 'extra' bag. Here that bag is a typed value-struct (shape) or a dict (extra) with no
-    //   uniform key enumeration, so it is sampled per-key via `looseElementValue` below. `hasAttr`
+    //   'shape' / 'extra' bag, sampled per-key via `looseElementValue` below. `elementHasAttr`
     //   reproduces the `if (elPropsInAttr)` truthy guard.
     guard elementHasAttr(fromEl, mainAttr) else {
         return
@@ -451,10 +497,8 @@ private func prepareShapeOrExtraTransitionFrom(
     if attrTransition != nil {
         touched = true
         if isTransitionAll(attrTransition) {
-            // upstream: extend(transFromPropsInAttr, elPropsInAttr) copies ALL live keys. PathShape has
-            //   no key enumeration, so approximate with the option's keys (the keys actually being
-            //   animated). note: minor fidelity gap for keys present on the live shape but absent
-            //   from the option.
+            // upstream: extend(transFromPropsInAttr, elPropsInAttr) copies ALL live keys. The keys of the
+            //   option are enough: the others do not change.
             let keysInAttr = util.keys(attrOpt)
             for key in keysInAttr where key != "transition" {
                 if let elVal = looseElementValue(fromEl, mainAttr, key) {
@@ -584,7 +628,7 @@ private func prepareStyleTransitionFrom(
         touched = true
         for i in 0..<transitionKeys.count {
             let key = transitionKeys[i]
-            let elVal = fromDisp.style?.animationGet(key)
+            let elVal = looseStyleValue(fromDisp, key)
             // Do not clone, see `checkNonStyleTansitionRefer`.
             if let elVal = elVal { transFromStyleProps[key] = elVal }
         }
@@ -603,7 +647,7 @@ private func prepareStyleTransitionFrom(
             for i in 0..<styleKeys.count {
                 let key = styleKeys[i]
                 if animationStyleProps[key] != nil {
-                    let elVal = fromDisp.style?.animationGet(key)
+                    let elVal = looseStyleValue(fromDisp, key)
                     if let elVal = elVal { transFromStyleProps[key] = elVal }
                 }
             }
@@ -618,7 +662,7 @@ private func prepareStyleTransitionFrom(
 private func isNonStyleTransitionEnabled(_ optVal: Any?, _ elVal: Any?) -> Bool {
     // The same as `checkNonStyleTansitionRefer`.
     if !util.isArrayLike(optVal) {
-        if let d = toDouble(optVal) {
+        if let d = number.optionNumber(optVal) {
             return d.isFinite
         }
         return false   // optVal == null (or non-numeric)
@@ -653,6 +697,33 @@ private func looseElementValue(_ el: Element, _ mainAttr: String, _ key: String)
     return nil
 }
 
+// `el.style[key]`, for every key that the style of this kind of element has. `Displayable.style` has only the
+//   ones that all kinds share.
+private func looseStyleValue(_ el: Displayable, _ key: String) -> Any? {
+    return (el.animationGet("style") as? AnimationTarget)?.animationGet(key)
+}
+
+// The `textConfig` of an option for `el.setTextConfig`. Upstream passes the raw object.
+func elementTextConfig(_ dict: [String: Any]) -> ElementTextConfig {
+    var cfg = ElementTextConfig()
+    cfg.nullKeys = dict.keys.filter { util.isNull(dict[$0]) }
+    // position: BuiltinTextPosition string | (number|string)[] — passed through as `Any?`.
+    if let pos = dict["position"], !util.isNull(pos) { cfg.position = pos }
+    if let rotation = number.optionNumber(dict["rotation"]) { cfg.rotation = rotation }
+    if let distance = number.optionNumber(dict["distance"]) { cfg.distance = distance }
+    if let local = dict["local"], !util.isNull(local) { cfg.local = number.jsTruthy(local) }
+    if let inside = dict["inside"], !util.isNull(inside) { cfg.inside = number.jsTruthy(inside) }
+    if let origin = dict["origin"], !util.isNull(origin) { cfg.origin = origin }
+    if let offset = dict["offset"] as? [Any] {
+        cfg.offset = offset.compactMap { number.optionNumber($0) }
+    }
+    if let insideFill = dict["insideFill"] as? String { cfg.insideFill = insideFill }
+    if let insideStroke = dict["insideStroke"] as? String { cfg.insideStroke = insideStroke }
+    if let outsideFill = dict["outsideFill"] as? String { cfg.outsideFill = outsideFill }
+    if let outsideStroke = dict["outsideStroke"] as? String { cfg.outsideStroke = outsideStroke }
+    return cfg
+}
+
 // zrUtil.indexOf(transition, key) >= 0 — `transition` is a String or [String].
 private func transitionIndexOf(_ transition: Any?, _ key: String) -> Double {
     if let arr = transition as? [String] {
@@ -664,21 +735,13 @@ private func transitionIndexOf(_ transition: Any?, _ key: String) -> Double {
     return -1
 }
 
-// Numeric coercion (Int/Double/NSNumber → Double); the option bags box literals as Int.
-private func toDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
 // upstream `optVal !== elVal` for the isNonStyleTransitionEnabled array branch — best-effort value
 //   equality for the primitive / array shapes the option bags carry.
 private func anyEqual(_ a: Any?, _ b: Any?) -> Bool {
     switch (a, b) {
     case (nil, nil): return true
     case let (x?, y?):
-        if let dx = toDouble(x), let dy = toDouble(y) { return dx == dy }
+        if let dx = number.optionNumber(x), let dy = number.optionNumber(y) { return dx == dy }
         if let sx = x as? String, let sy = y as? String { return sx == sy }
         if let ax = x as? [Double], let ay = y as? [Double] { return ax == ay }
         return false

@@ -35,6 +35,8 @@ public struct EventHandlerToken: Hashable {
 // type EventHandler<Ctx, Impl, EvtParams> = { h, ctx, query, callAtLast }
 private struct EventHandler {
     var h: EventCallback
+    // Only an EXPLICITLY passed context is stored (and retained). The default receiver
+    // (upstream `ctx: context || this`) is resolved at dispatch time, see `Eventful._owner`.
     var ctx: AnyObject?
     var query: EventQuery?
     var token: EventHandlerToken
@@ -110,6 +112,13 @@ public final class Eventful {
     private var _$handlers: [String: [EventHandler]]?
 
     internal var _$eventProcessor: EventProcessor?    // upstream: protected
+
+    // note (ownership, PORTING §17): upstream stores `ctx: context || this` on every handler and
+    //   leaves the resulting `this -> _$handlers -> ctx -> this` cycle to the GC. Under ARC that cycle would
+    //   keep every element with a listener alive forever, so the default receiver is held weakly here and
+    //   resolved when a handler is called. `_owner` is the object that mixes Eventful in (Element,
+    //   Handler, ...); it is nil for a standalone Eventful, whose `this` is the Eventful itself.
+    public weak var _owner: AnyObject?
 
     public init(_ eventProcessors: EventProcessor? = nil) {
         if let eventProcessors = eventProcessors {
@@ -214,7 +223,8 @@ public final class Eventful {
 
         let wrap = EventHandler(
             h: handler,
-            ctx: (context ?? self) as AnyObject?,
+            // upstream: `ctx: (context || this) as Ctx` (the `|| this` part happens in `trigger`).
+            ctx: context,
             query: query,
             token: token,
             // FIXME
@@ -315,6 +325,7 @@ public final class Eventful {
 
         if let _h = _h {
             let argLen = args.count
+            let defaultCtx: AnyObject? = self._owner ?? self
 
             let len = _h.count
             for i in 0..<len {
@@ -327,17 +338,19 @@ public final class Eventful {
                     continue
                 }
 
+                let ctx = hItem.ctx ?? defaultCtx
+
                 // Optimize advise from backbone
                 switch argLen {
                 case 0:
-                    _ = hItem.h(hItem.ctx, [])
+                    _ = hItem.h(ctx, [])
                 case 1:
-                    _ = hItem.h(hItem.ctx, [args[0]])
+                    _ = hItem.h(ctx, [args[0]])
                 case 2:
-                    _ = hItem.h(hItem.ctx, [args[0], args[1]])
+                    _ = hItem.h(ctx, [args[0], args[1]])
                 default:
                     // have more than 2 given arguments
-                    _ = hItem.h(hItem.ctx, args)
+                    _ = hItem.h(ctx, args)
                 }
             }
         }

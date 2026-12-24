@@ -30,23 +30,13 @@ import ZRenderKit
 //   import SeriesModel from '../../model/Series';                         -> `SeriesModel`
 //   import ExtensionAPI from '../../core/ExtensionAPI';                   -> `ExtensionAPI`
 //   import { Dictionary, NullUndefined } from '../../util/types';         -> `[String: T]` / Optional
-//   import DataZoomModel from './DataZoomModel';                          -> `DataZoomModel` (TASK 1 sibling; integrator reconciles)
+//   import DataZoomModel from './DataZoomModel';                          -> `DataZoomModel`
 //   import { AxisBaseModel } from '../../coord/AxisBaseModel';            -> `AxisBaseModel`
 //   import { getAxisMainType, isCoordSupported, DataZoomAxisDimension } from './helper';  -> dataZoomHelper.swift
 //   import { ensureExtentAscSimply, SINGLE_REFERRING } from '../../util/model';           -> `model.*`
 //   import { isOrdinalScale, isTimeScale } from '../../scale/helper';                     -> `helper.*` (scale/helper.swift)
 //   import { AXIS_EXTENT_INFO_BUILD_FROM_DATA_ZOOM, scaleRawExtentInfoCreate, ScaleRawExtentResultForZoom }
 //       from '../../coord/scaleRawExtentInfo';                            -> coord/scaleRawExtentInfo.swift
-
-// ============================================================================
-// TASK 1 (DataZoomModel) SURFACE consumed here (integrator reconciles the exact shape):
-//   - dataZoomModel.getRangePropMode() -> [String]      // 2-element ['percent'|'value', 'percent'|'value']
-//   - dataZoomModel.settledOption : DataZoomWindowInput // the settled range (start/end/startValue/endValue)
-//   - dataZoomModel.get("filterMode" | "minSpan" | "maxSpan" | "minValueSpan" | "maxValueSpan")  // ComponentModel.get
-//   - dataZoomModel.eachTargetAxis((axisDim: DataZoomAxisDimension, axisIndex: Int) -> Void)
-//   - dataZoomModel.getAxisProxy(axisDim, axisIndex) -> AxisProxy?
-//   (inherited from ComponentModel: `.uid`, `.ecModel`)
-// ============================================================================
 
 
 // upstream: interface MinMaxSpan { minSpan; maxSpan; minValueSpan; maxValueSpan }  (all `number`, may be undefined)
@@ -113,7 +103,9 @@ public struct AxisProxyWindow {
 // upstream: class AxisProxy — identity/shared instance stored in the per-ec-prepare cache → `final class`.
 public final class AxisProxy {
 
-    public var ecModel: GlobalModel
+    // note (ownership, PORTING.md §17): unowned. A proxy is only reachable through the prepare cache of this `ecModel`,
+    //   which is a side table entry and must not hold its key.
+    public unowned var ecModel: GlobalModel
 
     // NOTICE: The lifetime of `AxisProxy` instance is different from `Axis` instance.
     // It is recreated in each run of "ec prepare".
@@ -131,7 +123,8 @@ public final class AxisProxy {
      * The host `dataZoom` model. An axis may be controlled by multiple `dataZoom`s,
      * but only the first declared `dataZoom` is the host.
      */
-    private var _dataZoomModel: DataZoomModel
+    // note (ownership, PORTING.md §17): weak, see `ecModel`.
+    private weak var _dataZoomModel: DataZoomModel!
 
     public init(
         _ dimName: DataZoomAxisDimension,
@@ -192,7 +185,7 @@ public final class AxisProxy {
         let dataExtent = self._extent!
         let axis = self.getAxisModel().axis as! Axis
         let scale = axis.scale
-        let dataZoomModel = self._dataZoomModel
+        let dataZoomModel = self._dataZoomModel!
         let rangePropMode = dataZoomModel.getRangePropMode()
         let percentExtent: [Double] = [0, 100]
         var percentWindow: [Double] = [Double.nan, Double.nan]
@@ -203,7 +196,7 @@ public final class AxisProxy {
         // NOTE: (See upstream comment block on the percentage base calculation strategy.)
 
         for idx in 0..<2 {
-            var boundPercent: Double? = dzCoerceNumber(idx == 0 ? opt.start : opt.end)
+            var boundPercent: Double? = number.optionNumber(idx == 0 ? opt.start : opt.end)
             let rawBoundValue: Any? = (idx == 0 ? opt.startValue : opt.endValue)
             var boundValueNum: Double?
 
@@ -330,11 +323,9 @@ public final class AxisProxy {
         self._updateMinMaxSpan()
 
         // upstream: let opt = dataZoomModel.settledOption; if (alignToPercentInverted) { opt = defaults({start,end}, opt); }
-        //   `DataZoomWindowInput` has only the 4 window fields, so overriding start/end on a copy
-        //   exactly reproduces `defaults({start, end}, settledOption)` (start/end forced, startValue/endValue kept).
         // `settledOption` is the `[String: Any]` option bag (ModelOption); build a typed
-        //   `DataZoomWindowInput` from its window fields. Overriding start/end on the copy exactly
-        //   reproduces upstream `defaults({start, end}, settledOption)`.
+        //   `DataZoomWindowInput` from its 4 window fields. Overriding start/end on the copy
+        //   is the same as `defaults({start, end}, settledOption)`.
         let settled = (dataZoomModel.settledOption as? [String: Any]) ?? [:]
         var opt = DataZoomWindowInput(
             start: settled["start"],
@@ -394,12 +385,12 @@ public final class AxisProxy {
                 let dataDimIndices = util.map(dataDims) { dim, _ in seriesData.getDimensionIndex(dim) }
                 seriesData.filterSelf { args in
                     // no-dims filterSelf callback: args[0] is the dataIndex (as Double).
-                    let dataIndex = Int(dzToDouble(args[0]))
+                    let dataIndex = Int(number.numberOrNaN(args[0]))
                     var leftOut = false
                     var rightOut = false
                     var hasValue = false
                     for i in 0..<dataDims.count {
-                        let value = dzToDouble(store.get(dataDimIndices[i], dataIndex))
+                        let value = number.numberOrNaN(store.get(dataDimIndices[i], dataIndex))
                         let thisHasValue = !value.isNaN
                         let thisLeftOut = value < valueWindow[0]
                         let thisRightOut = value > valueWindow[1]
@@ -418,7 +409,7 @@ public final class AxisProxy {
                 util.each(dataDims) { dim, _ in
                     if filterMode == "empty" {
                         seriesData = seriesData.map(dim) { args in
-                            let value = dzToDouble(args[0])
+                            let value = number.numberOrNaN(args[0])
                             return !isInWindow(value) ? Double.nan : value
                         }
                         seriesModel.setData(seriesData)
@@ -439,12 +430,12 @@ public final class AxisProxy {
 
     private func _updateMinMaxSpan() {
         var minMaxSpan = MinMaxSpan()
-        let dataZoomModel = self._dataZoomModel
+        let dataZoomModel = self._dataZoomModel!
         let dataExtent = self._extent!
         let scale = (self.getAxisModel().axis as! Axis).scale
 
         for minMax in ["min", "max"] {
-            var percentSpan: Double? = dzCoerceNumber(dataZoomModel.get(minMax + "Span"))
+            var percentSpan: Double? = number.optionNumber(dataZoomModel.get(minMax + "Span"))
             let rawValueSpan = dataZoomModel.get(minMax + "ValueSpan")
             var valueSpan: Double? = (rawValueSpan != nil && !(rawValueSpan is NSNull))
                 ? scale.parse(rawValueSpan!)
@@ -508,23 +499,4 @@ private func dzEnsureExtentAscSimply(_ extent: inout [Double]) {
     for i in 0..<extent.count {
         if let v = tmp[i] { extent[i] = v }
     }
-}
-
-// Int-vs-Double option-read trap: coerce an option value (which `defaultOptions` may box as `Int`) to
-//   `Double?`, preserving `nil` for null/undefined/non-numeric. (See MEMORY int-vs-double-option-read-trap.)
-private func dzCoerceNumber(_ v: Any?) -> Double? {
-    if v == nil || v is NSNull { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? CGFloat { return Double(f) }
-    return nil
-}
-
-// Coerce a `ParsedValue` (Any) to `Double`; `NaN` for non-numeric (matches JS numeric coercion on the
-//   axis dimension). Used by `filterData`.
-private func dzToDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let f = v as? CGFloat { return Double(f) }
-    return Double.nan
 }

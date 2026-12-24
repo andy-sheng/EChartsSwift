@@ -11,10 +11,6 @@ import ZRenderKit
 
 final class AriaLabelTests: XCTestCase {
 
-    // Other suites register empty-data `series.bar` doubles into the GLOBAL ComponentModel registry;
-    // re-register the real model so this test (which uses the real data pipeline) is order-independent.
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     private func baseOption(aria: Any?, title: String? = "Weekly Sales", singleSeries: Bool = false) -> [String: Any] {
         var series: [[String: Any]] = [
             ["type": "bar", "name": "Alpha", "data": [10.0, 20.0, 30.0, 40.0]]

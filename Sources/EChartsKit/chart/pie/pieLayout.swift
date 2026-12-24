@@ -58,21 +58,21 @@ public func pieLayout(
         // upstream typed callback param `seriesModel: PieSeriesModel`.
         let seriesModel = seriesModelBase as! PieSeriesModel
         let data = seriesModel.getData()
-        // upstream `const valueDim = data.mapDimension('value')` — the value dim is always present for pie.
-        let valueDim = data.mapDimension("value")!
+        // It is missing when `encode` does not name it.
+        guard let valueDim = data.mapDimension("value") else { return }
 
         let (cx, cy, r0, r, viewRect) = layout.getCircleLayout(seriesModel, api)
 
-        var startAngle = -(asDouble(seriesModel.get("startAngle"))) * RADIAN
+        var startAngle = -(number.numberCoerce(seriesModel.get("startAngle"))) * RADIAN
         let endAngleOpt = seriesModel.get("endAngle")
-        let padAngle = asDouble(seriesModel.get("padAngle")) * RADIAN
+        let padAngle = number.numberCoerce(seriesModel.get("padAngle")) * RADIAN
 
         // endAngle = endAngle === 'auto' ? startAngle - PI2 : -endAngle * RADIAN;
         var endAngle = (endAngleOpt as? String) == "auto"
             ? startAngle - PI2
-            : -(asDouble(endAngleOpt)) * RADIAN
+            : -(number.numberCoerce(endAngleOpt)) * RADIAN
 
-        let minAngle = asDouble(seriesModel.get("minAngle")) * RADIAN
+        let minAngle = number.numberCoerce(seriesModel.get("minAngle")) * RADIAN
 
         let minAndPadAngle = minAngle + padAngle
 
@@ -90,14 +90,12 @@ public func pieLayout(
         var unitRadian = Double.pi / ((sum == 0 || sum.isNaN) ? validDataCount : sum) * 2
 
         // upstream `clockwise: boolean` (defaulted `true` in defaultOption).
-        // Fall back to the upstream default (true) when the option is absent, not false —
-        // a nil here must not silently invert the winding direction.
-        let clockwise = (seriesModel.get("clockwise") as? Bool) ?? true
+        let clockwise = number.jsTruthy(seriesModel.get("clockwise"))
 
         let roseType = seriesModel.get("roseType")
         let roseTypeIsArea = (roseType as? String) == "area"
-        let roseTypeTruthy = pieLayoutJsTruthy(roseType)
-        let stillShowZeroSum = (seriesModel.get("stillShowZeroSum") as? Bool) ?? false
+        let roseTypeTruthy = number.jsTruthy(roseType)
+        let stillShowZeroSum = number.jsTruthy(seriesModel.get("stillShowZeroSum"))
 
         // [0...max]
         var extent = data.getDataExtent(valueDim)
@@ -292,26 +290,3 @@ public final class PieSeriesLayoutData {
 
 public let getSeriesLayoutData: (PieSeriesModel) -> PieSeriesLayoutData =
     model.makeInner { PieSeriesLayoutData() }
-
-// JS number coercion shim for the dynamic option bag (upstream reads `seriesModel.get('startAngle')`
-// etc. as `number`). Not an upstream symbol.
-private func asDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String, let d = Double(s) { return d }
-    return Double.nan
-}
-
-// JS truthiness shim for the dynamic `roseType` bag (`false`/`undefined` are falsy; a non-empty string
-// like `'radius'`/`'area'` is truthy). Not an upstream symbol.
-private func pieLayoutJsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}

@@ -41,11 +41,26 @@ public typealias Datas = [SeriesDataType: SeriesData]
 // type StructAttr = 'tree' | 'graph';
 
 // inner<{ datas: Datas; mainData: SeriesData; }, SeriesData>()
+// note (ownership, PORTING §17): a side table keeps its values alive for as long as the key lives, so a
+//   record must not refer strongly to its own key. `mainData` is weak, and the entry of the main list in
+//   its own `datas` is stored as `selfType` only (`getDatas` adds it back). The sibling lists stay strong:
+//   the main list is their only owner.
 private final class LinkInner {
-    var datas: Datas = [:]
-    var mainData: SeriesData?
+    var siblings: Datas = [:]
+    var selfType: SeriesDataType?
+    weak var mainData: SeriesData?
 }
 private let inner: (SeriesData) -> LinkInner = model.makeInner { LinkInner() }
+
+// upstream: `inner(mainData).datas`
+private func getDatas(_ mainData: SeriesData) -> Datas {
+    let store = inner(mainData)
+    var datas = store.siblings
+    if let selfType = store.selfType {
+        datas[selfType] = mainData
+    }
+    return datas
+}
 
 
 // Caution:
@@ -114,34 +129,18 @@ public enum linkSeriesData {
         linkAll(mainData, datas!, &opt)
 
         // Porxy data original methods.
-        // note(linkSeriesData.ts:78-92): upstream rebinds each transferable/changable method
-        //   via `wrapMethod` + `curry` so the injection runs after the original method. Swift cannot
-        //   replace a method by name, so `SeriesData.wrapMethod` STORES the injection keyed by method
-        //   name and the ported wrappable methods fire it explicitly (in registration order, matching
-        //   upstream's outer-most-last wrap chain). All wrappable methods fire their stored injections —
-        //   but only on the SeriesData instances registered here: `SeriesData.transferProperties` does
-        //   NOT copy `_wrappedMethodInjections` onto derived/cloned lists (upstream does, implicitly, by
-        //   copying the wrapped FUNCTION for each name in `__wrappedMethods`), so a clone-of-a-clone
-        //   fires nothing. Safe today because `dataTaskReset` always clones from `getRawData()`, i.e. the
-        //   registered original. // TODO: copy `_wrappedMethodInjections` in `transferProperties` if
-        //   a derived list ever needs re-linking (note the ported injections capture the registered `data`
-        //   explicitly where upstream re-binds `this`, so a naive copy would fire against the wrong list).
-        //   The individual methods: `cloneShallow` is itself in TRANSFERABLE_METHODS, so it is registered
-        //   TWICE and fires transferInjection (re-link the sibling datas) followed by cloneShallowInjection
-        //   (clone the sibling datas) in registration order — together this is what re-links the shared
-        //   tree/graph struct onto the clone produced by `dataTaskReset` (so a hierarchical series'
-        //   `getData().tree` survives). The remaining transferable methods (`map`/`downSample`/
-        //   `minmaxDownSample`/`lttbDownSample`) and the changable methods (`filterSelf`/`selectRange`)
-        //   fire via `SeriesData.fireWrappedMethodInjections`: the transferable methods fire the transfer
-        //   injection on the derived list they produce, while `filterSelf`/`selectRange` fire the change
-        //   injection (`struct.update()`) after filtering `self` in place.
+        // note(linkSeriesData.ts:78-92): Swift can not replace a method by name, so `SeriesData.wrapMethod`
+        //   stores the injection under the name and the method fires it at its end
+        //   (`fireWrappedMethodInjections`), in registration order like upstream's wrap chain.
+        //   `cloneShallow` is itself in TRANSFERABLE_METHODS, so it fires transferInjection (re-link the
+        //   sibling datas), then cloneShallowInjection (clone them): this keeps the shared tree/graph struct on
+        //   the clone made by `dataTaskReset`.
+        // TODO: only the CHANGABLE_METHODS injections are copied to a clone (`SeriesData.transferProperties`),
+        //   so a clone of a clone is not linked again.
         // note(ARC): the receiver is captured WEAKLY below — the closure is stored back onto that
         //   same object's `_wrappedMethodInjections`, which in JS is collectable but under ARC would be a
-        //   direct self-retain cycle. NOTE this alone does not fully break the cycle: the captured `opt`
-        //   still reaches the data transitively via `opt.struct.data` (Tree/Graph hold `SeriesData`
-        //   strongly, and `SeriesData.tree`/`.graph` hold the struct strongly in return).
-        //   // TODO: make `Tree.data` / `Graph.data` / `Graph.edgeData` weak back-references so a
-        //   linked tree/graph/sankey/treemap/sunburst SeriesData actually deallocates with its host model.
+        //   direct self-retain cycle. The captured `opt` holds the struct, whose links to the data
+        //   (`Tree.data`, `Graph.data`, `Graph.edgeData`) are weak.
         for (_, data) in datas! {
             for methodName in mainData.TRANSFERABLE_METHODS {
                 data.wrapMethod(methodName) { [weak data] args in
@@ -176,7 +175,7 @@ public enum linkSeriesData {
         if isMainData(thisData) {
             // Transfer datas to new main data.
             // const datas = extend({}, inner(this).datas);
-            var datas = inner(thisData).datas
+            var datas = getDatas(thisData)
             datas[thisData.dataType!] = res
             var opt = opt
             linkAll(res, datas, &opt)
@@ -205,7 +204,7 @@ public enum linkSeriesData {
         // the restriction that cloneShallow of not-mainData should not be invoked
         // outside, but only be invoked here.
         var opt = opt
-        for (dataType, data) in inner(res).datas {
+        for (dataType, data) in getDatas(res) {
             if data !== res {
                 linkSingle(data.cloneShallow(), dataType, res, &opt)
             }
@@ -225,7 +224,7 @@ public enum linkSeriesData {
         let mainData = inner(thisData).mainData
         return (dataType == nil || mainData == nil)
             ? mainData
-            : inner(mainData!).datas[dataType!]
+            : getDatas(mainData!)[dataType!]
     }
 
     /**
@@ -239,8 +238,11 @@ public enum linkSeriesData {
         }
         // map(keys(inner(mainData).datas), type => ({ type, data: inner(mainData).datas[type] }))
         var result: [(data: SeriesData?, type: SeriesDataType?)] = []
-        for (type, _) in inner(mainData!).datas {
-            result.append((data: inner(mainData!).datas[type], type: type))
+        // The main data comes first in `datas` upstream.
+        let store = inner(mainData!)
+        if let selfType = store.selfType { result.append((data: mainData, type: selfType)) }
+        for type in store.siblings.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            result.append((data: store.siblings[type], type: type))
         }
         return result
     }
@@ -250,14 +252,22 @@ public enum linkSeriesData {
     }
 
     private static func linkAll(_ mainData: SeriesData, _ datas: Datas, _ opt: inout LinkSeriesDataOpt) {
-        inner(mainData).datas = [:]
+        // inner(mainData).datas = {};
+        inner(mainData).siblings = [:]
+        inner(mainData).selfType = nil
         for (dataType, data) in datas {
             linkSingle(data, dataType, mainData, &opt)
         }
     }
 
     private static func linkSingle(_ data: SeriesData, _ dataType: SeriesDataType, _ mainData: SeriesData, _ opt: inout LinkSeriesDataOpt) {
-        inner(mainData).datas[dataType] = data
+        // inner(mainData).datas[dataType] = data;
+        if data === mainData {
+            inner(mainData).selfType = dataType
+        }
+        else {
+            inner(mainData).siblings[dataType] = data
+        }
         inner(data).mainData = mainData
 
         data.dataType = dataType

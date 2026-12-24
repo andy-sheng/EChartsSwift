@@ -2,8 +2,7 @@
 //   src/histogram.js (bin-count methods squareRoot/scott/freedmanDiaconis/sturges, the d3-tickStep-style
 //   "nice" step chooser, the fixed-precision `range` builder, and the bisect-based bin assignment) +
 //   src/transform/histogram.js (the `ecStat:histogram` registration) + src/util/dataProcess.js
-//   (`dataPreprocess`) + src/util/isNumber.js (`quantityExponent`) + src/transform/helper.js
-//   (`normalizeExistingDimensions`).
+//   (`dataPreprocess`) + src/util/isNumber.js (`quantityExponent`).
 //
 // echarts-stat is a SEPARATE plugin (not part of the echarts source tree the rest of this repo ports; see
 // ecStatRegressionTransform.swift for the sibling `ecStat:regression` port and its own rationale). The
@@ -31,27 +30,6 @@
 //     Infinity/NaN cascade upstream's `Math.min([])`/`Math.max([])` (`+Infinity`/`-Infinity`) would produce.
 import Foundation
 
-// MARK: - numeric / string coercions (JS `+value` / `''+value` equivalents for this transform's inputs)
-
-private func histNum(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s)
-    default: return nil
-    }
-}
-
-// JS `+x.toFixed(p)`: format to `p` decimals (as fixed-point) and parse back to a number. Used throughout
-// histogramCore exactly where upstream calls `.toFixed(y)` — the same seam as the sibling transform files'
-// `toFixedNumber` helpers (cf. MarkLineView.swift / PiecewiseModel.swift).
-private func histToFixed(_ x: Double, _ p: Int) -> Double {
-    let digits = Swift.max(0, p)
-    let s = String(format: "%.\(digits)f", x)
-    return Double(s) ?? x
-}
-
 // MARK: - src/util/isNumber.js `quantityExponent(n)` — floor(log10(n)), n===0 -> 0, with the +1 guard
 //   against floating-point log() landing just under an exact power of ten.
 private func histQuantityExponent(_ n: Double) -> Int {
@@ -64,8 +42,10 @@ private func histQuantityExponent(_ n: Double) -> Int {
 // MARK: - src/histogram.js's internal "nice step" helper (module 22 of the bundle) — a d3-tickStep-alike:
 //   choose the {1,2,5,10} x 10^k step nearest `(max-min)/count` that "nicely" divides the range, plus the
 //   decimal precision implied by that step.
-private func histNiceStep(_ minV: Double, _ maxV: Double, _ count: Double) -> (step: Double, precision: Int) {
+private func histNiceStep(_ minV: Double, _ maxV: Double, _ count: Double) throws -> (step: Double, precision: Int) {
     let step0 = Swift.abs(maxV - minV) / count
+    // upstream gets a NaN `step` and fails in `range` at `new Array(NaN)`, e.g. method 'scott' for equal values.
+    guard step0.isFinite else { throw EChartsError(message: "Invalid array length") }
     let expo = histQuantityExponent(step0)
     var a = Foundation.pow(10.0, Double(expo))
     let u = step0 / a
@@ -74,19 +54,20 @@ private func histNiceStep(_ minV: Double, _ maxV: Double, _ count: Double) -> (s
     else if u >= Foundation.sqrt(2.0) { a *= 2 }
     let precision = expo < 0 ? -expo : 0
     let signedStep = maxV >= minV ? a : -a
-    return (histToFixed(signedStep, precision), precision)
+    return (number.toFixedNumberJS(signedStep, precision), precision)
 }
 
 // MARK: - src/histogram.js's internal `range(start, stop, step, precision)` (module 21) — d3.range-alike,
 //   every element rounded to `precision` decimals as it's generated (so `thresholds` never carries
 //   floating-point step-accumulation drift).
 private func histRange(_ start: Double, _ stop: Double, _ step: Double, _ precision: Int) -> [Double] {
-    let count = Int(Foundation.ceil(histToFixed((stop - start) / step, precision)))
-    guard count >= 0 else { return [] }
+    guard let count = Int(exactly: Foundation.ceil(number.toFixedNumberJS((stop - start) / step, precision))),
+          count >= 0
+    else { return [] }
     var out: [Double] = []
     out.reserveCapacity(count + 1)
     for s in 0...count {
-        out.append(histToFixed(start + Double(s) * step, precision))
+        out.append(number.toFixedNumberJS(start + Double(s) * step, precision))
     }
     return out
 }
@@ -137,31 +118,31 @@ private func histQuantile(_ ascArr: [Double], _ p: Double) -> Double {
     return lo + (hi - lo) * (e - Double(o))
 }
 
-// MARK: - src/histogram.js `methods` map — bin-COUNT choosers, `(values, min, max) -> Int`.
+// MARK: - src/histogram.js `methods` map — bin-COUNT choosers, `(values, min, max) -> number`.
 
-private func histBinCountMethod(_ name: String?) -> (_ values: [Double], _ minV: Double, _ maxV: Double) -> Int {
+private func histBinCountMethod(_ name: String?) -> (_ values: [Double], _ minV: Double, _ maxV: Double) -> Double {
     switch name {
     case "scott":
         return { values, minV, maxV in
             let sd = histDeviation(values)
-            return Int(Foundation.ceil((maxV - minV) / (3.5 * sd * Foundation.pow(Double(values.count), -1.0 / 3.0))))
+            return Foundation.ceil((maxV - minV) / (3.5 * sd * Foundation.pow(Double(values.count), -1.0 / 3.0)))
         }
     case "freedmanDiaconis":
         return { values, minV, maxV in
             let sorted = values.sorted()
             let q1 = histQuantile(sorted, 0.25)
             let q3 = histQuantile(sorted, 0.75)
-            return Int(Foundation.ceil((maxV - minV) / (2 * (q3 - q1) * Foundation.pow(Double(values.count), -1.0 / 3.0))))
+            return Foundation.ceil((maxV - minV) / (2 * (q3 - q1) * Foundation.pow(Double(values.count), -1.0 / 3.0)))
         }
     case "sturges":
         return { values, _, _ in
-            Int(Foundation.ceil(Foundation.log(Double(values.count)) / Foundation.log(2.0))) + 1
+            Foundation.ceil(Foundation.log(Double(values.count)) / Foundation.log(2.0)) + 1
         }
     // upstream default (method == null) AND the graceful-degrade path for an unrecognized method name
     // (see file header DEVIATIONS) both land on squareRoot, capped at 50.
     default:
         return { values, _, _ in
-            Swift.min(Int(Foundation.ceil(Foundation.sqrt(Double(values.count)))), 50)
+            Swift.min(Foundation.ceil(Foundation.sqrt(Double(values.count))), 50)
         }
     }
 }
@@ -181,8 +162,8 @@ private func histDataPreprocess(_ data: [[Any]], dims: [Int]?) -> [Double] {
     var out: [Double] = []
     out.reserveCapacity(data.count)
     for row in data {
-        let rowValid = columnsToCheck.allSatisfy { p in p < row.count && histNum(row[p]) != nil }
-        if rowValid, targetDim < row.count, let v = histNum(row[targetDim]) {
+        let rowValid = columnsToCheck.allSatisfy { p in p < row.count && ecStatNum(row[p]) != nil }
+        if rowValid, targetDim < row.count, let v = ecStatNum(row[targetDim]) {
             out.append(v)
         }
     }
@@ -196,7 +177,7 @@ private struct HistogramComputeResult {
     var customData: [[Any]]
 }
 
-private func histogramCompute(_ rawData: [[Any]], method: String?, dims: [Int]?) -> HistogramComputeResult {
+private func histogramCompute(_ rawData: [[Any]], method: String?, dims: [Int]?) throws -> HistogramComputeResult {
     let methodFn = histBinCountMethod(method)
     let values = histDataPreprocess(rawData, dims: dims)
     // DEVIATION (see file header): empty input degrades to an empty result rather than reproducing
@@ -206,12 +187,12 @@ private func histogramCompute(_ rawData: [[Any]], method: String?, dims: [Int]?)
     }
 
     let binCount = methodFn(values, minV, maxV)
-    let nice = histNiceStep(minV, maxV, Double(binCount))
+    let nice = try histNiceStep(minV, maxV, binCount)
     let step = nice.step
     let precision = nice.precision
 
-    let niceMin = histToFixed(Foundation.ceil(minV / step) * step, precision)
-    let niceMax = histToFixed(Foundation.floor(maxV / step) * step, precision)
+    let niceMin = number.toFixedNumberJS(Foundation.ceil(minV / step) * step, precision)
+    let niceMax = number.toFixedNumberJS(Foundation.floor(maxV / step) * step, precision)
     let thresholds = histRange(niceMin, niceMax, step, precision)
     let b = thresholds.count
 
@@ -219,11 +200,13 @@ private func histogramCompute(_ rawData: [[Any]], method: String?, dims: [Int]?)
     //           D[E].x1 = E<b ? w[E]   : (f-w[E-1]===M ? f : w[E-1]+M)
     // (b+1 bins, indices 0...b; the first/last bin's outer edge either snaps to the true min/max, when
     // that's exactly one step short of the first/last threshold, or extends one more step beyond it.)
+    // Without a threshold (all values are the same fraction) the only bin has NaN edges, as in upstream.
+    func threshold(_ i: Int) -> Double { return i >= 0 && i < b ? thresholds[i] : Double.nan }
     var x0s = [Double](repeating: 0, count: b + 1)
     var x1s = [Double](repeating: 0, count: b + 1)
     for e in 0...b {
-        x0s[e] = e > 0 ? thresholds[e - 1] : ((thresholds[0] - minV == step) ? minV : thresholds[0] - step)
-        x1s[e] = e < b ? thresholds[e] : ((maxV - thresholds[b - 1] == step) ? maxV : thresholds[b - 1] + step)
+        x0s[e] = e > 0 ? threshold(e - 1) : ((threshold(e) - minV == step) ? minV : threshold(e) - step)
+        x1s[e] = e < b ? threshold(e) : ((maxV - threshold(e - 1) == step) ? maxV : threshold(e - 1) + step)
     }
     var counts = [Int](repeating: 0, count: b + 1)
     for v in values where minV <= v && v <= maxV {
@@ -236,34 +219,12 @@ private func histogramCompute(_ rawData: [[Any]], method: String?, dims: [Int]?)
     customData.reserveCapacity(b + 1)
     for e in 0...b {
         let x0 = x0s[e], x1 = x1s[e], n = counts[e]
-        let center = histToFixed((x0 + x1) / 2, precision)
+        let center = number.toFixedNumberJS((x0 + x1) / 2, precision)
         let label = number.jsNumberString(x0) + " - " + number.jsNumberString(x1)
         data.append([center, Double(n), x0, x1, label])
         customData.append([x0, x1, Double(n)])
     }
     return HistogramComputeResult(data: data, customData: customData)
-}
-
-// MARK: - src/transform/helper.js `normalizeExistingDimensions(params, dimsConfig)` fused with
-//   src/util/dataProcess.js `normalizeDimensions` (which just wraps a bare number into a 1-element array):
-//   resolves `config.dimensions` (nil / a single dim ref / an array of dim refs) against `upstream` to an
-//   `[Int]?` of absolute dimension indices, or nil if `config.dimensions` was not supplied.
-private func histNormalizeExistingDimensions(_ upstream: ExternalSource, _ dimsConfig: Any?) throws -> [Int]? {
-    guard let dimsConfig = dimsConfig, !(dimsConfig is NSNull) else { return nil }
-    if let arr = dimsConfig as? [Any] {
-        var out: [Int] = []
-        for entry in arr {
-            guard let info = upstream.getDimensionInfo(entry) else {
-                throw EChartsError(message: "Can not find dimension by \(entry)")
-            }
-            out.append(Int(info.index))
-        }
-        return out
-    }
-    guard let info = upstream.getDimensionInfo(dimsConfig) else {
-        throw EChartsError(message: "Can not find dimension by \(dimsConfig)")
-    }
-    return [Int(info.index)]
 }
 
 // upstream src/transform/histogram.js:
@@ -285,10 +246,10 @@ let ecStatHistogramTransform = ExternalDataTransform(
         let config = (params.config as? [String: Any]) ?? [:]
 
         do {
-            let dims = try histNormalizeExistingDimensions(upstream, config["dimensions"])
+            let dims = try ecStatExistingDimensions(upstream, config["dimensions"])
             let method = config["method"] as? String
             let raw = (try upstream.cloneRawData()) as? [[Any]] ?? []
-            let result = histogramCompute(raw, method: method, dims: dims)
+            let result = try histogramCompute(raw, method: method, dims: dims)
 
             let item0 = ExternalDataTransformResultItem(
                 data: result.data,
@@ -298,9 +259,8 @@ let ecStatHistogramTransform = ExternalDataTransform(
             return [item0, item1]
         }
         catch {
-            // NOTE: the ExternalDataTransform closure is non-throwing (matches the other ported
-            //   transforms' convention); a failure degrades to a single empty result rather than crashing
-            //   the whole chart build.
+            // NOTE: like in the other ported transforms, a failure is logged and gives a single empty
+            //   result.
             log.error("ecStat:histogram failed: \(error)")
             return [ExternalDataTransformResultItem(data: [[Any]]())]
         }

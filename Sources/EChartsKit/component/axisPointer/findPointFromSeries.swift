@@ -19,7 +19,7 @@
 */
 //
 // ============================================================================
-// WHAT THIS FILE IS  (Phase 35, TASK 2)
+// WHAT THIS FILE IS
 // ============================================================================
 // `findPointFromSeries(finder, ecModel)` → the pixel `point: [x, y]` (+ optional graphic `el`) for a
 // series datum, resolved through the series' coordinate system `dataToPoint`. It is the data-driven
@@ -95,7 +95,7 @@ public func findPointFromSeries(
     if dataIndexAny is [Any] {
         return (point: [], el: nil)
     }
-    guard let dataIndexD = fpsAsDouble(dataIndexAny), dataIndexD >= 0 else {
+    guard let dataIndexD = number.optionNumber(dataIndexAny), dataIndexD >= 0 else {
         return (point: [], el: nil)
     }
     let dataIndex = Int(dataIndexD)
@@ -104,21 +104,18 @@ public func findPointFromSeries(
     let coordSys = seriesModel.coordinateSystem
 
     // upstream: if (seriesModel.getTooltipPosition) { point = seriesModel.getTooltipPosition(dataIndex) || []; }
-    //   TODO: requires a base `SeriesModel.getTooltipPosition` witness. Upstream's is a
-    //   declaration-merged optional method; concrete overrides now exist on MapSeries/RadarSeries but with
-    //   divergent signatures and no common protocol to dispatch through, and neither uses a cartesian
-    //   axisPointer, so this cartesian branch never reaches them. Wire a protocol witness once a
-    //   cartesian-coord series (e.g. graph/tree) overrides `getTooltipPosition`.
-
+    //   an optional method of `SeriesModel` upstream. Only these two series have it, with
+    //   parameters of different types, so they are named here instead of behind a common protocol.
+    if let mapSeries = seriesModel as? MapSeriesModel {
+        point = mapSeries.getTooltipPosition(dataIndex) ?? []
+    }
+    else if let radarSeries = seriesModel as? RadarSeriesModel {
+        point = radarSeries.getTooltipPosition(Double(dataIndex)) ?? []
+    }
     // upstream: else if (coordSys && coordSys.dataToPoint) { ... }
-    //   The concrete `Cartesian2D` supplies `dataToPoint` / `getBaseAxis` / `getOtherAxis` / `dimensions`.
-    //   Narrow to the concrete class (the `getBaseAxis`/`getOtherAxis` protocol witnesses are the
-    //   nil-returning defaults — see model/Series.getBaseAxis note — so an `as? CoordinateSystem` cast
-    //   would mis-resolve; the concrete cast pins the real methods). Polar is out of current scope.
-    if let cartesian = coordSys as? Cartesian2D {
-        if finder.isStacked == true {
-            let baseAxis = cartesian.getBaseAxis()
-            let valueAxis = cartesian.getOtherAxis(baseAxis)
+    else if let coordSys = coordSys, let (dimensions, dataToPoint) = getDataToPoint(coordSys) {
+        if finder.isStacked == true,
+           let (baseAxis, valueAxis) = getBaseAndOtherAxis(coordSys) {
             let valueAxisDim = valueAxis.dim
             let baseAxisDim = baseAxis.dim
             // upstream: const baseDataOffset = valueAxisDim === 'x' || valueAxisDim === 'radius' ? 1 : 0;
@@ -135,21 +132,20 @@ public func findPointFromSeries(
                 stackedData[1 - baseDataOffset] = v
             }
             // upstream: point = coordSys.dataToPoint(stackedData) || [];
-            point = cartesian.dataToPoint(stackedData)
+            point = dataToPoint(stackedData)
         }
         else {
             // upstream: point = coordSys.dataToPoint(
             //     data.getValues(zrUtil.map(coordSys.dimensions, dim => data.mapDimension(dim)), dataIndex)
             // ) || [];
-            // upstream's `zrUtil.map` is length-preserving — a `mapDimension` returning
-            //   `undefined` keeps its slot, and `getValues` reads it as NaN. A series that does not
-            //   map the cartesian dims (a `lines` series keeps its points in `coords`) thus asks for
-            //   [NaN, NaN] rather than for fewer values than `dataToPoint` reads.
-            let values: [ParsedValue] = cartesian.dimensions.map { dim in
-                guard let mapped = data.mapDimension(dim) else { return Double.nan }
-                return data.getValues([mapped], dataIndex).first ?? Double.nan
+            // a dimension that the data does not have (a `lines` series has none of them) keeps
+            //   its place and reads as NaN, as `undefined` does upstream, so that the point has both
+            //   coordinates and is an invalid point instead of a too short array.
+            let values: [ScaleDataValue] = dimensions.map { dim in
+                guard let dataDim = data.mapDimension(dim) else { return Double.nan }
+                return data.getValues([dataDim], dataIndex)[0]
             }
-            point = cartesian.dataToPoint(values)
+            point = dataToPoint(values)
         }
     }
     // upstream: else if (el) { const rect = el.getBoundingRect().clone(); rect.applyTransform(el.transform);
@@ -162,10 +158,33 @@ public func findPointFromSeries(
     return (point: point, el: el)
 }
 
-// fpsAsDouble — coerce a JS-number-ish value (Int or Double) from `queryDataIndex` to Double.
-//   (Int-vs-Double option/payload read trap: small indices box as `Int`.)
-private func fpsAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
+// upstream: `coordSys && coordSys.dataToPoint`, and `coordSys.dimensions`.
+//   most coordinate systems take other parameters in `dataToPoint` than the protocol
+//   `CoordinateSystem` has, so the concrete types are named here.
+//   Radar and Parallel are missing because their `dataToPoint` needs an axis as second parameter.
+//   `View` (graph, tree, sankey) is missing because the data of these series has no such dimensions:
+//   upstream gets an invalid point there, and the center of the graphic element is the better answer.
+private func getDataToPoint(
+    _ coordSys: Any
+) -> (dimensions: [DimensionName], dataToPoint: ([ScaleDataValue]) -> [Double])? {
+    if let cartesian = coordSys as? Cartesian2D { return (cartesian.dimensions, { cartesian.dataToPoint($0) }) }
+    if let polar = coordSys as? Polar { return (polar.dimensions, { polar.dataToPoint($0) }) }
+    if let single = coordSys as? Single { return (single.dimensions, { single.dataToPoint($0) }) }
+    if let geo = coordSys as? Geo { return (geo.dimensions, { geo.dataToPoint($0) ?? [] }) }
+    if let calendar = coordSys as? Calendar { return (calendar.dimensions, { calendar.dataToPoint($0, nil) }) }
+    if let matrix = coordSys as? Matrix { return (matrix.dimensions, { matrix.dataToPoint($0, nil) }) }
+    return nil
+}
+
+// upstream: coordSys.getBaseAxis() and coordSys.getOtherAxis(baseAxis), which cartesian2d and polar have.
+private func getBaseAndOtherAxis(_ coordSys: Any) -> (baseAxis: Axis, otherAxis: Axis)? {
+    if let cartesian = coordSys as? Cartesian2D {
+        let baseAxis = cartesian.getBaseAxis()
+        return (baseAxis, cartesian.getOtherAxis(baseAxis))
+    }
+    if let polar = coordSys as? Polar {
+        let baseAxis = polar.getBaseAxis()
+        return (baseAxis, polar.getOtherAxis(baseAxis))
+    }
     return nil
 }

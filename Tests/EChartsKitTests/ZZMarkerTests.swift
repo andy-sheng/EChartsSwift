@@ -10,12 +10,6 @@ import ZRenderKit
 
 final class ZZMarkerTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(ScatterSeriesModel.self)
-    }
-
     private func makeChart(_ markLine: [String: Any]) -> EChartsView {
         let view = EChartsView(width: 460, height: 300)
         view.setOption([
@@ -164,12 +158,15 @@ final class ZZMarkerTests: XCTestCase {
             return XCTFail("markLine must expose an animated line and attached label")
         }
 
-        _ = clip.step(0, 0)
-        let startX = label.x
-        _ = clip.step(500, 500)
-        let middleX = label.x
-        _ = clip.step(1000, 500)
-        let endX = label.x
+        // Every frame collects the elements to paint after the animation step. The label is placed there.
+        func labelX(at time: Double, _ delta: Double) -> Double {
+            _ = clip.step(time, delta)
+            _ = view.zr.storage.getDisplayList(true)
+            return label.x
+        }
+        let startX = labelX(at: 0, 0)
+        let middleX = labelX(at: 500, 500)
+        let endX = labelX(at: 1000, 500)
 
         XCTAssertGreaterThan(middleX, startX,
                              "markLine end label must move with the growing line head")
@@ -209,6 +206,7 @@ final class ZZMarkerTests: XCTestCase {
         }
 
         _ = clip.step(0, 0)
+        _ = view.zr.storage.getDisplayList(true)   // a frame: `ECLine.beforeUpdate`
         let start = line.pointAt(1)
         XCTAssertEqual(arrow.x, start[0], accuracy: 1e-6,
                        "at animation start the arrow x must stay on the current line endpoint")
@@ -216,6 +214,7 @@ final class ZZMarkerTests: XCTestCase {
                        "at animation start the arrow must stay on the current line endpoint")
 
         _ = clip.step(500, 500)
+        _ = view.zr.storage.getDisplayList(true)   // a frame: `ECLine.beforeUpdate`
         let middle = line.pointAt(1)
         XCTAssertEqual(arrow.x, middle[0], accuracy: 1e-6,
                        "during relayout the arrow x must follow the animated line endpoint")
@@ -223,6 +222,7 @@ final class ZZMarkerTests: XCTestCase {
                        "during relayout the arrow must follow the animated line endpoint")
 
         _ = clip.step(1000, 500)
+        _ = view.zr.storage.getDisplayList(true)   // a frame: `ECLine.beforeUpdate`
         let end = line.pointAt(1)
         XCTAssertEqual(arrow.x, end[0], accuracy: 1e-6,
                        "at animation end the arrow x must reach the final line endpoint")

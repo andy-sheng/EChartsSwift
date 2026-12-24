@@ -22,20 +22,16 @@ import Foundation
 import ZRenderKit
 
 // import { EChartsExtensionInstallRegisters } from '../../extension';
-//   -> registrar surface owned by the Orchestrate/Integrate driver (same convention as
-//      chart/sankey/sankeyInstall.swift). The stub `EChartsExtensionInstallRegisters`
-//      (coord/axisStatistics.swift) does not yet model `registerVisual` / `registerAction` /
-//      `registerPreprocessor` / `registerSubTypeDefaulter(...)` / `PRIORITY.VISUAL.COMPONENT`, so the
-//      registration is expressed as the INTEGRATION SURFACE below rather than live calls.
+//   -> not used here, see the end of the file.
 // import { VisualMapOption } from './VisualMapModel';          -> VisualMapModel (VisualMapModel.swift).
 // import { PiecewiseVisualMapOption } from './PiecewiseModel'; -> PiecewiseModel (PiecewiseModel.swift).
 // import { ContinuousVisualMapOption } from './ContinuousModel'; -> ContinuousModel (ContinuousModel.swift).
 // import { visualMapActionInfo, visualMapActionHander } from './visualMapAction';
-//   -> sibling visualMapAction.swift (`visualMapActionInfo` / `visualMapActionHander`).
+//   -> visualMapAction.swift (`visualMapActionInfo` / `visualMapActionHander`).
 // import { visualMapEncodingHandlers } from './visualEncoding';
-//   -> sibling visualEncoding.swift (`visualMapEncodingHandlers`).
+//   -> visualEncoding.swift (`visualMapEncodingHandlers`).
 // import { each } from 'zrender/src/core/util';                -> `util.each` (ZRenderKit).
-// import preprocessor from './preprocessor';                   -> sibling preprocessor.swift (`visualMapPreprocessor`).
+// import preprocessor from './preprocessor';                   -> visualMapPreprocessor.swift.
 
 // let installed = false;
 // export default function installCommon(registers: EChartsExtensionInstallRegisters) {
@@ -67,20 +63,5 @@ import ZRenderKit
 //     registers.registerPreprocessor(preprocessor);
 // }
 //
-// registration boilerplate lives in the Orchestrate/Integrate driver (ECharts.swift), not this
-//   file (same convention as chart/sankey/sankeyInstall.swift). The `installed`-once guard is a JS
-//   module singleton; in Swift the driver should call each registration exactly once. The subtype
-//   defaulter is the SAME logic as `visualMapSubTypeDefaulter` (typeDefaulter.swift) — do not duplicate
-//   it; register that one closure.
-//
-// INTEGRATION SURFACE (for the driver):
-//   1. SubType defaulter:  ComponentModel.registerSubTypeDefaulter("visualMap", visualMapSubTypeDefaulter)
-//                          — i.e. call `registerVisualMapSubTypeDefaulter()` (typeDefaulter.swift). Maps
-//                          the bare `visualMap` option to 'continuous' | 'piecewise'.
-//   2. Action:             registerAction(visualMapActionInfo, visualMapActionHander)  (visualMapAction.swift)
-//                          — 'selectDataRange' / event 'dataRangeSelected' (INTERACTION, DEFERRED body).
-//   3. Visual stages:      for each handler in `visualMapEncodingHandlers` (visualEncoding.swift):
-//                          registerVisual(PRIORITY.VISUAL.COMPONENT, handler)
-//                          — VISUAL priority = COMPONENT, so it runs AFTER each series' own visual stage.
-//   4. Preprocessor:       registerPreprocessor(visualMapPreprocessor)  (preprocessor.swift)
-//                          — array-normalize `visualMap` + `splitList`->`pieces` + piece `start/end`->`min/max`.
+// core/ECharts.swift registers these parts: the subtype defaulter (`registerVisualMapSubTypeDefaulter()`,
+//   typeDefaulter.swift), the action, the visual stage and the preprocessor.

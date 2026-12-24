@@ -23,40 +23,26 @@ import ZRenderKit
 
 // upstream imports:
 //   import * as graphic from '../../util/graphic';                    -> `Rect` is the ZRenderKit shape.
-//     `graphic.traverseElements` not ported; `eachRendered` traverses the group directly.
 //   import { toggleHoverEmphasis } from '../../util/states';          -> `util/states` (util/states.swift);
-//     `toggleHoverEmphasis` is now wired at the cell (see `_renderOnGridLike`, alongside setStatesStylesFromModel).
-//   import HeatmapLayer from './HeatmapLayer';                        -> TODO: canvas-blur
-//     `HeatmapLayer` NOT ported (geo/large-mode only — `_renderOnGeo`, out of the heatmap milestone scope).
+//   import HeatmapLayer from './HeatmapLayer';                        -> HeatmapBlurLayer.swift (sibling).
 //   import * as zrUtil from 'zrender/src/core/util';                 -> stdlib / `util` (ZRenderKit).
 //   import ChartView from '../../view/Chart';                        -> `ChartView` (view/Chart.swift).
 //   import HeatmapSeriesModel, { HeatmapDataItemOption } from './HeatmapSeries';  -> `HeatmapSeriesModel` (sibling).
 //   import type GlobalModel from '../../model/Global';               -> `GlobalModel`.
 //   import type ExtensionAPI from '../../core/ExtensionAPI';         -> `ExtensionAPI`.
 //   import type VisualMapModel from '../../component/visualMap/VisualMapModel';  -> `VisualMapModel`.
-//   import type PiecewiseModel / ContinuousModel;                    -> component/visualMap/{PiecewiseModel,ContinuousModel}.swift (ported; only needed by the deferred geo path).
+//   import type PiecewiseModel / ContinuousModel;                    -> component/visualMap/{PiecewiseModel,ContinuousModel}.swift.
 //   import { GeoLikeCoordSys, isCoordinateSystemType, isGeoLikeCoordSys } from '../../coord/CoordinateSystem';
-//     -> `isCoordinateSystemType` used implicitly via the `as? Cartesian2D` downcast; geo helpers deferred.
+//     -> `as? Cartesian2D` / `is Geo` casts.
 //   import { StageHandlerProgressParams, Dictionary, OptionDataValue } from '../../util/types';  -> util/types.swift.
 //   import type Cartesian2D from '../../coord/cartesian/Cartesian2D'; -> `Cartesian2D`.
-//   import type Calendar from '../../coord/calendar/Calendar';        -> coord/calendar/Calendar.swift (ported; not wired into heatmap yet).
+//   import type Calendar from '../../coord/calendar/Calendar';        -> coord/calendar/Calendar.swift.
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//     -> `labelStyle.setLabelStyle` / `labelStyle.getLabelStatesModels` (label/labelStyle.swift); the
-//        per-cell value label is wired in `_renderOnGridLike` (same pattern as BarView).
+//     -> `labelStyle.setLabelStyle` / `labelStyle.getLabelStatesModels` (label/labelStyle.swift).
 //   import type Element from 'zrender/src/Element';                   -> `Element` (ZRenderKit).
-//   import type Matrix from '../../coord/matrix/Matrix';              -> TODO: `Matrix` coord
-//     (coord/matrix/Matrix.swift) is ported but NOT wired for heatmap yet.
+//   import type Matrix from '../../coord/matrix/Matrix';              -> coord/matrix/Matrix.swift.
 //   import { calcBandWidth } from '../../coord/axisBand';             -> `calcBandWidth` (coord/axisBand.swift).
-//   import { getIncrementalId } from '../../util/model';              -> TODO: `getIncrementalId`
-//     is ported (util/modelUtil.swift) but heatmap's incremental-id use rides the deferred progressive pipeline.
-//
-// PORT SCOPE (per the heatmap milestone): the CARTESIAN2D colored-Rect path of `_renderOnGridLike` is the
-//   deliverable. One `Rect` per data item is placed at the cell (centered on `coord.dataToPoint([x, y])`,
-//   sized to the axis band width/height + 0.5px), FILLED with the per-datum color the visualMap encoding
-//   already wrote into the item visual `style` (visual/style + component/visualMap/visualEncoding →
-//   `data.getItemVisual(idx, 'style')`). The blurred canvas `HeatmapLayer` (`_renderOnGeo`) and the
-//   large/progressive path are deferred (note); the matrix/calendar coord branches are not wired for heatmap
-//   yet (the coord systems themselves are ported: coord/matrix/Matrix.swift, coord/calendar/Calendar.swift).
+//   import { getIncrementalId } from '../../util/model';              -> `model.getIncrementalId` (util/modelUtil.swift).
 
 // upstream: function getIsInContinuousRange(dataExtent, range) { ... }
 //   Returns a predicate over a NORMALIZED value (0..1): true iff it lands inside the visualMap
@@ -157,11 +143,8 @@ open class HeatmapView: ChartView {
         // if (__DEV__) { if (!visualMapOfThisSeries) { throw new Error('Heatmap must use with visualMap'); } }
         if __DEV__ {
             if visualMapOfThisSeries == nil {
-                // Swift `render` cannot throw; reproduce the dev-only guard with an assertion (traps in
-                //   debug, no-op in release). Return after so nothing is drawn (the encoding never ran,
-                //   so items have no color — matching upstream aborting on the throw).
-                assertionFailure("Heatmap must use with visualMap")
-                return
+                // Go on as the production build of upstream does: the cells get the color of the series.
+                log.error("Heatmap must use with visualMap", true)
             }
         }
 
@@ -171,187 +154,21 @@ open class HeatmapView: ChartView {
         // const coordSys = seriesModel.coordinateSystem;
         // if (coordSys.type === 'cartesian2d' || 'calendar' || 'matrix') { this._renderOnGridLike(...); }
         // else if (isGeoLikeCoordSys(coordSys)) { this._renderOnGeo(...); }
-        if seriesModel.coordinateSystem is Cartesian2D {
-            // NOTE: the cartesian path does NOT `group.removeAll()` up front — it morphs the persistent
-            //   cell rects when the cell count is unchanged (see `_renderOnGridLike`), and only wipes on a
-            //   rebuild (cell-count change / first render).
+        let coordSys = seriesModel.coordinateSystem
+        if coordSys is Cartesian2D {
+            // `_renderOnGridLike` empties the group itself on this path, unless it can reuse
+            //   the cells of the last render.
+            self._renderOnGridLike(seriesModel, api, 0, seriesModel.getData().count(), false)
+            return
+        }
+
+        _ = self.group.removeAll()
+        self._resetCellState()
+        if coordSys is Calendar || coordSys is Matrix {
             self._renderOnGridLike(seriesModel, api, 0, seriesModel.getData().count(), false)
         }
-        else if let calendar = seriesModel.coordinateSystem as? Calendar {
-            // Non-cartesian branches rebuild fresh: wipe the group and drop the cartesian cell state.
-            _ = self.group.removeAll()
-            self._resetCellState()
-            self._renderOnCalendar(seriesModel, calendar)
-        }
-        else if let geo = seriesModel.coordinateSystem as? Geo {
-            _ = self.group.removeAll()
-            self._resetCellState()
-            // else if (isGeoLikeCoordSys(coordSys)) { this._renderOnGeo(coordSys, seriesModel, vm, api); }
-            if let vm = visualMapOfThisSeries {
-                self._renderOnGeo(geo, seriesModel, vm, api)
-            }
-        }
-        else if let matrix = seriesModel.coordinateSystem as? Matrix {
-            _ = self.group.removeAll()
-            self._resetCellState()
-            self._renderOnMatrix(seriesModel, matrix)
-        }
-        else {
-            // TODO: coord systems other than cartesian2d/calendar/geo/matrix not wired.
-            _ = self.group.removeAll()
-            self._resetCellState()
-        }
-    }
-
-    // Matrix heatmap: one visualMap-colored cell Rect per datum, filling the matrix cell returned by
-    //   `matrix.dataToLayout([xLocator, yLocator]).rect`. The grid-like analog of `_renderOnCalendar`
-    //   (the matrix cell rect replaces the calendar day cell). Matrix dims are ['x','y','value'].
-    private func _renderOnMatrix(_ seriesModel: SeriesModel, _ matrix: Matrix) {
-        let group = self.group
-        let data = seriesModel.getData()
-        let dataDimX = data.mapDimension("x")!
-        let dataDimY = data.mapDimension("y")!
-        var borderRadius = seriesModel.get(["itemStyle", "borderRadius"])
-
-        // Hover wiring params (shared grid-like state block, as in _renderOnCalendar).
-        var stateModel: Model = seriesModel
-        var emphasisModel = seriesModel.getModel(["emphasis"])
-        var focus: InnerFocus? = emphasisModel.get("focus")
-        var blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        var emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-
-        for idx in 0..<data.count() {
-            let xVal = data.get(dataDimX, idx)
-            let yVal = data.get(dataDimY, idx)
-            let layout = matrix.dataToLayout([xVal as Any, yVal as Any])
-            guard let cell = layout.rect,
-                  cell.x.isFinite, cell.y.isFinite, cell.width.isFinite, cell.height.isFinite,
-                  cell.width != 0, cell.height != 0 else { continue }
-
-            if data.hasItemOption {
-                let itemModel = data.getItemModel(idx)
-                stateModel = itemModel
-                emphasisModel = itemModel.getModel(["emphasis"])
-                focus = emphasisModel.get("focus")
-                blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-                emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-                borderRadius = itemModel.get(["itemStyle", "borderRadius"])
-            }
-
-            var shape = RectShape()
-            shape.x = cell.x
-            shape.y = cell.y
-            shape.width = cell.width
-            shape.height = cell.height
-            if let r = heatmapRectRadius(borderRadius) { shape.r = r }
-
-            // upstream (HeatmapView.ts:266-270): `new graphic.Rect({ z2: 1, shape, style })`.
-            let rect = Rect(["shape": shape as PathShape])
-            rect.z2 = 1
-            let cellStyle = heatmapStyleFromDict(data.getItemVisual(idx, "style"))
-
-            // upstream (HeatmapView.ts:313-327): the per-cell value label — the shared grid-like block
-            //   applies setLabelStyle to matrix cells too (rawValue[2] coerced to a string, else '-').
-            let labelStatesModels = labelStyle.getLabelStatesModels(stateModel)
-            var defaultLabelText = "-"
-            if let rawArr = seriesModel.getRawValue(Double(idx)) as? [Any],
-               rawArr.count > 2,
-               !(rawArr[2] is NSNull),
-               let s = format._strOrNil(rawArr[2]) {
-                defaultLabelText = s
-            }
-            var labelOpt = SetLabelStyleOpt()
-            labelOpt.labelFetcher = seriesModel
-            labelOpt.labelDataIndex = Double(idx)
-            labelOpt.defaultOpacity = cellStyle.opacity
-            labelOpt.defaultText = defaultLabelText
-            labelStyle.setLabelStyle(rect, labelStatesModels, labelOpt)
-
-            rect.useStyle(cellStyle)
-            rect.name = "item"
-            states.setStatesStylesFromModel(rect, stateModel)
-            states.toggleHoverEmphasis(rect, focus, blurScope, emphasisDisabled)
-            _ = group.add(rect)
-            data.setItemGraphicEl(idx, rect)
-        }
-    }
-
-    // Calendar heatmap: one visualMap-colored cell Rect per datum, sized to the calendar cell and
-    //   centered on `calendar.dataToPoint(date)`. (The cartesian _renderOnGridLike equivalent for the
-    //   calendar coord — the day cell replaces the x/y band cell.)
-    private func _renderOnCalendar(_ seriesModel: SeriesModel, _ calendar: Calendar) {
-        let group = self.group
-        let data = seriesModel.getData()
-        let dateDim = data.getDimension(0)   // dim 0 = the date/time value
-        var borderRadius = seriesModel.get(["itemStyle", "borderRadius"])
-
-        // Hover wiring params (upstream shares the _renderOnGridLike state block; HeatmapView.ts:202-210).
-        var stateModel: Model = seriesModel
-        var emphasisModel = seriesModel.getModel(["emphasis"])
-        var focus: InnerFocus? = emphasisModel.get("focus")
-        var blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        var emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-
-        for idx in 0..<data.count() {
-            // upstream (HeatmapView.ts:277-281): const layout = coordSys.dataToLayout([data.get(dim, idx)]);
-            //   const shape = layout.contentRect || layout.rect;  (contentRect is the day cell shrunk
-            //   inward by lineWidth/2, honoring the calendar's cell gap — the old dataToPoint±cellSize/2
-            //   ignored that gap). `nil as Bool?` + the non-optional result pin the concrete date overload
-            //   (mirrors the CoordinateSystem witness bridge in Calendar.swift).
-            let layout: CoordinateSystemDataLayout =
-                calendar.dataToLayout(data.get(dateDim, idx) as OptionDataValueDate?, nil as Bool?)
-            guard let cell = layout.contentRect ?? layout.rect,
-                  cell.x.isFinite, cell.y.isFinite else { continue }
-
-            if data.hasItemOption {
-                // Per-item re-read (upstream HeatmapView.ts:290-308 — the shared grid-like state block).
-                let itemModel = data.getItemModel(idx)
-                stateModel = itemModel
-                emphasisModel = itemModel.getModel(["emphasis"])
-                focus = emphasisModel.get("focus")
-                blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-                emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-                borderRadius = itemModel.get(["itemStyle", "borderRadius"])
-            }
-
-            var shape = RectShape()
-            shape.x = cell.x
-            shape.y = cell.y
-            shape.width = cell.width
-            shape.height = cell.height
-            if let r = heatmapRectRadius(borderRadius) { shape.r = r }
-
-            // upstream (HeatmapView.ts:282-286): new graphic.Rect({ z2: 1, shape, style })
-            let rect = Rect(["shape": shape as PathShape])
-            rect.z2 = 1
-            // Upstream creates calendar cells directly at their final style; entrance animation, when
-            // present, is coordinated at a higher level rather than as a per-cell opacity fade.
-            let cellStyle = heatmapStyleFromDict(data.getItemVisual(idx, "style"))
-
-            // upstream (HeatmapView.ts:313-327): the per-cell value label — the shared grid-like block
-            //   applies setLabelStyle to calendar cells too (rawValue[2] coerced to a string, else '-').
-            let labelStatesModels = labelStyle.getLabelStatesModels(stateModel)
-            var defaultLabelText = "-"
-            if let rawArr = seriesModel.getRawValue(Double(idx)) as? [Any],
-               rawArr.count > 2,
-               !(rawArr[2] is NSNull),
-               let s = format._strOrNil(rawArr[2]) {
-                defaultLabelText = s
-            }
-            var labelOpt = SetLabelStyleOpt()
-            labelOpt.labelFetcher = seriesModel
-            labelOpt.labelDataIndex = Double(idx)
-            labelOpt.defaultOpacity = cellStyle.opacity
-            labelOpt.defaultText = defaultLabelText
-            labelStyle.setLabelStyle(rect, labelStatesModels, labelOpt)
-
-            rect.useStyle(cellStyle)
-            rect.name = "item"
-            // upstream (HeatmapView.ts:329-333): the calendar cell gets the same hover wiring.
-            states.setStatesStylesFromModel(rect, stateModel)
-            states.toggleHoverEmphasis(rect, focus, blurScope, emphasisDisabled)
-            _ = group.add(rect)
-            data.setItemGraphicEl(idx, rect)
+        else if let geo = coordSys as? Geo, let visualMapOfThisSeries = visualMapOfThisSeries {
+            self._renderOnGeo(geo, seriesModel, visualMapOfThisSeries, api)
         }
     }
 
@@ -372,33 +189,23 @@ open class HeatmapView: ChartView {
         let seriesModel = seriesModel as! HeatmapSeriesModel
         // const coordSys = seriesModel.coordinateSystem;
         // if (coordSys) { if (isGeoLikeCoordSys) { this.render(...); } else { ...; this._renderOnGridLike(...); } }
-        if seriesModel.coordinateSystem is Cartesian2D {
+        guard let coordSys = seriesModel.coordinateSystem else { return }
+        // geo does not support incremental rendering?
+        if coordSys is Geo {
+            self.render(seriesModel, ecModel, api, payload)
+        }
+        else {
             self._progressiveEls = []
             // params.start/.end are `Double` (TaskProgressParams); the grid loop indexes `Int`.
             self._renderOnGridLike(seriesModel, api, Int(params.start), Int(params.end), true)
         }
-        else {
-            // TODO: geo incremental → `this.render(...)`; matrix/calendar not wired.
-        }
     }
 
-    // upstream: eachRendered(cb) { graphic.traverseElements(this._progressiveEls || this.group, cb); }
     open override func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // TODO: `util/graphic.traverseElements` not ported. When `_progressiveEls` exists, visit each
-        //   (incremental mode); otherwise traverse the group via `Group.traverse` (children only — same
-        //   note as BarView.eachRendered / view/Chart.swift).
-        if let progressiveEls = self._progressiveEls {
-            for el in progressiveEls {
-                _ = cb(el)
-            }
-        }
-        else {
-            self.group.traverse(cb)
-        }
+        traverseElements(self._progressiveEls ?? [self.group], cb)
     }
 
     // upstream: _renderOnGridLike(seriesModel, api, start, end, useIncremental?) { ... }
-    //   Only the CARTESIAN2D branch is ported (matrix/calendar deferred).
     func _renderOnGridLike(
         _ seriesModel: HeatmapSeriesModel,
         _ api: ExtensionAPI,
@@ -408,251 +215,259 @@ open class HeatmapView: ChartView {
     ) {
         // const coordSys = seriesModel.coordinateSystem as Cartesian2D | Calendar | Matrix;
         // const isCartesian2d = isCoordinateSystemType<Cartesian2D>(coordSys, 'cartesian2d');
-        guard let coordSys = seriesModel.coordinateSystem as? Cartesian2D else {
-            // TODO: matrix/calendar `_renderOnGridLike` branches not wired for heatmap.
-            return
-        }
+        // const isMatrix = isCoordinateSystemType<Matrix>(coordSys, 'matrix');
+        let cartesian = seriesModel.coordinateSystem as? Cartesian2D
+        let matrix = seriesModel.coordinateSystem as? Matrix
+        let calendar = seriesModel.coordinateSystem as? Calendar
+        // let width; let height; let xAxisExtent; let yAxisExtent;
+        var width = Double.nan
+        var height = Double.nan
+        var xAxisExtent: [Double] = [Double.nan, Double.nan]
+        var yAxisExtent: [Double] = [Double.nan, Double.nan]
 
-        // if (isCartesian2d) { ... }
-        // const xAxis = coordSys.getAxis('x'); const yAxis = coordSys.getAxis('y');
-        let xAxis = coordSys.getAxis("x")!
-        let yAxis = coordSys.getAxis("y")!
+        if let cartesian = cartesian {
+            // const xAxis = coordSys.getAxis('x'); const yAxis = coordSys.getAxis('y');
+            guard let xAxis = cartesian.getAxis("x"), let yAxis = cartesian.getAxis("y") else { return }
 
-        if __DEV__ {
-            // if (!(xAxis.type === 'category' && yAxis.type === 'category')) throw 'two category axes'
+            // upstream throws in the development build. Its production build goes on; without a band the cells
+            //   get no geometry, so the series is left out here, see PORTING.md §15.
             if !(xAxis.type == "category" && yAxis.type == "category") {
-                assertionFailure("Heatmap on cartesian must have two category axes")
+                if __DEV__ {
+                    log.error("Heatmap on cartesian must have two category axes")
+                }
+                _ = self.group.removeAll()
+                self._resetCellState()
+                return
             }
-            // if (!(xAxis.onBand && yAxis.onBand)) throw 'two axes with boundaryGap true'
-            if !(xAxis.onBand && yAxis.onBand) {
-                assertionFailure("Heatmap on cartesian must have two axes with boundaryGap true")
+            if __DEV__ {
+                if !(xAxis.onBand && yAxis.onBand) {
+                    log.error("Heatmap on cartesian must have two axes with boundaryGap true")
+                }
             }
-        }
 
-        // add 0.5px to avoid the gaps
-        // width = calcBandWidth(xAxis).w + .5;  height = calcBandWidth(yAxis).w + .5;
-        let width = calcBandWidth(xAxis).w + 0.5
-        let height = calcBandWidth(yAxis).w + 0.5
-        // xAxisExtent = xAxis.scale.getExtent();  yAxisExtent = yAxis.scale.getExtent();
-        let xAxisExtent = xAxis.scale.getExtent()
-        let yAxisExtent = yAxis.scale.getExtent()
+            // add 0.5px to avoid the gaps
+            // width = calcBandWidth(xAxis).w + .5;  height = calcBandWidth(yAxis).w + .5;
+            width = calcBandWidth(xAxis).w + 0.5
+            height = calcBandWidth(yAxis).w + 0.5
+            // xAxisExtent = xAxis.scale.getExtent();  yAxisExtent = yAxis.scale.getExtent();
+            xAxisExtent = xAxis.scale.getExtent()
+            yAxisExtent = yAxis.scale.getExtent()
+        }
 
         let group = self.group
         let data = seriesModel.getData()
 
-        // ── Morph decision (L5 transition fidelity, cartesian only) ──────────────────────────────
-        //   A full (non-incremental) render REUSES the persistent per-cell rects when the cell count is
-        //   unchanged (a merge-mode value change → same cells, new colors). Then per cell the fill (and
-        //   geometry, if the grid resized) is `updateProps`-morphed toward its new value. Otherwise (first
-        //   render, cell-count change, or incremental) rebuild fresh: wipe the group and drop the state.
-        let canMorph = !useIncremental && !self._cellRects.isEmpty && self._prevCellCount == data.count()
-        if !useIncremental && !canMorph {
+        // upstream creates every cell again. Here a full render on a cartesian keeps the rects
+        //   of the last one when the number of items is the same (a merge that only changes values), so
+        //   that the colour, and the geometry after a resize, change with the update animation.
+        let canMorph = cartesian != nil && !useIncremental
+            && !self._cellRects.isEmpty && self._prevCellCount == data.count()
+        if cartesian != nil && !useIncremental && !canMorph {
             _ = group.removeAll()
             self._cellRects = [:]
         }
 
-        // upstream reads the emphasis/blur/select item styles + focus/blurScope/emphasisDisabled here
-        //   (HeatmapView.ts:202-210). The three per-state style bags are applied via
-        //   `setStatesStylesFromModel` at the cell (mirrors BarView.updateStyle).
-        //   `getLabelStatesModels` is read per cell (from `stateModel`) with the label block below.
+        // upstream reads the emphasis/blur/select item styles here; they are applied by
+        //   `setStatesStylesFromModel(rect, stateModel)` below.
         var stateModel: Model = seriesModel
-        var emphasisModel = seriesModel.getModel(["emphasis"])
-        var focus: InnerFocus? = emphasisModel.get("focus")
-        var blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        var emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-
         // let borderRadius = seriesModel.get(['itemStyle', 'borderRadius']);
         var borderRadius = seriesModel.get(["itemStyle", "borderRadius"])
+        // let labelStatesModels = getLabelStatesModels(seriesModel);
+        var labelStatesModels = labelStyle.getLabelStatesModels(seriesModel)
+        // const emphasisModel = seriesModel.getModel('emphasis');
+        let emphasisModel = seriesModel.getModel(["emphasis"])
+        var focus: InnerFocus? = emphasisModel.get("focus")
+        var blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
+        var emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
 
-        // const dataDims = isCartesian2d ? [mapDimension('x'), mapDimension('y'), mapDimension('value')] : ...
-        // POTENTIAL-BUG: `mapDimension` is force-unwrapped — faithful to upstream's optimistic typing (a
-        //   valid heatmap always has x/y/value dims), but a malformed series would SIGTRAP here instead of
-        //   the JS `undefined` no-op. Left as-is to mirror upstream; guard only if a crash is observed.
-        let dataDimX = data.mapDimension("x")!
-        let dataDimY = data.mapDimension("y")!
-        let dataDimValue = data.mapDimension("value")!
+        // const dataDims = (isCartesian2d || isMatrix) ? [mapDimension('x'), mapDimension('y'), mapDimension('value')]
+        //     : [mapDimension('time'), mapDimension('value')];
+        // The dimensions come from the data: without data, or with too short items, some are missing. A
+        //   missing dimension reads as `undefined`, as in upstream.
+        let dataDims: [DimensionName?] = (cartesian != nil || matrix != nil)
+            ? [
+                data.mapDimension("x"),
+                data.mapDimension("y"),
+                data.mapDimension("value")
+            ]
+            : [
+                data.mapDimension("time"),
+                data.mapDimension("value")
+            ]
+        func getValue(_ dimIdx: Int, _ idx: Int) -> Any? {
+            return dataDims[dimIdx].flatMap { data.get($0, idx) }
+        }
 
+        // A reused group has other cells than before.
+        var cellsChanged = false
         // for (let idx = start; idx < end; idx++) { ... }
-        var idx = start
-        while idx < end {
+        for idx in stride(from: start, to: end, by: 1) {
             // const style = data.getItemVisual(idx, 'style');
-            let style = data.getItemVisual(idx, "style")
+            // note (language diff): the item visual 'style' is a `[String: Any]` bag; `barStyleFromDict`
+            //   turns it into the typed style of a path.
+            let style = barStyleFromDict(data.getItemVisual(idx, "style"))
+            let shape: RectLike
+            let z2: Double
 
-            // isCartesian2d branch:
-            // const dataDimX = data.get(dataDims[0], idx); const dataDimY = data.get(dataDims[1], idx);
-            let xVal = heatmapToNumber(data.get(dataDimX, idx))
-            let yVal = heatmapToNumber(data.get(dataDimY, idx))
-            let value = heatmapToNumber(data.get(dataDimValue, idx))
+            if let cartesian = cartesian {
+                let dataDimX = number.numberOrNaN(getValue(0, idx))
+                let dataDimY = number.numberOrNaN(getValue(1, idx))
 
-            // Ignore empty data and out of extent data
-            // if (isNaN(value) || isNaN(x) || isNaN(y) || x < xExtent[0] || x > xExtent[1]
-            //     || y < yExtent[0] || y > yExtent[1]) continue;
-            if value.isNaN
-                || xVal.isNaN
-                || yVal.isNaN
-                || xVal < xAxisExtent[0]
-                || xVal > xAxisExtent[1]
-                || yVal < yAxisExtent[0]
-                || yVal > yAxisExtent[1] {
-                // On morph, a cell that WAS valid but is now empty/out-of-extent must be removed so it
-                //   doesn't linger with its old color.
-                if let old = self._cellRects[idx] {
-                    _ = group.remove(old)
-                    self._cellRects[idx] = nil
+                // Ignore empty data and out of extent data
+                if number.numberOrNaN(getValue(2, idx)).isNaN
+                    || dataDimX.isNaN
+                    || dataDimY.isNaN
+                    || dataDimX < xAxisExtent[0]
+                    || dataDimX > xAxisExtent[1]
+                    || dataDimY < yAxisExtent[0]
+                    || dataDimY > yAxisExtent[1] {
+                    // A reused cell that has no value any more goes away.
+                    if canMorph, self._cellRects.removeValue(forKey: idx) != nil { cellsChanged = true }
+                    continue
                 }
-                idx += 1
-                continue
+
+                // const point = coordSys.dataToPoint([dataDimX, dataDimY]);
+                let point = cartesian.dataToPoint([dataDimX, dataDimY] as [ScaleDataValue])
+                shape = BoundingRect(point[0] - width / 2, point[1] - height / 2, width, height)
+                z2 = 0
+            }
+            else if let matrix = matrix {
+                // const shape = coordSys.dataToLayout([data.get(dataDims[0], idx), data.get(dataDims[1], idx)]).rect;
+                // if (zrUtil.eqNaN(shape.x)) { continue; }
+                guard let rect = matrix.dataToLayout([getValue(0, idx) as Any, getValue(1, idx) as Any]).rect,
+                      !rect.x.isNaN, !rect.y.isNaN else {
+                    continue
+                }
+                shape = rect
+                z2 = 1
+            }
+            else if let calendar = calendar { // Calendar
+                // Ignore empty data
+                if number.numberOrNaN(getValue(1, idx)).isNaN {
+                    continue
+                }
+                // const layout = coordSys.dataToLayout([data.get(dataDims[0], idx)]);
+                // const shape = layout.contentRect || layout.rect;
+                // The result type and `nil as Bool?` select the overload that takes a date.
+                let layout: CoordinateSystemDataLayout =
+                    calendar.dataToLayout(getValue(0, idx) as OptionDataValueDate?, nil as Bool?)
+                guard let rect = layout.contentRect ?? layout.rect,
+                      !rect.x.isNaN, !rect.y.isNaN else {
+                    continue
+                }
+                shape = rect
+                z2 = 1
+            }
+            else {
+                return
             }
 
-            // const point = coordSys.dataToPoint([dataDimX, dataDimY]);
-            let point = coordSys.dataToPoint([xVal, yVal] as [ScaleDataValue])
-
-            // Optimization for large dataset — if (data.hasItemOption) re-read per-item styles/borderRadius.
+            // Optimization for large dataset
             if data.hasItemOption {
-                // upstream (HeatmapView.ts:290-308): per-item re-read of the emphasis params + state
-                //   styles (`stateModel` feeds setStatesStylesFromModel below).
                 let itemModel = data.getItemModel(idx)
+                let emphasisModel = itemModel.getModel("emphasis")
                 stateModel = itemModel
-                emphasisModel = itemModel.getModel(["emphasis"])
+
+                // Each item value struct in the data would be firstly
+                // {
+                //     itemStyle: { borderRadius: [30, 30] },
+                //     value: [2022, 02, 22]
+                // }
+                borderRadius = itemModel.get(["itemStyle", "borderRadius"])
+
                 focus = emphasisModel.get("focus")
                 blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-                emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
-                // borderRadius = itemModel.get(['itemStyle', 'borderRadius']);
-                borderRadius = itemModel.get(["itemStyle", "borderRadius"])
+                emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
+
+                labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
             }
 
-            // Cell geometry (grid position fixed by the coord; band width/height + 0.5px).
-            let cellX = point[0] - width / 2
-            let cellY = point[1] - height / 2
+            // rect.shape.r = borderRadius;
+            let r = borderRadius == nil ? nil : barRectRadiusFromOption(borderRadius)
 
-            // el.useStyle(style) — the fill color the visualMap encoding wrote + the itemStyle border.
-            // note (language diff): the item visual 'style' is a `[String: Any]` bag (visual/style.swift); ZRenderKit
-            //   `useStyle` takes a typed `PathStyleProps`. `heatmapStyleFromDict` bridges the common paint
-//   keys (fill/stroke/lineWidth/opacity/decal/...) — same bridge as BarView.
-            let cellStyle = heatmapStyleFromDict(style)
-            let finalOpacity = cellStyle.opacity ?? 1
-            // Extract the visualMap-encoded fill as a color STRING (the shape the Animator's color-tween
-            //   path consumes) so it can be morphed via `updateProps({style:{fill:...}})`.
-            let fillColorStr: String? = { if case let .string(s)? = cellStyle.fill { return s }; return nil }()
-
-            if canMorph, let rect = self._cellRects[idx] {
-                // ── MORPH the reused cell (merge-mode value change) ──────────────────────────────────
-                //   For heatmap the meaningful transition is the FILL COLOR (and geometry if the grid
-                //   resized). Apply the non-animated paint keys (stroke/lineWidth/borderRadius) instantly
-                //   while PRESERVING the current fill/opacity, then `updateProps` tweens fill (current →
-                //   new visualMap color), opacity, and the rect geometry to the new value.
-                var instantStyle = cellStyle
-                instantStyle.fill = rect.pathStyle?.fill        // keep current color — animate it below
-                instantStyle.opacity = rect.pathStyle?.opacity  // keep current opacity — animate it below
+            let rect: Rect
+            if canMorph, let old = self._cellRects[idx] {
+                rect = old
+                states.resetKeptElement(rect)
+                // Everything that is not animated takes its new value now; a colour, opacity and geometry
+                //   start from the current one.
+                var instantStyle = style
+                var styleProps: [String: Any] = ["opacity": style.opacity ?? 1]
+                instantStyle.opacity = rect.pathStyle?.opacity
+                // The animator takes a colour as a string.
+                if case let .string(fill)? = style.fill {
+                    instantStyle.fill = rect.pathStyle?.fill
+                    styleProps["fill"] = fill
+                }
                 rect.useStyle(instantStyle)
-                // Corner radii are not tweened (RectShape.animationSet omits `r`); set instantly on the
-                //   shape struct (setShape(key,value) is a no-op for typed shapes, so mutate + replace).
                 if var rectShape = rect.shape as? RectShape {
-                    rectShape.r = heatmapRectRadius(borderRadius)
+                    rectShape.r = r
                     _ = rect.setShape(rectShape)
                 }
 
-                var styleProps: [String: Any] = ["opacity": finalOpacity]
-                if let fc = fillColorStr { styleProps["fill"] = fc }
                 updateProps(
                     rect,
                     [
-                        "shape": ["x": cellX, "y": cellY, "width": width, "height": height] as [String: Any],
+                        "shape": [
+                            "x": shape.x, "y": shape.y, "width": shape.width, "height": shape.height
+                        ] as [String: Any],
                         "style": styleProps
                     ],
                     seriesModel, idx
                 )
-                // Upstream re-applies setLabelStyle on every render, including a visualMap range
-                // update. The reused-cell morph path used to skip it, so an outOfRange cell reached
-                // opacity 0 while its attached value label retained the previous opacity 1.
-                let labelStatesModels = labelStyle.getLabelStatesModels(stateModel)
-                var defaultLabelText = "-"
-                if let rawArr = seriesModel.getRawValue(Double(idx)) as? [Any],
-                   rawArr.count > 2,
-                   !(rawArr[2] is NSNull),
-                   let s = format._strOrNil(rawArr[2]) {
-                    defaultLabelText = s
-                }
-                var labelOpt = SetLabelStyleOpt()
-                labelOpt.labelFetcher = seriesModel
-                labelOpt.labelDataIndex = Double(idx)
-                labelOpt.defaultOpacity = cellStyle.opacity
-                labelOpt.defaultText = defaultLabelText
-                labelStyle.setLabelStyle(rect, labelStatesModels, labelOpt)
-                // Keep the reused cell's hover wiring current (upstream re-runs the state block each
-                //   render pass — HeatmapView.ts:329-333).
-                states.setStatesStylesFromModel(rect, stateModel)
-                states.toggleHoverEmphasis(rect, focus, blurScope, emphasisDisabled)
-                // upstream (HeatmapView.ts:335): keep the reused cell's incremental id current. The morph
-                //   path is full-render only (canMorph requires !useIncremental), so this is seriesIndex + 2.
-                rect.incremental = model.getIncrementalId(seriesModel, useIncremental ? true : nil)
-                data.setItemGraphicEl(idx, rect)
-                idx += 1
-                continue
+            }
+            else {
+                // rect = new graphic.Rect({ z2, shape, style });
+                var rectShape = RectShape()
+                rectShape.x = shape.x
+                rectShape.y = shape.y
+                rectShape.width = shape.width
+                rectShape.height = shape.height
+                rectShape.r = r
+                rect = Rect(["shape": rectShape as PathShape])
+                rect.z2 = z2
+                rect.useStyle(style)
+                // Name the cell 'item' (as PieView/BarView/FunnelView do; upstream leaves it unset).
+                rect.name = "item"
             }
 
-            // ── BUILD a fresh cell (first render / rebuild / newly-valid cell on morph) ───────────────
-            // rect = new graphic.Rect({ shape: { x, y, width, height }, style });
-            var shape = RectShape()
-            shape.x = cellX
-            shape.y = cellY
-            shape.width = width
-            shape.height = height
-            // rect.shape.r = borderRadius;
-            if let r = heatmapRectRadius(borderRadius) {
-                shape.r = r
+            // const rawValue = seriesModel.getRawValue(idx) as OptionDataValue[];
+            var defaultText = "-"
+            // if (rawValue && rawValue[2] != null) { defaultText = rawValue[2] + ''; }
+            if let rawValue = seriesModel.getRawValue(Double(idx)) as? [Any],
+               rawValue.count > 2,
+               let text = format._strOrNil(rawValue[2]) {
+                defaultText = text
             }
 
-            let rect = Rect(["shape": shape as PathShape])
-
-            // upstream (HeatmapView.ts:308-327): setLabelStyle(...) — the value label on each cell.
-            //   `labelStatesModels` comes from `stateModel` (the seriesModel, or the itemModel when
-            //   `hasItemOption`), matching upstream's getLabelStatesModels(seriesModel|itemModel).
-            //   defaultText = the raw value dim `rawValue[2]` coerced to a string (JS `rawValue[2] + ''`
-            //   == format._strOrNil), falling back to '-'. -> labelStyle + dataFormat.getRawValue ported.
-            let labelStatesModels = labelStyle.getLabelStatesModels(stateModel)
-            var defaultLabelText = "-"
-            if let rawArr = seriesModel.getRawValue(Double(idx)) as? [Any],
-               rawArr.count > 2,
-               !(rawArr[2] is NSNull),
-               let s = format._strOrNil(rawArr[2]) {
-                defaultLabelText = s
-            }
             var labelOpt = SetLabelStyleOpt()
             labelOpt.labelFetcher = seriesModel
             labelOpt.labelDataIndex = Double(idx)
-            labelOpt.defaultOpacity = cellStyle.opacity
-            labelOpt.defaultText = defaultLabelText
+            labelOpt.defaultOpacity = style.opacity
+            labelOpt.defaultText = defaultText
             labelStyle.setLabelStyle(rect, labelStatesModels, labelOpt)
 
-            // Upstream HeatmapView creates cells at their final style. It has no per-cell entrance
-            // fade; adding one made calendar/matrix/cartesian heatmaps animate while echarts.js is
-            // static, and was especially expensive below the progressive threshold.
-            rect.useStyle(cellStyle)
-
-            // Name the cell 'item' (matches PieView/BarView/FunnelView per-datum element name; upstream
-            //   leaves it unset — a harmless, non-load-bearing addition for hit-testing/debug parity).
-            rect.name = "item"
-
-            // upstream (HeatmapView.ts:329-333): ensureState('emphasis'|'blur'|'select').style +
-            //   toggleHoverEmphasis — the cell's hover wiring (setStatesStylesFromModel covers the three
-            //   ensureState style assignments). TODO: incremental id + hover layer.
+            // rect.ensureState('emphasis').style = emphasisStyle; (blur/select likewise)
             states.setStatesStylesFromModel(rect, stateModel)
+
             states.toggleHoverEmphasis(rect, focus, blurScope, emphasisDisabled)
 
-            // upstream (HeatmapView.ts:335-340): rect.incremental = getIncrementalId(seriesModel, useIncremental);
-            //   if (useIncremental) rect.states.emphasis.hoverLayer = HOVER_LAYER_FOR_INCREMENTAL (=2).
-            //   The port's `useIncremental: Bool` conflates upstream's `undefined` (full render) and `true`;
-            //   both are truthy for getIncrementalId (retrieve2(_, true)), so map false→nil to reproduce the
-            //   default-true result (seriesIndex + 2), while gating the hover layer on the real flag.
+            // rect.incremental = getIncrementalId(seriesModel, useIncremental);
+            // `useIncremental` is `undefined` in a full render upstream, and `nil` stands for it.
             rect.incremental = model.getIncrementalId(seriesModel, useIncremental ? true : nil)
+            // PENDING
             if useIncremental {
-                rect.ensureState("emphasis").hoverLayer = 2
+                // Rect must use hover layer if it's incremental.
+                rect.ensureState("emphasis").hoverLayer = 2   // graphic.HOVER_LAYER_FOR_INCREMENTAL
             }
 
-            _ = group.add(rect)
-            // Persist the cell for a later morph (cartesian full-render path only).
-            if !useIncremental {
+            if canMorph {
+                if rect.parent == nil { cellsChanged = true }
+            }
+            else {
+                _ = group.add(rect)
+            }
+            if cartesian != nil && !useIncremental {
                 self._cellRects[idx] = rect
             }
             // data.setItemGraphicEl(idx, rect);
@@ -662,12 +477,16 @@ open class HeatmapView: ChartView {
             if self._progressiveEls != nil {
                 self._progressiveEls!.append(rect)
             }
-
-            idx += 1
         }
 
-        // Record the DATA count driving the next morph-vs-rebuild decision (full cartesian render only).
-        if !useIncremental {
+        if cellsChanged {
+            // The cells are in the order of the data. One pass, because `remove` and `addBefore` search the children.
+            _ = group.removeAll()
+            for idx in stride(from: start, to: end, by: 1) {
+                _ = group.add(self._cellRects[idx])
+            }
+        }
+        if cartesian != nil && !useIncremental {
             self._prevCellCount = data.count()
         }
     }
@@ -698,10 +517,10 @@ open class HeatmapView: ChartView {
         let hmLayer = self._hmLayer ?? HeatmapLayer()
         self._hmLayer = hmLayer
         // hmLayer.blurSize/pointSize/minOpacity/maxOpacity = seriesModel.get(...)
-        hmLayer.blurSize = heatmapGetNumber(seriesModel.get("blurSize"), 30)
-        hmLayer.pointSize = heatmapGetNumber(seriesModel.get("pointSize"), 20)
-        hmLayer.minOpacity = heatmapGetNumber(seriesModel.get("minOpacity"), 0)
-        hmLayer.maxOpacity = heatmapGetNumber(seriesModel.get("maxOpacity"), 1)
+        hmLayer.blurSize = number.optionNumber(seriesModel.get("blurSize")) ?? 30
+        hmLayer.pointSize = number.optionNumber(seriesModel.get("pointSize")) ?? 20
+        hmLayer.minOpacity = number.optionNumber(seriesModel.get("minOpacity")) ?? 0
+        hmLayer.maxOpacity = number.optionNumber(seriesModel.get("maxOpacity")) ?? 1
 
         // const rect = geo.getViewRect().clone(); rect.applyTransform(geo.getRoamTransform());
         let rect = geo.getViewRect().clone()
@@ -715,20 +534,20 @@ open class HeatmapView: ChartView {
         let y2 = Swift.min(rect.height + rect.y, api.getHeight())
         let width = x2 - x
         let height = y2 - y
+        // A canvas of no or an unknown size stays empty.
+        guard width > 0, height > 0 else { return }
 
         // const dims = [mapDimension('lng'), mapDimension('lat'), mapDimension('value')];
-        let dims: [Any] = [
-            data.mapDimension("lng") as Any,
-            data.mapDimension("lat") as Any,
-            data.mapDimension("value") as Any
-        ]
+        let dims: [Any] = ["lng", "lat", "value"].compactMap { data.mapDimension($0) }
+        // No item is long enough to have a place and a value.
+        guard dims.count == 3 else { return }
 
         // const points = data.mapArray(dims, (lng, lat, value) => { const pt = geo.dataToPoint([lng, lat]);
         //   pt[0] -= x; pt[1] -= y; pt.push(value); return pt; });
         let points: [[Double]] = data.mapArray(dims) { args -> Any? in
-            let lng = heatmapToNumber(args.count > 0 ? args[0] : nil)
-            let lat = heatmapToNumber(args.count > 1 ? args[1] : nil)
-            let value = heatmapToNumber(args.count > 2 ? args[2] : nil)
+            let lng = number.numberOrNaN(args.count > 0 ? args[0] : nil)
+            let lat = number.numberOrNaN(args.count > 1 ? args[1] : nil)
+            let value = number.numberOrNaN(args.count > 2 ? args[2] : nil)
             let pt = geo.dataToPoint([lng, lat] as Any) ?? [0, 0]
             let px = (pt.count > 0 ? pt[0] : 0) - x
             let py = (pt.count > 1 ? pt[1] : 0) - y
@@ -801,82 +620,10 @@ open class HeatmapView: ChartView {
     }
 }
 
-// seriesModel.get(...) option numbers box Int OR Double (INT-vs-DOUBLE trap) — coerce with a default.
-private func heatmapGetNumber(_ v: Any?, _ fallback: Double) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return fallback
-}
-
-// Coerce an option value to `[Double]` (visualMap `range` / a piece `interval`), boxing Int/Double.
+// `[Double]` of an option value (visualMap `range` / a piece `interval`); what is not a number is NaN.
 private func heatmapCoerceDoubleArray(_ v: Any?) -> [Double]? {
-    if let arr = v as? [Double] { return arr }
-    if let arr = v as? [Any] {
-        let nums = arr.map { e -> Double in
-            if let d = e as? Double { return d }
-            if let i = e as? Int { return Double(i) }
-            if let n = e as? NSNumber { return n.doubleValue }
-            return Double.nan
-        }
-        return nums
-    }
-    return nil
+    guard let arr = v as? [Any] else { return nil }
+    return arr.map { number.numberOrNaN($0) }
 }
 
 // export default HeatmapView;  -> `open class HeatmapView` above.
-
-// `data.get(...)` returns `ParsedValue` (Any); numeric heatmap data (and category ordinal numbers) are
-//   stored as `Double`. Mirrors `scatterToNumber` in chart/scatter/ScatterView.swift.
-private func heatmapToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}
-
-// upstream: `rect.shape.r = borderRadius` where borderRadius is `number | number[]`. Bridge the option
-//   value (Int-boxed defaults must not be read as `Double` — see the INT-vs-DOUBLE trap) to `RectRadius`.
-private func heatmapRectRadius(_ v: Any?) -> RectRadius? {
-    if let d = v as? Double { return .number(d) }
-    if let i = v as? Int { return .number(Double(i)) }
-    if let n = v as? NSNumber { return .number(n.doubleValue) }
-    if let arr = v as? [Double] { return .array(arr) }
-    if let arr = v as? [Any] {
-        let nums = arr.compactMap { e -> Double? in
-            if let d = e as? Double { return d }
-            if let i = e as? Int { return Double(i) }
-            if let n = e as? NSNumber { return n.doubleValue }
-            return nil
-        }
-        if nums.count == arr.count { return .array(nums) }
-    }
-    return nil
-}
-
-// note (language diff): `util/graphic`-level `useStyle(dict)` bridge — the item visual 'style' is a `[String: Any]`
-//   bag (visual/style.swift, with the visualMap-encoded `fill`); ZRenderKit `Path.useStyle` takes a typed
-//   `PathStyleProps`. Maps the common paint keys so cells are actually colored. The decal visual stage
-//   stores its generated tiling Pattern in this bag; carry it onto the Path so matrix heatmaps such as
-//   official-matrix-mbti retain their per-cell circle patterns.
-private func heatmapStyleFromDict(_ style: Any?) -> PathStyleProps {
-    var s = PathStyleProps()
-    guard let d = style as? [String: Any] else { return s }
-    // Paint colors are stored as a raw `String`, an EChartsKit `ZRColor`, or a gradient dict; the shared
-    //   `zrPaintFromStyleValue` bridges all three (solid + linear/radial gradient) to a ZRenderKit paint.
-    if let v = zrPaintFromStyleValue(d["fill"]) { s.fill = v }
-    if let v = zrPaintFromStyleValue(d["stroke"]) { s.stroke = v }
-    if let pat = d["decal"] as? ZRenderKit.Pattern { s.decal = pat }
-    if let v = d["opacity"] as? Double { s.opacity = v }
-    if let v = d["fillOpacity"] as? Double { s.fillOpacity = v }
-    if let v = d["strokeOpacity"] as? Double { s.strokeOpacity = v }
-    if let v = d["lineWidth"] as? Double { s.lineWidth = v }
-    if let v = d["lineCap"] as? String { s.lineCap = v }
-    if let v = d["lineJoin"] as? String { s.lineJoin = v }
-    if let v = d["miterLimit"] as? Double { s.miterLimit = v }
-    if let v = d["shadowBlur"] as? Double { s.shadowBlur = v }
-    if let v = d["shadowColor"] as? String { s.shadowColor = v }
-    if let v = d["shadowOffsetX"] as? Double { s.shadowOffsetX = v }
-    if let v = d["shadowOffsetY"] as? Double { s.shadowOffsetY = v }
-    return s
-}

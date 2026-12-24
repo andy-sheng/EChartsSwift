@@ -34,8 +34,7 @@ import ZRenderKit
 //   import * as layoutUtil from '../../util/layout';                      -> `layout.*` (util/layout.swift).
 //   import * as axisHelper from '../../coord/axisHelper';                 -> `axisHelper.*` (coord/axisHelper.swift).
 //   import ParallelAxis from './ParallelAxis';
-//       -> ParallelAxis (sibling ParallelAxis.swift). note: lands this phase — `class ParallelAxis:
-//          Axis` with `axisIndex: Double`, injected `model: ParallelAxisModel`, `coordinateSystem: Parallel`.
+//       -> ParallelAxis (sibling ParallelAxis.swift).
 //   import * as graphic from '../../util/graphic';
 //       -> `graphic.applyTransform([coord,0], m)` maps to `vector.applyTransform(_ v:VectorArray, _ m:)`
 //          (ZRenderKit). `graphic.BoundingRect` -> `LayoutRect` (= BoundingRect).
@@ -43,13 +42,9 @@ import ZRenderKit
 //       -> `number.mathCeil` / `number.mathFloor` / `number.mathMax` / `number.mathMin` / `number.mathPI`
 //          / `number.round` (util/number.swift).
 //   import sliderMove from '../../component/helper/sliderMove';
-//       -> sliderMove (component/helper/sliderMove.swift). note: only used by the DEFERRED
-//          `getSlidedAxisExpandWindow` (axis-drag interaction).
+//       -> sliderMove (component/helper/sliderMove.swift).
 //   import ParallelModel, { COORD_SYS_TYPE_PARALLEL, ParallelLayoutDirection } from './ParallelModel';
 //       -> ParallelModel + COORD_SYS_TYPE_PARALLEL + ParallelLayoutDirection (sibling ParallelModel.swift).
-//          lands this phase — `class ParallelModel: ComponentModel` with `dimensions:
-//          [DimensionName]`, `parallelAxisIndex: [Double]`, `coordinateSystem: Parallel`. Constant
-//          `COORD_SYS_TYPE_PARALLEL = "parallel"`; `typealias ParallelLayoutDirection = String`.
 //   import GlobalModel from '../../model/Global';                         -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                   -> ExtensionAPI.
 //   import { Dictionary, DimensionName, ScaleDataValue } from '../../util/types';
@@ -59,16 +54,12 @@ import ZRenderKit
 //   import ParallelAxisModel, { ParallelActiveState } from './AxisModel';
 //       -> ParallelAxisModel + ParallelActiveState (sibling ParallelAxisModel.swift — named
 //          `ParallelAxisModel.swift`, NOT `AxisModel.swift`, to avoid colliding with coord/cartesian's).
-//          lands this phase; `typealias ParallelActiveState = String` ('normal'|'active'|'inactive').
+//          `typealias ParallelActiveState = String` ('normal'|'active'|'inactive').
 //   import SeriesData from '../../data/SeriesData';                       -> SeriesData (data/SeriesData.swift).
 //   import { scaleCalcNice } from '../axisNiceTicks';
 //       -> scaleCalcNice + ScaleCalcNiceAxisLike (coord/axisNiceTicks.swift).
 //   import { AXIS_EXTENT_INFO_BUILD_FROM_COORD_SYS_UPDATE, scaleRawExtentInfoCreate } from '../scaleRawExtentInfo';
 //       -> scaleRawExtentInfoCreate / AXIS_EXTENT_INFO_BUILD_FROM_COORD_SYS_UPDATE (coord/scaleRawExtentInfo.swift).
-//
-// Static-render scope (CONVENTIONS §5 + task): the layout math + `dataToPoint` polyline mapping are ported
-// in full; the brush / active-interval paths (`eachActiveState`, `hasAxisBrushed`) are ported too. The
-// axis-drag expand-window slide (`getSlidedAxisExpandWindow`) is now ported in full as well (see below).
 
 // upstream: interface ParallelCoordinateSystemLayoutInfo { ... }
 //   Internal data bag → private struct (CONVENTIONS §4).
@@ -162,16 +153,19 @@ public final class Parallel: CoordinateSystemMaster {
     private var _rect: LayoutRect!
 
     // upstream: private _model: ParallelModel;
-    private var _model: ParallelModel
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _model: ParallelModel!
 
     // Inject
     // upstream: name: string;  (assigned by the creator: `coordSys.name = 'parallel_' + idx`).
     public var name: String = ""
     // upstream: model: ParallelModel;  (injected outside — assigned in the creator).
-    //   NOTE: `CoordinateSystemMaster.model` requires `ComponentModel?`; ParallelModel is a
-    //   `ComponentModel` subclass, so this concrete property both stores the model and witnesses that
-    //   requirement (mirroring Single's `model: SingleAxisModel!`).
-    public var model: ParallelModel!
+    // PROTOCOL-WITNESS: `CoordinateSystemMaster.model` is a `ComponentModel?`. A property of the type
+    //   `ParallelModel!` does not witness it, and `coordSys.model` read through the protocol would be nil.
+    public var model: ComponentModel? {
+        get { return self._model }
+        set { self._model = newValue as? ParallelModel }
+    }
 
     // upstream: boxCoordinateSystem?: CoordinateSystem  (CoordinateSystemMaster requirement).
     //   Not used by Parallel; satisfies the protocol (upstream leaves it unset → undefined).
@@ -220,7 +214,7 @@ public final class Parallel: CoordinateSystemMaster {
             // axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel);
             axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel)
             // axis.inverse = axisModel.get('inverse');
-            axis.inverse = (axisModel.get("inverse") as? Bool) ?? false
+            axis.inverse = number.jsTruthy(axisModel.get("inverse"))
 
             // Injection
             axisModel.axis = axis
@@ -280,17 +274,21 @@ public final class Parallel: CoordinateSystemMaster {
     }
 
     // upstream: getRect(): graphic.BoundingRect { return this._rect; }
-    //   upstream returns the concrete `BoundingRect`; a non-optional `-> LayoutRect` witness
-    //   does not satisfy the optional protocol requirement `CoordinateSystemMaster.getRect(): RectLike?`,
-    //   so a Parallel held as the protocol would hit the nil default (mirrors Single/Calendar getRect).
-    //   Accepted: no protocol-typed caller invokes getRect on a Parallel; concrete holders get the real rect.
     public func getRect() -> LayoutRect {
         return self._rect
     }
 
+    // `CoordinateSystemMaster.getRect` for a caller that does not know the class. Swift does not accept
+    //   the method above for it, because the type of its result is not optional.
+    @_disfavoredOverload
+    public func getRect() -> RectLike? {
+        let rect: LayoutRect = self.getRect()
+        return rect
+    }
+
     // upstream: private _makeLayoutInfo(): ParallelCoordinateSystemLayoutInfo { ... }
     private func _makeLayoutInfo() -> ParallelCoordinateSystemLayoutInfo {
-        let parallelModel = self._model
+        let parallelModel = self._model!
         let rect = self._rect!
         // const xy = ['x', 'y'] as const;  const wh = ['width', 'height'] as const;
         //   `rect[xy[i]]` / `rect[wh[i]]` — BoundingRect has no string subscript; indexed via `rectXY`/`rectWH`.
@@ -305,11 +303,11 @@ public final class Parallel: CoordinateSystemMaster {
         let axisCount = Double(self.dimensions.count)
 
         // const axisExpandWidth = restrict(parallelModel.get('axisExpandWidth'), layoutExtent);
-        let axisExpandWidth = restrict(numOpt(parallelModel.get("axisExpandWidth")) ?? 0, layoutExtent)
+        let axisExpandWidth = restrict(number.optionNumber(parallelModel.get("axisExpandWidth")) ?? 0, layoutExtent)
         // const axisExpandCount = restrict(parallelModel.get('axisExpandCount') || 0, [0, axisCount]);
-        let axisExpandCount = restrict(numOpt(parallelModel.get("axisExpandCount")) ?? 0, [0, axisCount])
+        let axisExpandCount = restrict(number.optionNumber(parallelModel.get("axisExpandCount")) ?? 0, [0, axisCount])
         // const axisExpandable = parallelModel.get('axisExpandable') && axisCount > 3 && ... ;
-        let axisExpandable = ((parallelModel.get("axisExpandable") as? Bool) ?? false)
+        let axisExpandable = number.jsTruthy(parallelModel.get("axisExpandable"))
             && axisCount > 3
             && axisCount > axisExpandCount
             && axisExpandCount > 1
@@ -325,7 +323,7 @@ public final class Parallel: CoordinateSystemMaster {
         if axisExpandWindow == nil {  // if (!axisExpandWindow)
             winSize = restrict(axisExpandWidth * (axisExpandCount - 1), layoutExtent)
             // const axisExpandCenter = parallelModel.get('axisExpandCenter') || mathFloor(axisCount / 2);
-            let axisExpandCenter = jsTruthyNum(numOpt(parallelModel.get("axisExpandCenter")))
+            let axisExpandCenter = jsTruthyNum(number.optionNumber(parallelModel.get("axisExpandCenter")))
                 ?? number.mathFloor(axisCount / 2)
             // axisExpandWindow = [axisExpandWidth * axisExpandCenter - winSize / 2];
             var win = [axisExpandWidth * axisExpandCenter - winSize / 2]
@@ -471,7 +469,7 @@ public final class Parallel: CoordinateSystemMaster {
      * @param end the next dataIndex of the last dataIndex will be travel.
      */
     // upstream: eachActiveState(data, callback, start?, end?): void { ... }
-    //   Ported in full (parallel-axis-brush task): the active state of each datum is classified against the
+    //   The active state of each datum is classified against the
     //   per-axis `ParallelAxisModel.getActiveState(value)` (populated by the `axisAreaSelect` action —
     //   component/axis/parallelAxisAction.swift). When no axis is brushed (`hasAxisBrushed() === false`)
     //   every datum is `'normal'` (the static-render behavior); once an axis has an active interval a datum
@@ -538,8 +536,7 @@ public final class Parallel: CoordinateSystemMaster {
      * Whether has any activeSet.
      */
     // upstream: hasAxisBrushed(): boolean { ... }
-    //   Ported in full: true as soon as ANY parallel axis has a non-`'normal'` active state (i.e. its
-    //   `ParallelAxisModel.activeIntervals` is non-empty from an `axisAreaSelect` selection).
+    //   True as soon as ANY parallel axis has a non-`'normal'` active state.
     public func hasAxisBrushed() -> Bool {
         let dimensions = self.dimensions
         let axesMap = self._axesMap
@@ -609,7 +606,7 @@ public final class Parallel: CoordinateSystemMaster {
         let axisCollapseWidth = layoutInfo.axisCollapseWidth
         // const triggerArea = this._model.get('axisExpandSlideTriggerArea');
         let triggerArea = (self._model.get("axisExpandSlideTriggerArea") as? [Any]) ?? []
-        func ta(_ i: Int) -> Double { return (i < triggerArea.count) ? (numOpt(triggerArea[i]) ?? 0) : 0 }
+        func ta(_ i: Int) -> Double { return (i < triggerArea.count) ? (number.optionNumber(triggerArea[i]) ?? 0) : 0 }
         // const useJump = triggerArea[0] != null;
         let useJump = triggerArea.count > 0 && !(triggerArea[0] is NSNull)
 
@@ -671,77 +668,6 @@ public final class Parallel: CoordinateSystemMaster {
     // (1) Consider Parallel, the return type of `convertToPixel` could be number[][] (Point[]).
     // (2) In parallel coord sys, how to make `convertFromPixel` make sense?
     // Perhaps convert a point based on "a rensent most axis" is more meaningful rather than based on all axes?
-
-    // ------------------------------------------------------------------------------------------------
-    // Coordinate-system creator.
-    //
-    // Upstream lives in `echarts/src/coord/parallel/parallelCreator.ts` as the free function
-    //   `createParallelCoordSys(ecModel, api)` wrapped in `{create: createParallelCoordSys}`. Per the task,
-    //   it is hosted here as `Parallel.create(ecModel, api)` (mirroring `Grid.create`). A thin
-    //   `CoordinateSystemCreator` wrapper (`parallelCreator`) that forwards to this and registers via
-    //   `CoordinateSystemManager.register(COORD_SYS_TYPE_PARALLEL, ...)` is a separate sibling file.
-    // upstream imports (parallelCreator.ts):
-    //   import ParallelSeriesModel from '../../chart/parallel/ParallelSeries';  -> ParallelSeriesModel.
-    //   import { SINGLE_REFERRING } from '../../util/model';                     -> model.SINGLE_REFERRING.
-    //   import { associateSeriesWithAxis } from '../axisStatistics';            -> associateSeriesWithAxis.
-    // ------------------------------------------------------------------------------------------------
-
-    // upstream: function createParallelCoordSys(ecModel, api): CoordinateSystemMaster[] { ... }
-    public static func create(_ ecModel: GlobalModel, _ api: ExtensionAPI) -> [Parallel] {
-        // const coordSysList: CoordinateSystemMaster[] = [];
-        var coordSysList: [Parallel] = []
-
-        // ecModel.eachComponent(COMPONENT_TYPE_PARALLEL, function (parallelModel: ParallelModel, idx: number) { ... });
-        ecModel.eachComponent(COMPONENT_TYPE_PARALLEL) { (comp: ComponentModel, idx: Double) in
-            guard let parallelModel = comp as? ParallelModel else { return }
-
-            // const coordSys = new Parallel(parallelModel, ecModel, api);
-            let coordSys = Parallel(parallelModel, ecModel, api)
-
-            // coordSys.name = 'parallel_' + idx;
-            coordSys.name = "parallel_" + String(Int(idx))
-            // coordSys.resize(parallelModel, api);
-            coordSys.resize(parallelModel, api)
-
-            // parallelModel.coordinateSystem = coordSys;
-            parallelModel.coordinateSystem = coordSys
-            // coordSys.model = parallelModel;
-            coordSys.model = parallelModel
-
-            // coordSysList.push(coordSys);
-            coordSysList.append(coordSys)
-        }
-
-        // Inject the coordinateSystems into seriesModel
-        // ecModel.eachSeries(function (seriesModel) { ... });
-        ecModel.eachSeries { (seriesModel: SeriesModel, _: Double) in
-            // if ((seriesModel as ParallelSeriesModel).get('coordinateSystem') === COORD_SYS_TYPE_PARALLEL) { ... }
-            if (seriesModel.get("coordinateSystem") as? String) == COORD_SYS_TYPE_PARALLEL {
-                // const parallelModel = seriesModel.getReferringComponents(
-                //     COMPONENT_TYPE_PARALLEL, SINGLE_REFERRING).models[0] as ParallelModel;
-                // NOTE: fully qualify `EChartsKit.model.SINGLE_REFERRING` — the bare `model` collides with
-                //   Parallel's instance property `var model: ParallelModel!` in this (static) context
-                //   (same disambiguation as Grid.swift).
-                let parallelModel = seriesModel.getReferringComponents(
-                    COMPONENT_TYPE_PARALLEL, EChartsKit.model.SINGLE_REFERRING
-                ).models.first as? ParallelModel
-                // const parallel = seriesModel.coordinateSystem = parallelModel.coordinateSystem;
-                //   `coordinateSystem` is typed `CoordinateSystemMaster?` on the host model; narrow to the
-                //   concrete `Parallel` (which exposes `dimensions` / `getAxis`).
-                let parallel = parallelModel?.coordinateSystem as? Parallel
-                seriesModel.coordinateSystem = parallel
-                // if (parallel) { each(parallel.dimensions, function (dim) { ... }); }
-                if let parallel = parallel {
-                    util.each(parallel.dimensions) { (dim: DimensionName, _: Int) in
-                        associateSeriesWithAxis(parallel.getAxis(dim), seriesModel, COORD_SYS_TYPE_PARALLEL)
-                    }
-                }
-            }
-        }
-
-        // return coordSysList;
-        return coordSysList
-    }
 }
 
 
@@ -817,14 +743,6 @@ private func layoutAxisWithExpand(
 // option bags store numbers as bare `Int` literals, so a plain `as? Double` SILENTLY DROPS them.
 // ---------------------------------------------------------------------------------------------------
 
-// Coerce a dynamic option value to a Double (Int | Double | NSNumber). `nil` if not numeric.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
 // JS truthy filter on a numeric option (mirrors `x || fallback`): 0 / NaN / nil are falsy → nil.
 private func jsTruthyNum(_ v: Double?) -> Double? {
     guard let v = v else { return nil }
@@ -835,7 +753,7 @@ private func jsTruthyNum(_ v: Double?) -> Double? {
 // Coerce a dynamic option value to a `[Double]` (e.g. `axisExpandWindow`). `nil` if absent/not an array.
 private func numArrayOpt(_ v: Any?) -> [Double]? {
     guard let arr = v as? [Any] else { return nil }
-    return arr.map { numOpt($0) ?? Double.nan }
+    return arr.map { number.optionNumber($0) ?? Double.nan }
 }
 
 // `rect[['x','y'][i]]` — BoundingRect has no string subscript; select by pixel-dim index.

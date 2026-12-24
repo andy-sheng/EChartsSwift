@@ -26,8 +26,7 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                        -> GlobalModel (model/Global.swift).
 //   import RadarSeriesModel, { SERIES_TYPE_RADAR } from './RadarSeries'; -> RadarSeriesModel / `SERIES_TYPE_RADAR`
 //       (sibling chart/radar/RadarSeries.swift).
-//   import Radar from '../../coord/radar/Radar';                         -> Radar (coord/radar/Radar.swift — the
-//       radar coordinate system; see integration notes).
+//   import Radar from '../../coord/radar/Radar';                         -> Radar (coord/radar/Radar.swift).
 //   import { createSimpleOverallStageHandler } from '../../util/model';  -> `model.createSimpleOverallStageHandler`
 //       (util/modelUtil.swift).
 
@@ -67,9 +66,10 @@ public func radarLayout(_ ecModel: GlobalModel) {
         util.each(axes) { axis, axisIndex in
             _ = axis
             // data.each(data.mapDimension(axes[axisIndex].dim), function (val, dataIndex) { ... });
-            // `mapDimension` is force-unwrapped — faithful to upstream's non-optional
-            //   DimensionName return; the indicator dim is always present for a radar axis.
-            data.each(data.mapDimension(axes[axisIndex].dim)!) { args in
+            // The dimensions come from the data, so an indicator beyond the longest value has none.
+            // Upstream then calls `data.each(undefined, ...)`, which adds no point for this axis.
+            guard let dim = data.mapDimension(axes[axisIndex].dim) else { return }
+            data.each(dim) { args in
                 let val = args[0]
                 let dataIndex = Int(args[1] as! Double)
                 // points[dataIndex] = points[dataIndex] || [];
@@ -87,6 +87,7 @@ public func radarLayout(_ ecModel: GlobalModel) {
         // data.each(function (idx) { ... });
         data.each { args in
             let idx = Int(args[0] as! Double)
+            while points.count <= idx { points.append([]) }
             // TODO
             // Is it appropriate to connect to the next data when some data is missing?
             // Or, should trade it like `connectNull` in line chart?

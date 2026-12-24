@@ -23,10 +23,12 @@ private func callLegendMethod(_ lm: LegendModel, _ methodName: String, _ name: S
 // function makeSelectedMap(legendModel, out?) — the selected status of every named legend datum.
 private func makeSelectedMap(_ legendModel: LegendModel, _ out: inout [String: Bool]) {
     for model in legendModel.getData() {
-        guard let name = model.get("name") as? String else { continue }
+        let rawName = model.get("name")
+        // A number is the key of its string.
+        guard let name = EChartsKit.model.convertOptionIdName(rawName, nil) else { continue }
         // Wrap element
         if name == "\n" || name == "" { continue }
-        let isItemSelected = legendModel.isSelected(name)
+        let isItemSelected = legendModel.isSelected(rawName)
         if let existing = out[name] {
             // Unselected if any legend is unselected
             out[name] = existing && isItemSelected
@@ -43,7 +45,8 @@ private func legendSelectActionHandler(_ methodName: String, _ payload: Payload,
     var selectedMap: [String: Bool] = [:]
     var actionLegendIndices: [Double] = []
 
-    let name = payload.other["name"] as? String
+    // string | number
+    let name = payload.other["name"]
 
     // ecModel.eachComponent({ mainType: 'legend', query: payload }, ...)
     ecModel.eachComponent(QueryConditionKindA(mainType: "legend", query: payload.other)) { legendModelBase, _ in
@@ -51,7 +54,7 @@ private func legendSelectActionHandler(_ methodName: String, _ payload: Payload,
         if isAllSelect {
             callLegendMethod(legendModel, methodName, nil)
         } else {
-            callLegendMethod(legendModel, methodName, name)
+            callLegendMethod(legendModel, methodName, model.convertOptionIdName(name, nil))
         }
         makeSelectedMap(legendModel, &selectedMap)
         actionLegendIndices.append(legendModel.componentIndex)

@@ -14,7 +14,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class PieLabelStyleTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(PieSeriesModel.self) }
 
     func testPieSectorsCarryAttachedLabelTextContent() {
         let ec = ECharts(width: 400, height: 320)

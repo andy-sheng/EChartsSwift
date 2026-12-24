@@ -26,7 +26,7 @@ import ZRenderKit
 //   import * as vec2 from 'zrender/src/core/vector';                    -> `vector.*` (ZRenderKit); VectorArray = SIMD2<Double>.
 //   import * as polygonContain from 'zrender/src/contain/polygon';      -> `polygon.*` (ZRenderKit).
 //   import { GeoJSON, GeoProjection, GeoSVGGraphicRoot } from './geoTypes';
-//                                                                       -> geoTypes not yet ported; see notes below.
+//                                                                       -> GeoProjection below, the rest in geoTypes.swift.
 //   import * as matrix from 'zrender/src/core/matrix';                  -> `matrix.*` (ZRenderKit).
 //   import type Element from 'zrender/src/Element';                     -> Element (ZRenderKit).
 //   import { each } from 'zrender/src/core/util';                       -> plain Swift loops (comment: upstream each).
@@ -37,17 +37,29 @@ import ZRenderKit
 // downstream consumer (GeoView). The zrender math helpers (vector.*, polygon.contain) take
 // VectorArray = SIMD2<Double>, so points are converted at those call sites.
 
-// geoTypes.GeoProjection not yet ported. Minimal shape used by getBoundingRect /
-// updateBBoxFromPoints. `project` may return a null point (see updateBBoxFromPoints guard),
-// hence the Optional return.
+// geoTypes.GeoProjection (see geoTypes.swift). `project` may return a null point (see
+// updateBBoxFromPoints guard), hence the Optional return.
 public protocol GeoProjection: AnyObject {
     func project(_ point: [Double]) -> [Double]?
     // upstream: unproject(point) — inverse of project; may return a null point.
     func unproject(_ point: [Double]) -> [Double]?
+    /**
+     * Projection stream compatitable to d3-geo projection stream.
+     *
+     * When rotate projection is used. It may have antimeridian artifacts.
+     * So we need to introduce the fule projection stream to do antimeridian clipping.
+     *
+     * project will be ignored if projectStream is given.
+     */
+    var stream: ((ProjectionStream) -> ProjectionStream)? { get }
+}
+
+extension GeoProjection {
+    public var stream: ((ProjectionStream) -> ProjectionStream)? { nil }
 }
 
 // const TMP_TRANSFORM = [] as number[];
-// matrix scratch used only by GeoSVGRegion.calcCenter (deferred SVG-map path).
+// matrix scratch used only by GeoSVGRegion.calcCenter.
 private let TMP_TRANSFORM: MatrixArray = []
 
 // was: transformPoints(points: number[][], transform) — mutates each point in place.

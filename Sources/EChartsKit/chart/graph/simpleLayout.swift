@@ -79,7 +79,6 @@ func graphSimpleLayout(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
             }
 
             // upstream: simpleLayoutEdge(data.graph, seriesModel);
-            // `SeriesData.graph` is `AnyObject?` (Graph not ported yet); narrow to Graph.
             simpleLayoutEdge(data.graph!, seriesModel)
         }
         // else if (!layout || layout === 'none') { simpleLayout(seriesModel); }
@@ -101,14 +100,12 @@ private func asNumber(_ v: Any?) -> Double {
     if mirror.displayStyle == .optional {
         return asNumber(mirror.children.first?.value)
     }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
     if let s = v as? String {
         // A time dimension is normally stored as its parsed millisecond value upstream. Some original
         // graph-node arrays still expose the raw date string through SeriesData in the Swift port;
         // normalize it here before handing the homogeneous coordinate vector to Calendar.dataToPoint.
-        let timestamp = number.parseDate(s).timeIntervalSince1970 * 1000
-        return timestamp.isNaN ? (Double(s) ?? Double.nan) : timestamp
+        let timestamp = number.timestamp(number.parseDate(s))
+        return timestamp.isNaN ? number.numberCoerce(s) : timestamp
     }
-    return Double.nan
+    return number.numberOrNaN(v)
 }

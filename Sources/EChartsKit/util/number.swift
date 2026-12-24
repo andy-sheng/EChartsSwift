@@ -31,9 +31,8 @@ import Foundation
 import ZRenderKit
 
 // upstream: `import * as zrUtil from 'zrender/src/core/util'` -> ZRenderKit.util
-// upstream: `import { NullUndefined } from './types'` -> Optional (see CONVENTIONS §6);
-//           ported sibling `types.swift` is expected to expose `NullUndefined` but in
-//           Swift `number | NullUndefined` collapses to `Double?`.
+// upstream: `import { NullUndefined } from './types'` -> `number | NullUndefined` collapses to
+//           `Double?` (see CONVENTIONS §6).
 
 // upstream module `number.ts` (free functions) -> caseless enum namespace `number`.
 public enum number {
@@ -58,8 +57,12 @@ public enum number {
     public static func mathMin(_ a: Double, _ b: Double) -> Double { Swift.min(a, b) }
     public static func mathMax(_ a: Double, _ b: Double) -> Double { Swift.max(a, b) }
     public static func mathAbs(_ a: Double) -> Double { Swift.abs(a) }
-    // JS `Math.round` rounds half up (toward +Infinity); replicate via floor(x + 0.5).
-    public static func mathRound(_ a: Double) -> Double { floor(a + 0.5) }
+    // JS `Math.round` rounds half up (toward +Infinity). `floor(x + 0.5)` is not the same: the addition
+    //  itself rounds above 2^52 and for 0.49999999999999994. The subtraction below is always exact.
+    public static func mathRound(_ a: Double) -> Double {
+        let r = floor(a)
+        return a - r >= 0.5 ? r + 1 : r
+    }
     public static func mathFloor(_ a: Double) -> Double { floor(a) }
     public static func mathCeil(_ a: Double) -> Double { ceil(a) }
     public static func mathPow(_ a: Double, _ b: Double) -> Double { pow(a, b) }
@@ -267,7 +270,8 @@ public enum number {
     /// rounded far past the decision digit), then round half-UP at `p` by string carry. Above-tie
     /// and below-tie values agree between half-up and half-even, so only exact ties change.
     static func toFixedJS(_ x: Double, _ p: Int) -> String {
-        guard x.isFinite else { return jsNumberString(x) }
+        // JS toFixed returns `ToString(x)` for a non-finite or a very large value.
+        guard x.isFinite, Swift.abs(x) < 1e21 else { return jsNumberString(x) }
         let neg = x < 0
         let s = String(format: "%.\(p + 25)f", abs(x))
         let parts = s.split(separator: ".", maxSplits: 1)
@@ -297,6 +301,16 @@ public enum number {
         // is "-0.00" and (-0.4).toFixed(0) is "-0". Only the literal -0.0 prints unsigned, and `neg`
         // is already false there (`-0.0 < 0` is false).
         return neg ? "-" + out : out
+    }
+
+    /// JS `+x.toFixed(p)`.
+    static func toFixedNumberJS(_ x: Double, _ p: Int) -> Double {
+        return Double(toFixedJS(x, Swift.max(0, p))) ?? x
+    }
+
+    /// The same for a number of digits that comes from an option. JS takes NaN for 0.
+    static func toFixedNumberJS(_ x: Double, _ p: Double) -> Double {
+        return toFixedNumberJS(x, p.isNaN ? 0 : Int(Swift.min(Swift.max(p, 0), 100)))
     }
 
     public static func round(_ x: String, _ precision: Double) -> Double {
@@ -389,8 +403,6 @@ public enum number {
      */
     public static func getPrecisionSafe(_ val: Any?) -> Double {
         // toLowerCase for: '3.4E-12'
-        // POTENTIAL-BUG: JS `Number.prototype.toString` uses a different scientific-notation threshold
-        //  and exponent format than `jsNumberString`; tiny/huge magnitudes may diverge here.
         let str = jsNumberString(numberCoerce(val)).lowercased()
 
         // Consider scientific notation: '3.4e-12' '3.4e+12'
@@ -678,6 +690,21 @@ public enum number {
         return Date(timeIntervalSince1970: mathRound(n) / 1000)
     }
 
+    /// JS `+date` / `date.getTime()`: a whole number of milliseconds, or NaN for an Invalid Date.
+    /// A Swift `Date` counts seconds, so a plain `* 1000` is often a tiny fraction below or above it.
+    static func timestamp(_ date: Date) -> Double {
+        let ms = (date.timeIntervalSince1970 * 1000).rounded()
+        // Beyond this range a JS `Date` is invalid as well.
+        return mathAbs(ms) <= 8.64e15 ? ms : Double.nan
+    }
+
+    /// JS `new Date(ms)`: it cuts off a fraction of a millisecond, `parseDate` rounds it.
+    static func jsDate(_ ms: Double) -> Date {
+        // Beyond this range a JS `Date` is invalid.
+        guard mathAbs(ms) <= 8.64e15 else { return invalidDate }
+        return Date(timeIntervalSince1970: ms.rounded(.towardZero) / 1000)
+    }
+
     // Helper to mirror `new Date(year, monthZeroBased, day, hour, min, sec, ms)` and
     // `new Date(Date.UTC(...))`. `month` is zero-based as in JS; `DateComponents.month` is 1-based.
     static func makeDate(
@@ -935,6 +962,10 @@ public enum number {
      * @return Must be a typeof number. If not numeric, return NaN.
      */
     public static func numericToNumber(_ val: Any?) -> Double {
+        // A number survives `parseFloat(val as string)` unchanged. Skip the detour through a string.
+        if let val = optionNumber(val) {
+            return val
+        }
         let valFloat = parseFloatLeading(jsString(val))
         // upstream: `valFloat == val` is a loose (==) comparison between a number and `unknown`.
         // only number/string/bool/null loose-equality is modeled; exotic coercions
@@ -1023,28 +1054,88 @@ public enum number {
         return b
     }
 
+    /// Whether `val` is a JS boolean: a Swift `Bool` or a JSON `true`/`false`.
+    ///
+    /// `val as? Bool` can not answer that: `JSONSerialization` delivers numbers as `NSNumber`, and
+    /// `NSNumber(0)`/`NSNumber(1)` cast to `Bool` as well. Only the Core Foundation type tells them apart.
+    static func isJSBoolean(_ val: Any?) -> Bool {
+        guard let val = val, val is Bool, let n = val as? NSNumber else { return false }
+        return CFGetTypeID(n) == CFBooleanGetTypeID()
+    }
+
+    /// JS `isNumber(val) ? val : undefined`: the value of any Swift or Foundation number type
+    /// (`Double`, `Int`, `Float`, `CGFloat`, `Int64`, `Decimal`, `NSNumber`, ...), and nil for everything
+    /// else. A boolean and a numeric string are not numbers.
+    static func optionNumber(_ val: Any?) -> Double? {
+        return util.numberValue(val)
+    }
+
+    /// JS `val as number`, for a reader that tests the result with `isNaN` rather than for nil.
+    static func numberOrNaN(_ val: Any?) -> Double {
+        return optionNumber(val) ?? Double.nan
+    }
+
+    /// An option number that is used as an index or a count, without its fraction. Unlike `Int(d)`, NaN,
+    /// an infinity and a number beyond the range of `Int` do not trap.
+    static func optionInt(_ val: Any?) -> Int? {
+        return optionNumber(val).flatMap { Int(exactly: $0.rounded(.towardZero)) }
+    }
+
+    /// The two values of an option that is a pair, or one value for both: `isArray(val) ? val : [val, val]`.
+    /// Always two entries: as in JS, the ones that a shorter array does not have are `undefined`.
+    static func optionPair(_ val: Any?) -> [Any?] {
+        guard let arr = val as? [Any] else { return [val, val] }
+        return [arr.count > 0 ? arr[0] : nil, arr.count > 1 ? arr[1] : nil]
+    }
+
+    /// JS truthiness: `!!val`.
+    static func jsTruthy(_ val: Any?) -> Bool {
+        guard let val = val, !(val is NSNull) else { return false }
+        if let s = val as? String { return !s.isEmpty }
+        if let n = optionNumber(val) { return n != 0 && !n.isNaN }
+        return (val as? Bool) ?? true
+    }
+
+    /// JS `typeof val`.
+    static func jsTypeof(_ val: Any?) -> String {
+        // null/undefined collapse to `nil` (CONVENTIONS §6). `NSNull` can only be a JS `null`.
+        guard let val = val else { return "undefined" }
+        if val is String { return "string" }
+        if optionNumber(val) != nil { return "number" }
+        if isJSBoolean(val) { return "boolean" }
+        return "object"
+    }
+
     // JS `String(val)` (used as `parseFloat(val as string)` argument).
     static func jsString(_ val: Any?) -> String {
-        switch val {
-        case nil: return "null"
-        case let s as String: return s
-        case let b as Bool: return b ? "true" : "false"
-        case let d as Double: return jsNumberString(d)
-        case let i as Int: return String(i)
-        default: return String(describing: val!)
+        guard let val = val else { return "null" }
+        // This runs for every category and every item id of a large data set, so test for the exact type
+        // of a number first: a failing cast costs much more.
+        let type = Swift.type(of: val)
+        if type == Double.self, let d = val as? Double { return jsNumberString(d) }
+        // Print an integer without a detour through Double, so that a long id keeps all its digits.
+        if type == Int.self, let i = val as? Int { return String(i) }
+        if let s = val as? String { return s }
+        if isJSBoolean(val) { return (val as? Bool) == true ? "true" : "false" }
+        if let i = val as? Int { return String(i) }
+        if let i = val as? any BinaryInteger { return i.description }
+        if let d = optionNumber(val) { return jsNumberString(d) }
+        if val is NSNull { return "null" }
+        let mirror = Mirror(reflecting: val)
+        if mirror.displayStyle == .optional {
+            return jsString(mirror.children.first?.value)
         }
+        return String(describing: val)
+    }
+
+    // JS `val + ''`. Differs from `jsString` only in that Swift's nil stands for `undefined` here.
+    static func jsToString(_ val: Any?) -> String {
+        return val == nil ? "undefined" : jsString(val)
     }
 
     // JS `'' + x` / `Number.prototype.toString` for a Double.
-    // POTENTIAL-BUG: JS uses a specific scientific-notation threshold/format; only the common
-    //  finite/integer/decimal cases are reproduced here.
     static func jsNumberString(_ x: Double) -> String {
-        if x.isNaN { return "NaN" }
-        if x.isInfinite { return x > 0 ? "Infinity" : "-Infinity" }
-        if x == x.rounded() && Swift.abs(x) < 1e21 {
-            return String(Int64(x))
-        }
-        return String(x)
+        return util.numberToString(x)
     }
 
     // JS `Number(val)` (i.e. the `+x` operator) on number / string / bool / null.
@@ -1055,7 +1146,12 @@ public enum number {
         case let b as Bool: return b ? 1 : 0
         case let i as Int: return Double(i)
         case let s as String: return jsNumber(s)
-        default: return Double.nan
+        default:
+            // Float, CGFloat, Int64, UInt, Decimal, ... all bridge to NSNumber.
+            if let n = val as? NSNumber { return n.doubleValue }
+            // JS joins an array to a string first: `[]` is 0, `[5]` is 5, `[1, 2]` is NaN.
+            guard let a = val as? [Any], a.count < 2 else { return Double.nan }
+            return a.isEmpty || util.isNull(a[0]) ? 0 : numberCoerce(a[0])
         }
     }
 
@@ -1071,7 +1167,11 @@ public enum number {
         if t.isEmpty { return 0 }
         if t == "Infinity" || t == "+Infinity" { return Double.infinity }
         if t == "-Infinity" { return -Double.infinity }
-        if let d = Double(t) { return d }
+        // Swift also parses "inf", "nan" and hexadecimal fractions, JS does not.
+        let isDecimal = t.utf8.allSatisfy { c in
+            (c >= 0x30 && c <= 0x39) || c == 0x2B || c == 0x2D || c == 0x2E || c == 0x65 || c == 0x45  // + - . e E
+        }
+        if isDecimal { return Double(t) ?? Double.nan }
         // 0x / 0o / 0b radix literals (Number() supports these; parseFloat does not).
         let lower = t.lowercased()
         if lower.hasPrefix("0x"), let i = Int(t.dropFirst(2), radix: 16) { return Double(i) }

@@ -165,7 +165,7 @@ public final class MatrixBodyCorner {
             var reasonArr: [String]? = __DEV__ ? [] : nil
             parseCoordRangeOption(
                 &locatorRange, &reasonArr, coordToOptionals(optDict["coord"]), self._dims,
-                jsTruthy(optDict["coordClamp"]) ? MatrixClampOption.byKind(self._kind) : MatrixClampOption.none
+                number.jsTruthy(optDict["coordClamp"]) ? MatrixClampOption.byKind(self._kind) : MatrixClampOption.none
             )
             if isXYLocatorRangeInvalidOnDim(locatorRange, 0) || isXYLocatorRangeInvalidOnDim(locatorRange, 1) {
                 if __DEV__ {
@@ -175,7 +175,7 @@ public final class MatrixBodyCorner {
                 return
             }
 
-            let cellMergeOwner = jsTruthy(optDict["mergeCells"])
+            let cellMergeOwner = number.jsTruthy(optDict["mergeCells"])
             let parsed = MatrixBodyCornerParsed(
                 id: Point(), span: Point(), locatorRange: locatorRange,
                 option: optDict, cellMergeOwner: cellMergeOwner
@@ -332,18 +332,7 @@ private final class MatrixBodyCornerParsed: MatrixCellMergeDef, MatrixIdSpanHold
 
 // upstream: function makeCellMapKey(x, y) { return `${x}|${y}`; }
 private func makeCellMapKey(_ x: Double, _ y: Double) -> String {
-    return "\(matrixNumStr(x))|\(matrixNumStr(y))"
-}
-
-// JS template-literal number stringify (`${x}`): integer-valued doubles print without a decimal point
-// (`1` not `1.0`), matching how the JS `HashMap` keys are formed. Mirrors modelUtil's private jsNumberStr.
-private func matrixNumStr(_ x: Double) -> String {
-    if x.isNaN { return "NaN" }
-    if x.isInfinite { return x > 0 ? "Infinity" : "-Infinity" }
-    if x == x.rounded() && Swift.abs(x) < 1e21 {
-        return String(Int64(x))
-    }
-    return String(x)
+    return "\(number.jsNumberString(x))|\(number.jsNumberString(y))"
 }
 
 // JS `option.coord` (MatrixCoordRangeOption[]) -> `[Any?]` for parseCoordRangeOption.
@@ -351,16 +340,4 @@ private func coordToOptionals(_ v: Any?) -> [Any?] {
     if let arr = v as? [Any?] { return arr }
     if let arr = v as? [Any] { return arr.map { $0 as Any? } }
     return []
-}
-
-// Faithful port of JS truthiness (`!!x`): 0, NaN, '', null/undefined, false are falsy.
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
 }

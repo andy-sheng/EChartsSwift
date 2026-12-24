@@ -18,10 +18,13 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZEmphasisTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
+    /// The colour of the label fades over `stateAnimation.duration`, as in upstream.
+    private func finishStateTransition(_ el: Element) {
+        for animator in el.animators where animator.__fromStateTransition != nil {
+            guard let clip = animator.getClip() else { continue }
+            _ = clip.step(0, 0)
+            if clip.step(300, 300) { clip.ondestroy() }
+        }
     }
 
     private func makeBarChart() -> ECharts {
@@ -184,7 +187,8 @@ final class ZZEmphasisTests: XCTestCase {
         XCTAssertTrue(el.currentStates.contains("emphasis"), "host bar entered emphasis")
         XCTAssertTrue(label!.currentStates.contains("emphasis"),
                       "the attached label must have the emphasis state propagated to it")
-        XCTAssertEqual(label!.textStyle.fill, "#ff0000",
+        finishStateTransition(label!)
+        XCTAssertEqual(label!.textStyle.fill.flatMap { color.parse($0) }, [255, 0, 0, 1],
                        "the attached label must report the emphasis.label color after highlight")
 
         // dispatchAction(downplay) restores the normal label color.
@@ -194,7 +198,8 @@ final class ZZEmphasisTests: XCTestCase {
         ec.dispatchAction(dp)
 
         XCTAssertTrue(label!.currentStates.isEmpty, "downplay clears the label's emphasis state")
-        XCTAssertEqual(label!.textStyle.fill, "#111111",
+        finishStateTransition(label!)
+        XCTAssertEqual(label!.textStyle.fill.flatMap { color.parse($0) }, [17, 17, 17, 1],
                        "the attached label must restore its normal color after downplay")
     }
 }

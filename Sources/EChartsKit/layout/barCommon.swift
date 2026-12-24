@@ -24,13 +24,12 @@ import ZRenderKit
 // upstream imports:
 //   import { assert } from 'zrender/src/core/util';                          -> `util.assert` (ZRenderKit Core/util.swift)
 //   import { createMetricsNonOrdinalLinearPositiveMinGap } from '../chart/helper/axisSnippets';
-//       -> chart/helper/axisSnippets.ts NOT yet ported (PREREQ). TODO: stub below mirrors
-//          its impl; remove it (and use the real symbol) once axisSnippets.swift lands.
+//       -> chart/helper/axisSnippets.swift.
 //   import type Axis from '../coord/Axis';                                   -> Axis (coord/Axis.swift)
 //   import { AxisStatKey, requireAxisStatistics } from '../coord/axisStatistics';
 //       -> AxisStatKey / requireAxisStatistics (coord/axisStatistics.swift, top-level free symbols)
 //   import { EChartsExtensionInstallRegisters } from '../extension';
-//       -> EChartsExtensionInstallRegisters (stub registrar currently owned by coord/axisStatistics.swift; Phase 6b)
+//       -> EChartsExtensionInstallRegisters (coord/axisStatistics.swift)
 //   import { isNullableNumberFinite } from '../util/number';                 -> `number.isNullableNumberFinite` (util/number.swift)
 
 
@@ -75,25 +74,3 @@ public func getStartValue(_ baseAxis: Axis) -> Double {
     //   but the release-mode force-unwrap traps if startValue is nil (mirrors upstream optimistic typing).
     return val!
 }
-
-
-// ============================================================================
-// TODO: requires `createMetricsNonOrdinalLinearPositiveMinGap` from
-//   `chart/helper/axisSnippets.ts` (PREREQ, not yet ported). Mirrors the upstream one-liner so this
-//   file compiles; remove and import the real symbol from `chart/helper/axisSnippets.swift` when it lands.
-//
-//   export function createMetricsNonOrdinalLinearPositiveMinGap(axis: Axis): AxisStatMetrics {
-//       registerMetricImplLiPosMinGap();
-//       return {
-//           // non-category scale do not use `liPosMinGap` to calculate `bandWidth`.
-//           liPosMinGap: !isOrdinalScale(axis.scale)
-//       };
-//   }
-private func createMetricsNonOrdinalLinearPositiveMinGap(_ axis: Axis) -> AxisStatMetrics? {
-    registerMetricImplLiPosMinGap()
-    return AxisStatMetrics(
-        // non-category scale do not use `liPosMinGap` to calculate `bandWidth`.
-        liPosMinGap: !helper.isOrdinalScale(axis.scale)
-    )
-}
-// ============================================================================

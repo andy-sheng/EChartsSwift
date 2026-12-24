@@ -63,39 +63,20 @@ func categoryFilter(_ ecModel: GlobalModel) {
             let idx = Int(args[0] as! Double)
             let itemModel = data.getItemModel(idx)
             let categoryRaw = itemModel.getShallow("category")
-            if let categoryRaw = categoryRaw {
-                // let category: string. If a number, resolve to the category name.
-                let category: String
-                if util.isNumber(categoryRaw) {
-                    // upstream: `category = categoryNames[category]` — an index that is not one of the
-                    //   categories reads `undefined`, which no legend has deselected: the node stays.
-                    let index = toNumber(categoryRaw)
-                    guard index >= 0, index == index.rounded(), index < Double(categoryNames.count) else {
-                        return true
-                    }
-                    category = (categoryNames[Int(index)] as? String) ?? ""
-                }
-                else {
-                    category = categoryRaw as? String ?? ""
-                }
+            if let categoryRaw = categoryRaw, !util.isNull(categoryRaw) {
+                // A number stands for the category at this index. An index that no category has reads as
+                //   `undefined`, which no legend has selected.
+                let category = util.isNumber(categoryRaw)
+                    ? graphCategoryIndex(categoryRaw, categoryNames.count).flatMap { categoryNames[$0] as? String }
+                    : categoryRaw as? String
                 // If in any legend component the status is not selected.
                 for i in 0..<legendModels.count {
-                    if !legendModels[i].isSelected(category) {
+                    if category == nil || !legendModels[i].isSelected(category!) {
                         return false
                     }
                 }
             }
             return true
         }
-    }
-}
-
-// upstream numeric coercion for the `category` index into `categoryNames`.
-private func toNumber(_ value: Any?) -> Double {
-    switch value {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
     }
 }

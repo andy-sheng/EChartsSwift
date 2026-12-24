@@ -28,9 +28,7 @@ import ZRenderKit
 //   import {createSymbol} from '../../util/symbol';                  → `symbol.createSymbol` (util/symbol.swift).
 //   import * as layout from '../../util/layout';                     → `layout.box` (util/layout.swift).
 //   import * as helper from './helper';
-//     → `visualMap/helper` -> visualMapHelper.swift (reference source). `helper.getItemAlign` and
-//        `helper.makeHighDownBatch` are reproduced (module-internal) and used live in ContinuousView.swift;
-//        `helper.ItemAlign` collapses to `String`.
+//     → `getItemAlign` / `makeHighDownBatch` (visualMapHelper.swift); `helper.ItemAlign` collapses to `String`.
 //   import type PiecewiseModel from './PiecewiseModel';
 //     → `PiecewiseModel` (component/visualMap/PiecewiseModel.swift). Surface consumed here:
 //        `getPieceList() -> [[String: Any]]`, `getRepresentValue(_ piece: [String: Any]) -> Any?`,
@@ -39,7 +37,7 @@ import ZRenderKit
 //   import { TextAlign } from 'zrender/src/core/types';              → `TextAlign`.
 //   import { VisualMappingOption } from '../../visual/VisualMapping'; → type-only (piece is a dynamic bag).
 //   import { createTextStyle } from '../../label/labelStyle';        → the module-internal `createTextStyle`
-//        (AxisBuilder.swift) — faithful minimal reproduction of `label/labelStyle.createTextStyle`.
+//        (AxisBuilder.swift), the keyword-argument form of `labelStyle.createTextStyle`.
 
 // upstream: type of the mapped viewPieceList entry: { piece, indexInModelPieceList }.
 private struct ViewPiece {
@@ -84,7 +82,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
 
         // upstream `this.visualMapModel: PiecewiseModel`. The base stores it as VisualMapModel; narrow it.
         let visualMapModel = self.visualMapModel as! PiecewiseModel
-        let textGap = visualMapAsDouble(visualMapModel.get("textGap")) ?? 0
+        let textGap = number.optionNumber(visualMapModel.get("textGap")) ?? 0
         let textStyleModel = visualMapModel.textStyleModel
         let itemAlign = self._getItemAlign()
         let itemSize = visualMapModel.itemSize
@@ -92,10 +90,9 @@ public final class PiecewiseVisualMapView: VisualMapView {
         let endsText = viewData.endsText
         // const showLabel = zrUtil.retrieve(visualMapModel.get('showLabel', true), !endsText);
         let showLabelOpt = visualMapModel.get("showLabel", true)
-        let showLabel: Bool = (showLabelOpt as? Bool)
-            ?? (showLabelOpt != nil ? visualMapJsTruthy(showLabelOpt) : (endsText == nil))
+        let showLabel = util.isNull(showLabelOpt) ? endsText == nil : number.jsTruthy(showLabelOpt)
         // const silent = !visualMapModel.get('selectedMode');
-        let silent = !visualMapJsTruthy(visualMapModel.get("selectedMode"))
+        let silent = !number.jsTruthy(visualMapModel.get("selectedMode"))
 
         // endsText && this._renderEndsText(thisGroup, endsText[0], itemSize, showLabel, itemAlign);
         if let endsText = endsText, endsText.indices.contains(0) {
@@ -122,16 +119,17 @@ public final class PiecewiseVisualMapView: VisualMapView {
             // const representValue = visualMapModel.getRepresentValue(piece) as number;
             //   `getRepresentValue` returns `Any?`; upstream casts `as number` but for a `categories`
             //   visualMap it is the raw category (a STRING), which `getControllerVisual` maps through the
-            //   category mapping. Pass it through un-coerced (the old `?? 0` collapsed every category
-            //   swatch to the same colour).
+            //   category mapping. Pass it through un-coerced.
             let representValue: Any? = visualMapModel.getRepresentValue(piece)
 
-            let itemSymbolPath = self._createItemSymbol(
+            let itemSymbol = self._createItemSymbol(
                 itemGroup, representValue, [0, 0, itemSize[0], itemSize[1]], silent
             )
-            self._viewPieceSymbolsForTest.append(
-                (indexInModelPieceList: item.indexInModelPieceList, symbol: itemSymbolPath)
-            )
+            if let itemSymbol = itemSymbol as? Path {
+                self._viewPieceSymbolsForTest.append(
+                    (indexInModelPieceList: item.indexInModelPieceList, symbol: itemSymbol)
+                )
+            }
 
             if showLabel {
                 // const visualState = this.visualMapModel.getValueState(representValue);
@@ -150,7 +148,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
                 // y: itemSize[1] / 2
                 style.y = itemSize[1] / 2
                 // opacity: zrUtil.retrieve2(textStyleModel.get('opacity'), visualState === 'outOfRange' ? 0.5 : 1)
-                style.opacity = visualMapAsDouble(textStyleModel.get("opacity"))
+                style.opacity = number.optionNumber(textStyleModel.get("opacity"))
                     ?? (visualState == "outOfRange" ? 0.5 : 1)
 
                 _ = itemGroup.add(ZRText([
@@ -171,7 +169,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
         layout.box(
             (visualMapModel.get("orient") as? String) ?? "vertical",
             thisGroup,
-            visualMapAsDouble(visualMapModel.get("itemGap")) ?? 0
+            number.optionNumber(visualMapModel.get("itemGap")) ?? 0
         )
 
         self.renderBackground(thisGroup)
@@ -207,11 +205,11 @@ public final class PiecewiseVisualMapView: VisualMapView {
         // visualMapModel.option.hoverLink && this.api.dispatchAction({ type: method, batch:
         //     helper.makeHighDownBatch(visualMapModel.findTargetDataIndices(pieceIndex), visualMapModel) });
         //   `get('hoverLink')` resolves the default (true) — equivalent to reading `option.hoverLink`.
-        guard visualMapJsTruthy(visualMapModel.get("hoverLink")) else { return }
+        guard number.jsTruthy(visualMapModel.get("hoverLink")) else { return }
 
         var payload = Payload(type: method)
-        payload.batch = piecewiseMakeHighDownBatch(
-            visualMapModel.findTargetDataIndices(Double(pieceIndex)),
+        payload.batch = makeHighDownBatch(
+            targetDataIndicesToBatchItems(visualMapModel.findTargetDataIndices(Double(pieceIndex))),
             visualMapModel
         )
         self.api!.dispatchAction(payload)
@@ -285,7 +283,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
 
         // Consider orient and inverse.
         let orient = visualMapModel.get("orient") as? String
-        let inverse = visualMapJsTruthy(visualMapModel.get("inverse"))
+        let inverse = number.jsTruthy(visualMapModel.get("inverse"))
 
         // Order of model pieceList is always [low, ..., high]
         // if (orient === 'horizontal' ? inverse : !inverse) { viewPieceList.reverse(); }
@@ -308,25 +306,22 @@ public final class PiecewiseVisualMapView: VisualMapView {
         _ representValue: Any?,     // number for numeric pieces, category string for a `categories` map
         _ shapeParam: [Double],
         _ silent: Bool = false
-    ) -> Path {
+    ) -> Displayable? {
         // const itemSymbol = createSymbol(getControllerVisual(representValue, 'symbol'), x, y, w, h,
         //   getControllerVisual(representValue, 'color'));
         // upstream passes `getControllerVisual(...,'symbol') as string` directly; when the
         //   symbol mapping yields no value we default to 'roundRect' (createSymbol requires a non-nil type).
         let symbolType = (self.getControllerVisual(representValue, "symbol") as? String) ?? "roundRect"
-        let color = ZRenderKit.ZRColor.string(colorToString(self.getControllerVisual(representValue, "color")))
+        // Without a color the symbol keeps its default fill.
+        let color = self.getControllerVisual(representValue, "color")
         let itemSymbol = symbol.createSymbol(
             symbolType,
             shapeParam[0], shapeParam[1], shapeParam[2], shapeParam[3],
-            color
-        )
-        // itemSymbol.silent = silent;
-        // `ECSymbol` surfaces as a concrete `Path` (SymbolPath); set silent through it (same
-        //   seam as LegendView.getDefaultLegendIcon).
-        let itemSymbolPath = itemSymbol as! Path
-        itemSymbolPath.silent = silent
-        _ = group.add(itemSymbolPath)
-        return itemSymbolPath
+            zrPaintFromStyleValue(color)
+        ) as? Displayable
+        itemSymbol?.silent = silent
+        _ = group.add(itemSymbol)
+        return itemSymbol
     }
 
     // private _onItemClick(piece: VisualMappingOption['pieceList'][number])
@@ -338,7 +333,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
         // const selectedMode = option.selectedMode;
         let selectedMode = option["selectedMode"]
         // if (!selectedMode) { return; }
-        if !visualMapJsTruthy(selectedMode) {
+        if !number.jsTruthy(selectedMode) {
             return
         }
         // const selected = zrUtil.clone(option.selected);
@@ -357,7 +352,7 @@ public final class PiecewiseVisualMapView: VisualMapView {
         }
         else {
             // selected[newKey] = !selected[newKey];
-            selected[newKey] = !visualMapJsTruthy(selected[newKey])
+            selected[newKey] = !number.jsTruthy(selected[newKey])
         }
 
         // this.api.dispatchAction({ type: 'selectDataRange', from: this.uid,
@@ -371,23 +366,3 @@ public final class PiecewiseVisualMapView: VisualMapView {
 }
 
 // export default PiecewiseVisualMapView;  → `final class PiecewiseVisualMapView` above.
-
-// upstream helper.makeHighDownBatch(batch, visualMapModel) — take `findTargetDataIndices`' output
-//   ([{seriesId, dataIndex:[Double]}]) and, for each item, move dataIndex → dataIndexInside + stamp a
-//   `highlightKey`, emitting the `[PayloadItem]` batch consumed by the highlight/downplay actions.
-//   (The sibling ContinuousView.swift has an equivalent private helper over `[BatchItem]`; here the
-//   input is the raw dict form, so a Piecewise-local variant is kept.)
-private func piecewiseMakeHighDownBatch(_ batch: [[String: Any]], _ visualMapModel: VisualMapModel) -> [PayloadItem] {
-    var out: [PayloadItem] = []
-    for item in batch {
-        var p = PayloadItem()
-        // (seriesId is preserved; dataIndex != null → dataIndexInside = dataIndex, dataIndex = null.)
-        p.other["seriesId"] = item["seriesId"]
-        if let dataIndex = item["dataIndex"], !(dataIndex is NSNull) {
-            p.other["dataIndexInside"] = dataIndex
-        }
-        p.other["highlightKey"] = "visualMap" + String(Int(visualMapModel.componentIndex))
-        out.append(p)
-    }
-    return out
-}

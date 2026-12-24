@@ -39,8 +39,7 @@ import ZRenderKit
 //   import { registerAxisContainShapeHandler } from '../../coord/scaleRawExtentInfo';
 //   import { createBandWidthBasedAxisContainShapeHandler, createMetricsNonOrdinalLinearPositiveMinGap,
 //            makeAxisStatKey } from '../helper/axisSnippets';
-//       -> chart/helper/axisSnippets.ts NOT ported; the three used helpers are provided as local
-//          TODO: stubs at the bottom (mirrors layout/barGrid.swift + layout/barCommon.swift).
+//       -> chart/helper/axisSnippets.swift.
 //   import { calcBandWidth } from '../../coord/axisBand';              -> `calcBandWidth` (coord/axisBand.swift).
 
 // const callOnlyOnce = makeCallOnlyOnce();
@@ -49,7 +48,7 @@ import ZRenderKit
 private let callOnlyOnce: (EChartsExtensionInstallRegisters, () -> Void) -> Void = model.makeCallOnlyOnce()
 
 // upstream: export interface CandlestickItemLayout { sign; initBaseline; ends: number[][]; brushRect: RectLike }
-//   The layout output consumed by the (separately-staged) `NormalBoxPath` custom shape in CandlestickView
+//   The layout output consumed by the `NormalBoxPath` custom shape in CandlestickView
 //   and by `brushSelector`. A plain data bag → `struct` (value data, no identity).
 public struct CandlestickItemLayout {
     // 0 for doji (hasDojiColor), 1 for positive, -1 for negative.
@@ -114,13 +113,17 @@ public let candlestickLayout: StageHandler = {
         // upstream typed `seriesModel: CandlestickSeriesModel`.
         let seriesModel = seriesModelBase as! CandlestickSeriesModel
 
-        let coordSys = seriesModel.coordinateSystem as! Cartesian2D
+        guard let coordSys = seriesModel.coordinateSystem as? Cartesian2D,
+              let baseAxis = seriesModel.getBaseAxis() as? Axis else {
+            return nil
+        }
         let data = seriesModel.getData()
-        let candleWidth = calculateCandleWidth(seriesModel, data)
+        let candleWidth = calculateCandleWidth(seriesModel, baseAxis)
         let cDimIdx = seriesModel.getWhiskerBoxesLayout() == "horizontal" ? 0 : 1
         let vDimIdx = 1 - cDimIdx
         let coordDims = ["x", "y"]
-        let cDimI = data.getDimensionIndex(data.mapDimension(coordDims[cDimIdx])!)
+        // A dimension that `encode` leaves out has the index -1, as in upstream.
+        let cDimI = data.mapDimension(coordDims[cDimIdx]).map { data.getDimensionIndex($0) } ?? -1
         // const vDimsI = map(data.mapDimensionsAll(coordDims[vDimIdx]), data.getDimensionIndex, data);
         let vDimsI = util.map(data.mapDimensionsAll(coordDims[vDimIdx])) { dim, _ in
             data.getDimensionIndex(dim)
@@ -202,11 +205,11 @@ public let candlestickLayout: StageHandler = {
             while let dataIndexD = params.next?() {
                 let dataIndex = Int(dataIndexD)
 
-                let axisDimVal = candlestickNum(store.get(cDimI, dataIndex))
-                let openVal = candlestickNum(store.get(openDimI, dataIndex))
-                let closeVal = candlestickNum(store.get(closeDimI, dataIndex))
-                let lowestVal = candlestickNum(store.get(lowestDimI, dataIndex))
-                let highestVal = candlestickNum(store.get(highestDimI, dataIndex))
+                let axisDimVal = number.numberOrNaN(store.get(cDimI, dataIndex))
+                let openVal = number.numberOrNaN(store.get(openDimI, dataIndex))
+                let closeVal = number.numberOrNaN(store.get(closeDimI, dataIndex))
+                let lowestVal = number.numberOrNaN(store.get(lowestDimI, dataIndex))
+                let highestVal = number.numberOrNaN(store.get(highestDimI, dataIndex))
 
                 let ocLow = number.mathMin(openVal, closeVal)
                 let ocHigh = number.mathMax(openVal, closeVal)
@@ -226,7 +229,7 @@ public let candlestickLayout: StageHandler = {
                 ends.append(subPixelOptimizePoint(ocLowPoint))
 
                 let itemModel = data.getItemModel(dataIndex)
-                let hasDojiColor = candlestickTruthy(itemModel.get(["itemStyle", "borderColorDoji"]))
+                let hasDojiColor = number.jsTruthy(itemModel.get(["itemStyle", "borderColorDoji"]))
                 data.setItemLayout(dataIndex, CandlestickItemLayout(
                     sign: getSign(store, dataIndex, openVal, closeVal, closeDimI, hasDojiColor),
                     initBaseline: openVal > closeVal
@@ -238,9 +241,7 @@ public let candlestickLayout: StageHandler = {
         }
 
         // ----- largeProgress -----
-        // TODO: the large-mode layout produces the flat `largePoints` buffer consumed only
-        //   by the DEFERRED large draw path (`LargeBoxPath` in CandlestickView), which is not yet ported.
-        //   Ported here for structural fidelity; it is unreachable on the normal render path.
+        // The flat `largePoints` buffer is drawn by `LargeBoxPath` (CandlestickLargeBox.swift).
         func largeProgress(_ params: StageHandlerProgressParams, _ data: SeriesData) {
             // Structure: [sign, x, yhigh, ylow, sign, x, yhigh, ylow, ...]
             var points = vendor.createFloat32Array(params.count * 4)
@@ -251,15 +252,15 @@ public let candlestickLayout: StageHandler = {
             //   is built per call instead.
             var tmpIn: [Double] = [0, 0]
             let store = data.getStore()
-            let hasDojiColor = candlestickTruthy(seriesModel.get(["itemStyle", "borderColorDoji"]))
+            let hasDojiColor = number.jsTruthy(seriesModel.get(["itemStyle", "borderColorDoji"]))
 
             while let dataIndexD = params.next?() {
                 let dataIndex = Int(dataIndexD)
-                let axisDimVal = candlestickNum(store.get(cDimI, dataIndex))
-                let openVal = candlestickNum(store.get(openDimI, dataIndex))
-                let closeVal = candlestickNum(store.get(closeDimI, dataIndex))
-                let lowestVal = candlestickNum(store.get(lowestDimI, dataIndex))
-                let highestVal = candlestickNum(store.get(highestDimI, dataIndex))
+                let axisDimVal = number.numberOrNaN(store.get(cDimI, dataIndex))
+                let openVal = number.numberOrNaN(store.get(openDimI, dataIndex))
+                let closeVal = number.numberOrNaN(store.get(closeDimI, dataIndex))
+                let lowestVal = number.numberOrNaN(store.get(lowestDimI, dataIndex))
+                let highestVal = number.numberOrNaN(store.get(highestDimI, dataIndex))
 
                 if axisDimVal.isNaN || lowestVal.isNaN || highestVal.isNaN {
                     points[offset] = Double.nan; offset += 1
@@ -317,7 +318,7 @@ private func getSign(
             ? 0
             : (dataIndex > 0
                 // If close === open, compare with close of last record
-                ? (candlestickNum(store.get(closeDimI, dataIndex - 1)) <= closeVal ? 1 : -1)
+                ? (number.numberOrNaN(store.get(closeDimI, dataIndex - 1)) <= closeVal ? 1 : -1)
                 // No record of previous, set to be positive
                 : 1
             )
@@ -327,11 +328,8 @@ private func getSign(
 }
 
 // upstream: function calculateCandleWidth(seriesModel: CandlestickSeriesModel, data: SeriesData)
-private func calculateCandleWidth(_ seriesModel: CandlestickSeriesModel, _ data: SeriesData) -> Double {
-    // upstream: SeriesModel.getBaseAxis() returns Axis2D (via WhiskerBoxCommonMixin); the port's
-    //   `getBaseAxis()` returns `Any?` (base signature), so downcast.
-    let baseAxis = seriesModel.getBaseAxis() as! Axis
-
+//   the caller passes `seriesModel.getBaseAxis()`; upstream reads it here (`data` is unused).
+private func calculateCandleWidth(_ seriesModel: CandlestickSeriesModel, _ baseAxis: Axis) -> Double {
     let bandWidth = calcBandWidth(
         baseAxis,
         CalculateBandWidthOpt(
@@ -385,64 +383,8 @@ public func registerCandlestickAxisHandlers(_ registers: EChartsExtensionInstall
 // local helpers (NOT in upstream candlestickLayout.ts).
 // ============================================================================
 
-// `store.get(...)` returns `ParsedValue` (Any); numeric candlestick values are stored as `Double`.
-//   Mirrors the upstream `store.get(...) as number` coercions.
-private func candlestickNum(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}
-
 // Collapse the option-bag's `NSNull()` (explicit-null default) to Swift nil, so JS `x != null`
 //   checks (`retrieve2`, `barWidth != null`) behave faithfully (CONVENTIONS §6). Not an upstream symbol.
 private func candlestickDenull(_ v: Any?) -> Any? {
     return v is NSNull ? nil : v
-}
-
-// JS truthiness for `!!itemModel.get(['itemStyle', 'borderColorDoji'])` (nil/''/false/0/NaN are falsy).
-private func candlestickTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let s as String: return !s.isEmpty
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    default: return true
-    }
-}
-
-// ============================================================================
-// TODO: stubs for `chart/helper/axisSnippets.ts` (PREREQ, not yet ported). Mirror the
-//   upstream one-liners so this file compiles; remove them and import the real symbols from
-//   chart/helper/axisSnippets.swift when it lands (same pattern as layout/barGrid.swift +
-//   layout/barCommon.swift).
-//
-//   export function makeAxisStatKey(seriesType): AxisStatKey
-//   export function createBandWidthBasedAxisContainShapeHandler(axisStatKey): AxisContainShapeHandler
-//   export function createMetricsNonOrdinalLinearPositiveMinGap(axis): AxisStatMetrics
-// ============================================================================
-
-private func makeAxisStatKey(_ seriesType: ComponentSubType) -> AxisStatKey {
-    return seriesType + AXIS_STAT_KEY_DELIMITER
-}
-
-private func createBandWidthBasedAxisContainShapeHandler(_ axisStatKey: AxisStatKey) -> AxisContainShapeHandler {
-    // [AXIS_CONTAIN_SHAPE_COMMON_STRATEGY]: expand `Scale` extent by half bandWidth.
-    return { axis, ecModel in
-        let bandWidthResult = calcBandWidth(axis, CalculateBandWidthOpt(fromStat: CalculateBandWidthOpt.FromStat(key: axisStatKey)))
-        if number.isNullableNumberFinite(bandWidthResult.w2) {
-            return [-bandWidthResult.w2 / 2, bandWidthResult.w2 / 2]
-        }
-        return nil
-    }
-}
-
-private func createMetricsNonOrdinalLinearPositiveMinGap(_ axis: Axis) -> AxisStatMetrics? {
-    registerMetricImplLiPosMinGap()
-    return AxisStatMetrics(
-        // non-category scale do not use `liPosMinGap` to calculate `bandWidth`.
-        liPosMinGap: !helper.isOrdinalScale(axis.scale)
-    )
 }

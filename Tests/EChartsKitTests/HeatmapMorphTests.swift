@@ -8,16 +8,6 @@ import XCTest
 // (2) it schedules a color/shape-morph animator, and (3) a cell-count change rebuilds without duplication.
 final class HeatmapMorphTests: XCTestCase {
 
-    // Other suites register test doubles into the GLOBAL ComponentModel registry (their category axes are
-    // NOT onBand → the faithful __DEV__ guard traps). Re-register the real axis + heatmap models here so
-    // this suite is order-independent (same pattern as HeatmapRenderTests).
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(HeatmapSeriesModel.self)
-    }
-
     private func baseOption(_ data: [[Double]], xCats: [String]) -> [String: Any] {
         return [
             "animation": true,
@@ -113,5 +103,52 @@ final class HeatmapMorphTests: XCTestCase {
             "series": [["type": "heatmap", "data": v2] as [String: Any]]
         ])
         XCTAssertEqual(cellCount(ec), 9, "a cell-count change rebuilds 9 cells, no duplication")
+    }
+
+    /// An update ends the highlight. What still fades at that moment ends with the values of the new option.
+    func testUpdateDuringTheFadeOfAHighlight() throws {
+        func option(_ values: [Double], opacity: Double) -> [String: Any] {
+            return [
+                "animationDuration": 0, "animationDurationUpdate": 30, "stateAnimation": ["duration": 10_000],
+                "xAxis": ["type": "category", "data": ["a", "b"]] as [String: Any],
+                "yAxis": ["type": "category", "data": ["c"]] as [String: Any],
+                "visualMap": ["min": 0, "max": 10, "inRange": ["color": ["#ff0000", "#0000ff"]]] as [String: Any],
+                "series": [[
+                    "type": "heatmap", "data": [[0, 0, values[0]], [1, 0, values[1]]], "label": ["show": true],
+                    "itemStyle": ["opacity": opacity],
+                    "emphasis": ["focus": "self", "itemStyle": ["opacity": 0.9, "color": "#00ff00"]] as [String: Any]
+                ] as [String: Any]]
+            ]
+        }
+        let view = EChartsView(width: 400, height: 300)
+        defer { view.dispose() }
+        view.zr.animation.onStartLoop = {}
+        func frames(_ milliseconds: Double) {
+            view.zr.animation.update()
+            Thread.sleep(forTimeInterval: milliseconds / 1000)
+            view.zr.animation.update()
+        }
+        view.setOption(option([0, 10], opacity: 1))
+        frames(20)
+        let cell = try XCTUnwrap(view.ec.getModel()?.getSeriesByIndex(0)?.getData().getItemGraphicEl(0) as? Rect)
+        var highlight = Payload(type: "highlight")
+        highlight.other = ["seriesIndex": 0, "dataIndex": 0]
+        view.dispatchAction(highlight)
+        frames(20)
+        XCTAssertEqual(cell.currentStates, ["emphasis"])
+        XCTAssertTrue(cell.animators.contains { $0.__fromStateTransition != nil })
+
+        view.setOption(option([10, 0], opacity: 0.5))
+        XCTAssertTrue(view.ec.getModel()?.getSeriesByIndex(0)?.getData().getItemGraphicEl(0) === cell)
+        frames(60)
+        frames(0)
+        XCTAssertEqual(cell.currentStates, [])
+        XCTAssertEqual(cell.animators.count, 0)
+        XCTAssertEqual(cell.pathStyle.opacity, 0.5)
+        guard case .string(let fill)? = cell.pathStyle.fill else { return XCTFail("the cell has a colour") }
+        XCTAssertEqual(color.parse(fill), [0, 0, 255, 1])
+        let label = try XCTUnwrap(cell.getTextContent())
+        XCTAssertEqual(label.currentStates, [])
+        XCTAssertEqual(label.textStyle.opacity, 0.5)
     }
 }

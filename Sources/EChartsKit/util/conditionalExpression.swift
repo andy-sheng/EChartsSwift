@@ -119,7 +119,7 @@ final class RegExpEvaluator: FilterComparator {
         // is always `true` and the first branch always executes; `RegExp.test` coerces its argument
         // to a string. The faithful behavior is therefore "test against the JS string coercion of
         // lVal". The `isNumber(type)` branch is dead but kept for structural fidelity.
-        let type = jsTypeof(lVal)
+        let type = number.jsTypeof(lVal)
         if util.isString(type) {
             return regexTest(self._condVal, number.jsString(lVal))
         }
@@ -258,15 +258,19 @@ private func parseOption<VGP>(
         try log.throwError(errMsg)
     }
 
-    let dict = exprOption as! [String: Any]
+    guard let dict = exprOption as? [String: Any] else {
+        // `isObject` also accepts a class instance or a closure, which has no expression keys.
+        try log.throwError(errMsg)
+        return ConstConditionInternal()   // unreachable: throwError always throws.
+    }
 
-    if jsTruthy(dict["and"]) {   // upstream: if ((exprOption as LogicalExpressionOption).and)
+    if number.jsTruthy(dict["and"]) {   // upstream: if ((exprOption as LogicalExpressionOption).and)
         return try parseAndOrOption("and", dict, getters)
     }
-    else if jsTruthy(dict["or"]) {   // upstream: else if (...).or
+    else if number.jsTruthy(dict["or"]) {   // upstream: else if (...).or
         return try parseAndOrOption("or", dict, getters)
     }
-    else if jsTruthy(dict["not"]) {   // upstream: else if (...).not
+    else if number.jsTruthy(dict["not"]) {   // upstream: else if (...).not
         return try parseNotOption(dict, getters)
     }
 
@@ -358,19 +362,14 @@ private func parseRelationalOption<VGP>(
     for i in 0..<exprKeys.count {
         let keyRaw = exprKeys[i]
         // upstream: if (keyRaw === 'parser' || getters.valueGetterAttrMap.get(keyRaw)) continue;
-        if keyRaw == "parser" || jsTruthy(getters.valueGetterAttrMap.get(keyRaw)) {
+        if keyRaw == "parser" || number.jsTruthy(getters.valueGetterAttrMap.get(keyRaw)) {
             continue
         }
 
         // upstream: hasOwn(RELATIONAL_EXPRESSION_OP_ALIAS_MAP, keyRaw)
         //     ? RELATIONAL_EXPRESSION_OP_ALIAS_MAP[keyRaw] : keyRaw
         let op: String = RELATIONAL_EXPRESSION_OP_ALIAS_MAP[keyRaw] ?? keyRaw
-        // PORT (Int-vs-Double trap): upstream a relational operand is always a JS number (Double);
-        //   in this port a numeric operand from the option bag is boxed as `Int` (e.g. `gt: 15`),
-        //   which `util.isNumber` (Double-only, CONVENTIONS §1) would reject in `createFilterComparator`.
-        //   Coerce Int-/NSNumber-boxed numbers to Double at this option-read boundary (a genuine string
-        //   stays a string, so `eq`/`reg` semantics are unchanged).
-        let condValueRaw = jsNumberize(exprOption[keyRaw])
+        let condValueRaw = exprOption[keyRaw]
         let condValueParsed: Any? = (valueParser != nil) ? valueParser!(condValueRaw) : condValueRaw
 
         // upstream: createFilterComparator(op, condValueParsed) || (op === 'reg' && new RegExpEvaluator(...))
@@ -472,52 +471,13 @@ public func parseConditionalExpression<VGP>(
 // ============================================================================
 
 // JS `exprOption === true || exprOption === false`. Only a genuine boolean qualifies — a `0`/`1`
-// number literal must NOT be treated as a bool (Int-vs-Double / NSNumber-bridging trap).
+// number literal must NOT be treated as a bool.
 private func asBoolLiteral(_ v: Any?) -> Bool? {
-    guard let v = v else { return nil }
-    // A Swift `Int`/`Double` never casts to `Bool`; guard the NSNumber-bridging case explicitly.
-    if v is Int || v is Double { return nil }
-    return v as? Bool
-}
-
-// JS `typeof x` for the value kinds reachable by `RegExpEvaluator.evaluate`.
-private func jsTypeof(_ val: Any?) -> String {
-    switch val {
-    case nil: return "undefined"
-    case is Bool: return "boolean"
-    case is Double: return "number"
-    case is String: return "string"
-    default: return "object"
-    }
+    return number.isJSBoolean(v) ? v as? Bool : nil
 }
 
 // JS `RegExp.prototype.test` — whether the pattern matches anywhere in the subject string.
 private func regexTest(_ re: NSRegularExpression, _ s: String) -> Bool {
     let range = NSRange(s.startIndex..., in: s)
     return re.firstMatch(in: s, options: [], range: range) != nil
-}
-
-// JS truthiness (`if (x)`): 0 / "" / NaN / null / undefined are falsy; objects/arrays are truthy.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-// Coerce an Int-/NSNumber-boxed numeric relational operand to Double, leaving strings, Bool, and
-// everything else intact. Upstream a relational operand is always a JS number (Double); an option-bag
-// numeric literal boxes as Swift `Int` (e.g. `gt: 15`), which the Double-only `util.isNumber` gate in
-// `dataValueHelper.createFilterComparator` would reject — silently disabling order ops (lt/lte/gt/gte)
-// for integer thresholds. A genuine string stays a string so `eq`/`reg` string semantics are unchanged.
-// (Bool is checked first because it bridges to NSNumber; we must NOT turn `true` into `1.0`.)
-private func jsNumberize(_ v: Any?) -> Any? {
-    if v is Bool { return v }
-    if v is Double { return v }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return v
 }

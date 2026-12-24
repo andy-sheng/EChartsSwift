@@ -15,12 +15,6 @@ import ZRenderKit
 
 final class ZZTooltipDelayTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-    }
-
     /// A 400x300 bar chart whose global `tooltip` carries the given extra options.
     private func makeBarView(_ tooltipOption: [String: Any]) -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
@@ -151,7 +145,7 @@ final class ZZTooltipDelayTests: XCTestCase {
 
         view._injectPointerForTest(type: "mousemove", zrX: cx, zrY: cy)
         XCTAssertNotNil(view.tooltipView, "the hover must create the TooltipView")
-        // Leave the bar immediately (mouseout leg -> TooltipView.hide()).
+        // Leave the bar immediately (-> hideTip).
         view._injectPointerForTest(type: "mousemove", zrX: 1, zrY: 1)
 
         pump(0.35)
@@ -176,7 +170,7 @@ final class ZZTooltipDelayTests: XCTestCase {
         view._injectPointerForTest(type: "mousemove", zrX: cx, zrY: cy)
         guard let tv = view.tooltipView else { XCTFail("the hover must create the TooltipView"); return }
         let rootsBefore = view.zr.storage.getRoots().count
-        tv.dispose()
+        tv.dispose(view.ec.getModel()!, view.ec.api)
 
         pump(0.35)
         XCTAssertNil(tv.contentEl, "dispose() must cancel the pending show — no box may be built")

@@ -1,4 +1,4 @@
-// Ported (STATIC SUBSET) from echarts/src/component/marker/MarkPointView.ts — keep in sync with upstream.
+// Ported from echarts/src/component/marker/MarkPointView.ts — keep in sync with upstream.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -20,7 +20,7 @@
 
 import Foundation
 import ZRenderKit
-// import SymbolDraw from '../../chart/helper/SymbolDraw';          -> `SymbolDraw` (chart/helper/SymbolDraw.swift, ported).
+// import SymbolDraw from '../../chart/helper/SymbolDraw';          -> `SymbolDraw` (chart/helper/SymbolDraw.swift).
 // import * as numberUtil from '../../util/number';                 -> EChartsKit `number` (util/number.swift)
 // import SeriesData from '../../data/SeriesData';                  -> EChartsKit `SeriesData`
 // import * as markerHelper from './markerHelper';                  -> sibling markerHelper.swift
@@ -35,8 +35,7 @@ import ZRenderKit
 //   -> `HashMap` (util/modelUtil shim); `isFunction`/`map`/`filter`/`extend`/`retrieve2` -> ZRenderKit `util.*`;
 //      `curry` replicated inline.
 // import { getECData } from '../../util/innerStore';               -> `innerStore.getECData`
-// import { getVisualFromData } from '../../visual/helper';         -> note: visual/helper.ts not ported;
-//      a minimal faithful `getVisualFromData` is inlined at the bottom of this file.
+// import { getVisualFromData } from '../../visual/helper';         -> visual/visualHelper.swift
 // import { ZRColor } from '../../util/types';                      -> EChartsKit `ZRColor` / ZRenderKit `ZRColor`
 // import SeriesDimensionDefine from '../../data/SeriesDimensionDefine'; -> EChartsKit `SeriesDimensionDefine`
 
@@ -77,9 +76,7 @@ private func updateMarkerLayout(
         }
         // Chart like bar may have there own marker positioning logic
         // else if (seriesModel.getMarkerPosition)
-        //   `getMarkerPosition` is duck-typed on the series in upstream; only
-        //   `BaseBarSeriesModel` declares it in the port. Feature-detect via `as? BaseBarSeriesModel`.
-        //   Other series with custom marker positioning add it when they land.
+        //   `getMarkerPosition` is duck-typed on the series in upstream; only `BaseBarSeriesModel` declares it.
         else if let barSeries = seriesModel as? BaseBarSeriesModel {
             // Use the getMarkerPosition
             point = barSeries.getMarkerPosition(
@@ -88,14 +85,14 @@ private func updateMarkerLayout(
         }
         else if let coordSys = coordSys {
             let x = mpData.get(coordSys.dimensions[0], idx)
-            let y = mpData.get(coordSys.dimensions[1], idx)
+            let y = coordSys.dimensions.count > 1 ? mpData.get(coordSys.dimensions[1], idx) : nil
             point = coordSys.dataToPoint([x as Any, y as Any], nil)
         }
 
         // Use x, y if has any
         // upstream assigns `point[0] = xPx` even when `point` is undefined (throws in JS on a
         //   degenerate config with no coordSys/getMarkerPosition and only one of x/y). Optional-chained
-        //   assignment here no-ops instead of trapping — a safe deviation for static render.
+        //   assignment here no-ops instead of trapping.
         if !xPx.isNaN {
             point?[0] = xPx
         }
@@ -117,18 +114,10 @@ open class MarkPointView: MarkerView {
     // markerGroupMap: HashMap<SymbolDraw>;  (inherited `markerGroupMap: HashMap<MarkerDraw>` on MarkerView)
 
     // updateTransform(markPointModel, ecModel, api)
-    //   interaction/transform path (roam / dataZoom). It recomputes layout and calls
-    //   `symbolDraw.updateLayout()`; SymbolDraw IS ported, so the per-draw relayout is now fully wired
-    //   below. It is reached once an action registers `update: "updateTransform"` (the roam helpers
-    //   currently register `update: "update"` instead — see roamHelperGeo.swift:35-39,
-    //   roamHelperGraph.swift:178-187, roamHelperViewGroup.swift:241-250); today only an explicit
-    //   dispatch/test drives `ECharts.updateTransform()` (its only route in is the
-    //   `case "updateTransform"` in doDispatchAction).
+    //   It is reached by an action that registers `update: "updateTransform"`, as `geoRoam` does
+    //   (component/geo/geoInstall.swift).
     //   It must OVERRIDE the base 4-param `ComponentView.updateTransform(_:_:_:_:) -> Bool?` that the
-    //   driver (`ECharts.updateTransform`) calls — the narrower 3-param form declared here previously
-    //   did not witness the hook and was never reached (dead code, masked by the base's `nil` → full
-    //   render fallback). Return tri-state: `nil` == base/no hook (driver re-renders), `false` ==
-    //   upstream `void` from an implemented hook (handled in place, echarts.ts:1964-1970), `true` ==
+    //   driver (`ECharts.updateTransform`) calls. Return tri-state: `nil` == base/no hook (driver re-renders), `false` ==
     //   upstream `{update: true}`.
     open override func updateTransform(
         _ markPointModel: ComponentModel, _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload
@@ -164,9 +153,7 @@ open class MarkPointView: MarkerView {
 
         let symbolDrawMap = self.markerGroupMap!
         // const symbolDraw = symbolDrawMap.get(seriesId) || symbolDrawMap.set(seriesId, new SymbolDraw());
-        //   The shared `chart/helper/SymbolDraw` IS ported and drives per-point `Symbol` elements
-        //   (enter/update/leave diff + itemStyle + LABEL via getDefaultLabel/setLabelStyle). `SymbolDraw`
-        //   conforms to `MarkerDraw` (see extension at bottom) so it lives in `markerGroupMap`.
+        //   `SymbolDraw` conforms to `MarkerDraw` (see extension at bottom) so it lives in `markerGroupMap`.
         let symbolDraw = symbolDrawMap.get(seriesId) as? SymbolDraw
             ?? (symbolDrawMap.set(seriesId, SymbolDraw()) as! SymbolDraw)
 
@@ -200,13 +187,13 @@ open class MarkPointView: MarkerView {
                 }
                 if let fn = symbolSize as? (Any?, CallbackDataParams) -> Any? {
                     // FIXME 这里不兼容 ECharts 2.x，2.x 貌似参数是整个数据？
-                    symbolSize = fn(rawIdx, dataParams)
+                    symbolSize = normalizeOption(fn(rawIdx, dataParams))
                 }
                 if let fn = symbolRotate as? (Any?, CallbackDataParams) -> Any? {
-                    symbolRotate = fn(rawIdx, dataParams)
+                    symbolRotate = normalizeOption(fn(rawIdx, dataParams))
                 }
                 if let fn = symbolOffset as? (Any?, CallbackDataParams) -> Any? {
-                    symbolOffset = fn(rawIdx, dataParams)
+                    symbolOffset = normalizeOption(fn(rawIdx, dataParams))
                 }
             }
 
@@ -214,15 +201,14 @@ open class MarkPointView: MarkerView {
             let z2 = itemModel.get("z2")
             let color = getVisualFromData(seriesData, "color")   // as ZRColor
             // if (!style.fill) style.fill = color;
-            if !jsTruthy(style["fill"]) {
+            if !number.jsTruthy(style["fill"]) {
                 style["fill"] = color
             }
 
             // mpData.setItemVisual(idx, { z2, symbol, symbolSize, symbolRotate, symbolOffset,
             //                             symbolKeepAspect, style });
             //   JS stores every key (incl. `undefined`); Swift `[String: Any]` cannot hold nil,
-            //   so absent (nil) shallow values are omitted here and the direct build below falls back to the
-            //   model default (`mpModel.get(...)`) — the role real ECharts' `visual/symbol.ts` stage plays.
+            //   so absent (nil) shallow values are omitted here.
             var visual: [String: Any] = ["style": style]
             if let z2v = util.retrieve2(z2, 0.0 as Any?) { visual["z2"] = z2v }
             if let symbol = symbol { visual["symbol"] = symbol }
@@ -235,9 +221,6 @@ open class MarkPointView: MarkerView {
 
         // TODO Text are wrong
         // symbolDraw.updateData(mpData);
-        //   Faithful: the real `SymbolDraw` builds the symbols (falling back to the markPoint model
-        //   default 'pin'/size-50 via the same visual slots set above) AND the value label inside each
-        //   pin (label:{show:true,position:'inside'} → getDefaultLabel(mpData, idx)).
         symbolDraw.updateData(mpData)
         _ = self.group.add(symbolDraw.group)
 
@@ -265,7 +248,7 @@ open class MarkPointView: MarkerView {
         self.markKeep(symbolDraw)
 
         // symbolDraw.group.silent = mpModel.get('silent') || seriesModel.get('silent');
-        symbolDraw.group.silent = jsTruthy(mpModel.get("silent")) || jsTruthy(seriesModel.get("silent"))
+        symbolDraw.group.silent = number.jsTruthy(mpModel.get("silent")) || number.jsTruthy(seriesModel.get("silent"))
     }
 }
 
@@ -309,7 +292,7 @@ private func createData(
     // let dataOpt = map(mpModel.get('data'), curry(markerHelper.dataTransform, seriesModel));
     // if (coordSys) dataOpt = filter(dataOpt, curry(markerHelper.dataFilter, coordSys));
     //
-    // note (bridge, per MarkerModel.swift note): the user `data` items are dynamic `[String: Any]`
+    // note: the user `data` items are dynamic `[String: Any]`
     //   option bags, while `markerHelper.dataTransform`/`dataFilter`/`createMarkerDimValueGetter` are typed
     //   to `MarkerPositionOption`. Convert each bag -> struct for the transform/filter/getter pipeline, and
     //   merge the resolved `coord`/`value` back onto the bag so `getItemModel`/`getShallow` (symbol/style/
@@ -354,31 +337,12 @@ private func createData(
 
 
 // ============================================================================
-// note helpers — NOT part of MarkPointView.ts upstream. These bridge out-of-phase sibling APIs so
-// the static markPoint render compiles. Delete each when its real sibling lands and call it directly.
+// Helpers that are NOT part of MarkPointView.ts upstream.
 // ============================================================================
 
-// `chart/helper/SymbolDraw` conforms to `MarkerDraw` (it exposes `group: Group`) so a real SymbolDraw
+// `chart/helper/SymbolDraw` conforms to `MarkerDraw` (it exposes `group: Group`) so that it
 //   can be stored in MarkerView's `markerGroupMap` (keep/removal + markKeep only need the group slot).
 extension SymbolDraw: MarkerDraw {}
-
-// Minimal faithful port of `visual/helper.ts#getVisualFromData` (only the `'color'` branch is exercised
-//   by markPoint; the other branches are preserved for fidelity).
-private func getVisualFromData(_ data: SeriesData, _ key: String) -> Any? {
-    switch key {
-    case "color":
-        let style = data.getVisual("style") as? [String: Any]
-        let drawType = (data.getVisual("drawType") as? String) ?? "fill"
-        return style?[drawType]
-    case "opacity":
-        return (data.getVisual("style") as? [String: Any])?["opacity"]
-    case "symbol", "symbolSize", "liftZ":
-        return data.getVisual(key)
-    default:
-        // if (__DEV__) console.warn(`Unknown visual type ${key}`);
-        return nil
-    }
-}
 
 // Bridge a dynamic `[String: Any]` marker-data bag (or an already-built struct) into a
 //   `MarkerPositionOption` for the markerHelper pipeline / dimValueGetter.
@@ -405,14 +369,4 @@ private func toMarkerPositionOption(_ any: Any?) -> MarkerPositionOption {
     opt.valueDim = dict["valueDim"] as? String
     opt.value = dict["value"]
     return opt
-}
-
-// JS truthiness for the dynamic option-bag results (`if (x)` / `!x`) — CONVENTIONS §6.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

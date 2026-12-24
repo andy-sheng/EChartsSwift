@@ -12,9 +12,7 @@ import Foundation
 
 // upstream: import Eventful from '../core/Eventful';                        → Core/Eventful.swift
 // upstream: import requestAnimationFrame from './requestAnimationFrame';
-//   animation/requestAnimationFrame.ts not ported — the per-frame tick is supplied
-//   by the host. On iOS NativePainter drives a CADisplayLink that calls `update()` each frame
-//   (Morph+Wire phase) instead of the browser's requestAnimationFrame recursion.
+//   -> `onStartLoop` / `step()`: the host supplies the frames (AnimationLoop in NativePainter).
 // upstream: import Animator from './Animator';                              → Animation/Animator.swift
 // upstream: import Clip from './Clip';                                      → Animation/Clip.swift
 
@@ -61,7 +59,6 @@ public struct AnimationOption {
 // NOTE (CONVENTIONS §2): `Eventful` is a `final class` and is applied as a MIXIN elsewhere
 // (see Element), so it cannot be subclassed. Animation composes an Eventful and forwards the
 // event surface (`on`/`off`/`trigger`) — the same pattern Element uses for its Eventful mixin.
-// complete the Eventful surface forwarding if more event methods are needed.
 public final class Animation {
 
     // upstream: mixin via `extends Eventful` — composed + forwarded here.
@@ -81,12 +78,42 @@ public final class Animation {
 
     private var _paused = false
 
+    /**
+     * Called when the frame loop starts: by `start()` after a stop, and by `resume()`.
+     */
+    // takes the place of the `requestAnimationFrame(step)` call in `_startLoop`. A host can
+    //   run its frame clock only while there is something to do: start it here, and stop it as soon as
+    //   `step()` returns false. The loop already runs when a ZRender is created, so check `isRunning`
+    //   after setting this.
+    public var onStartLoop: (() -> Void)?
+
+    /// Whether the host of `onStartLoop` runs its clock now. It may be stopped, or its view hidden.
+    public var isClockAvailable: (() -> Bool)?
+
+    /// Whether there will be a next frame. Without one a change has to be applied at once.
+    public var hasFrames: Bool {
+        return onStartLoop != nil && (isClockAvailable?() ?? true)
+    }
+
+    /**
+     * Whether the frame loop needs frames. A ZRender stops the loop after some still frames.
+     * `isFinished()` tells whether there is any clip.
+     */
+    public var isRunning: Bool {
+        return self._running && !self._paused
+    }
+
     public init(_ opts: AnimationOption? = nil) {
         // super();
 
         let opts = opts ?? AnimationOption()
 
         self.stage = opts.stage ?? Stage()
+    }
+
+    deinit {
+        // The clips of the list hold each other through `next` and `prev`.
+        self.clear()
     }
 
     /**
@@ -146,6 +173,7 @@ public final class Animation {
         clip.next = nil
         clip.prev = nil
         clip.animation = nil
+        clip.__owner = nil
     }
 
     /**
@@ -197,10 +225,7 @@ public final class Animation {
 
         self._running = true
 
-        // requestAnimationFrame seam — upstream recursively schedules `step` via
-        //   requestAnimationFrame; on iOS the host (NativePainter's CADisplayLink) drives the
-        //   loop by calling `update()` each frame while `_running` && !`_paused`. The recursive
-        //   `step` below is retained for provenance; the actual frame tick is host-supplied.
+        // the host drives the loop, it calls `step()` each frame instead of requestAnimationFrame.
         // function step() {
         //     if (self._running) {
         //         requestAnimationFrame(step);
@@ -208,6 +233,23 @@ public final class Animation {
         //     }
         // }
         // requestAnimationFrame(step);
+        if !self._paused {
+            self.onStartLoop?()
+        }
+    }
+
+    /**
+     * One turn of the frame loop, for the host to call on every frame.
+     * @return Whether another frame is needed.
+     */
+    // the body of upstream's `step` closure, see `_startLoop`. While the animation is paused
+    //   upstream still requests frames; here `resume()` reports the start again.
+    @discardableResult
+    public func step() -> Bool {
+        if self.isRunning {
+            self.update()
+        }
+        return self.isRunning
     }
 
     /**
@@ -248,6 +290,9 @@ public final class Animation {
         if self._paused {
             self._pausedTime += getTime() - self._pauseStart
             self._paused = false
+            if self._running {
+                self.onStartLoop?()
+            }
         }
     }
 
@@ -262,6 +307,7 @@ public final class Animation {
             c.prev = nil
             c.next = nil
             c.animation = nil
+            c.__owner = nil
             clip = nextClip
         }
 
@@ -295,6 +341,9 @@ public final class Animation {
         // `addAnimator` is typed `Animator<Any>` (matching the Element drive); inline
         //   the body here so the generic `Animator<T>` can be registered without an unsafe cast.
         animator.animation = self
+        // an element holds its animators, but nothing holds this one when the caller uses the
+        //   chained form shown above.
+        animator.__ownedByClip = true
         let clip = animator.getClip()
         if let clip = clip {
             self.addClip(clip)

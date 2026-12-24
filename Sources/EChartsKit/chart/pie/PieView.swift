@@ -25,56 +25,29 @@ import ZRenderKit
 //   import { clone, extend, retrieve3 } from 'zrender/src/core/util';  -> `util.clone` / `util.extend` /
 //       `util.retrieve3` (ZRenderKit).
 //   import * as graphic from '../../util/graphic';
-//       -> `Sector` / `Text` / `Polyline` are the ZRenderKit shapes. note: `util/graphic` (util/graphic.swift,
-//          which re-exports `initProps`/`updateProps` from animation/basicTransition + `removeElementWithFadeOut`)
-//          is ported; the PieView static render still omits the animation calls (see the PiePiece note block).
-//   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//       -> util/states.swift (ported); the PieView static render omits states/emphasis wiring.
+//       -> `Sector` / `Text` / `Polyline` are the ZRenderKit shapes; `initProps`/`updateProps`/
+//          `removeElementWithFadeOut` are in animation/basicTransition.swift.
+//   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';  -> util/states.swift.
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel.
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import { Payload, ColorString } from '../../util/types';       -> util/types.swift.
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
-//   import PieSeriesModel, {PieDataItemOption, SERIES_TYPE_PIE} from './PieSeries';  -> sibling PieSeries.swift.
-//   import labelLayout from './labelLayout';                       -> `pieLabelLayout` (sibling
-//       labelLayout.swift); wired in render() after every sector is built.
+//   import PieSeriesModel, {PieDataItemOption, SERIES_TYPE_PIE} from './PieSeries';  -> PieSeries.swift.
+//   import labelLayout from './labelLayout';                       -> `pieLabelLayout` (labelLayout.swift).
 //   import { setLabelLineStyle, getLabelLineStatesModels } from '../../label/labelGuideHelper';
-//       -> label/labelGuideHelper.swift (`labelGuideHelper.setLabelLineStyle` /
-//          `labelGuideHelper.getLabelLineStatesModels`); NOW WIRED in `_updateLabel` (the leader-line
-//          Polyline's per-state style comes from the shared helper; its points are filled by
-//          `pieLabelLayout`).
-//   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//       -> label/labelStyle.swift (`setLabelStyle`/`getLabelStatesModels`); wired in `_updateLabel`.
-//   import { getSectorCornerRadius } from '../helper/sectorHelper';
-//       -> chart/helper/sectorHelper.swift (ported) and NOW wired in `updatePieSectorData`: the
-//          `itemStyle.borderRadius`/`innerCornerRadius` corner radii are folded onto the sector shape, and
-//          the per-state (emphasis/select/blur) corner-radius merges are carried on each state shape.
-//   import { saveOldStyle } from '../../animation/basicTransition';  -> `saveOldStyle` IS ported
-//       (animation/basicTransition.swift) and NOW wired: the `.update` (firstCreate:false) branch of
-//       `updatePieSectorData` calls it before `updateProps`-tweening the reused sector's shape.
-//   import { getSeriesLayoutData } from './pieLayout';             -> `getSeriesLayoutData` (sibling pieLayout.swift).
+//       -> `labelGuideHelper` (label/labelGuideHelper.swift).
+//   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';  -> label/labelStyle.swift.
+//   import { getSectorCornerRadius } from '../helper/sectorHelper';  -> chart/helper/sectorHelper.swift.
+//   import { saveOldStyle } from '../../animation/basicTransition';  -> animation/basicTransition.swift.
+//   import { getSeriesLayoutData } from './pieLayout';             -> pieLayout.swift.
 
 // ================================================================================================
 // upstream: class PiePiece extends graphic.Sector { constructor(...); updateData(...); _updateLabel(...) }
 //
-// `PiePiece` is modeled as a plain ZRenderKit `Sector` (the sanctioned DRAWING deviation —
-//   no Sector subclass) built + mutated by `createPiePiece` / `updatePieSectorData` / `_updateLabel`,
-//   which are the port of the PiePiece constructor + `updateData` + `_updateLabel`. `render` runs the
-//   upstream `data.diff(oldData).add/update/remove(...).execute()` (NOT a `group.removeAll()` rebuild),
-//   so each sector's element identity is RETAINED across a merge-mode `setOption` refresh and its shape
-//   is `updateProps`-TWEENED to the new layout — the reset-on-update fix (cf. GaugeView, commit 8bf756e).
-//   Now wired: `graphic.initProps` (the expansion enter on `.add`), `graphic.updateProps` (the shape
-//   tween on `.update`), `saveOldStyle`, `removeElementWithFadeOut` (the `.remove` fade-out), the
-//   label / leader-line subsystem (`setLabelStyle` / `getLabelStatesModels` / `setTextGuideLine` +
-//   `pieLabelLayout`), and states / emphasis (`setStatesStylesFromModel`, `toggleHoverEmphasis`,
-//   `ensureState('emphasis')` radius grow).
-// NOW WIRED (was "helpers ported, call site pending"): the state-driven `setLabelLineStyle` /
-//   `getLabelLineStatesModels` labelGuideHelper pair drives the leader-line style in `_updateLabel`.
-// NOW WIRED (was deferred): the `select`-state `selectedOffset` dx/dy translate (exploded slice) on the
-//   sector + its label + leader line; the focus/blur fan-out (`toggleHoverEmphasis`); the SSR
-//   `scaleX/scaleY` enter branch and the `animationType === 'scale'` r-grow enter (alongside the
-//   expansion sweep); and the `getSectorCornerRadius(...)` corner-radius merges (itemStyle +
-//   emphasis/select/blur states).
+// `PiePiece` is modeled as a plain ZRenderKit `Sector` (no Sector subclass) built + mutated by
+//   `createPiePiece` / `updatePieSectorData` / `_updateLabel`, which are the port of the PiePiece
+//   constructor + `updateData` + `_updateLabel`.
 // ================================================================================================
 
 // upstream: class PieView extends ChartView
@@ -108,8 +81,7 @@ open class PieView: ChartView {
         let oldData = self._data
         let group = self.group
 
-        // upstream: `let startAngle: number;` (starts `undefined`) — kept for provenance. Only consumed
-        //   by the expansion draw-on animation in `PiePiece` (deferred), so it is otherwise unused here.
+        // upstream: `let startAngle: number;` (starts `undefined`)
         var startAngle: Double = Double.nan
         // First render
         if oldData == nil && data.count() > 0 {
@@ -128,30 +100,15 @@ open class PieView: ChartView {
         }
         _ = startAngle  // consumed by the enter-expansion animation on the `.add` path only.
 
-        // ------------------------------------------------------------------------------------------
-        // upstream: data.diff(oldData).add/update/remove(...).execute();
-        //
-        // RESET-ON-UPDATE FIX (was: STATIC render deviation). The port previously did `group.removeAll()`
-        //   here and rebuilt one Sector per datum every render, so every merge-mode `setOption` refresh
-        //   destroyed all sectors and replayed the ENTER animation (the expansion sweep) from scratch
-        //   instead of TWEENING each sector to the new layout — the same disease as the GaugeView reset
-        //   bug (commit 8bf756e). The group is now NO LONGER wiped; `data.diff(oldData)` routes each
-        //   datum through `.add` (first appearance — the existing expansion enter) / `.update` (reuse the
-        //   retained sector and `updateProps`-tween its shape+style to the new layout) / `.remove` (fade
-        //   the orphan out). Labels + leader lines ride along, attached to each reused sector.
-        // ------------------------------------------------------------------------------------------
-
         // remove empty-circle if it exists
         // upstream: if (this._emptyCircleSector) { group.remove(this._emptyCircleSector); }
-        //   The group is no longer blanket-cleared, so the previous empty-circle sector (if any) must be
-        //   removed explicitly — exactly as upstream does (its render likewise never wipes the group).
         if let emptyCircle = self._emptyCircleSector {
             _ = group.remove(emptyCircle)
             self._emptyCircleSector = nil
         }
 
         // when all data are filtered, show lightgray empty circle
-        if data.count() == 0 && ((seriesModel.get("showEmptyCircle") as? Bool) ?? false) {
+        if data.count() == 0 && number.jsTruthy(seriesModel.get("showEmptyCircle")) {
             let layoutData = getSeriesLayoutData(seriesModel)
             // const sector = new graphic.Sector({ shape: clone(layoutData) });
             //   `layoutData` is the `PieSeriesLayoutData` record (cx/cy/r/r0/startAngle/endAngle/clockwise);
@@ -175,8 +132,6 @@ open class PieView: ChartView {
                 // upstream: `const piePiece = oldData.getItemGraphicEl(oldIdx) as PiePiece;
                 //   piePiece.updateData(data, newIdx, startAngle); piePiece.off('click');
                 //   group.add(piePiece); data.setItemGraphicEl(newIdx, piePiece);`
-                //   REUSE the retained sector — this is the fix. `updateData(..., firstCreate:false)`
-                //   tweens instead of re-entering.
                 guard let piePiece = oldData?.getItemGraphicEl(oldIdx) as? Sector else {
                     // Defensive: no retained element to reuse (should not happen) — create fresh.
                     let created = self.createPiePiece(data, newIdx, startAngle, seriesModel)
@@ -199,9 +154,6 @@ open class PieView: ChartView {
             .execute()
 
         // labelLayout(seriesModel);
-        //   L1c: chart/pie/labelLayout.swift places outer labels + leader lines and resolves
-        //   vertical overlap (avoidOverlap → shiftLayoutOnXY). Runs AFTER every sector (and its
-        //   label + labelLine) is built, matching upstream (labelLayout reads the finished shapes).
         pieLabelLayout(seriesModel)
 
         // Always use initial animation.
@@ -216,7 +168,7 @@ open class PieView: ChartView {
 
     // upstream: `new PiePiece(data, idx, startAngle)` — the PiePiece constructor sets `z2 = 2`, attaches
     //   an (empty) Text child, then calls `updateData(data, idx, startAngle, firstCreate: true)`. Modeled
-    //   here as a plain ZRenderKit `Sector` (the sanctioned DRAWING deviation — no PiePiece subclass),
+    //   here as a plain ZRenderKit `Sector` (no PiePiece subclass),
     //   built by `updatePieSectorData` with firstCreate == true.
     private func createPiePiece(
         _ data: SeriesData, _ idx: Int, _ startAngle: Double, _ seriesModel: PieSeriesModel
@@ -235,12 +187,8 @@ open class PieView: ChartView {
     //   firstCreate == true  → first appearance: seed the collapsed shape + `initProps` the enter sweep.
     //   firstCreate == false → refresh: `saveOldStyle` + `updateProps`-TWEEN the whole shape from the
     //     sector's CURRENT (previous-layout) angles/radii to the new layout. Reusing the SAME sector
-    //     object (the diff `.update` path) both preserves its identity and drives the tween — the
-    //     reset-on-update fix. Style/states/label are (re)applied for every datum, either way.
-    //   note (NOW WIRED, was deferred): the `select`-state selectedOffset dx/dy (exploded slice),
-    //     the focus/blur fan-out, the getSectorCornerRadius corner-radius merges (itemStyle + state
-    //     shapes), the SSR scaleX/scaleY branch and the `animationType === 'scale'` r-grow enter are all
-    //     implemented below (alongside the expansion enter).
+    //     object (the diff `.update` path) both preserves its identity and drives the tween.
+    //     Style/states/label are (re)applied for every datum, either way.
     private func updatePieSectorData(
         _ sector: Sector, _ data: SeriesData, _ idx: Int,
         _ startAngle: Double, _ firstCreate: Bool, _ seriesModel: PieSeriesModel
@@ -297,8 +245,7 @@ open class PieView: ChartView {
                 // Expansion, FIRST render of the whole pie (upstream `startAngle != null`) — the CLOCKWISE
                 //   SWEEP: seed EVERY sector collapsed onto the pie's shared GLOBAL start angle, then
                 //   animate BOTH startAngle and endAngle out to the layout values, so all sectors sweep
-                //   together from the one origin like a clock hand. (The previous code opened each slice in
-                //   place from its own final start — upstream's OTHER, `startAngle == null`, branch below.)
+                //   together from the one origin like a clock hand.
                 //   Shape props MUST be a dict of animatable fields (the struct->dict rule).
                 var collapsedShape = sectorShape
                 collapsedShape.startAngle = startAngle
@@ -316,18 +263,18 @@ open class PieView: ChartView {
                 var collapsedShape = sectorShape
                 collapsedShape.endAngle = sectorShape.startAngle
                 _ = sector.setShape(collapsedShape)
-                initProps(sector, ["shape": ["endAngle": finalEndAngle] as [String: Any]], seriesModel, idx)
+                updateProps(sector, ["shape": ["endAngle": finalEndAngle] as [String: Any]], seriesModel, idx)
             }
         } else {
             // upstream: `saveOldStyle(sector); graphic.updateProps(sector, { shape: sectorShape }, ...)`.
             //   TWEEN the whole shape from the reused sector's current angles/radii to the new layout.
-            //   The animatable numeric fields are passed as a dict (struct->dict rule); `clockwise`/
-            //   `cornerRadius` are not animated (they do not change across a pie refresh).
+            //   The fields are passed as a dict (struct->dict rule).
             saveOldStyle(sector)
             updateProps(sector, ["shape": [
                 "cx": sectorShape.cx, "cy": sectorShape.cy,
                 "r0": sectorShape.r0, "r": sectorShape.r,
-                "startAngle": sectorShape.startAngle, "endAngle": sectorShape.endAngle
+                "startAngle": sectorShape.startAngle, "endAngle": sectorShape.endAngle,
+                "clockwise": sectorShape.clockwise, "cornerRadius": sectorShape.cornerRadius
             ] as [String: Any]], seriesModel, idx)
         }
 
@@ -344,7 +291,7 @@ open class PieView: ChartView {
         //   seriesModel.get('selectedOffset'); dx = cos(midAngle) * offset; dy = sin(midAngle) * offset.
         //   The `select` state (exploded slice) translates the sector + its label + leader line by (dx, dy).
         let midAngle = (sectorShape.startAngle + sectorShape.endAngle) / 2
-        let offset = symbolAsDouble(seriesModel.get("selectedOffset")) ?? 0
+        let offset = number.optionNumber(seriesModel.get("selectedOffset")) ?? 0
         let dx = Foundation.cos(midAngle) * offset
         let dy = Foundation.sin(midAngle) * offset
 
@@ -359,11 +306,9 @@ open class PieView: ChartView {
 
         // upstream (PieView.ts:142-153): the emphasis state grows the outer radius by `scaleSize` when
         //   `emphasis.scale` is on (the hover "enlarge" effect), and select/blur states carry their own
-        //   corner-radius merges. cornerRadius is stored on the state shape faithfully; note SectorShape's
-        //   keyed animation does not yet tween `cornerRadius` (a shared-Sector limitation), so the per-state
-        //   corner radius is carried but only the outer-radius grow renders through the state machinery.
-        let scaleOn = (emphasisModel.get("scale") as? Bool) ?? false
-        let scaleSize = symbolAsDouble(emphasisModel.get("scaleSize")) ?? 0   // Int/Double/NSNumber
+        //   corner-radius merges.
+        let scaleOn = number.jsTruthy(emphasisModel.get("scale"))
+        let scaleSize = number.optionNumber(emphasisModel.get("scaleSize")) ?? 0   // Int/Double/NSNumber
         var emphasisShape: [String: Any] = ["r": sectorShape.r + (scaleOn ? scaleSize : 0)]
         if let cornerRadius = getSectorCornerRadius(emphasisModel.getModel("itemStyle"), sectorShape) {
             emphasisShape["cornerRadius"] = cornerRadius
@@ -398,7 +343,7 @@ open class PieView: ChartView {
         // upstream: toggleHoverEmphasis(this, emphasisModel.get('focus'), ...('blurScope'), ...('disabled')).
         let focus: InnerFocus? = emphasisModel.get("focus")
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
         states.toggleHoverEmphasis(sector, focus, blurScope, isDisabled)
     }
 
@@ -424,17 +369,9 @@ open class PieView: ChartView {
     }
 
     // upstream: PiePiece._updateLabel(seriesModel, data, idx) (PieView.ts:173-227).
-    //   Retrofit onto the shared label core: `labelStyle.setLabelStyle` creates/attaches the label as
-    //   the sector's textContent (the painter renders textContent automatically) and stamps the
-    //   sector's textConfig from the label model's `position`/`rotate`/`distance`.
-    //
-    // The leader line (`setTextGuideLine` + `setLabelLineStyle` Polyline) IS wired below, and
-    //   `pieLabelLayout` (sibling labelLayout.swift — absolute placement, `constrainTextWidth`,
-    //   `avoidOverlap`) IS ported and wired in render() after every sector is built. So final label
-    //   placement is the layout stage's job, exactly as upstream: the textConfig `position` /
-    //   `rotation` that `labelStyle.createTextConfig` stamps here must be RESET below, or the painter
-    //   would re-place the attached text relative to the sector and override the collision-avoided
-    //   `label.x` / `label.y` (which is also where the leader-line points terminate).
+    //   The final label placement is the job of `pieLabelLayout`: the textConfig `position` / `rotation`
+    //   that `labelStyle.createTextConfig` stamps here must be RESET below, or the painter would re-place
+    //   the attached text relative to the sector and override `label.x` / `label.y`.
     private func _updateLabel(_ sector: Sector, _ seriesModel: PieSeriesModel, _ data: SeriesData, _ idx: Int) {
         let itemModel = data.getItemModel(idx)
         // const labelLineModel = itemModel.getModel('labelLine');
@@ -443,10 +380,10 @@ open class PieView: ChartView {
         // const style = data.getItemVisual(idx, 'style');
         // const visualColor = style && style.fill; const visualOpacity = style && style.opacity;
         let visualStyle = data.getItemVisual(idx, "style") as? [String: Any]
-        let visualColor: ColorString? = pieFillToString(visualStyle?["fill"])
+        let visualColor = visualStyle?["fill"]
         // Int-vs-Double trap: an item visual `opacity: 0` may be boxed as an Int — `as? Double` alone
         //   would drop it (both from `retrieve3` below and from `SetLabelStyleOpt.defaultOpacity`).
-        let visualOpacity = pieAsDouble(visualStyle?["opacity"])
+        let visualOpacity = number.optionNumber(visualStyle?["opacity"])
 
         // setLabelStyle(sector, getLabelStatesModels(itemModel), { labelFetcher, labelDataIndex,
         //   inheritColor, defaultOpacity, defaultText: getFormattedLabel(idx,'normal') || getName(idx) })
@@ -466,26 +403,21 @@ open class PieView: ChartView {
 
         // upstream: sector.setTextConfig({ position: null, rotation: null }) — "reset position,
         //   rotation" so the label uses the absolute x/y `pieLabelLayout` computes.
-        // `Element.setTextConfig` assigns wholesale (a Swift Optional cannot distinguish
-        //   "absent" from "explicitly nil"), which is precisely the reset semantics wanted here; the
-        //   remaining fields are re-stamped by `pieLabelLayout` (`inside`).
-        sector.setTextConfig(ElementTextConfig())
+        sector.textConfig?.position = nil
+        sector.textConfig?.rotation = nil
 
         // upstream: `labelText.attr({ z2: 10 })`.
         if let labelText = sector.getTextContent() {
             labelText.z2 = 10
         }
 
-        // Leader-line (labelLine) — L1c. Upstream gates the leader line on the LABEL POSITION, not on
+        // Leader-line (labelLine). Upstream gates the leader line on the LABEL POSITION, not on
         //   `labelLine.show`: a leader line is only drawn for `outside`/`outer` labels; any other
         //   position (inside/center/...) drops it.
         //     const labelPosition = itemModel.get(['label', 'position']);
         //     if (labelPosition !== 'outside' && labelPosition !== 'outer') { sector.removeTextGuideLine(); }
         //     else { let polyline = getTextGuideLine(); if (!polyline) { ...setTextGuideLine... };
         //            setLabelLineStyle(this, getLabelLineStatesModels(itemModel), {...}); }
-        //   The per-state style is now driven by the shared `labelGuideHelper` helpers (the previously
-        //   inlined stroke-only style is GONE — `setLabelLineStyle` owns it, including forcing
-        //   `fill = nil` on the stroke-only Polyline and the `textGuideLineConfig.showAbove` flag).
         //   NOTE: for pie the `showAbove` flag is inert — `pieLabelLayout` later assigns a brand-new
         //   `textGuideLineConfig` carrying only `anchor` (faithful to upstream), discarding it.
         //   The leader line's POINTS are filled later by `pieLabelLayout` (which also flips `ignore`
@@ -512,13 +444,10 @@ open class PieView: ChartView {
             //       opacity: retrieve3(labelLineModel.get(['lineStyle', 'opacity']), visualOpacity, 1)
             //   });
             var labelLineDefaultStyle = PathStyleProps()
-            // Default use item visual color. Upstream passes `style.fill` VERBATIM (so a gradient /
-            //   pattern item fill strokes the leader line too) — hence the gradient-aware paint bridge
-            //   rather than the solid-only `pieFillToString`.
-            labelLineDefaultStyle.stroke = zrPaintFromStyleValue(visualStyle?["fill"])
-            // Int-vs-Double trap: `lineStyle.opacity` may be boxed as an Int in the option tree.
+            // Default use item visual color
+            labelLineDefaultStyle.stroke = zrPaintFromStyleValue(visualColor)
             labelLineDefaultStyle.opacity = util.retrieve3(
-                pieAsDouble(labelLineModel.get(["lineStyle", "opacity"])), visualOpacity, 1
+                number.optionNumber(labelLineModel.get(["lineStyle", "opacity"])), visualOpacity, 1
             )
             labelGuideHelper.setLabelLineStyle(
                 sector,
@@ -528,25 +457,6 @@ open class PieView: ChartView {
         }
     }
 }
-
-// Auto-contrast colour for a label drawn INSIDE a filled element (pie sector / graph node / sunburst
-//   sector): white text over a dark fill, dark text over a light fill — the upstream inside-label
-//   contrast rule. `color.lum` returns luminance in 0…1 (higher = lighter). Module-internal so the
-//   graph/sunburst inside labels can share it.
-func insideAutoTextColor(_ fill: String?) -> String {
-    guard let fill = fill else { return "#ffffff" }
-    return ZRenderKit.color.lum(fill, 0) > 0.5 ? "#333333" : "#ffffff"
-}
-
-// Bridge an item-visual `fill` (ZRColor / String / palette ZRColor) to a colour STRING for the pie label.
-private func pieFillToString(_ v: Any?) -> String? {
-    if let s = v as? String { return s }
-    // The item-visual palette fill is an EChartsKit.ZRColor `.color(String)`.
-    if let z = v as? EChartsKit.ZRColor, case let .color(s) = z { return s }
-    return nil
-}
-
-// (Int-vs-Double option reads go through the shared `pieAsDouble` in labelLayout.swift.)
 
 // Models upstream `isNaN(shape && shape.startAngle)`: a nil (falsy) shape yields `isNaN(undefined)`
 //   === true; otherwise it is `isNaN(shape.startAngle)`.

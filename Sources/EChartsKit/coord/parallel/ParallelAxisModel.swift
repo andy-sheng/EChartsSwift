@@ -38,9 +38,7 @@ import ZRenderKit
 
 // upstream: // 'normal' means there is no "active intervals" existing.
 // export type ParallelActiveState = 'normal' | 'active' | 'inactive';
-//   no string unions in Swift → a `String` alias. The brush/active-interval SELECTION paths
-//   that produce these states (parallelAxisAction / brushing) are DEFERRED (per the port task); only the
-//   pure state-classification logic (`getActiveState`) is ported below.
+//   no string unions in Swift → a `String` alias.
 public typealias ParallelActiveState = String
 
 // upstream: export type ParallelAxisInterval = number[];
@@ -53,7 +51,7 @@ public typealias ParallelAxisInterval = [Double]
 // };
 //   `PathStyleProps` is a Swift struct (fixed fields) and cannot be produced from arbitrary
 //   string keys mechanically (same reduction as makeStyleMapper). Modeled as the dynamic style bag
-//   ([String: Any]); narrow at the (deferred) brush-render call sites.
+//   ([String: Any]).
 public typealias ParallelAreaSelectStyleProps = [String: Any]
 
 // upstream:
@@ -93,10 +91,10 @@ public typealias ParallelAxisOption = AxisBaseOption
 public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
 
     // upstream: static type: 'baseParallelAxis'; readonly type = ParallelAxisModel.type;
-    //   note / DEVIATION (direct-registration shortcut): upstream registers this base as
+    //   DEVIATION: upstream registers this base as
     //   'baseParallelAxis' and `axisModelCreator(registers, 'parallel', ParallelAxisModel, …)` synthesizes
-    //   the per-axisType subclasses under mainType 'parallelAxis' (type 'parallelAxis.value', …). This port
-    //   has no runtime axisModelCreator (it ignores BaseAxisModelClass), so — exactly as SingleAxisModel
+    //   the per-axisType subclasses under mainType 'parallelAxis' (type 'parallelAxis.value', …). Swift
+    //   can not synthesize them, so — exactly as SingleAxisModel
     //   ('singleAxis') and the polar axis models do — ParallelAxisModel is registered DIRECTLY under
     //   mainType 'parallelAxis'. The mainType parsed from this `type` therefore matches what the coord
     //   (`getComponent('parallelAxis', …) as! ParallelAxisModel`) and referHelper expect; the upstream
@@ -111,7 +109,8 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     // upstream: coordinateSystem: Parallel;  (Inject — injected by Parallel's constructor).
     //   `Parallel` (coord/parallel/Parallel.swift) is the parallel coordinate-system master;
     //   typed to that master (mirrors SingleAxisModel.coordinateSystem: Single).
-    public var coordinateSystem: Parallel!
+    // note (ownership, PORTING §17): weak. `ParallelModel.coordinateSystem` owns the parallel.
+    public weak var coordinateSystem: Parallel!
 
     /**
      * @readOnly
@@ -157,9 +156,8 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     //         }
     //     }
     // }
-    //   the CALLER of this (parallelAxisAction) is ported (component/axis/parallelAxisAction.swift
-    //   → installParallelActions calls setActiveIntervals). `number.asc` returns a sorted copy (Swift Array is a value type), so the
-    //   in-place sort is reproduced by writing the sorted element back.
+    //   Called by component/axis/parallelAxisAction.swift. `number.asc` returns a sorted copy (Swift Array
+    //   is a value type), so the in-place sort is reproduced by writing the sorted element back.
     public func setActiveIntervals(_ intervals: [ParallelAxisInterval]) {
         var activeIntervals = util.clone(intervals)
 
@@ -194,8 +192,7 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     //     }
     //     return 'inactive';
     // }
-    //   active-interval SELECTION (populating `activeIntervals`) is now ported via
-    //   parallelAxisAction; this pure classifier reads them. `+value` (JS numeric coercion) → `numOpt(value)`; nil/non-numeric ⇒ NaN path.
+    //   `+value` (JS numeric coercion) → `number.numberCoerce`; nil/non-numeric ⇒ NaN path.
     public func getActiveState(_ value: ParsedValue? = nil) -> ParallelActiveState {
         let activeIntervals = self.activeIntervals
 
@@ -204,7 +201,8 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
         }
 
         // upstream: value == null || isNaN(+value)
-        guard let v = numOpt(value), !v.isNaN else {
+        let v = number.numberCoerce(value)
+        guard !v.isNaN else {
             return "inactive"
         }
 
@@ -240,6 +238,7 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     // Merge `axisDefault[axisType]` + `parallelAxisExtraOption` UNDER the user option (user wins). This is
     //   the reduction of the generated subclass's `static defaultOption` + AxisModel.mergeDefaultAndTheme.
     public override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
+        mergeAxisTheme(option, ecModel)
         super.mergeDefaultAndTheme(option, ecModel)
         guard var target = self.option as? [String: Any] else { return }
         // axisType is resolved from the (already user-merged) option (data ⇒ category, else value).
@@ -285,9 +284,8 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     //     const axisBreakHelper = getAxisBreakHelper();
     //     return axisBreakHelper ? axisBreakHelper.updateModelAxisBreak(this, payload) : {breaks: []};
     //   }
-    //   mirrors SingleAxisModel.updateAxisBreaks. `getAxisBreakHelper()` is a nil stub in this
-    //   port (the optional axis-break helper module is not installed), so the fallback `{breaks: []}` is
-    //   taken today; wiring the structure faithfully makes this auto-correct once that helper lands.
+    //   TODO: `getAxisBreakHelper()` is always nil (component/axis/axisBreakHelperImpl.ts is not ported), so an
+    //   axis break can not be expanded or collapsed.
     public func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult {
         let axisBreakHelper = getAxisBreakHelper()
         return axisBreakHelper != nil
@@ -296,22 +294,9 @@ public final class ParallelAxisModel: AxisBaseModel, AxisModelExtendedInCreator 
     }
 }
 
-// upstream: JS numeric coercion (`+value`) + Int-vs-Double option-read guard (CONVENTIONS trap 1):
-//   a bare `as? Double` returns nil on an `Int`/`NSNumber` and silently drops it. Coerce Int|Double|
-//   NSNumber|String → Double; anything else (nil/bool-as-object/non-numeric string) → nil (⇒ 'inactive').
-private func numOpt(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s)
-    default: return nil
-    }
-}
-
 // ============================================================================
 // upstream location: echarts/src/component/parallel/install.ts (the parallel-axis extra defaults + the
-//   axisModelCreator registration). Hoisted here (per the port task) so the parallel-axis component-model
+//   axisModelCreator registration). Hoisted here so the parallel-axis component-model
 //   defaults live alongside the model; keep in sync with `component/parallel/install.ts`.
 
 // upstream (install.ts):
@@ -347,22 +332,8 @@ public let parallelAxisExtraOption: ParallelAxisOption = [
 //       registers, 'parallel', ParallelAxisModel, defaultAxisOption
 //   );
 //
-// the live registration is wired directly in ECharts.swift (registerClass(ParallelAxisModel) +
-//   axisModelCreator 'parallel'); this helper mirrors that call pair so the parallelAxis component models get the parallel extra defaults
-//   merged over `axisDefault[axisType]` (see coord/axisModelCreator.swift). Call it from the parallel
-//   install once the extension registrar wiring lands.
-//   NOTE: `axisModelCreator` currently ignores `BaseAxisModelClass` (it cannot subclass a runtime metatype
-//   — see axisModelCreator.swift note), so the generated axis models are the file-scope `AxisModel`
-//   rather than a ParallelAxisModel subclass; `ParallelAxisModel.self` is passed for API fidelity and to
-//   reconcile once that wiring lands (the areaSelect/activeIntervals machinery then rides on the subclass).
-//   Not done by this helper (wired elsewhere in ECharts.swift): `registerComponentView(ParallelAxisView)`
-//   (registered as `parallelAxis`) and `installParallelActions` (the brush/axis-drag interaction) — both ported.
-public func installParallelAxisModel(_ registers: EChartsExtensionInstallRegisters) {
-    registers.registerComponentModel(ParallelAxisModel.type) { option, parentModel, ecModel in
-        return ParallelAxisModel(option, parentModel, ecModel)
-    }
-    axisModelCreator(registers, "parallel", ParallelAxisModel.self, parallelAxisExtraOption)
-}
+// core/ECharts.swift registers ParallelAxisModel itself, and the extra defaults are merged in
+//   `mergeDefaultAndTheme` above.
 // ============================================================================
 
 // export default ParallelAxisModel;  -> `public final class ParallelAxisModel` above.

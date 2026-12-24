@@ -10,12 +10,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class DataSampleProcessorTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        // Re-register the real models (global registry may hold doubles from other suites).
-        ComponentModel.registerClass(LineSeriesModel.self)
-        ComponentModel.registerClass(PieSeriesModel.self)
-    }
 
     // MARK: - (1) Pure per-bucket samplers
 
@@ -47,6 +41,17 @@ final class DataSampleProcessorTests: XCTestCase {
     // MARK: - Helpers
 
     private static let bigCount = 10000
+
+    private final class ScaledPainter: PainterBase {
+        let dpr: Double
+        init(dpr: Double) { self.dpr = dpr }
+        func refresh(_ displayList: [Displayable]) {}
+        func resize(_ width: Double?, _ height: Double?, _ dpr: Double?) {}
+        func clear() {}
+        func getWidth() -> Double { 480 }
+        func getHeight() -> Double { 320 }
+        func dispose() {}
+    }
 
     /// A cartesian line chart with `bigCount` points on a value x-axis. `sampling` is optional.
     private func lineOption(sampling: String?, gridWidth: Double = 300) -> [String: Any] {
@@ -145,6 +150,18 @@ final class DataSampleProcessorTests: XCTestCase {
             XCTAssertEqual(a, b, "\(kind) sampling is deterministic")
             XCTAssertLessThan(a, DataSampleProcessorTests.bigCount / 10, "\(kind) sampling reduces the count")
             XCTAssertGreaterThan(a, 100, "\(kind) count near the pixel width")
+        }
+    }
+
+    // The counts are those of echarts.js.
+    func testTheRateDependsOnTheDevicePixelRatio() throws {
+        for (sampling, atOne, atTwo) in [("max", 304, 589), ("lttb", 305, 591), ("minmax", 608, 1178)] {
+            for (dpr, expected) in [(1.0, atOne), (2.0, atTwo)] {
+                let view = EChartsView(width: 480, height: 320, painter: ScaledPainter(dpr: dpr))
+                view.setOption(lineOption(sampling: sampling))
+                let series = try XCTUnwrap(view.ec.getModel()?.getSeriesByIndex(0))
+                XCTAssertEqual(series.getData().count(), expected, "\(sampling) at \(dpr)")
+            }
         }
     }
 

@@ -51,6 +51,12 @@ let package = Package(
             dependencies: ["ZRenderKit", "NativePainter"],
             path: "Tests/ZRenderKitTests"
         ),
+        // The hand-written painter, its text metrics, the input bridge and the chart host.
+        .testTarget(
+            name: "NativePainterTests",
+            dependencies: ["ZRenderKit", "ApplePainterSupport", "NativePainter", "EChartsKit", "NativeRenderer"],
+            path: "Tests/NativePainterTests"
+        ),
         // Behavioral oracle: ported ECharts unit tests (scale/number) run against
         // the translated EChartsKit modules. The first oracle for the Phase-5a scale math.
         .testTarget(

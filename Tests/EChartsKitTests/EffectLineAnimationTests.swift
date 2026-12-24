@@ -1,5 +1,5 @@
-// Proves the lines-series flying-trail effect (chart/lines/EffectLine.swift, faithful to
-// chart/helper/EffectLine.ts + EffectPolyline.ts) builds a moving `createSymbol` symbol with a real
+// Proves the lines-series flying-trail effect (chart/helper/EffectLine.swift +
+// EffectPolyline.swift) builds a moving `createSymbol` symbol with a real
 // LOOPING animator when `effect.show` is true — and that with the effect OFF the render is unchanged
 // (no effect symbol). Headless: no zr tick, so the clip is stepped directly at synthetic times, the
 // EffectScatterAnimationTests / AnimationSmokeTests pattern.
@@ -61,7 +61,7 @@ final class EffectLineAnimationTests: XCTestCase {
                      "effect OFF must render no trail symbol (unchanged from the static line)")
     }
 
-    /// The animator must register with the live zr on _syncRoot — the prerequisite for the host frame
+    /// The animator must register with the live zr — the prerequisite for the host frame
     /// loop (and the headless advanceAnimationsForStaticFrame) to actually tick the trail.
     func test_effect_animator_registers_with_zr_on_sync() throws {
         let view = makeView(effect: true)
@@ -82,8 +82,10 @@ final class EffectLineAnimationTests: XCTestCase {
         guard let clip = sym.animators.first?.getClip() else {
             return XCTFail("effect symbol missing animator clip")
         }
-        // period 4s → 4000ms. t=0 baseline is the line start (2,2 in data space → pixel start).
+        // period 4s → 4000ms. The symbol is hidden until the first frame, which places it at the line start.
+        XCTAssertTrue(sym.ignore)
         _ = clip.step(0, 0)
+        XCTAssertFalse(sym.ignore)
         let startPos = (sym.x, sym.y)
         // Advance a quarter period → the symbol should have moved partway toward the end point.
         _ = clip.step(1000, 1000)
@@ -93,42 +95,77 @@ final class EffectLineAnimationTests: XCTestCase {
     }
 
     /// EffectPolyline arc-length walk, EXACT positions on a known 2-segment polyline (upstream
-    /// EffectPolyline._updateAnimationPoints + _updateSymbolPosition). Drives `EffectLine.add` directly
-    /// in PIXEL space (no coord system) so the expected positions are computable by hand:
-    ///   points [[0,0],[10,0],[10,10]] → seg1 len 10, seg2 len 10, total 20 → offsets [0, 0.5, 1].
-    ///   t=0   → the polyline start (0,0).
-    ///   t=0.5 → exactly the junction between the two segments (10,0).
-    /// period 4000ms, delay 0 → clip percent = t for the non-roundTrip case (maxT == 1).
-    func test_polyline_effect_symbol_exact_positions_at_t0_and_t_half() throws {
-        let group = Group()
-        let effectModel = Model([
-            "period": 4.0, "symbol": "circle", "symbolSize": 6.0,
-            "loop": true, "roundTrip": false, "delay": 0.0
-        ] as [String: Any])
-        guard let sym = EffectLine.add(
-            to: group,
-            points: [[0, 0], [10, 0], [10, 10]],
-            isPolyline: true,
-            effectModel: effectModel,
-            idx: 0,
-            count: 1,
-            strokeColor: "#ff0000"
-        ) else {
-            return XCTFail("EffectLine.add must build a polyline effect symbol")
+    /// EffectPolyline._updateAnimationPoints + _updateSymbolPosition). The two segments have the same length in
+    /// pixels, so half of the period is the point between them, and the way back starts after a whole period.
+    func test_polyline_effect_symbol_exact_positions() throws {
+        let view = EChartsView(width: 400, height: 400)
+        let axis: [String: Any] = ["type": "value", "min": 0.0, "max": 10.0]
+        let effect: [String: Any] = ["show": true, "period": 4.0, "roundTrip": true, "delay": 100.0]
+        let series: [String: Any] = [
+            "type": "lines", "coordinateSystem": "cartesian2d", "polyline": true, "effect": effect,
+            "data": [["coords": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]]]
+        ]
+        view.setOption([
+            "grid": ["left": 50.0, "top": 50.0, "width": 300.0, "height": 300.0], "xAxis": axis, "yAxis": axis, "series": [series]
+        ])
+        let sym = try XCTUnwrap(findEffectSymbol(view.ec.getRoot()))
+        let clip = try XCTUnwrap(sym.animators.first?.getClip())
+        for (time, x, y) in [(0.0, 50.0, 350.0), (100, 50, 350), (2100, 350, 350), (3100, 350, 200), (4100, 350, 50), (6100, 350, 350), (7100, 200, 350)] {
+            _ = clip.step(time, 1)
+            XCTAssertEqual(sym.x, x, accuracy: 1e-6, "\(time)")
+            XCTAssertEqual(sym.y, y, accuracy: 1e-6, "\(time)")
         }
-        guard let clip = sym.animators.first?.getClip() else {
-            return XCTFail("polyline effect symbol missing animator clip")
-        }
+    }
 
-        // t = 0 → the polyline start point (0, 0).
+    /// An update keeps the symbol and the progress of its animation. Only a new period starts a new clip, at the
+    /// progress of the old one.
+    func test_update_keeps_the_effect_running() throws {
+        for polyline in [false, true] {
+            let view = makeView(effect: true, polyline: polyline)
+            let sym = try XCTUnwrap(findEffectSymbol(view.ec.getRoot()))
+            let clip = try XCTUnwrap(sym.animators.first?.getClip())
+            _ = clip.step(0, 0)
+            _ = clip.step(1000, 1000)
+            let before = (sym.x, sym.y)
+
+            view.setOption(["series": [["lineStyle": ["width": 5.0]]]])
+            XCTAssertTrue(try XCTUnwrap(findEffectSymbol(view.ec.getRoot())) === sym)
+            XCTAssertTrue(sym.animators.first?.getClip() === clip)
+            _ = clip.step(1000, 0)
+            XCTAssertEqual(sym.x, before.0, accuracy: 1e-6)
+            XCTAssertEqual(sym.y, before.1, accuracy: 1e-6)
+
+            view.setOption(["series": [["effect": ["period": 8.0]]]])
+            let next = try XCTUnwrap(sym.animators.first?.getClip())
+            XCTAssertFalse(next === clip)
+            _ = next.step(0, 0)
+            XCTAssertEqual(sym.x, before.0, accuracy: 1e-6)
+            XCTAssertEqual(sym.y, before.1, accuracy: 1e-6)
+        }
+    }
+
+    /// Without `loop` the symbol goes away at the end.
+    func test_effect_without_loop_ends() throws {
+        let view = makeView(effect: true)
+        view.setOption(["series": [["effect": ["loop": false]]]])
+        let sym = try XCTUnwrap(findEffectSymbol(view.ec.getRoot()))
+        let clip = try XCTUnwrap(sym.animators.first?.getClip())
         _ = clip.step(0, 0)
-        XCTAssertEqual(sym.x, 0, accuracy: 1e-6, "t=0 must place the dot at the polyline start x")
-        XCTAssertEqual(sym.y, 0, accuracy: 1e-6, "t=0 must place the dot at the polyline start y")
+        if clip.step(4000, 4000) { clip.ondestroy() }
+        XCTAssertNil(findEffectSymbol(view.ec.getRoot()))
+    }
 
-        // t = 0.5 (half of the 4000ms period) → exactly the mid junction (10, 0).
-        _ = clip.step(2000, 2000)
-        XCTAssertEqual(sym.x, 10, accuracy: 1e-6, "t=0.5 must place the dot at the segment junction x")
-        XCTAssertEqual(sym.y, 0, accuracy: 1e-6, "t=0.5 must place the dot at the segment junction y")
+    /// A polyline is highlighted as every other line is.
+    func test_polyline_emphasis() throws {
+        let view = makeView(effect: false, polyline: true)
+        view.setOption(["series": [["emphasis": ["lineStyle": ["width": 9.0]]]]])
+        let line = try XCTUnwrap((view.ec.getModel()?.getSeriesByIndex(0)?.getData().getItemGraphicEl(0) as? Group)?.childAt(0) as? Polyline)
+        var payload = Payload(type: "highlight")
+        payload.other = ["seriesIndex": 0.0, "dataIndex": 0.0]
+        view.ec.dispatchAction(payload)
+        XCTAssertTrue(line.currentStates.contains("emphasis"))
+        for animator in line.animators { animator.stop(true) }
+        XCTAssertEqual(line.pathStyle.lineWidth, 9)
     }
 
     /// Polyline lines drive the EffectPolyline arc-length walk; it must still build a moving symbol.

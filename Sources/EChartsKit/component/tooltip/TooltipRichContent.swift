@@ -29,14 +29,13 @@ import ZRenderKit
 //   import { ZRColor } from '../../util/types';             -> modeled as String (color) here.
 //   import Model from '../../model/Model';                  -> EChartsKit Model.
 //   import ZRText, { TextStyleProps } from 'zrender/src/graphic/Text';  -> ZRenderKit ZRText / TextStyleProps.
-//   import { TooltipMarkupStyleCreator, getPaddingFromTooltipModel } from './tooltipMarkup';  -> Phase 31.
+//   import { TooltipMarkupStyleCreator, getPaddingFromTooltipModel } from './tooltipMarkup';  -> tooltipMarkup.swift.
 //   import { throwError } from '../../util/log';            -> DEV-mode throw (see setContent note).
 
-// ARCHITECTURE (port): upstream `TooltipRichContent` reads the LIVE zrender via `api.getZr()`. In this
-//   port `ECharts` is render-once with no live zr; the live zr lives in `EChartsView`. The caller
-//   (TooltipView, driven by EChartsView) passes the LIVE `ZRender` to the ctor directly. `setContent`
-//   adds `el` to that zr; `show()`/`hide()` toggle its visibility; `dispose()` removes it. The `el`
-//   floats above the chart (added to the live zr, NOT to `ec.getRoot()`), so it survives chart re-render.
+// ARCHITECTURE (port): upstream `TooltipRichContent` reads the zrender via `api.getZr()`. An `ECharts`
+//   without a host has none, so TooltipView only creates this class when there is one and passes it to the
+//   ctor. `setContent` adds `el` to that zr; `show()`/`hide()` toggle its visibility; `dispose()` removes
+//   it. The `el` floats above the chart (added to the zr, NOT to `ec.getRoot()`), so it survives a render.
 
 public final class TooltipRichContent {
 
@@ -50,9 +49,6 @@ public final class TooltipRichContent {
 
     // upstream: private _hideTimeout: number (setTimeout id). Modeled as a DispatchWorkItem so
     //   `clearTimeout` becomes `cancel()`.
-    // fires off the MAIN run loop (the `setTimeout` analogue used by util/throttle.swift).
-    //   `TooltipView.hide()` routes every hide through `hideLater(tooltip.hideDelay)` (default 100ms),
-    //   so this path IS live; `ZZTooltipDelayTests` pumps the run loop to assert the deferred hide lands.
     private var _hideTimeout: DispatchWorkItem?
 
     private var _alwaysShowContent = false
@@ -71,6 +67,12 @@ public final class TooltipRichContent {
     // upstream: el: ZRText (public). Created lazily by setContent.
     public var el: ZRText!
 
+    // note (native only): the highest zlevel of the chart below the tooltip, see setContent. nil means it
+    //   has to be computed again. Reading it needs the updated display list of the whole scene, which is
+    //   far too slow for every pointer move; it can only change when the chart is rendered, and every render
+    //   also calls `update`.
+    private var _sceneZLevel: Double?
+
     // upstream: constructor(api: ExtensionAPI) { this._zr = api.getZr(); makeStyleCoord(..., api.getWidth()/2, api.getHeight()/2); }
     //   PORT: take the LIVE ZRender directly (see ARCHITECTURE note). `api.getWidth()/getHeight()`
     //   equal the zr viewport dims here, so they are read from the zr.
@@ -88,6 +90,8 @@ public final class TooltipRichContent {
 
         // update alwaysShowContent
         self._alwaysShowContent = alwaysShowContent
+
+        self._sceneZLevel = nil
     }
 
     public func show() {
@@ -96,7 +100,14 @@ public final class TooltipRichContent {
             self._hideTimeout = nil
         }
 
-        self.el.show()
+        // note (native only): like TooltipHTMLContent, whose box is not displayed while it has no
+        //   content. A formatter that returns '' is the usual way to have no tooltip for some data.
+        if self.el.textStyle.text?.isEmpty ?? true {
+            self.el.hide()
+        }
+        else {
+            self.el.show()
+        }
         self._show = true
     }
 
@@ -219,7 +230,9 @@ public final class TooltipRichContent {
         // which otherwise wins before `z` is considered and paints symbols/labels over the tooltip.
         // Place the native tooltip one zlevel above the current scene to preserve the browser HTML
         // overlay contract while keeping the option's `z` ordering within that top layer.
-        let highestSceneZLevel = self._zr.storage.getDisplayList(true).map(\.zlevel).max() ?? 0
+        let highestSceneZLevel = self._sceneZLevel
+            ?? self._zr.storage.getDisplayList(true).map(\.zlevel).max() ?? 0
+        self._sceneZLevel = highestSceneZLevel
         el.zlevel = highestSceneZLevel + 1
         self.el = el
 
@@ -341,11 +354,7 @@ public final class TooltipRichContent {
     }
 
     public func dispose() {
-        // note (divergence, forced): a pending `hideLater` timer must not outlive dispose (it would
-        //   touch an `el` already removed from the zr), and `_show` must go false so a later
-        //   `TooltipView.hide()` cannot arm a FRESH timer against the torn-down content. Upstream is
-        //   immune by accident — `TooltipView.dispose` nulls `_tooltipContent`, which this port (a `let`
-        //   stored property) cannot do.
+        // note: a pending `hideLater` timer would touch an `el` that is no longer in the zr.
         self._hideTimeout?.cancel()
         self._hideTimeout = nil
         self._show = false
@@ -413,7 +422,7 @@ private func richTextStylesToParts(_ styles: [String: [String: Any]]) -> [String
 }
 
 // ---- Int/Double/String coercion helpers (defaultOptions box numbers as Int or Double; user input
-//   may be either). Local to this file (no shared coercion helper exists; see MEMORY). ----
+//   may be either). Local to this file. ----
 private func dbl(_ v: Any?) -> Double? {
     switch v {
     case let d as Double: return d

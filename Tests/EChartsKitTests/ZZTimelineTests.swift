@@ -11,7 +11,7 @@ import ZRenderKit
 
 final class ZZTimelineTests: XCTestCase {
 
-    private func makeTimelineChart(currentIndex: Int) -> EChartsView {
+    private func makeTimelineChart(currentIndex: Int, realtime: Bool = true) -> EChartsView {
         let view = EChartsView(width: 500, height: 360)
         view.setOption([
             "baseOption": [
@@ -19,6 +19,7 @@ final class ZZTimelineTests: XCTestCase {
                 "timeline": [
                     "axisType": "value",
                     "currentIndex": currentIndex,
+                    "realtime": realtime,
                     "bottom": 0.0,
                     "data": [0.0, 1.0, 2.0]
                 ] as [String: Any]
@@ -125,6 +126,7 @@ final class ZZTimelineTests: XCTestCase {
         guard let beforeView = timelineView(view), let beforePointer = beforeView._currentPointer else {
             return XCTFail("no initial timeline pointer")
         }
+        let pointerX = beforePointer.x
         var action = Payload(type: "timelineChange")
         action.other["currentIndex"] = 2
         view.ec.dispatchAction(action)
@@ -136,6 +138,38 @@ final class ZZTimelineTests: XCTestCase {
         XCTAssertTrue(beforePointer === afterPointer, "upstream reuses the checkpoint path across updates")
         XCTAssertFalse(afterPointer.animators.isEmpty, "the checkpoint should move to the new index")
         XCTAssertFalse(progress.animators.isEmpty, "the progress line should grow with the checkpoint")
+        XCTAssertEqual((progress.shape as? LineShape)?.x2 ?? .nan, pointerX, accuracy: 0.01,
+                       "the progress line starts at the old index")
+    }
+
+    /// The pointer keeps its handlers when the timeline is rendered again.
+    func testTheEndOfADragDispatchesOneAction() throws {
+        let view = makeTimelineChart(currentIndex: 0, realtime: false)
+        defer { view.dispose() }
+        for index in [2, 0, 1, 0] {
+            var action = Payload(type: "timelineChange")
+            action.other["currentIndex"] = index
+            view.ec.dispatchAction(action)
+        }
+        _ = view.zr.storage.getDisplayList(true)
+        let slider = try XCTUnwrap(timelineView(view))
+        let pointer = try XCTUnwrap(slider._currentPointer)
+        pointer.stopAnimation(nil, true)
+        _ = view.zr.storage.getDisplayList(true)
+        let end = slider._axis.getExtent()[1] - pointer.x
+        let from = pointer.transformCoordToGlobal(0, 0)
+        var count = 0
+        view.on("timelinechanged") { _ in count += 1 }
+
+        view._injectPointerForTest(type: "mousedown", zrX: from[0], zrY: from[1])
+        view._injectPointerForTest(type: "mousemove", zrX: from[0] + end / 2, zrY: from[1])
+        view._injectPointerForTest(type: "mousemove", zrX: from[0] + end, zrY: from[1])
+        XCTAssertEqual(count, 0)
+        view._injectPointerForTest(type: "mouseup", zrX: from[0] + end, zrY: from[1])
+
+        XCTAssertEqual(count, 1)
+        let timeline = view.ec.getModel()?.getComponent("timeline", 0) as? TimelineModel
+        XCTAssertEqual(timeline?.getCurrentIndex(), 2)
     }
 
     func testVerticalCategoryTimelineUsesLabelHeightForAutoInterval() {

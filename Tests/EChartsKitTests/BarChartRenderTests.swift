@@ -20,10 +20,6 @@ import CoreGraphics
 
 final class BarChartRenderTests: XCTestCase {
 
-    // Other suites register empty-data `series.bar` doubles into the GLOBAL ComponentModel registry;
-    // re-register the real model so this test (which uses the real data pipeline) is order-independent.
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     // Grid option: left 50, top 20, width 300, height 200 (the B4 grid-layout fix is applied, so the
     // grid rect really is {50, 20, 300, 200} — see CartesianCoordTests).
     private func barChartOption() -> [String: Any] {
@@ -154,18 +150,5 @@ final class BarChartRenderTests: XCTestCase {
         }
         #endif
 
-    }
-
-    // MARK: - Ported upstream bar/axis unit specs (need createChart / orchestrator → skipped)
-
-    // The only bar/axis-adjacent specs under `test/ut/spec` (`api/getVisual.test.ts` — bar item color
-    // from the palette via `chart.getVisual`; `series/aria-columns-exclude.test.ts`) drive a full
-    // `echarts` instance via `createChart(...)` (ChartView map + Scheduler + data pipeline), which is
-    // Phase 6b and not ported. The bar-visual palette behavior that `getVisual` asserts is exercised
-    // DIRECTLY by assertion (5) above (bars carry a non-empty palette fill), so this is a documented
-    // skip rather than a duplicate.
-    func test_api_getVisual_barColorFromPalette() throws {
-        throw XCTSkip("Needs createChart + ChartView map + Scheduler + data pipeline (chart.getVisual) — Phase 6b. "
-            + "Bar palette-fill behavior is covered directly by testBarChartRendersFourBars assertion 5.")
     }
 }

@@ -30,21 +30,13 @@ import ZRenderKit
 //   import * as graphic from '../../util/graphic';
 //     -> `util/graphic` is NOT ported as a namespace. `graphic.Group` / `graphic.Text` / `graphic.Rect`
 //        are the ZRenderKit scene-graph types `Group` / `ZRText` / `Rect` (used directly).
-//        `graphic.setTooltipConfig` is the file-scope `setTooltipConfig` (util/graphic.swift; ported),
-//        called from `_createItem` on the hit rect when `tooltip.show` is truthy.
+//        `graphic.setTooltipConfig` is the file-scope `setTooltipConfig` (util/graphic.swift).
 //   import { enableHoverEmphasis } from '../../util/states';
-//     -> `states.enableHoverEmphasis` (util/states.swift; ported). Wired at both upstream call sites
-//        (`_createSelector` selector label + `_createItem` item group), each with the single-arg form
-//        matching upstream (no focus/blurScope passed by legend).
+//     -> `states.enableHoverEmphasis` (util/states.swift).
 //   import {setLabelStyle, createTextStyle} from '../../label/labelStyle';
-//     -> `createTextStyle` reuses the module-internal `createTextStyle(_ textStyleModel, text:, fill:,
-//        align:, verticalAlign:)` (AxisBuilder.swift) — a faithful minimal reproduction of
-//        `label/labelStyle.createTextStyle` (its `{inheritColor}` opt / rich-text path are out of
-//        static-render scope). `setLabelStyle` (selector labels) -> `label/labelStyle.setLabelStyle`
-//        (ported; wired in `_createSelector`).
+//     -> `labelStyle.setLabelStyle` / `labelStyle.createTextStyle` (label/labelStyle.swift).
 //   import {makeBackground} from '../helper/listComponent';
-//     -> TODO: requires `component/helper/listComponent` (NOT ported). A faithful minimal
-//        `makeBackground` lives at the bottom of this file (delete once component/helper/listComponent.swift lands).
+//     -> `makeBackground` at the bottom of this file.
 //   import * as layoutUtil from '../../util/layout';                 -> `layout.*` (util/layout.swift):
 //        `layout.createBoxLayoutReference` / `layout.getLayoutRect` / `layout.box` / `layout.markNewline`.
 //   import ComponentView from '../../view/Component';                -> `ComponentView` (view/ComponentView.swift).
@@ -63,14 +55,13 @@ import ZRenderKit
 //   import {createSymbol, ECSymbol} from '../../util/symbol';        -> `symbol.createSymbol` / `ECSymbol`.
 //   import SeriesModel from '../../model/Series';                    -> `SeriesModel`.
 //   import { createOrUpdatePatternFromDecal } from '../../util/decal';
-//     -> `util/decal.createOrUpdatePatternFromDecal` (util/decal.swift, ported; wired in `getLegendStyle`).
-//   import { getECData } from '../../util/innerStore';               -> `innerStore.getECData` (event wiring — deferred).
+//     -> `util/decal.createOrUpdatePatternFromDecal` (util/decal.swift).
+//   import { getECData } from '../../util/innerStore';               -> `innerStore.getECData`.
 //   import tokens from '../../visual/tokens';
-//     -> `visual/tokens.swift` is ported; `tokens.color.neutral00` still inlined verbatim as '#fff'
-//        (same deviation as symbol.swift / axisDefault.swift).
+//     -> `visual/tokens.swift`; `tokens.color.neutral00` is inlined as '#fff'.
 //   import Element from 'zrender/src/Element';                       -> ZRenderKit `Element`.
 
-// const curry = zrUtil.curry;   -> inlined at call sites (deferred action wiring).
+// const curry = zrUtil.curry;   -> inlined at call sites.
 // const each = zrUtil.each;     -> `util.each`.
 // const Group = graphic.Group;  -> ZRenderKit `Group`.
 
@@ -167,7 +158,7 @@ open class LegendView: ComponentView {
         self.resetInner()
 
         // if (!legendModel.get('show', true)) { return; }
-        if (legendModel.get("show", true) as? Bool) == false {
+        if !number.jsTruthy(legendModel.get("show", true)) {
             return
         }
 
@@ -246,16 +237,17 @@ open class LegendView: ComponentView {
         var excludeSeriesId: [String] = []
         ecModel.eachRawSeries { seriesModel, _ in
             // !seriesModel.get('legendHoverLink') && excludeSeriesId.push(seriesModel.id);
-            if !legendJsTruthy(seriesModel.get("legendHoverLink")) {
+            if !number.jsTruthy(seriesModel.get("legendHoverLink")) {
                 excludeSeriesId.append(seriesModel.id)
             }
         }
 
         util.each(legendModel.getData()) { legendItemModel, dataIndex in
-            let name = legendItemModel.get("name") as? String
+            // string | number
+            let name = legendItemModel.get("name")
 
             // Use empty string or \n as a newline string
-            if !self.newlineDisabled && (name == "" || name == "\n") {
+            if !self.newlineDisabled && ((name as? String) == "" || (name as? String) == "\n") {
                 let g = Group()
                 // @ts-ignore
                 // g.newline = true;
@@ -266,9 +258,7 @@ open class LegendView: ComponentView {
 
             // Representitive series.
             // const seriesModel = ecModel.getSeriesByName(name)[0] as SeriesModel<...>;
-            //   `name` is `String?` here (POTENTIAL-BUG: numeric legend names become nil in LegendModel, so a
-            //   numeric data name would not resolve a series by name); a nil name
-            //   yields no series -> the pie/funnel (`else`) branch, matching upstream when name is a data name.
+            //   a nil name yields no series -> the pie/funnel (`else`) branch, matching upstream when name is a data name.
             let seriesModel = name.flatMap { ecModel.getSeriesByName($0).first }
 
             if legendDrawnMap.get(name) == true {
@@ -286,7 +276,7 @@ open class LegendView: ComponentView {
                 let style = (data.getVisual("style") as? [String: Any]) ?? [:]
 
                 let itemGroup = self._createItem(
-                    seriesModel, name ?? "", Double(dataIndex),
+                    seriesModel, name, Double(dataIndex),
                     legendItemModel, legendModel, itemAlign,
                     lineVisualStyle, style, legendIcon, selectMode, api
                 )
@@ -318,7 +308,7 @@ open class LegendView: ComponentView {
 
                 // if (triggerEvent) { itemGroup.eachChild(child => this.packEventData(child, legendModel,
                 //   seriesModel, dataIndex, name)); }
-                if legendJsTruthy(triggerEvent) {
+                if number.jsTruthy(triggerEvent) {
                     _ = itemGroup.eachChild { child, _ in
                         self.packEventData(child, legendModel, seriesModel, Double(dataIndex), name)
                     }
@@ -339,7 +329,8 @@ open class LegendView: ComponentView {
                     //   (pie/radar/funnel): read the item's encoded style + legendIcon from the provider
                     //   and build a legend item for it.
                     if let provider = seriesModel.legendVisualProvider as? LegendVisualProviderLike {
-                        guard let name = name, provider.containName(name) else { return }
+                        // The provider compares names with `===`, so it does not contain a number.
+                        guard let name = name as? String, provider.containName(name) else { return }
                         let dataIdx = provider.indexOfName(name)
                         var style = (provider.getItemVisual(dataIdx, "style") as? [String: Any]) ?? [:]
                         let legendIcon = provider.getItemVisual(dataIdx, "legendIcon") as? String
@@ -382,7 +373,7 @@ open class LegendView: ComponentView {
 
                         // if (triggerEvent) { itemGroup.eachChild(child => this.packEventData(child,
                         //   legendModel, seriesModel, dataIndex, name)); }
-                        if legendJsTruthy(triggerEvent) {
+                        if number.jsTruthy(triggerEvent) {
                             _ = dataItemGroup.eachChild { child, _ in
                                 self.packEventData(child, legendModel, seriesModel, Double(dataIndex), name)
                             }
@@ -394,7 +385,7 @@ open class LegendView: ComponentView {
             }
 
             // if (__DEV__) { if (!legendDrawnMap.get(name)) { console.warn(name + ' series not exists...'); } }
-            // __DEV__ warning dropped (dev-only diagnostic).
+            // TODO: the __DEV__ warning is not ported.
         }
 
         // if (selector) { this._createSelector(selector, legendModel, api, orient, selectorPosition); }
@@ -409,7 +400,7 @@ open class LegendView: ComponentView {
         _ legendModel: LegendModel,
         _ seriesModel: SeriesModel,
         _ dataIndex: Double,
-        _ name: String?
+        _ name: Any?
     ) {
         // const eventData = { componentType: 'legend', componentIndex, dataIndex, value: name, seriesIndex };
         //   `ECEventData` is `[String: Any]` in this port; `getECData(el).eventData = eventData`.
@@ -485,7 +476,7 @@ open class LegendView: ComponentView {
     //   lineVisualStyle, itemVisualStyle, legendIcon, selectMode, api)
     open func _createItem(
         _ seriesModel: SeriesModel,
-        _ name: String,
+        _ name: Any?,
         _ dataIndex: Double,
         _ legendItemModel: Model,
         _ legendModel: LegendModel,
@@ -502,12 +493,12 @@ open class LegendView: ComponentView {
         let isSelected = legendModel.isSelected(name)
 
         let iconRotate = legendItemModel.get("symbolRotate")
-        let symbolKeepAspect = legendItemModel.get("symbolKeepAspect") as? Bool
+        let symbolKeepAspect = number.jsTruthy(legendItemModel.get("symbolKeepAspect"))
 
         let legendIconType = legendItemModel.get("icon") as? String
         // legendIcon = legendIconType || legendIcon || 'roundRect';
-        let legendIcon = legendJsTruthy(legendIconType) ? legendIconType!
-            : (legendJsTruthy(legendIconIn) ? legendIconIn! : "roundRect")
+        let legendIcon = number.jsTruthy(legendIconType) ? legendIconType!
+            : (number.jsTruthy(legendIconIn) ? legendIconIn! : "roundRect")
 
         let style = getLegendStyle(
             legendIcon,
@@ -536,14 +527,10 @@ open class LegendView: ComponentView {
             symbolKeepAspect: symbolKeepAspect
         )
 
-        // if (isFunction(seriesModel.getLegendIcon) && (!legendIconType || legendIconType === 'inherit')) {
-        //   // Series has a specific way to define its legend icon (line → line+symbol, scatter → symbol).
-        //   itemGroup.add(seriesModel.getLegendIcon(iconParams));
-        // } else { default icon }
-        //   `getLegendIcon` is now ported on the base (returns nil) + overridden by line/scatter, so the
-        //   guard becomes: no explicit legend `icon` (or 'inherit') AND the series supplies a custom icon.
-        if (!legendJsTruthy(legendIconType) || legendIconType == "inherit"),
+        // `getLegendIcon` of a series without a specific icon returns nil.
+        if (!number.jsTruthy(legendIconType) || legendIconType == "inherit"),
            let custom = seriesModel.getLegendIcon(iconParams) {
+            // Series has specific way to define legend icon
             _ = itemGroup.add(custom)
         }
         else {
@@ -551,7 +538,7 @@ open class LegendView: ComponentView {
             // const rotate = legendIconType === 'inherit' && seriesModel.getData().getVisual('symbol')
             //   ? (iconRotate === 'inherit' ? getVisual('symbolRotate') : iconRotate) : 0; // No rotation for no icon
             var params = iconParams
-            if legendIconType == "inherit" && legendJsTruthy(seriesModel.getData().getVisual("symbol")) {
+            if legendIconType == "inherit" && number.jsTruthy(seriesModel.getData().getVisual("symbol")) {
                 params.iconRotate = legendIsInherit(iconRotate)
                     ? seriesModel.getData().getVisual("symbolRotate")
                     : iconRotate
@@ -566,16 +553,17 @@ open class LegendView: ComponentView {
         let textAlign = (itemAlign).flatMap { TextAlign(rawValue: $0) }
 
         let formatter = legendModel.get("formatter")
-        var content = name
+        let nameStr = number.jsToString(name)
+        var content = nameStr
         // if (zrUtil.isString(formatter) && formatter) { content = formatter.replace('{name}', name != null ? name : ''); }
-        if let fmt = formatter as? String, legendJsTruthy(fmt) {
-            content = legendReplaceOnce(fmt, "{name}", name)
+        if let fmt = formatter as? String, number.jsTruthy(fmt) {
+            content = legendReplaceOnce(fmt, "{name}", nameStr)
         }
         // else if (zrUtil.isFunction(formatter)) { content = formatter(name); }
         //   Function formatters are carried in the option bag as a `(String) -> String` closure
         //   (same seam as GeoModel / VisualMapModel function formatters).
         else if util.isFunction(formatter), let fn = formatter as? (String) -> String {
-            content = fn(name)
+            content = fn(nameStr)
         }
 
         // const textColor = isSelected ? textStyleModel.getTextColor() : legendItemModel.get('inactiveColor');
@@ -585,16 +573,16 @@ open class LegendView: ComponentView {
 
         // itemGroup.add(new graphic.Text({ style: createTextStyle(textStyleModel, {text, x, y, fill, align,
         //   verticalAlign}, {inheritColor: textColor}) }));
-        // the `{inheritColor: textColor}` 3rd arg (labelStyle rich behavior) is out of static-render scope.
-        var textStyle = createTextStyle(
-            textStyleModel,
-            text: content,
-            fill: textColor,
-            align: textAlign,
-            verticalAlign: .middle
+        var specifiedStyle = TextStyleProps()
+        specifiedStyle.text = content
+        specifiedStyle.x = textX
+        specifiedStyle.y = itemHeight / 2
+        specifiedStyle.fill = textColor
+        specifiedStyle.align = textAlign
+        specifiedStyle.verticalAlign = .middle
+        let textStyle = labelStyle.createTextStyle(
+            textStyleModel, specifiedStyle, TextCommonParams(inheritColor: textColor)
         )
-        textStyle.x = textX
-        textStyle.y = itemHeight / 2
         _ = itemGroup.add(ZRText(["style": textStyle]))
 
         // Add a invisible rect to increase the area of mouse hover
@@ -617,29 +605,18 @@ open class LegendView: ComponentView {
         //         itemName: name, itemTooltipOption: tooltipModel.option });
         // }
         let tooltipModel = legendItemModel.getModel("tooltip")
-        if legendJsTruthy(tooltipModel.get("show")) {
-            // `tooltipModel.option` is the raw `[String: Any]` option bag here (not a typed
-            //   `CommonTooltipOption<Any>`). The provider handles that: `setTooltipConfig`
-            //   (util/graphic.swift) has a `[String: Any]` arm that bridges the bag through
-            //   `commonTooltipOptionFromOptionBag`, so the USER-SUPPLIED fields (`formatter`,
-            //   `backgroundColor`, `position`, ...) DO reach `ecData.tooltipConfig.option.common` and
-            //   from there `TooltipView._showComponentItemTooltip`'s cascade. (This used to claim the
-            //   bag was dropped WHOLESALE — that stopped being true when the provider grew the bag arm.)
-            // TODO: the bridge is a WHITELIST, not a pass-through —
-            //   `commonTooltipOptionFromOptionBag` carries only the declared `CommonTooltipOption`
-            //   fields, so a bag key outside that set is still dropped from
-            //   `ecData.tooltipConfig.option`: `showContent` (read by
-            //   `TooltipView._showTooltipContent`), `order`, `renderMode`, `className`, `appendToBody`,
-            //   `defaultBorderColor` (read by `_getNearestPoint`). `valueFormatter` survives only when
-            //   the bag already stores a closure of that exact function type. Softer here than at
-            //   GraphicView's call site — `legend.tooltip` ALSO reaches the cascade as the component
-            //   layer (`ecModel.getComponent('legend', i)`, read with the raw bag by `buildTooltipModel`),
-            //   so a dropped key is still resolvable there. The real fix is provider-side: pass unknown
-            //   keys through verbatim so the projection round-trips. Shared with GraphicView + MapDraw.
+        if number.jsTruthy(tooltipModel.get("show")) {
+            // `tooltipModel.option` is the raw `[String: Any]` option bag; `setTooltipConfig` converts it
+            //   with `commonTooltipOptionFromOptionBag`.
+            // TODO: that function copies only the fields of `CommonTooltipOption`. The other keys are missing
+            //   in `ecData.tooltipConfig.option`: `showContent`, `order`, `renderMode`, `className`,
+            //   `appendToBody`, `defaultBorderColor`; and `valueFormatter` survives only as a closure of
+            //   exactly its type. `legend.tooltip` also reaches the cascade as the component layer
+            //   (`buildTooltipModel`), so a dropped key is still resolved there.
             setTooltipConfig(
                 el: hitRect,
                 componentModel: legendModel,
-                itemName: name,
+                itemName: nameStr,
                 itemTooltipOption: tooltipModel.option
             )
         }
@@ -651,7 +628,7 @@ open class LegendView: ComponentView {
         }
 
         // hitRect.silent = !selectMode;
-        hitRect.silent = !legendJsTruthy(selectMode)
+        hitRect.silent = !number.jsTruthy(selectMode)
 
         _ = self.getContentGroup().add(itemGroup)
 
@@ -801,7 +778,7 @@ private func getLegendStyle(
     let decalStyle = itemStyleModel.getShallow("decal")
     // itemStyle.decal = (!decalStyle || decalStyle === 'inherit') ? itemVisualStyle.decal
     //   : createOrUpdatePatternFromDecal(decalStyle, api);
-    if !legendJsTruthy(decalStyle) || (decalStyle as? String) == "inherit" {
+    if !number.jsTruthy(decalStyle) || (decalStyle as? String) == "inherit" {
         itemStyle["decal"] = itemVisualStyle["decal"]
     }
     else {
@@ -840,7 +817,7 @@ private func getLegendStyle(
         // itemStyle.lineWidth = borderWidth === 'auto' ? (itemVisualStyle.lineWidth > 0 && visualHasBorder ? 2 : 0) : itemStyle.lineWidth;
         if (borderWidth as? String) == "auto" {
             itemStyle["lineWidth"] =
-                (((itemVisualStyle["lineWidth"] as? Double) ?? 0) > 0 && legendJsTruthy(visualHasBorder)) ? 2.0 : 0.0
+                (((itemVisualStyle["lineWidth"] as? Double) ?? 0) > 0 && number.jsTruthy(visualHasBorder)) ? 2.0 : 0.0
         }
         // else: keep itemStyle.lineWidth as-is.
         itemStyle["fill"] = legendItemModel.get("inactiveColor")
@@ -854,29 +831,30 @@ private func getLegendStyle(
 // function getDefaultLegendIcon(opt: LegendIconParams): ECSymbol
 private func getDefaultLegendIcon(_ opt: LegendIconParams) -> ECSymbol {
     // const symboType = opt.icon || 'roundRect';
-    let symboType = legendJsTruthy(opt.icon) ? opt.icon : "roundRect"
+    let symboType = number.jsTruthy(opt.icon) ? opt.icon : "roundRect"
     let icon = symbol.createSymbol(
         symboType,
         0,
         0,
         opt.itemWidth,
         opt.itemHeight,
-        (opt.itemStyle["fill"]).flatMap { legendZRColor($0) },
+        zrPaintFromStyleValue(opt.itemStyle["fill"]),
         opt.symbolKeepAspect
     )
+    guard let iconEl = icon as? Displayable else { return icon }
 
-    // icon.setStyle(opt.itemStyle);
-    // `ECSymbol.setStyle` — the concrete conformer is a `Path` (`SymbolPath`); bridge the
-    //   dynamic style bag via `barStyleFromDict` + `useStyle` (same seam as the rest of the port).
-    let iconPath = icon as! Path
-    iconPath.useStyle(barStyleFromDict(opt.itemStyle))
+    // An icon `image://…` is a ZRImage, every other one a Path.
+    if let iconPath = iconEl as? Path {
+        iconPath.setStyle(barStyleFromDict(opt.itemStyle))
+    }
+    else {
+        _ = iconEl.attr("style", opt.itemStyle)
+    }
 
-    // icon.rotation = (opt.iconRotate as number || 0) * Math.PI / 180;
-    iconPath.rotation = ((opt.iconRotate as? Double) ?? 0) * Double.pi / 180
-    // icon.setOrigin([opt.itemWidth / 2, opt.itemHeight / 2]);
-    iconPath.setOrigin([opt.itemWidth / 2, opt.itemHeight / 2])
+    iconEl.rotation = (number.optionNumber(opt.iconRotate) ?? 0) * Double.pi / 180
+    iconEl.setOrigin([opt.itemWidth / 2, opt.itemHeight / 2])
 
-    if symboType.contains("empty") {
+    if symboType.contains("empty"), let iconPath = iconEl as? Path {
         // icon.style.stroke = icon.style.fill; icon.style.fill = tokens.color.neutral00; icon.style.lineWidth = 2;
         //   upstream `icon.style` -> Swift `iconPath.pathStyle` (PathStyleProps; the inherited
         //   `Displayable.style` is CommonStyleProps — see Path.swift header note).
@@ -890,7 +868,7 @@ private func getDefaultLegendIcon(_ opt: LegendIconParams) -> ECSymbol {
 
 // function dispatchSelectAction(seriesName, dataName, api, excludeSeriesId)
 private func dispatchSelectAction(
-    _ seriesName: String?,
+    _ seriesName: Any?,
     _ dataName: String?,
     _ api: ExtensionAPI,
     _ excludeSeriesId: [String]
@@ -909,15 +887,13 @@ private func dispatchSelectAction(
 }
 
 // function dispatchHighlightAction(seriesName, dataName, api, excludeSeriesId)
-//   upstream guards with `if (!api.usingTHL())`. `ExtensionAPI.usingTHL` is abstract-only in
-//   this port (no concrete override — it would fatalError), so the guard is omitted and the action is
-//   dispatched directly, matching how legend hover was already wired.
 private func dispatchHighlightAction(
-    _ seriesName: String?,
+    _ seriesName: Any?,
     _ dataName: String?,
     _ api: ExtensionAPI,
     _ excludeSeriesId: [String]
 ) {
+    if api.usingTHL() { return }
     var p = Payload(type: "highlight")
     if let seriesName = seriesName { p.other["seriesName"] = seriesName }
     if let dataName = dataName { p.other["name"] = dataName }
@@ -927,11 +903,12 @@ private func dispatchHighlightAction(
 
 // function dispatchDownplayAction(seriesName, dataName, api, excludeSeriesId)
 private func dispatchDownplayAction(
-    _ seriesName: String?,
+    _ seriesName: Any?,
     _ dataName: String?,
     _ api: ExtensionAPI,
     _ excludeSeriesId: [String]
 ) {
+    if api.usingTHL() { return }
     var p = Payload(type: "downplay")
     if let seriesName = seriesName { p.other["seriesName"] = seriesName }
     if let dataName = dataName { p.other["name"] = dataName }
@@ -942,20 +919,8 @@ private func dispatchDownplayAction(
 // export default LegendView;  -> `open class LegendView` above.
 
 // ============================================================================
-// note helpers — NOT part of legend/LegendView.ts upstream. These reproduce out-of-phase
-// sibling APIs / JS idioms so the static legend render compiles. Delete each when its real
-// sibling lands and call the sibling directly.
+// Helpers that are NOT part of legend/LegendView.ts upstream.
 // ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!x`). (CONVENTIONS §6.)
-private func legendJsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
 
 /// upstream `iconRotate === 'inherit'` test on the `number | 'inherit'` option value.
 private func legendIsInherit(_ v: Any?) -> Bool {
@@ -966,13 +931,6 @@ private func legendIsInherit(_ v: Any?) -> Bool {
 private func legendReplaceOnce(_ s: String, _ target: String, _ replacement: String) -> String {
     guard let r = s.range(of: target) else { return s }
     return s.replacingCharacters(in: r, with: replacement)
-}
-
-/// Bridge a dynamic style-bag color value (`String`) to `ZRColor` for `createSymbol`.
-private func legendZRColor(_ v: Any) -> ZRenderKit.ZRColor? {
-    if let s = v as? String { return .string(s) }
-    // TODO: gradient/pattern color objects not bridged (out of static-render scope).
-    return nil
 }
 
 /// TODO: requires `component/helper/listComponent` — faithful minimal reproduction of its `makeBackground`.

@@ -22,51 +22,27 @@ import Foundation
 import ZRenderKit
 
 // upstream imports:
-//   import * as graphic from '../../util/graphic';                 -> `Polyline` / `Polygon` / `Group` (ZRenderKit).
-//       graphic.initProps IS wired for the enter animation: `getInitialPoints` (collapse-to-center) is
-//       ported faithfully as a `points`-array grow (see `buildRadarItem`). graphic.updateProps (update
-//       morph) + the `data.diff(oldData)` add/update/remove pipeline ARE wired (see `render`): a merge-mode
-//       refresh REUSES each retained itemGroup and tweens its polyline/polygon `shape.points` (the reset fix).
+//   import * as graphic from '../../util/graphic';                 -> `Polyline` / `Polygon` / `Group` (ZRenderKit),
+//       `initProps` / `updateProps` (animation/basicTransition.swift).
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
-//       -> `states` (util/states.swift). Wired: each item's polyline/polygon carry their emphasis/blur/
-//       select line/area state styles and the whole itemGroup is a highDown dispatcher (focus:self blurs
-//       the other polygons). TODO: the per-state symbol itemStyle clone + per-state
-//       polygon.ignore toggle remain deferred (styling niceties, not the dispatcher).
-//   import * as zrUtil from 'zrender/src/core/util';               -> `zrUtil.defaults` inlined (radarDefaults) / map dropped.
+//       -> `states` (util/states.swift).
+//   import * as zrUtil from 'zrender/src/core/util';               -> `zrUtil.defaults` inlined / map dropped.
 //   import * as symbolUtil from '../../util/symbol';               -> `symbol` namespace (util/symbol.swift).
-//       DEVIATION: the vertex symbol is built inline with `symbol.createSymbol` (same deviation as
-//       ScatterView / GraphView / TreeView). The per-symbol emphasis/blur/select state itemStyle IS
-//       applied (styleRadarSymbols). The only remaining deviation is the literal `RadarSymbol.__dimIdx`
-//       tag: symbols are stored untagged in `symbolGroup` in vertex order, so their enumeration index
-//       stands in for `__dimIdx` everywhere upstream reads it.
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import RadarSeriesModel, { RadarSeriesDataItemOption, SERIES_TYPE_RADAR } from './RadarSeries';
-//       -> sibling RadarSeries.swift (assumed ported alongside coord/radar + radarLayout).
+//       -> sibling RadarSeries.swift.
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI.
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
-//   import { ColorString } from '../../util/types';                -> type-only (the label `inheritColor`,
-//       which IS wired — see styleRadarSymbols).
+//   import { ColorString } from '../../util/types';                -> type-only.
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel.
 //   import { VectorArray } from 'zrender/src/core/vector';         -> VectorArray (ZRenderKit).
-//   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//       -> label/labelStyle.swift (setLabelStyle + getLabelStatesModels ARE ported) and both ARE WIRED:
-//          the vertex value-label block (upstream RadarView.ts:235-265) is ported in `styleRadarSymbols`
-//          — a symbolGroup styling loop sources defaultText via
-//          getStore().get(getDimensionIndex(i), idx) and passes it through SetLabelStyleOpt together with
-//          labelDataIndex / labelDimIndex / inheritColor / defaultOpacity. The ONE deviation: the
-//          enumeration index `i` stands in for upstream's per-symbol `__dimIdx` tag, because symbols are
-//          stored untagged in `symbolGroup` in vertex order (so index == dimension index).
-//   import ZRImage from 'zrender/src/graphic/Image';               -> ZRenderKit.ZRImage. Wired: an
-//       `image://` symbol comes back from `symbol.createSymbol` as a `ZRImage` (ECSymbol conformer) and
-//       takes the `symbolPath instanceof ZRImage` styling branch in `styleRadarSymbols`.
-//   import { saveOldStyle } from '../../animation/basicTransition'; -> saveOldStyle IS ported
-//       (basicTransition.swift) and IS wired: the data.diff `.update` path calls it on the reused
-//       polyline/polygon before the styling pass restyles (so a color change can tween).
+//   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';  -> label/labelStyle.swift.
+//   import ZRImage from 'zrender/src/graphic/Image';               -> ZRenderKit.ZRImage.
+//   import { saveOldStyle } from '../../animation/basicTransition'; -> animation/basicTransition.swift.
 
 // type RadarSymbol = ReturnType<typeof symbolUtil.createSymbol> & { __dimIdx: number };
 //   no literal `__dimIdx` tag is stored — symbols are added to `symbolGroup` untagged, in vertex
-//   order, so the styling loop's enumeration index IS `__dimIdx` (the vertex→dimension index the value-label
-//   lookup needs). The label path itself IS ported (styleRadarSymbols).
+//   order, so their index in the group IS `__dimIdx`.
 
 // upstream: class RadarView extends ChartView { static readonly type = SERIES_TYPE_RADAR; readonly type = SERIES_TYPE_RADAR; ... }
 open class RadarView: ChartView {
@@ -88,17 +64,6 @@ open class RadarView: ChartView {
         // upstream typed `seriesModel: RadarSeriesModel`; the base override is typed `SeriesModel`.
         let seriesModel = seriesModelBase as! RadarSeriesModel
 
-        // Radar vertex rendering reads symbol properties from data visuals. Populate both the
-        // series-level defaults and per-data-item overrides before building the vertex groups.
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel, ecModel)
-        // The generic symbol fallback above rewrites `legendIcon` from `symbol` (often `none`). The
-        // scheduler normally leaves the radar chart visual's roundRect result in place; because this
-        // slim port repeats symbol resolution inside the view, restore that result here as well. It
-        // must survive component-only updates such as scroll-legend paging, which do not rerun the
-        // full visual stage before LegendView reads the data visual again.
-        seriesModel.getData().setVisual("legendIcon", "roundRect")
-
         // const polar = seriesModel.coordinateSystem;  — the radar coord, read for the collapse-to-center
         //   entrance (`getInitialPoints`). The final vertex positions come from `data.getItemLayout(idx)`.
         let group = self.group
@@ -116,12 +81,9 @@ open class RadarView: ChartView {
         //   The per-data-item polyline/polygon/symbolGroup lifecycle is diffed against the previous render:
         //     add    → build the itemGroup + collapse-to-center `initProps` entrance (points grow from cx,cy)
         //     update → REUSE the retained itemGroup (from `oldData.getItemGraphicEl`) and `updateProps` the
-        //              polyline/polygon `shape.points` to their new vertices (the data ring SLIDES) — this
-        //              is the reset-on-update fix: a merge-mode setOption tweens instead of rebuilding and
-        //              replaying the enter grow. The vertex symbols morph/rebuild within the reused group.
+        //              polyline/polygon `shape.points` to their new vertices (the data ring SLIDES). The
+        //              vertex symbols are rebuilt within the reused group.
         //     remove → drop the itemGroup.
-        //   (Replaces the prior count-gated morph deviation with the faithful keyed diff, so a per-item add
-        //   or remove is handled per-item — only the changed rings enter/leave, the rest tween.)
         // -------------------------------------------------------------------------------------------
         data.diff(oldData)
             .add { newIdx in
@@ -165,7 +127,8 @@ open class RadarView: ChartView {
             let itemStyle = data.getItemVisual(idx, "style") as? [String: Any]
             let color = itemStyle?["fill"]
 
-            self.applyRadarItemStyles(polyline, polygon, itemModel, color)
+            let decal = (data.getItemVisual(idx, "style") as? [String: Any])?["decal"]
+            self.applyRadarItemStyles(polyline, polygon, itemModel, color, decal)
 
             // upstream per-vertex symbol styling half of the loop (RadarView.ts:235-265): full itemStyle +
             //   palette color + strokeNoScale, per-state itemStyle clone, and the value label.
@@ -176,7 +139,7 @@ open class RadarView: ChartView {
             let emphasisModel = itemModel.getModel(["emphasis"])
             let focus: InnerFocus? = emphasisModel.get("focus")
             let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-            let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+            let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
             states.toggleHoverEmphasis(itemGroup, focus, blurScope, isDisabled)
         }
 
@@ -227,33 +190,18 @@ open class RadarView: ChartView {
         _ = itemGroup.add(symbolGroup)
 
         // --- symbols: one per vertex (skip the closing duplicate) ---------------------------------
-        let seriesSymbol = (seriesModel.get("symbol", false) as? String) ?? "circle"
-        let seriesSymbolSize: Any = seriesModel.get("symbolSize", false) ?? 4.0
-        let symbolType = (data.getItemVisual(idx, "symbol") as? String) ?? seriesSymbol
-        if symbolType != "none" {
-            let (sizeW, sizeH) = symbol.normalizeSymbolSize(
-                data.getItemVisual(idx, "symbolSize") ?? seriesSymbolSize
-            )
-            var fill: ZRenderKit.ZRColor? = nil
-            if let cs = radarColorString((data.getItemVisual(idx, "style") as? [String: Any])?["fill"]) {
-                fill = .string(cs)
-            }
-            let symbolRotate = symbolAsDouble(data.getItemVisual(idx, "symbolRotate")) ?? 0
-            // Subtle upstream ordering: polygon/polyline initProps above uses setToFinal, then
-            // updateSymbols receives `polyline.shape.points`. Those live points are already FINAL,
-            // not the collapsed seed, so radar vertex symbols are full-size at their final positions
-            // from t=0 while only the line/area grows outward. Pass final points as both old/new.
-            buildRadarSymbols(points, symbolType, sizeW, sizeH, fill, symbolGroup,
-                              seriesModel, idx, symbolRotate, oldPoints: points, isInit: true)
-        }
+        // Subtle upstream ordering: polygon/polyline initProps above uses setToFinal, then
+        // updateSymbols receives `polyline.shape.points`. Those live points are already FINAL,
+        // not the collapsed seed, so radar vertex symbols are full-size at their final positions
+        // from t=0 while only the line/area grows outward. Pass final points as both old/new.
+        updateSymbols(points, points, symbolGroup, data, seriesModel, idx, true)
 
         return itemGroup
     }
 
     // upstream diff `.update`: reuse the retained itemGroup — `updateProps` the polyline/polygon shape.points
-    //   to the new vertex ring (the morph), and morph/rebuild the vertex symbols. Styling is (re)applied by
-    //   the post-diff `eachItemGraphicEl` pass. Mirrors the prior morph body; only the source of the reused
-    //   elements changed (from the persisted arrays to `oldData.getItemGraphicEl` + childAt).
+    //   to the new vertex ring, and rebuild the vertex symbols. Styling is (re)applied by the post-diff
+    //   `eachItemGraphicEl` pass.
     private func updateRadarItem(
         _ itemGroup: Group, _ data: SeriesData, _ seriesModel: RadarSeriesModel, _ idx: Int
     ) {
@@ -267,7 +215,7 @@ open class RadarView: ChartView {
             return
         }
         // Capture before updateProps: its setToFinal contract stamps the final points immediately.
-        let oldSymbolPoints = radarPointsFromLayout(polyline.shape)
+        let oldSymbolPoints = (polyline.shape as? PolylineShape)?.points
 
         // upstream: saveOldStyle(polygon); saveOldStyle(polyline); — snapshot the pre-restyle style so the
         //   post-diff styling pass's `useStyle` can tween a color change through the style transition.
@@ -284,27 +232,13 @@ open class RadarView: ChartView {
         // at the old vertex and tweening its element x/y to the new vertex. This is also the entrance
         // contract: symbols move with the polygon from the radar center; they do not scale in at their
         // final coordinates.
-        let seriesSymbol = (seriesModel.get("symbol", false) as? String) ?? "circle"
-        let seriesSymbolSize: Any = seriesModel.get("symbolSize", false) ?? 4.0
-        let color = (data.getItemVisual(idx, "style") as? [String: Any])?["fill"]
-        let symbolType = (data.getItemVisual(idx, "symbol") as? String) ?? seriesSymbol
-        var fill: ZRenderKit.ZRColor? = nil
-        if let cs = radarColorString(color) { fill = .string(cs) }
-        let (sizeW, sizeH) = symbol.normalizeSymbolSize(
-            data.getItemVisual(idx, "symbolSize") ?? seriesSymbolSize
-        )
-        let symbolRotate = symbolAsDouble(data.getItemVisual(idx, "symbolRotate")) ?? 0
-        _ = symbolGroup.removeAll()
-        if symbolType != "none" {
-            buildRadarSymbols(points, symbolType, sizeW, sizeH, fill, symbolGroup,
-                              seriesModel, idx, symbolRotate, oldPoints: oldSymbolPoints, isInit: false)
-        }
+        updateSymbols(oldSymbolPoints ?? [], points, symbolGroup, data, seriesModel, idx, false)
     }
 
-    // Shared line/area styling (color, lineStyle, areaStyle, emphasis/blur/select state styles,
-    //   polygon.ignore) — used by both the rebuild and the morph path so a value change restyles too.
+    // Line/area half of the `eachItemGraphicEl` styling pass (color, lineStyle, areaStyle,
+    //   emphasis/blur/select state styles, polygon.ignore).
     private func applyRadarItemStyles(
-        _ polyline: Polyline, _ polygon: Polygon, _ itemModel: Model, _ color: Any?
+        _ polyline: Polyline, _ polygon: Polygon, _ itemModel: Model, _ color: Any?, _ decal: Any?
     ) {
         // polyline.useStyle(zrUtil.defaults(
         //     itemModel.getModel('lineStyle').getLineStyle(), { fill: 'none', stroke: color }));
@@ -316,7 +250,7 @@ open class RadarView: ChartView {
         // The Polyline vertices close into a pentagon; `useStyle` runs `createStyle` which lays the style
         // over DEFAULT_PATH_STYLE (fill '#000') via `extendPathStyle`, and that helper SKIPS a nil `fill`
         // — so the intended `fill: 'none'` is dropped and the outline fills solid black UNDER the area
-        // polygon (visual-parity trap class 1). Clear it directly to bypass the merge.
+        // polygon. Clear it directly to bypass the merge.
         polyline.pathStyle.fill = nil
 
         // setStatesStylesFromModel(polyline, itemModel, 'lineStyle');
@@ -344,56 +278,59 @@ open class RadarView: ChartView {
         // polygon.useStyle(zrUtil.defaults(
         //     itemModel.getModel('areaStyle').getAreaStyle(),
         //     { fill: color, opacity: 0.7, decal: itemStyle.decal }));
-        //   TODO: `decal: itemStyle.decal` NOT applied (requires decal/pattern rendering, out of scope).
         var areaStyleDict = areaStyleModel.getAreaStyle()
         if areaStyleDict["fill"] == nil, let color = color { areaStyleDict["fill"] = color }
         if areaStyleDict["opacity"] == nil { areaStyleDict["opacity"] = 0.7 }
+        if areaStyleDict["decal"] == nil, let decal = decal { areaStyleDict["decal"] = decal }
         polygon.useStyle(barStyleFromDict(areaStyleDict))
-        // Same class-1 guard: when the area has no explicit fill (and no series color), don't let the
+        // Same guard: when the area has no explicit fill (and no series color), don't let the
         // default black survive the createStyle merge.
         if areaStyleDict["fill"] == nil { polygon.pathStyle.fill = nil }
     }
 
-    // Build one vertex symbol per ring point (skipping the closing duplicate). Faithful to
-    // RadarView.updateSymbols: symbols use local 2×2 geometry scaled to symbolSize, start at the old
-    // point (the radar center on entrance), and tween their element x/y to the final vertex.
-    private func buildRadarSymbols(
-        _ points: [VectorArray], _ symbolType: String, _ sizeW: Double, _ sizeH: Double,
-        _ fill: ZRenderKit.ZRColor?, _ symbolGroup: Group, _ seriesModel: SeriesModel, _ idx: Int,
-        _ symbolRotate: Double, oldPoints: [VectorArray]?, isInit: Bool
+    // upstream `createSymbol(data, idx)` of `render`.
+    private func createSymbol(_ data: SeriesData, _ idx: Int) -> Displayable? {
+        let symbolType = (data.getItemVisual(idx, "symbol") as? String) ?? "circle"
+        if symbolType == "none" {
+            return nil
+        }
+        let symbolSize = symbol.normalizeSymbolSize(data.getItemVisual(idx, "symbolSize") ?? 0.0)
+        // A `Path`, or a `ZRImage` for an `image://` symbol. Its style is set by `styleRadarSymbols`.
+        guard let symbolPath = symbol.createSymbol(symbolType, -1, -1, 2, 2) as? Displayable else { return nil }
+        let symbolRotate = number.optionNumber(data.getItemVisual(idx, "symbolRotate")) ?? 0
+        symbolPath.name = "vertex"
+        symbolPath.z2 = 100
+        symbolPath.scaleX = symbolSize.0 / 2
+        symbolPath.scaleY = symbolSize.1 / 2
+        symbolPath.rotation = symbolRotate * Double.pi / 180
+        return symbolPath
+    }
+
+    // upstream `updateSymbols(oldPoints, newPoints, symbolGroup, data, idx, isInit?)` of `render`.
+    private func updateSymbols(
+        _ oldPoints: [VectorArray], _ newPoints: [VectorArray], _ symbolGroup: Group,
+        _ data: SeriesData, _ seriesModel: SeriesModel, _ idx: Int, _ isInit: Bool
     ) {
-        let count = points.count - 1   // skip the closing duplicate vertex
-        guard count > 0 else { return }
-        for i in 0..<count {
-            let pt = points[i]
-            let el = symbol.createSymbol(symbolType, -1, -1, 2, 2, fill)
-            // `symbol.createSymbol` returns an `ECSymbol` whose concrete type is a `Path` (SymbolPath /
-            //   SVGPath) OR — for an `image://` symbol — a `ZRImage`. Both are `Displayable`s, so place
-            //   either one (upstream's `symbolPath` is likewise the union `ReturnType<createSymbol>`).
-            if let symbolPath = el as? Displayable {
-                symbolPath.name = "vertex"
-                // upstream: symbolPath.attr({ z2: 100 }) — lift the vertex markers above the radar axis lines.
-                symbolPath.z2 = 100
-                symbolPath.scaleX = sizeW / 2
-                symbolPath.scaleY = sizeH / 2
-                // upstream createSymbol: `rotation: symbolRotate * Math.PI / 180 || 0` — the symbol rotates
-                //   about its own center (here the vertex point, which is the transform origin).
-                symbolPath.rotation = symbolRotate * Double.pi / 180
-                if let old = oldPoints, i < old.count {
-                    symbolPath.x = old[i].x
-                    symbolPath.y = old[i].y
-                    let target = ["x": pt.x, "y": pt.y]
-                    if isInit {
-                        initProps(symbolPath, target, seriesModel, idx)
-                    } else {
-                        updateProps(symbolPath, target, seriesModel, idx)
-                    }
-                } else {
-                    symbolPath.x = pt.x
-                    symbolPath.y = pt.y
+        // Simply rerender all
+        _ = symbolGroup.removeAll()
+        for i in 0..<Swift.max(newPoints.count - 1, 0) {
+            guard let symbolPath = createSymbol(data, idx) else { continue }
+            if i < oldPoints.count {
+                symbolPath.x = oldPoints[i].x
+                symbolPath.y = oldPoints[i].y
+                let target = ["x": newPoints[i].x, "y": newPoints[i].y]
+                if isInit {
+                    initProps(symbolPath, target, seriesModel, idx)
                 }
-                _ = symbolGroup.add(symbolPath)
+                else {
+                    updateProps(symbolPath, target, seriesModel, idx)
+                }
             }
+            else {
+                symbolPath.x = newPoints[i].x
+                symbolPath.y = newPoints[i].y
+            }
+            _ = symbolGroup.add(symbolPath)
         }
     }
 
@@ -401,16 +338,16 @@ open class RadarView: ChartView {
     //   apply the full itemStyle + palette color + strokeNoScale, the per-state itemStyle clone, and the
     //   value label. The symbols are stored untagged in `symbolGroup` in vertex order, so the enumeration
     //   index IS upstream's `symbolPath.__dimIdx` (the vertex→dimension index for the label value lookup).
-    //   The `symbolPath instanceof ZRImage` branch (upstream lines 236-244) IS ported: an `image://`
-    //   symbol keeps its own image style fields (image/x/y/width/height) and only takes the itemStyle
-    //   on top — no setColor / strokeNoScale (a ZRImage has neither fill nor stroke).
+    //   An `image://` symbol (the `symbolPath instanceof ZRImage` branch, upstream lines 236-244) keeps its
+    //   own image style fields (image/x/y/width/height) and only takes the itemStyle on top — no setColor /
+    //   strokeNoScale (a ZRImage has neither fill nor stroke).
     private func styleRadarSymbols(
         _ symbolGroup: Group, _ itemModel: Model, _ data: SeriesData, _ idx: Int,
         _ itemStyle: [String: Any]?, _ color: Any?
     ) {
-        let colorString = radarColorString(color)
+        let paint = zrPaintFromStyleValue(color)
         // Int-boxed `opacity: 0` must survive (a bare `as? Double` returns nil and drops it).
-        let opacity = symbolAsDouble(itemStyle?["opacity"])
+        let opacity = number.optionNumber(itemStyle?["opacity"])
         for (i, child) in symbolGroup.childrenRef().enumerated() {
             guard let symbolPath = child as? Displayable else { continue }
 
@@ -418,16 +355,15 @@ open class RadarView: ChartView {
                 // upstream: const pathStyle = symbolPath.style;
                 //   symbolPath.useStyle(zrUtil.extend({ image: pathStyle.image, x: pathStyle.x,
                 //     y: pathStyle.y, width: pathStyle.width, height: pathStyle.height }, itemStyle));
-                let pathStyle = imageEl.imageStyle
-                imageEl.useStyle(radarImageStyleFrom(pathStyle, itemStyle))
+                imageEl.useStyle(symbolImageStyleFromDict(imageEl.imageStyle, itemStyle))
             }
             else if let symbolPath = symbolPath as? Path {
                 // symbolPath.useStyle(itemStyle); symbolPath.setColor(color); symbolPath.style.strokeNoScale = true;
                 if let itemStyle = itemStyle {
                     symbolPath.useStyle(barStyleFromDict(itemStyle))
                 }
-                if let cs = colorString, let ec = symbolPath as? ECSymbol {
-                    ec.setColor(.string(cs), nil)
+                if let paint = paint, let ec = symbolPath as? ECSymbol {
+                    ec.setColor(paint, nil)
                 }
                 symbolPath.pathStyle.strokeNoScale = true
             }
@@ -453,7 +389,7 @@ open class RadarView: ChartView {
             opt.labelDataIndex = Double(idx)
             opt.labelDimIndex = Double(i)
             opt.defaultText = defaultText
-            opt.inheritColor = colorString
+            opt.inheritColor = color
             opt.defaultOpacity = opacity
             labelStyle.setLabelStyle(symbolPath, labelStyle.getLabelStatesModels(itemModel), opt)
         }
@@ -468,7 +404,7 @@ open class RadarView: ChartView {
 
 // export default RadarView;  -> `open class RadarView` above.
 
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
+// ---- helpers (not upstream functions) --------------------------------------------------------------
 
 // `data.getItemLayout(idx)` stores the radarLayout point ring — an array of `[x, y]` vertices (stored as
 //   `[VectorArray]`, `[[Double]]`, or `[[Any]]`). Coerce to `[VectorArray]`. Returns nil when there is no
@@ -494,66 +430,13 @@ private func radarPointsFromLayout(_ v: Any?) -> [VectorArray]? {
 private func radarNumberArray(_ v: Any?) -> [Double]? {
     if let d = v as? [Double] { return d }
     if let p = v as? VectorArray { return [p.x, p.y] }
-    if let arr = v as? [Any] { return arr.map { radarToNumber($0) } }
-    return nil
-}
-
-// upstream (RadarView.ts:237-243): `zrUtil.extend({ image, x, y, width, height }, itemStyle)` — the
-//   image:// symbol's own image style fields are the base and the resolved itemStyle is layered on top
-//   (so a shared key like `opacity` comes from the itemStyle). `ImageStyleProps` is a typed struct here,
-//   so only its known CommonStyleProps keys can carry over from the itemStyle dict (fill/stroke have no
-//   meaning for a ZRImage and are dropped, as upstream's canvas image draw ignores them anyway).
-private func radarImageStyleFrom(_ imageStyle: ImageStyleProps?, _ itemStyle: [String: Any]?) -> ImageStyleProps {
-    var s = ImageStyleProps()
-    s.image = imageStyle?.image
-    s.x = imageStyle?.x
-    s.y = imageStyle?.y
-    s.width = imageStyle?.width
-    s.height = imageStyle?.height
-    guard let d = itemStyle else { return s }
-    // Numeric option/visual values are routinely Int-boxed (`opacity: 0`, `shadowBlur: 10`), so a bare
-    //   `as? Double` would silently DROP them. Coerce through `symbolAsDouble` — same treatment as the
-    //   sibling port of this exact upstream expression, `pbImageStyleFromDict`
-    //   (Sources/EChartsKit/chart/bar/PictorialBarView.swift), which funnels the same four keys through
-    //   `pbDouble`. Keep the two in sync (same key set, same coercion).
-    if let v = symbolAsDouble(d["opacity"]) { s.opacity = v }
-    if let v = symbolAsDouble(d["shadowBlur"]) { s.shadowBlur = v }
-    if let v = symbolAsDouble(d["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = symbolAsDouble(d["shadowOffsetY"]) { s.shadowOffsetY = v }
-    // `shadowColor` may arrive as a raw String or an EChartsKit `ZRColor.color(String)`.
-    if let v = radarColorString(d["shadowColor"]) { s.shadowColor = v }
-    if let v = d["blend"] as? String { s.blend = v }
-    return s
-}
-
-// The palette color lands under the item visual style as an EChartsKit `ZRColor.color(String)` or a raw
-//   `String`. Bridge both to a solid color string (same bridge as ScatterView / GraphView / TreeView).
-//   Gradient / pattern out of scope.
-private func radarColorString(_ v: Any?) -> String? {
-    if let str = v as? String { return str }
-    if let zr = v as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
+    if let arr = v as? [Any] { return arr.map { number.numberOrNaN($0) } }
     return nil
 }
 
 // upstream: `(defaultText == null || isNaN(defaultText)) && (defaultText = '')` then `defaultText as string`.
 //   Stringify a store value for the vertex label; a null / NaN value becomes the empty string.
 private func radarDefaultText(_ v: Any?) -> String {
-    if let d = v as? Double {
-        if d.isNaN { return "" }
-        // JS `'' + n`: an integer-valued number drops its trailing `.0`.
-        if d == d.rounded() && abs(d) < 1e15 { return String(Int(d)) }
-        return String(d)
-    }
-    if let i = v as? Int { return String(i) }
-    if let n = v as? NSNumber { return radarDefaultText(n.doubleValue) }
-    if let s = v as? String { return s }
-    return ""
-}
-
-// `store.get(...)`-style numeric coercion for a dynamic layout value.
-private func radarToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
+    if let d = number.optionNumber(v) { return d.isNaN ? "" : number.jsNumberString(d) }
+    return (v as? String) ?? ""
 }

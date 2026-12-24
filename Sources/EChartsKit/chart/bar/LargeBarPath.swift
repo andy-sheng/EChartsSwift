@@ -14,11 +14,9 @@ import ZRenderKit
 //   `largePoints`, 3 numbers per bar: `[startX, startY, sizeAlongValueAxis]`.
 public struct LargeBarPathShape: PathShape {
     // TODO: PORTING.md section 7 — an upstream `ArrayLike<number>` fed by a `Float32Array`
-    //   (`vendor.createFloat32Array` in layout/barGrid) should be `ContiguousArray<Double>`. Kept
-    //   `[Double]` to match `util/vendor.createFloat32Array`'s current return type (vendor.swift:75)
-    //   and the `getLayout("largePoints")` boxing; migrate this, `LargeBarPath.largeDataIndices` and
-    //   `createFloat32Array` together in a dedicated pass — NOT as a side effect of this lane.
-    //   `[Double]` on a large-data hot path is the shape that has previously produced O(n^2) bridging.
+    //   (`vendor.createFloat32Array` in layout/barGrid) should be `ContiguousArray<Double>`. It is
+    //   `[Double]` because `vendor.createFloat32Array` returns that; migrate the two together with
+    //   `LargeBarPath.largeDataIndices`.
     public var points: [Double] = []
     public init() {}
     // points are not tweened (the whole shape is replaced via setShape) → default no-op animation.
@@ -187,7 +185,7 @@ func barCreateLarge(
     innerStore.getECData(el).seriesIndex = seriesModel.seriesIndex
 
     // upstream: if (!seriesModel.get('silent')) { el.on('mousedown'|'mousemove', largePathUpdateDataIndex); }
-    if !((seriesModel.get("silent") as? Bool) ?? false) {
+    if !number.jsTruthy(seriesModel.get("silent")) {
         _ = el.on("mousedown", largePathHitHandler)
         _ = el.on("mousemove", largePathHitHandler)
     }
@@ -204,17 +202,8 @@ func barCreateLarge(_ seriesModel: BarSeriesModel, _ group: ZRenderKit.Group) {
 }
 
 // upstream binds ONE module-level handler on both events (`el.on('mousedown', largePathUpdateDataIndex)`),
-//   relying on `this` being the element the listener is bound to. `Element.on` forwards `context ?? self`
-//   as the handler's `thisCtx` (Element.swift:1597), so `thisCtx` IS that element — a single shared
-//   handler mirrors upstream exactly, with no per-element closure allocation.
-// LEAK WARNING: `Eventful`'s handler record holds `ctx` STRONGLY (Core/Eventful.swift, `EventHandler.ctx`)
-//   and `Element.on` passes `context ?? self`, so binding ANY listener makes the element self-retain
-//   (el -> _eventful -> handler.ctx -> el). Dropping the path from the group is therefore NOT enough to
-//   free it — at 500k bars each orphaned `LargeBarPath` pins its whole packed `points` array (~12 MB per
-//   re-render). `BarView._clear` MUST `off()` the outgoing large paths before `group.removeAll()`; it
-//   does. (A `[weak el]` capture never helped: the cycle is through `ctx`, not the closure.)
-// TODO (framework): `EventHandler.ctx` should be held weakly/unowned in the `context ?? self` case
-//   — upstream JS GC collects that self-cycle freely. Track separately; it affects every `Element.on`.
+//   relying on `this` being the element the listener is bound to. `Eventful` passes that element as
+//   `thisCtx` when `on` got no context.
 private let largePathHitHandler: EventCallback = { thisCtx, args in
     guard let largePath = thisCtx as? LargeBarPath,
           let event = args.first as? ZRElementEvent else { return nil }

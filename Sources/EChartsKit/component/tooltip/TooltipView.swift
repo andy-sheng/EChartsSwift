@@ -1,6 +1,5 @@
-// Ported (SLIM, trigger:"item" ONLY) from echarts/src/component/tooltip/TooltipView.ts
-//   + the showTip/hideTip action registration from echarts/src/component/tooltip/install.ts.
-//   Keep in sync with upstream.
+// Ported from echarts/src/component/tooltip/TooltipView.ts
+//   + the action registration from echarts/src/component/tooltip/install.ts — keep in sync with upstream
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -19,134 +18,39 @@
 * specific language governing permissions and limitations
 * under the License.
 */
-//
-// ============================================================================
-// WHAT THIS FILE IS  (Phase 34, TASK 2)
-// ============================================================================
-// A `TooltipView` that makes the Phase-31 tooltip CONTENT actually APPEAR on hover: it hosts a
-// `TooltipRichContent` (Phase-34 TASK 1) — a ZRText box — in the LIVE `EChartsView.zr`, and on hover of
-// a series item resolves the tooltip model, builds the markup via `SeriesModel.formatTooltip` (Phase 31)
-// and shows + positions the box near the pointer.
-//
-// SCOPE vs upstream `TooltipView.ts` (this phase ports ONLY the `trigger:'item'` path):
-//   - `_tryShow` → `_showSeriesItemTooltip` → `_showTooltipContent` → `_updatePosition`  (item branch)
-//   - `_hide`
-//   - the `manuallyShowTip` (seriesIndex branch) / `manuallyHideTip` action entries
-//   - the `showTip`/`hideTip` action REGISTRATION (install.ts)
-//
-// DEFERRED (left as notes, exactly like the brief):
-//   - `trigger:'axis'` — SINCE PORTED via `_showAxisTooltip` (invoked from EChartsView/axisTrigger, not this
-//     item entry). Still deferred: globalListener, `_keepShow`, `_manuallyAxisShowTip`.
-//     (`_showComponentItemTooltip` — the COMPONENT-item tooltip, for elements carrying
-//     `ecData.tooltipConfig` instead of a series dataIndex — is NO LONGER DEFERRED: it is ported below
-//     with the real `buildTooltipModel` cascade, and `_tryShow` routes to it
-//     exactly where upstream `_tryShow` falls through to `cmptDispatcher` after `seriesDispatcher`
-//     fails to match (upstream TooltipView.ts:500-505 tests `seriesDispatcher` FIRST).)
-//     (`_tryShow` ITSELF — the dispatcher, with the `findEventDispatcher` ancestor walk, the
-//     `ssrType === 'legend'` early-out and the `tooltipDisabled` bail-out — is NO LONGER DEFERRED: it
-//     is ported below and `EChartsView`'s hover path now calls it instead of pre-resolving the
-//     series/dataIndex itself. `_showSeriesItemTooltip`'s own `ECData` reads landed with it; `tryShow`
-//     remains as its BUILD half / the pre-resolved entry the `showTip` action uses.)
-//     (`_updateContentNotChangedOnAxis` — the no-change, position-only update branch — is NO LONGER
-//     DEFERRED: it is ported below with its `_lastDataByCoordSys`/`_cbParamsList` memo, at upstream's
-//     exact call site inside `_showAxisTooltip`'s `_showOrMove` callback. NOTE the memo IS cleared by
-//     the item leg exactly as upstream does it (`_tryShow`'s `else if let el` / `else` arms both null
-//     it). The item leg is registered through the same per-mousemove `globalListener('itemTooltip')`
-//     fan-out as upstream, so intra-element movement updates position and clears this memo on the
-//     same clock.)
-//   - the HTML content host (`TooltipHTMLContent`) — this port is native, renderMode is FORCED 'richText'
-//   - `transitionDuration` animation + throttled `_updatePosition` (`createOrUpdate`/`clear`)
-//   - the `position` option — NO LONGER DEFERRED. Every upstream form is ported in `_updatePosition`:
-//     the CALLBACK (`TooltipPositionCallback`, util/types.swift — a closure IS storable in an option bag
-//     in this port), the STRING keywords 'inside'/'top'/'bottom'/'left'/'right' around the hovered
-//     element (`calcTooltipPosition`, anchored on the `el` now threaded from `e.target` /
-//     `findPointFromSeries`'s `pointInfo.el`), the array `[x,y]`, the box-layout object, `align`/
-//     `verticalAlign` and the `confine` gate. `TryShowParams.positionDefault` ('bottom' on the
-//     action-driven path) is ported too, as upstream's BASE model under the global option
-//     (`buildTooltipModel(..., positionDefault ? {position: positionDefault} : null)`) so an explicit
-//     `position` still wins. Still deferred: the PAYLOAD `position` override
-//     (`TryShowParams.position`) — see the TODO in `manuallyShowTip`.
-//     CONSTRAINT (Swift, no upstream analogue): a `position` CALLBACK must be stored in the option bag
-//     annotated as `TooltipPositionCallback` — `["position": (cb as TooltipPositionCallback)]`. Swift
-//     cannot dynamically cast between structurally-similar function types, so a closure written with any
-//     other spelling of the same signature fails the `as? TooltipPositionCallback` read in
-//     `_updatePosition` and is silently ignored (see the note there).
-//   - the `formatter` override of the default markup — NO LONGER DEFERRED: both the STRING formatter
-//     and the FUNCTION formatter (closure-in-option + `asyncTicket`/`_ticket` async callback) are
-//     ported, on BOTH the item and the axis path. See `_showTooltipContent` for the exact closure
-//     arities a Swift `formatter` may be spelled with.
-//     CAVEAT — the STRING formatter's time-axis `timeFormat` PRE-PASS is ported but DORMANT: its
-//     `params0.axisType.indexOf('time')` gate can never match, because the axis models this port
-//     instantiates report the MAIN type only ("xAxis") where upstream reports "xAxis.time". The gap is
-//     in `EChartsXAxisModel`/`EChartsYAxisModel` (core/ECharts.swift), NOT here — see the TODO on
-//     `isTimeAxis` in `_showTooltipContent`, and the test that pins both halves
-//     (`ZZTooltipFormatterTests.testStringFormatterTimeAxisPrePassIsDormantOnTheKnownAxisTypeGap`).
-//   - `showDelay`/`hideDelay` timers (`_showOrMove` / `hideLater`) — NO LONGER DEFERRED: `_showOrMove`
-//     is ported below and every show path (`tryShow`, `_showAxisTooltip`) routes through it, exactly
-//     where upstream does; `hide()` routes through `TooltipRichContent.hideLater(hideDelay)`.
-//   - `findPointFromSeries` (the data-driven showTip position) — NO LONGER DEFERRED: it is wired in
-//     `manuallyShowTip`, which `EChartsView` routes the item-path `showTip` action to. `target` and
-//     `positionDefault` are threaded too; still deferred on that path: `position: payload.position`
-//     (see the TODO there).
-//
-// ARCHITECTURE (see MEMORY / phase brief):
-//   Upstream `TooltipView` is a `ComponentView` that reaches the live zrender via `api.getZr()`. In THIS
-//   port `ECharts` is render-once with NO live zr; the live zr lives in `EChartsView`. So this view is
-//   a PLAIN class OWNED by `EChartsView`, constructed over the live `zr` passed in. Its `TooltipRichContent`
-//   adds its `ZRText` to THAT zr, so the tooltip floats above the chart and is not cleared on re-render.
-//   TODO: re-unify with `ComponentView` (init/render(ecModel, api) + the `_componentViewFactories`
-//   registry) once `ECharts` grows a live zr / `ExtensionAPI.getZr()`.
-//
-// ============================================================================
-// INTEGRATION CONTRACT — TASK 1 `TooltipRichContent` (parallel task; reconcile at the single build)
-// ============================================================================
-// This view assumes TASK 1 produces `TooltipRichContent` with (faithful to TooltipRichContent.ts, but
-// constructed over the live zr rather than `ExtensionAPI`):
-//   init(zr: ZRender)
-//   var el: ZRText?                         // set by setContent
-//   func update(_ tooltipModel: Model)
-//   func setContent(_ content: String, _ markupStyleCreator: TooltipMarkupStyleCreator,
-//                   _ tooltipModel: Model, _ borderColor: String?, _ arrowPosition: Any?)
-//       (upstream `borderColor: ZRColor` is cast `as string` into ZRText.style.borderColor; the port
-//        models the color bag as a `String?` — this is the one place the borderColor type is asserted.)
-//   func setEnterable(_ enterable: Bool?)
-//   func show()                             // (rich content ignores the html-only show(model,color) args)
-//   func getSize() -> [Double]              // [width, height]
-//   func moveTo(_ x: Double, _ y: Double)
-//   func hide()
-//   func isShow() -> Bool
-//   func dispose()
-// If TASK 1's signatures differ, reconcile HERE (single call site each) — the coupling is intentionally
-// small and localized.
+
+// there is no DOM here, so the content is always built as 'richText' and `TooltipHTMLContent` is not ported.
+//   The authored `renderMode` still decides about the size of the box and `confine`, see TooltipRichContent:
+//   'auto' is 'html' in a browser.
+//   Without the CSS transition of the HTML box, the throttled `_updatePosition` is not needed either.
+//   Without a live zr (the headless driver) the view does nothing, as upstream without a DOM.
 
 import Foundation
 import ZRenderKit
 
+// const proxyRect = new Rect({ shape: { x: -1, y: -1, width: 2, height: 2 } });
+private let proxyRect: Rect = {
+    var shape = RectShape()
+    shape.x = -1
+    shape.y = -1
+    shape.width = 2
+    shape.height = 2
+    return Rect().setShape(shape)
+}()
+
 // ============================================================================
-// TryShowParams — upstream `interface TryShowParams` (TooltipView.ts:107)
+// TryShowParams — upstream `interface TryShowParams`
 // ============================================================================
-// The one argument of `_tryShow`: WHERE the pointer is, WHAT it is over, and (axis path) the
-//   `dataByCoordSys` tree axisTrigger built. Modeled as a `struct` (a plain data bag, no identity —
-//   PORTING.md §4).
-//
-// TODO: two upstream fields are NOT modeled here, because both are already-documented deferrals
-//   elsewhere in this file and nothing would read them:
-//     - `tooltipOption` — the per-dispatch tooltip-option override, `buildTooltipModel([e.tooltipOption],
-//       …)` in `_showAxisTooltip`; see the deferral note on `_showAxisTooltip`.
-//     - `position` — the per-dispatch position override (`e.position`, threaded into
-//       `_showTooltipContent`'s `positionExpr`); see the TODO in `manuallyShowTip`.
-//   Add the field AND its consumer together when either lands.
 public struct TryShowParams {
-    // upstream: `target?: ECElement` — the hovered element. `Element` here (`ECElement` is a protocol
-    //   no concrete scene-graph type conforms to in this port; the one `ECElement` prop `_tryShow`
-    //   actually reads, `tooltipDisabled`, comes from `innerStore.getECElementProps`).
+    // upstream: `target?: ECElement`. The one `ECElement` prop that `_tryShow` reads (`tooltipDisabled`)
+    //   comes from `innerStore.getECElementProps`.
     public var target: Element?
-    // upstream: `offsetX?: number` / `offsetY?: number` — the pointer in zr coords.
     public var offsetX: Double?
     public var offsetY: Double?
     /// Used for axis trigger.
-    // upstream: `dataByCoordSys?: DataByCoordSys[]`
     public var dataByCoordSys: [DataByCoordSys]?
+    public var tooltipOption: Any?   // ComponentItemTooltipOption<unknown>, as an option bag
+    public var position: Any?        // TooltipOption['position']
     /**
      * If `position` is not set in payload nor option, use it.
      */
@@ -158,12 +62,16 @@ public struct TryShowParams {
         offsetX: Double? = nil,
         offsetY: Double? = nil,
         dataByCoordSys: [DataByCoordSys]? = nil,
+        tooltipOption: Any? = nil,
+        position: Any? = nil,
         positionDefault: String? = nil
     ) {
         self.target = target
         self.offsetX = offsetX
         self.offsetY = offsetY
         self.dataByCoordSys = dataByCoordSys
+        self.tooltipOption = tooltipOption
+        self.position = position
         self.positionDefault = positionDefault
     }
 }
@@ -189,121 +97,336 @@ public typealias TooltipCallbackDataParams = CallbackDataParams
 //     be spelled with — the one `_callFunctionFormatter` casts to.
 
 // ============================================================================
-// TooltipView (slim)
+// upstream: class TooltipView extends ComponentView
 // ============================================================================
-public final class TooltipView {
+public final class TooltipView: ComponentView {
 
-    // upstream: `type = 'tooltip'`
+    // static type = 'tooltip' as const;
     public static let type = "tooltip"
+    // type = TooltipView.type;
+    public let type = "tooltip"
 
-    // Upstream TooltipView inherits ComponentView and uses its uid to prevent a showTip/hideTip action
-    // emitted by this view from being re-dispatched by the same view.
-    public let uid: String = component.getUID("viewComponent")
-
-    // upstream: `private _renderMode: TooltipRenderMode;` — FORCED richText (native; no DOM host).
     private let _renderMode: TooltipRenderMode = .richText
 
-    // The live zrender the content is hosted in (upstream `api.getZr()`).
-    private let _zr: ZRender
+    // note (ownership): the models belong to the chart, which also owns this view.
+    private weak var _tooltipModel: TooltipModel?
 
-    // upstream: `private _tooltipContent: TooltipHTMLContent | TooltipRichContent;`
-    //   Native port → always `TooltipRichContent`.
-    private let _tooltipContent: TooltipRichContent
-
-    // upstream: `private _tooltipModel: TooltipModel;` — the GLOBAL tooltip model (the merge base).
-    private var _globalTooltipModel: TooltipModel?
-
-    // upstream: `private _ecModel: GlobalModel;`
     private weak var _ecModel: GlobalModel?
 
-    // upstream: `private _ticket: string;` (TooltipView.ts:157) — the ASYNC ticket of the tooltip
-    //   currently on screen. A function `formatter` may call its `callback(asyncTicket, html)` LATER;
-    //   the content is only swapped in if the ticket is still the current one (i.e. the user has not
-    //   hovered something else meanwhile).
-    private var _ticket: String = ""
+    private var _api: ExtensionAPI?
 
-    // upstream: `private _showTimout: number;` (the `setTimeout` id — upstream's typo spelling is kept
-    //   verbatim per PORTING.md §1). Modeled as a `DispatchWorkItem` so it can be cancelled, which is
-    //   the Swift analogue of `clearTimeout` (same substitution `util/throttle.swift` makes).
-    private var _showTimout: DispatchWorkItem?
+    // Is nil in a chart without a live zr, and after `dispose`.
+    private var _tooltipContent: TooltipRichContent?
 
-    // upstream: `private _lastX: number;` / `private _lastY: number;` (TooltipView.ts:159-160) — the
-    //   pointer position the tooltip on screen was built for, recorded by `_tryShow` on EVERY show
-    //   attempt ("Save mouse x, mouse y. So we can try to keep showing the tip if chart is refreshed").
-    //   Their only upstream READER is `_keepShow` (`manuallyShowTip({x: this._lastX, y: this._lastY,
-    //   dataByCoordSys: this._lastDataByCoordSys})`), which is still deferred here (it needs the
-    //   `render`-time re-entry this port has no `ComponentView` for — see the ARCHITECTURE note).
-    //   Recorded anyway, exactly where upstream records them — and RESET where upstream resets them
-    //   (`manuallyHideTip`'s `this._lastX = this._lastY = this._lastDataByCoordSys = null`,
-    //   TooltipView.ts:401, which in this port is `hide()`, the stand-in for that hop) — so `_keepShow`
-    //   is a pure add when it lands and can never resurrect the box at a pre-hide pointer position.
+    // a `setTimeout` is a cancellable `DispatchWorkItem` on the main queue, as in util/throttle.swift.
+    private var _refreshUpdateTimeout: DispatchWorkItem?
+
     private var _lastX: Double?
     private var _lastY: Double?
 
-    // upstream: `private _lastDataByCoordSys: DataByCoordSys[];` (TooltipView.ts:161) — the axis-tooltip
-    //   payload tree the box on screen was built from, and the params list handed to its `formatter`.
-    //   Used ONLY by the trigger:'axis' path (`_updateContentNotChangedOnAxis`), which compares the newly
-    //   built tree against them to decide whether the content can be left alone and only MOVED.
-    //   Every path that invalidates the shown content clears BOTH (the item path in `tryShow`, `hide()`,
-    //   `dispose()`), exactly where upstream does.
-    //   TODO: upstream's `_keepShow` also reads `_lastDataByCoordSys` (to re-show the axis
-    //     tooltip after a refresh, via `manuallyShowTip({x, y, dataByCoordSys})`); `_keepShow` itself is
-    //     still deferred (it needs the `render`-time re-entry this port has no ComponentView for).
-    private var _lastDataByCoordSys: [DataByCoordSys]?
+    private var _ticket: String = ""
 
-    // upstream: `private _cbParamsList: TooltipCallbackDataParams[];` (TooltipView.ts:162)
+    private var _showTimout: DispatchWorkItem?
+
+    private var _lastDataByCoordSys: [DataByCoordSys]?
     private var _cbParamsList: [TooltipCallbackDataParams]?
 
-    // ------------------------------------------------------------------------
-    // init — upstream `TooltipView.init(ecModel, api)` (TooltipView.ts:164): reads the global tooltip
-    //   model, resolves renderMode, and builds `new TooltipRichContent(api)`. Here the live `zr` is passed
-    //   in (see ARCHITECTURE) and renderMode is forced 'richText'.
-    // ------------------------------------------------------------------------
-    public init(zr: ZRender, ecModel: GlobalModel? = nil) {
-        self._zr = zr
+    public override init() {
+        super.init()
+    }
+
+    // init(ecModel: GlobalModel, api: ExtensionAPI)
+    public override func `init`(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        // upstream: if (env.node || !api.getDom()) return;
+        guard let zr = api.getZr() as? ZRender else {
+            return
+        }
         self._tooltipContent = TooltipRichContent(zr)
+    }
+
+    public override func render(
+        _ tooltipModel: ComponentModel,
+        _ ecModel: GlobalModel,
+        _ api: ExtensionAPI,
+        _ payload: Payload
+    ) {
+        guard let tooltipModel = tooltipModel as? TooltipModel else { return }
+        if self._tooltipContent == nil {
+            // a host may give the chart its zr after the first render (`EChartsView(ec:)`).
+            self.`init`(ecModel, api)
+        }
+        guard let tooltipContent = self._tooltipContent else {
+            return
+        }
+
+        // Reset
+        self.group.removeAll()
+
+        self._tooltipModel = tooltipModel
+
         self._ecModel = ecModel
-        // upstream reads `ecModel.getComponent('tooltip')` in init; do the same when ecModel is known.
-        if let ecModel = ecModel {
-            self._globalTooltipModel = ecModel.getComponent("tooltip") as? TooltipModel
+
+        self._api = api
+
+        tooltipContent.update(tooltipModel)
+        tooltipContent.setEnterable(number.jsTruthy(tooltipModel.get("enterable")))
+
+        self._initGlobalListener()
+
+        self._keepShow()
+    }
+
+    private func _initGlobalListener() {
+        guard let tooltipModel = self._tooltipModel, let api = self._api else { return }
+        let triggerOn = tooltipModel.get("triggerOn") as? String ?? "none"
+
+        globalListener.register(
+            "itemTooltip",
+            api,
+            { [weak self] currTrigger, e, dispatchAction in
+                guard let self = self else { return }
+                // If 'none', it is not controlled by mouse totally.
+                if triggerOn != "none" {
+                    if triggerOn.contains(currTrigger) {
+                        self._tryShow(
+                            TryShowParams(target: e?.target, offsetX: e?.offsetX, offsetY: e?.offsetY),
+                            dispatchAction
+                        )
+                    }
+                    else if currTrigger == "leave" {
+                        self._hide(dispatchAction)
+                    }
+                }
+            }
+        )
+    }
+
+    private func _keepShow() {
+        guard let tooltipModel = self._tooltipModel, let ecModel = self._ecModel, let api = self._api else { return }
+        let triggerOn = tooltipModel.get("triggerOn") as? String
+
+        if tooltipModel.get("trigger") as? String != "axis" {
+            // _lastDataByCoordSys and _cbParamsList are used for axis tooltip only.
+            self._lastDataByCoordSys = nil
+            self._cbParamsList = nil
+        }
+
+        // Try to keep the tooltip show when refreshing
+        if self._lastX != nil
+            && self._lastY != nil
+            // When user is willing to control tooltip totally using API,
+            // self.manuallyShowTip({x, y}) might cause tooltip hide,
+            // which is not expected.
+            && triggerOn != "none"
+            && triggerOn != "click" {
+            self._refreshUpdateTimeout?.cancel()
+            let work = DispatchWorkItem { [weak self, weak tooltipModel, weak ecModel, weak api] in
+                guard let self = self else { return }
+                self._refreshUpdateTimeout = nil
+                // Show tip next tick after other charts are rendered
+                // In case highlight action has wrong result
+                // FIXME
+                guard let tooltipModel = tooltipModel, let ecModel = ecModel, let api = api,
+                      !api.isDisposed() else { return }
+                var payload = Payload(type: "showTip")
+                payload.other["x"] = self._lastX
+                payload.other["y"] = self._lastY
+                payload.other["dataByCoordSys"] = self._lastDataByCoordSys
+                self.manuallyShowTip(tooltipModel, ecModel, api, payload)
+            }
+            self._refreshUpdateTimeout = work
+            DispatchQueue.main.async(execute: work)
         }
     }
 
-    /// Late binding of the model (when the view is constructed before `setOption` has produced a model,
-    /// or the model was rebuilt). Mirrors the (ecModel, tooltipModel) refresh done by upstream `render`.
-    public func setModel(_ ecModel: GlobalModel) {
-        self._ecModel = ecModel
-        self._globalTooltipModel = ecModel.getComponent("tooltip") as? TooltipModel
-        if let gm = self._globalTooltipModel {
-            self._tooltipContent.update(gm)   // upstream render(): `tooltipContent.update(tooltipModel)`
+    /**
+     * Show tip manually by
+     * dispatchAction({
+     *     type: 'showTip',
+     *     x: 10,
+     *     y: 10
+     * });
+     * Or
+     * dispatchAction({
+     *      type: 'showTip',
+     *      seriesIndex: 0,
+     *      dataIndex or dataIndexInside or name
+     * });
+     *
+     *  TODO Batch
+     */
+    public func manuallyShowTip(
+        _ tooltipModel: ComponentModel,
+        _ ecModel: GlobalModel,
+        _ api: ExtensionAPI,
+        _ payload: Payload
+    ) {
+        if payload.other["from"] as? String == self.uid || self._tooltipContent == nil {
+            return
+        }
+
+        let dispatchAction = makeDispatchAction(payload, api)
+
+        // Reset ticket
+        self._ticket = ""
+
+        // When triggered from axisPointer.
+        let dataByCoordSys = payload.other["dataByCoordSys"] as? [DataByCoordSys]
+        let payloadX = number.optionNumber(payload.other["x"])
+        let payloadY = number.optionNumber(payload.other["y"])
+        let position = payload.other["position"]
+
+        let cmptRef = findComponentReference(payload, ecModel, api)
+
+        if let cmptRef = cmptRef, let rect = cmptRef.el.getBoundingRect()?.clone() {
+            rect.applyTransform(cmptRef.el.transform)
+            self._tryShow(TryShowParams(
+                target: cmptRef.el,
+                offsetX: rect.x + rect.width / 2,
+                offsetY: rect.y + rect.height / 2,
+                position: position,
+                // When manully trigger, the mouse is not on the el, so we'd better to
+                // position tooltip on the bottom of the el and display arrow is possible.
+                positionDefault: "bottom"
+            ), dispatchAction)
+        }
+        else if let tooltip = componentItemTooltipOption(payload.other["tooltip"]), let x = payloadX, let y = payloadY {
+            let el = proxyRect
+            el.x = x
+            el.y = y
+            el.update()
+            innerStore.getECData(el).tooltipConfig = ECData.TooltipConfig(name: "", option: tooltip)
+            // Manually show tooltip while view is not using zrender elements.
+            self._tryShow(TryShowParams(
+                target: el,
+                offsetX: x,
+                offsetY: y
+            ), dispatchAction)
+        }
+        else if let dataByCoordSys = dataByCoordSys {
+            self._tryShow(TryShowParams(
+                offsetX: payloadX,
+                offsetY: payloadY,
+                dataByCoordSys: dataByCoordSys,
+                tooltipOption: payload.other["tooltipOption"],
+                position: position
+            ), dispatchAction)
+        }
+        else if let seriesIndex = number.optionNumber(payload.other["seriesIndex"]) {
+
+            if self._manuallyAxisShowTip(tooltipModel, ecModel, api, payload) {
+                return
+            }
+
+            let pointInfo = findPointFromSeries(
+                FindPointFinder(
+                    seriesIndex: seriesIndex,
+                    dataIndex: payload.other["dataIndex"],
+                    dataIndexInside: payload.other["dataIndexInside"],
+                    name: payload.other["name"],
+                    isStacked: payload.other["isStacked"] as? Bool
+                ),
+                ecModel
+            )
+            // a point that is not in the view is [NaN, NaN]. Upstream moves the HTML box to `NaNpx`,
+            //   which has no effect. Here such a box would not be painted, so it is not shown.
+            if pointInfo.point.count >= 2, pointInfo.point[0].isFinite, pointInfo.point[1].isFinite {
+                self._tryShow(TryShowParams(
+                    target: pointInfo.el,
+                    offsetX: pointInfo.point[0],
+                    offsetY: pointInfo.point[1],
+                    position: position,
+                    // When manully trigger, the mouse is not on the el, so we'd better to
+                    // position tooltip on the bottom of the el and display arrow is possible.
+                    positionDefault: "bottom"
+                ), dispatchAction)
+            }
+        }
+        else if let x = payloadX, let y = payloadY {
+            // FIXME
+            // should wrap dispatchAction like `axisPointer/globalListener` ?
+            var updateAxisPointer = Payload(type: "updateAxisPointer")
+            updateAxisPointer.other["x"] = x
+            updateAxisPointer.other["y"] = y
+            api.dispatchAction(updateAxisPointer)
+
+            self._tryShow(TryShowParams(
+                target: (api.getZr() as? ZRender)?.findHover(x, y)?.target,
+                offsetX: x,
+                offsetY: y,
+                position: position
+            ), dispatchAction)
         }
     }
 
-    // ------------------------------------------------------------------------
-    // _tryShow — ported from upstream `_tryShow` (TooltipView.ts:453). THE dispatcher: every show
-    //   attempt (hover, axisTrigger) funnels through it, and it decides WHICH leg runs —
-    //   the axis tooltip (`dataByCoordSys` non-empty), the SERIES-item tooltip (an ancestor
-    //   of `e.target` carries `ecData.dataIndex`), the COMPONENT-item tooltip (an ancestor carries
-    //   `ecData.tooltipConfig`), or none of them (`_hide`).
-    //
-    //   The ancestor walk is upstream's verbatim `findEventDispatcher(el, det, /*returnFirstMatch*/ true)`
-    //   (util/event.swift:32 — ALREADY PORTED, reused rather than re-rolled, PORTING.md §2). Note what
-    //   `returnFirstMatch: true` actually does here: the det returns `true` ONLY for `tooltipDisabled`,
-    //   so the walk runs to the ROOT unless it hits a disabled ancestor. That is load-bearing — a
-    //   `tooltipDisabled` set on an OUTER ancestor still cancels a dispatcher already found further in
-    //   (the det nulls both slots and stops the walk). `if (seriesDispatcher || cmptDispatcher) return;`
-    //   is what makes the INNERMOST dispatcher of either kind win.
-    //
-    //   `dispatchAction` is the pending-action closure supplied by axisPointer/globalListener, exactly
-    //   like upstream. The public single-argument overload below exists only for focused unit tests.
-    // ------------------------------------------------------------------------
-    public func _tryShow(
+    public func manuallyHideTip(
+        _ tooltipModel: ComponentModel,
+        _ ecModel: GlobalModel,
+        _ api: ExtensionAPI,
+        _ payload: Payload
+    ) {
+        if let tooltipModel = self._tooltipModel {
+            self._tooltipContent?.hideLater(number.optionNumber(tooltipModel.get("hideDelay")))
+        }
+
+        self._lastX = nil
+        self._lastY = nil
+        self._lastDataByCoordSys = nil
+        self._cbParamsList = nil
+
+        if payload.other["from"] as? String != self.uid {
+            self._hide(makeDispatchAction(payload, api))
+        }
+    }
+
+    // Be compatible with previous design, that is, when tooltip.type is 'axis' and
+    // dispatchAction 'showTip' with seriesIndex and dataIndex will trigger axis pointer
+    // and tooltip.
+    private func _manuallyAxisShowTip(
+        _ tooltipModel: ComponentModel,
+        _ ecModel: GlobalModel,
+        _ api: ExtensionAPI,
+        _ payload: Payload
+    ) -> Bool {
+        let coordSysAxesInfo = (ecModel.getComponent("axisPointer") as? AxisPointerModel)?.coordSysAxesInfo
+
+        guard let seriesIndex = number.optionNumber(payload.other["seriesIndex"]),
+              let dataIndex = number.optionInt(payload.other["dataIndex"]),
+              coordSysAxesInfo != nil,
+              let globalTooltipModel = self._tooltipModel else {
+            return false
+        }
+
+        guard let seriesModel = ecModel.getSeriesByIndex(seriesIndex) else {
+            return false
+        }
+
+        let data = seriesModel.getData()
+        let tooltipCascadedModel = buildTooltipModel([
+            data.getItemModel(dataIndex),
+            seriesModel,
+            modelOfCoordinateSystem(seriesModel.coordinateSystem)
+        ], globalTooltipModel)
+
+        if tooltipCascadedModel.get("trigger") as? String != "axis" {
+            return false
+        }
+
+        var updateAxisPointer = Payload(type: "updateAxisPointer")
+        updateAxisPointer.other["seriesIndex"] = seriesIndex
+        updateAxisPointer.other["dataIndex"] = dataIndex
+        updateAxisPointer.other["position"] = payload.other["position"]
+        api.dispatchAction(updateAxisPointer)
+
+        return true
+    }
+
+    func _tryShow(
         _ e: TryShowParams,
-        dispatchAction: @escaping (Payload) -> Void
+        _ dispatchAction: @escaping (Payload) -> Void
     ) {
         let el = e.target
-        // upstream: `const tooltipModel = this._tooltipModel; if (!tooltipModel) { return; }`
-        guard self._globalTooltipModel != nil else {
+        if self._tooltipModel == nil {
             return
         }
 
@@ -313,19 +436,12 @@ public final class TooltipView {
 
         let dataByCoordSys = e.dataByCoordSys
         if let dataByCoordSys = dataByCoordSys, !dataByCoordSys.isEmpty {
-            // upstream: `this._showAxisTooltip(dataByCoordSys, e);` — this port's `_showAxisTooltip`
-            //   takes the two `e` fields it reads (`e.offsetX`/`e.offsetY`, upstream's `point`) instead
-            //   of the whole bag, because `e.tooltipOption` is deferred there (see its note).
-            self._showAxisTooltip(dataByCoordSys, x: e.offsetX ?? 0, y: e.offsetY ?? 0)
+            self._showAxisTooltip(dataByCoordSys, e)
         }
         else if let el = el {
             let ecData = innerStore.getECData(el)
             if ecData.ssrType == .legend {
                 // Don't trigger tooltip for legend tooltip item
-                //   DORMANT but ported verbatim — `ssrType = .legend` is only ever stamped by
-                //   upstream's server-side-rendering path (`LegendView` under `ecModel.ssr`), which is
-                //   not ported (see LegendView.swift:316). Kept so the guard is already in place when
-                //   SSR lands, and so this branch diffs cleanly against upstream.
                 return
             }
             self._lastDataByCoordSys = nil
@@ -340,7 +456,7 @@ public final class TooltipView {
                     return true
                 }
                 if seriesDispatcher != nil || cmptDispatcher != nil {
-                    return false   // upstream: bare `return;` (undefined → falsy)
+                    return false
                 }
                 // Always show item tooltip if mouse is on the element with dataIndex
                 if innerStore.getECData(target).dataIndex != nil {
@@ -357,14 +473,7 @@ public final class TooltipView {
                 self._showSeriesItemTooltip(e, seriesDispatcher, dispatchAction)
             }
             else if let cmptDispatcher = cmptDispatcher {
-                // upstream: `this._showComponentItemTooltip(e, cmptDispatcher, dispatchAction)`. This
-                //   port's signature takes the `e` fields it consumes (task-2 shape), see its note.
-                self._showComponentItemTooltip(
-                    el: cmptDispatcher,
-                    point: [e.offsetX ?? 0, e.offsetY ?? 0],
-                    positionDefault: e.positionDefault,
-                    dispatchAction: dispatchAction
-                )
+                self._showComponentItemTooltip(e, cmptDispatcher, dispatchAction)
             }
             else {
                 self._hide(dispatchAction)
@@ -377,272 +486,20 @@ public final class TooltipView {
         }
     }
 
-    public func _tryShow(_ e: TryShowParams) {
-        _tryShow(e) { [weak self] payload in
-            guard let self else { return }
-            if payload.type == "hideTip" { self.hide() }
-        }
-    }
-
-    // ------------------------------------------------------------------------
-    // _hide — upstream `_hide(dispatchAction)` (TooltipView.ts:1034): clear both axis memo fields and
-    // enqueue hideTip into the current global-listener pending set. A showTip from another handler in
-    // the same mousemove wins during dispatchTooltipFinally.
-    // ------------------------------------------------------------------------
-    private func _hide(_ dispatchAction: @escaping (Payload) -> Void) {
-        _lastDataByCoordSys = nil
-        _cbParamsList = nil
-        var payload = Payload(type: "hideTip")
-        payload.other["from"] = uid
-        dispatchAction(payload)
-    }
-
-    // ------------------------------------------------------------------------
-    // _showSeriesItemTooltip — the DISPATCHER WALK half of upstream `_showSeriesItemTooltip`
-    //   (TooltipView.ts:659-673): everything the function reads off the resolved `seriesDispatcher`'s
-    //   `ECData` before it starts building the tooltip. The BUILD half — cascade, params, markup,
-    //   `_showOrMove` → `_showTooltipContent` — is `tryShow(seriesModel:…)` below, which is also
-    //   this port's pre-resolved public entry (`manuallyShowTip` uses it), so the two are one body.
-    //
-    //   TODO: `const dataModel = ecData.dataModel || seriesModel;` ("For example, graph link" —
-    //     markPoint/markLine/markArea stamp `getECData(el).dataModel = <MarkerModel>`, and upstream
-    //     builds the whole tooltip off THAT model: `dataModel.getData(dataType)`,
-    //     `dataModel.getDataParams`, `dataModel.formatTooltip`, `'item_' + dataModel.name + '_' + …`,
-    //     and `dataModel` as the middle cascade layer). It cannot be threaded through this port's build
-    //     half yet: `ECData.dataModel` is typed `DataModel` (util/types.swift), a protocol that
-    //     deliberately does NOT refine `Model` ("a Swift protocol cannot refine a class" — see the
-    //     note on `DataModel`), while the build half needs a real `Model` for `buildTooltipModel`'s
-    //     cascade plus `.name`. So a marker element's tooltip is currently built from its OWNING series
-    //     (`ecModel.getSeriesByIndex(ecData.seriesIndex)`), which is what the pre-dispatcher code did
-    //     too — no regression, but the marker's own `tooltip`/`formatTooltip` is not consulted. Fixing
-    //     it needs `DataModel` to expose its `Model` (e.g. a `var asModel: Model { get }` requirement).
-    // ------------------------------------------------------------------------
-    private func _showSeriesItemTooltip(
-        _ e: TryShowParams,
-        _ dispatcher: Element,
-        _ dispatchAction: @escaping (Payload) -> Void
+    private func _showOrMove(
+        _ tooltipModel: Model,
+        _ cb: @escaping () -> Void
     ) {
-        guard let ecModel = self._ecModel else {
-            return
-        }
-        let ecData = innerStore.getECData(dispatcher)
-        // Use dataModel in element if possible
-        // Used when mouseover on a element like markPoint or edge
-        // In which case, the data is not main data in series.
-        // upstream: const seriesIndex = ecData.seriesIndex;
-        //           const seriesModel = ecModel.getSeriesByIndex(seriesIndex);
-        // upstream reads both unguarded (`getSeriesByIndex(undefined)` yields undefined and the
-        //   `seriesModel &&` in the cascade covers it); guarded here — with no series there is no build
-        //   half to run at all (PORTING.md §12: no optimistic force-unwraps).
-        guard let seriesIndex = ecData.seriesIndex,
-              let seriesModel = ecModel.getSeriesByIndex(seriesIndex) else {
-            return
-        }
-        // upstream: const dataIndex = ecData.dataIndex; const dataType = ecData.dataType;
-        //   `_tryShow` only routes here when `dataIndex != null`, so the guard cannot fail in practice.
-        guard let dataIndex = ecData.dataIndex else {
-            return
-        }
-        let dataType = ecData.dataType
-
-        guard tryShow(
-            seriesModel: seriesModel,
-            dataIndex: dataIndex,
-            dataType: dataType,
-            point: [e.offsetX ?? 0, e.offsetY ?? 0],
-            // upstream hands `e.target` (NOT the dispatcher) to `_showTooltipContent` as `el`; fall back
-            //   to the dispatcher when the caller did not carry one.
-            target: e.target ?? dispatcher,
-            positionDefault: e.positionDefault
-        ) else { return }
-
-        let data = seriesModel.getData(dataType)
-        var payload = Payload(type: "showTip")
-        payload.other["dataIndexInside"] = dataIndex
-        payload.other["dataIndex"] = data.getRawIndex(Int(dataIndex))
-        payload.other["seriesIndex"] = seriesIndex
-        payload.other["from"] = uid
-        dispatchAction(payload)
-    }
-
-    // ------------------------------------------------------------------------
-    // tryShow — the BUILD half of upstream `_showSeriesItemTooltip` (TooltipView.ts:674-733), i.e.
-    //   everything after the dispatcher's `ECData` has been read. Kept as a public entry taking the
-    //   ALREADY-RESOLVED series/dataIndex because two callers have them in hand and no dispatcher
-    //   element: `manuallyShowTip` (the `showTip` action) and any host that resolved the hover itself.
-    //   The hover path no longer pre-resolves anything — it calls `_tryShow` and reaches here through
-    //   `_showSeriesItemTooltip`.
-    //   note (invented name — nothing to grep for upstream): `tryShow` is NOT an upstream symbol;
-    //     it is the second half of upstream's single `_showSeriesItemTooltip`, split out only because
-    //     `manuallyShowTip` must be able to enter with a series/dataIndex it resolved itself from a
-    //     datum that may have NO graphic element (see the divergence note there). Diff this body
-    //     against TooltipView.ts:674-733 and `_showSeriesItemTooltip` above against :659-673.
-    //
-    //   - `seriesModel`: the resolved series (upstream `ecModel.getSeriesByIndex(ecData.seriesIndex)`).
-    //   - `dataIndex` / `dataType`: upstream `ecData.dataIndex` / `ecData.dataType`.
-    //   - `point`     : `[x, y]` in zr coords — upstream `[e.offsetX, e.offsetY]`.
-    //   - `target`    : upstream `TryShowParams['target']` (`e.target`) — the HOVERED element, handed to
-    //                   `_updatePosition` as `el` so the STRING `position` keywords
-    //                   ('inside'/'top'/'bottom'/'left'/'right') can anchor on its bounding rect and the
-    //                   `position` CALLBACK receives a real `rect`. The hover path passes `e.target`
-    //                   (falling back to the dispatcher); an action-driven show passes
-    //                   `findPointFromSeries`'s `pointInfo.el`.
-    //   - `positionDefault`: upstream `TryShowParams['positionDefault']` — 'bottom' for a MANUALLY
-    //                   triggered tooltip (the mouse is not on the el, so upstream anchors the box below
-    //                   it). Applied exactly as upstream does, via `buildTooltipModel`'s
-    //                   `defaultTooltipOption` — the BASE model UNDER the global option, so an explicit
-    //                   `tooltip.position` (or a series-level one) still wins.
-    // ------------------------------------------------------------------------
-    @discardableResult
-    public func tryShow(
-        seriesModel: SeriesModel,
-        dataIndex: Double,
-        dataType: SeriesDataType? = nil,
-        point: [Double],
-        target: Element? = nil,
-        positionDefault: String? = nil
-    ) -> Bool {
-        // upstream `_showSeriesItemTooltip` passes `e.target` down as `el`; every caller resolves it
-        //   (hover: `_showSeriesItemTooltip`; action: `pointInfo.el`), so `target` is the only source.
-        let el: Element? = target
-        guard let ecModel = self._ecModel, let globalTooltipModel = self._globalTooltipModel else {
-            return false
-        }
-
-        // upstream `_tryShow`, the `else if (el)` (item) branch (TooltipView.ts:477):
-        //   `this._lastDataByCoordSys = null; this._cbParamsList = null;`
-        //   The item path replaces whatever the axis path put on screen, so the axis no-change memo
-        //   (`_updateContentNotChangedOnAxis`) must not match against it afterwards. Cleared BEFORE the
-        //   trigger guard below, exactly like upstream (which clears in `_tryShow`, one frame above the
-        //   guard that lives in `_showSeriesItemTooltip`).
-        self._lastDataByCoordSys = nil
-        self._cbParamsList = nil
-        // --- buildTooltipModel cascade -------------------------------------------------------------
-        // upstream cascades [data.getItemModel(dataIndex), seriesModel, coordSys.model] over the global
-        //   model (TooltipView.ts:680). The coordinate-system layer is load-bearing when a grid locally
-        //   overrides the global item tooltip with `grid.tooltip.trigger:'axis'`.
-        //
-        // The cascade itself now goes through the REAL ported `buildTooltipModel` (file scope, upstream
-        //   TooltipView.ts:1071) rather than an inline expansion of it — one definition per upstream
-        //   symbol (PORTING.md §2); the component-item path builds its 3-layer cascade with the same
-        //   function. `positionDefault` is upstream's only user of its `defaultTooltipOption` argument:
-        //   that option becomes the model at the BOTTOM of the cascade with the GLOBAL option re-parented
-        //   onto it, i.e. every explicitly-configured layer outranks the default.
-        let data = seriesModel.getData(dataType)
-        let dataModel = data.getItemModel(Int(dataIndex))
-        let coordSysModel = (seriesModel.coordinateSystem as? CoordinateSystem)?.model
-        let tooltipModel: Model = buildTooltipModel(
-            [dataModel, seriesModel, coordSysModel],
-            globalTooltipModel,
-            positionDefault.map { ["position": $0] }
-        )
-
-        // upstream `_showSeriesItemTooltip` guard (TooltipView.ts:690): trigger must be nil or 'item'.
-        let tooltipTrigger = tooltipModel.get("trigger") as? String
-        if let t = tooltipTrigger, t != "item" {
-            // this item-only entry bails on trigger:'axis'; the axis tooltip IS ported
-            //   (`_showAxisTooltip`) and reached via the axisTrigger path (EChartsView), not from here.
-            return false
-        }
-
-        // --- build markup (upstream TooltipView.ts:695-717) -----------------------------------------
-        // upstream: `const params = dataModel.getDataParams(dataIndex, dataType)` (TooltipView.ts:695).
-        //   Threaded into `_showTooltipContent` so a string/function `formatter` can reference the datum.
-        var params = seriesModel.getDataParams(dataIndex, dataType)
-        let markupStyleCreator = TooltipMarkupStyleCreator()
-        // upstream (TooltipView.ts:698): Pre-create marker style for makers. Users can assemble richText
-        //   text in `formatter` callback and use those markers style.
-        //   `params.marker = markupStyleCreator.makeTooltipMarker('item', convertToColorString(params.color), renderMode)`
-        params.marker = .string(markupStyleCreator.makeTooltipMarker(
-            .item,
-            format.convertToColorString(params.color),
-            self._renderMode
-        ))
-
-        let seriesTooltipResult = normalizeTooltipFormatResult(
-            seriesModel.formatTooltip(dataIndex, false, dataType)   // Phase 31 — the item content source
-        )
-        let orderMode = (tooltipModel.get("order") as? String).flatMap(TooltipOrderMode.init(rawValue:))
-        let useUTC = (ecModel.get("useUTC") as? Bool) ?? false
-        let textStyle = (tooltipModel.get("textStyle") as? TooltipTextStyleOption) ?? [:]
-
-        let markupText: String?
-        if let frag = seriesTooltipResult.frag {
-            // TODO: upstream wraps the frag with `{ valueFormatter }` from the model.
-            markupText = buildTooltipMarkup(
-                frag, markupStyleCreator, self._renderMode, orderMode, useUTC, textStyle
-            )
-        }
-        else {
-            markupText = seriesTooltipResult.text
-        }
-
-        guard let html = markupText else {
-            // No content → nothing to show (upstream would still call show with an empty string; a nil
-            //   markup here means `formatTooltip` produced no fragment/text, so we bail).
-            return false
-        }
-
-        // upstream: `const asyncTicket = 'item_' + dataModel.name + '_' + dataIndex;` (TooltipView.ts:719)
-        let asyncTicket = "item_" + seriesModel.name + "_" + number.jsNumberString(dataIndex)
-
-        // upstream (TooltipView.ts:721): this._showOrMove(tooltipModel, function () {
-        //   this._showTooltipContent(tooltipModel, markupText, params, asyncTicket, e.offsetX, e.offsetY,
-        //                            e.position, e.target, markupStyleCreator); });
-        let x = point.count > 0 ? point[0] : 0
-        let y = point.count > 1 ? point[1] : 0
-        _showOrMove(tooltipModel) { [weak self] in
-            self?._showTooltipContent(
-                tooltipModel: tooltipModel,
-                defaultHtml: html,
-                params: .single(params),
-                asyncTicket: asyncTicket,
-                x: x,
-                y: y,
-                // upstream: `e.position` — the payload `position` override. Not threaded by the slim
-                //   entry (see the TODO in `manuallyShowTip`), so `_showTooltipContent` falls back
-                //   to the model's `position`.
-                positionExpr: nil,
-                el: el,
-                markupStyleCreator: markupStyleCreator
-            )
-        }
-        return true
-    }
-
-    // ------------------------------------------------------------------------
-    // _showOrMove — ported from upstream `_showOrMove` (TooltipView.ts:517). Every show path funnels its
-    //   "actually put the content on screen" step through here so `tooltip.showDelay` takes effect.
-    //
-    //   note (adaptation, faithful): browser `setTimeout(cb, delay)` / `clearTimeout(id)` →
-    //     `DispatchQueue.main.asyncAfter` over a cancellable `DispatchWorkItem` — the substitution
-    //     `util/throttle.swift` already makes (upstream delays are MILLISECONDS, hence `/ 1000`).
-    //     Upstream's `cb = bind(cb, this)` has no analogue: a Swift closure already carries its own
-    //     capture, and every call site captures `self` WEAKLY so a fired timer can never resurrect a
-    //     tooltip whose view was disposed/released (see `dispose()`, which also cancels).
-    //     No explicit repaint is needed around the deferred `cb`: `setContent` goes through
-    //     `zr.remove`/`zr.add` and `show()`/`moveTo()` through `Element.markRedraw()`, each of which
-    //     already calls `zr.refresh()` (marks `_needsRefresh` + wakes the animation loop) — the same
-    //     next-frame model as upstream zrender.
-    // ------------------------------------------------------------------------
-    private func _showOrMove(_ tooltipModel: Model, _ cb: @escaping () -> Void) {
         // showDelay is used in this case: tooltip.enterable is set
         // as true. User intent to move mouse into tooltip and click
         // something. `showDelay` makes it easier to enter the content
         // but tooltip do not move immediately.
-        let delay = asDouble(tooltipModel.get("showDelay")) ?? 0
-        // upstream: clearTimeout(this._showTimout);
+        let delay = number.optionNumber(tooltipModel.get("showDelay")) ?? 0
         self._showTimout?.cancel()
         self._showTimout = nil
-        // upstream: delay > 0 ? (this._showTimout = setTimeout(cb, delay)) : cb();
         if delay > 0 {
             let work = DispatchWorkItem { [weak self] in
-                // note (adaptation): release the slot BEFORE running `cb`. Upstream's `_showTimout`
-                //   is a plain `setTimeout` id (a number), so a fired timer retains nothing; a
-                //   `DispatchWorkItem` retains its closure — and therefore the captured `SeriesModel`,
-                //   params and markup — until the slot is reassigned. Clearing first is safe (a replaced
-                //   item is always `cancel()`ed, so a RUNNING item is by construction the current one)
-                //   and cannot clobber a newer timer `cb` itself might arm.
+                // Release the slot first: unlike a timer id, the work item keeps the captured models alive.
                 self?._showTimout = nil
                 cb()
             }
@@ -654,311 +511,250 @@ public final class TooltipView {
         }
     }
 
-    // ------------------------------------------------------------------------
-    // _showAxisTooltip — ported from upstream `_showAxisTooltip` (TooltipView.ts:532). The trigger:"axis"
-    //   path: given the `dataByCoordSys` tree built by `axisTrigger` (component/axisPointer/axisTrigger.swift),
-    //   assemble ONE combined tooltip listing every series' value at the hovered axis value. Iterate
-    //   `dataByCoordSys -> dataByAxis`; each axis becomes a `section` whose HEADER is the axis value label
-    //   (e.g. the hovered category "B") and whose blocks are each series' `formatTooltip(dataIndex,
-    //   /*multipleSeries*/ true)` fragment (e.g. "seriesName 20"). The sections are collected into one
-    //   article section, built to a markup string, and shown in the SAME box on the live zr near the pointer.
-    //
-    //   DEFERRED (faithful notes):
-    //     - `axisPointerViewHelper.getValueLabel` full path (formatter callback + getAxisRawValue) — the
-    //       label here is the `scale.parse + scale.getLabel` (viewHelper is Phase 36). The
-    //       `label.formatter` override is not applied.
-    //     - `e.tooltipOption`/`buildTooltipModel([e.tooltipOption], ...)` — the per-dispatch tooltip option
-    //       override; the global tooltip model is used directly.
-    // ------------------------------------------------------------------------
-    public func _showAxisTooltip(_ dataByCoordSys: [DataByCoordSys], x: Double, y: Double) {
-        guard let ecModel = self._ecModel, let globalTooltipModel = self._globalTooltipModel else {
+    func _showAxisTooltip(
+        _ dataByCoordSys: [DataByCoordSys],
+        _ e: TryShowParams
+    ) {
+        guard let ecModel = self._ecModel, let globalTooltipModel = self._tooltipModel else {
             return
         }
+        let point = [e.offsetX ?? 0, e.offsetY ?? 0]
+        let singleTooltipModel = buildTooltipModel(
+            [e.tooltipOption],
+            globalTooltipModel
+        )
         let renderMode = self._renderMode
-        let markupStyleCreator = TooltipMarkupStyleCreator()
-        // upstream: buildTooltipModel([e.tooltipOption], globalTooltipModel). Slim: the global model.
-        let singleTooltipModel: Model = globalTooltipModel
-
-        // upstream: `const cbParamsList: TooltipCallbackDataParams[] = [];` (TooltipView.ts:545) — the
-        //   params handed to a `formatter` callback on the axis path (one entry per listed series).
         var cbParamsList: [TooltipCallbackDataParams] = []
-
-        // upstream: const articleMarkup = createTooltipMarkup('section', { blocks: [], noHeader: true });
         let articleMarkup = createTooltipMarkup("section", TooltipMarkupSection(noHeader: true, blocks: []))
-        // Only for legacy: `Series['formatTooltip']` returns a string.
+        // Only for legacy: `Serise['formatTooltip']` returns a string.
         var markupTextArrLegacy: [String] = []
+        let markupStyleCreator = TooltipMarkupStyleCreator()
 
         for itemCoordSys in dataByCoordSys {
             for axisItem in itemCoordSys.dataByAxis {
-                // upstream: ecModel.getComponent(axisItem.axisDim + 'Axis', axisItem.axisIndex) as AxisBaseModel
                 let axisModel = ecModel.getComponent(axisItem.axisDim + "Axis", axisItem.axisIndex) as? AxisBaseModel
-                // upstream: if (!axisModel || axisValue == null) return;
-                guard let axisModel = axisModel,
-                      let axisValue = axisItem.value,
-                      !(axisValue is NSNull) else {
+                guard let axisModel = axisModel, let axis = axisModel.axis as? Axis,
+                      let axisValue = axisItem.value, !(axisValue is NSNull) else {
                     continue
                 }
-                // upstream: `const axis = axisModel.axis;` — the BASE `Axis`. `AxisBaseModel.axis` is
-                //   typed `Any` in this port, so it is narrowed twice: `rawAxis` is what upstream calls
-                //   `axis` (and what `axisHelper.getAxisRawValue` takes — coord/axisHelper.swift), while
-                //   the cartesian-only `Axis2D` narrowing is needed by the slim `_axisValueLabel` below.
-                //   The axis path is also reached for polar (angle/radius) and single axes, which are NOT
-                //   `Axis2D` — `cbParams.axisValue` must still be stamped for them.
-                let rawAxis = axisModel.axis as? Axis
-                let axis = axisModel.axis as? Axis2D
-                // upstream: `const axisValueParsed = axis.scale.parse(axisValue);` (TooltipView.ts:558)
-                //   — hoisted to the per-AXIS scope, above the `seriesDataIndices` loop.
-                let axisValueParsed = rawAxis?.scale.parse(axisValue)
-
-                // upstream: axisPointerViewHelper.getValueLabel(value, axis, ecModel,
-                //   seriesDataIndices, { precision, formatter }). Use the shared full helper so TimeScale
-                //   headers and an axisPointer label formatter are preserved; the old Axis2D-only fallback
-                //   returned an empty header for matrix-placed time axes.
-                let axisValueLabel: String
-                if let rawAxis = rawAxis {
-                    axisValueLabel = viewHelper.getValueLabel(
-                        axisValue,
-                        rawAxis,
-                        ecModel,
-                        axisItem.seriesDataIndices,
-                        viewHelper.GetValueLabelOpt(
-                            precision: axisItem.valueLabelPrecision,
-                            formatter: axisItem.valueLabelFormatter
-                        )
+                let axisValueParsed = axis.scale.parse(axisValue)
+                // FIXME: when using `tooltip.trigger: 'axis'`, the precision of the axis value displayed in tooltip
+                //  should match the original series values rather than using the default strategy in Interval.ts
+                //  (getPrecision(interval) + 2); otherwise it may cause confusion.
+                let axisValueLabel = viewHelper.getValueLabel(
+                    axisValue, axis, ecModel,
+                    axisItem.seriesDataIndices,
+                    viewHelper.GetValueLabelOpt(
+                        precision: axisItem.valueLabelPrecision, formatter: axisItem.valueLabelFormatter
                     )
-                }
-                else {
-                    axisValueLabel = _axisValueLabel(axisValue, axis, axisItem.valueLabelPrecision)
-                }
+                )
                 let axisSectionMarkup = createTooltipMarkup("section", TooltipMarkupSection(
                     header: axisValueLabel,
-                    noHeader: axisValueLabel.trimmingCharacters(in: .whitespaces).isEmpty,
+                    noHeader: axisValueLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     blocks: [],
                     sortBlocks: true
                 ))
                 articleMarkup.blocks?.append(axisSectionMarkup)
 
                 for idxItem in axisItem.seriesDataIndices {
+                    // the series can be gone, because `_keepShow` shows the last tree after an update.
                     guard let series = ecModel.getSeriesByIndex(idxItem.seriesIndex) else { continue }
                     let dataIndex = idxItem.dataIndexInside
-
-                    // upstream (TooltipView.ts:582-601): build this series' callback params and stamp the
-                    //   hovered axis onto them, so a `formatter` callback can read `axisValue(Label)` etc.
+                    guard dataIndex >= 0 else { continue }
                     var cbParams = series.getDataParams(dataIndex)
-                    // upstream: `if (cbParams.dataIndex < 0) return;`  // Can't find data.
-                    if cbParams.dataIndex < 0 { continue }
+                    // Can't find data.
+                    if cbParams.dataIndex < 0 {
+                        continue
+                    }
+
                     cbParams.axisDim = axisItem.axisDim
                     cbParams.axisIndex = axisItem.axisIndex
                     cbParams.axisType = axisItem.axisType
                     cbParams.axisId = axisItem.axisId
-                    // upstream: `axisHelper.getAxisRawValue(axisModel.axis, { value: axisValueParsed })`
-                    if let rawAxis = rawAxis, let axisValueParsed = axisValueParsed {
-                        cbParams.axisValue = axisHelper.getAxisRawValue(
-                            rawAxis, ScaleTick(value: axisValueParsed)
-                        )
-                    }
+                    cbParams.axisValue = axisHelper.getAxisRawValue(
+                        axis, ScaleTick(value: axisValueParsed)
+                    )
                     cbParams.axisValueLabel = axisValueLabel
-                    // upstream: Pre-create marker style for makers. Users can assemble richText text in
-                    //   `formatter` callback and use those markers style.
+                    // Pre-create marker style for makers. Users can assemble richText
+                    // text in `formatter` callback and use those markers style.
                     cbParams.marker = .string(markupStyleCreator.makeTooltipMarker(
-                        .item,
-                        format.convertToColorString(cbParams.color),
-                        renderMode
+                        .item, format.convertToColorString(cbParams.color), renderMode
                     ))
 
-                    // upstream: series.formatTooltip(dataIndex, /*multipleSeries*/ true, null)
                     let seriesTooltipResult = normalizeTooltipFormatResult(
                         series.formatTooltip(dataIndex, true, nil)
                     )
                     if let frag = seriesTooltipResult.frag {
-                        // TODO: upstream wraps the frag with `{ valueFormatter }` from
-                        //   buildTooltipModel([series], globalTooltipModel).get('valueFormatter').
-                        axisSectionMarkup.blocks?.append(frag)
+                        let valueFormatter = buildTooltipModel(
+                            [series],
+                            globalTooltipModel
+                        ).get("valueFormatter")
+                        axisSectionMarkup.blocks?.append(extendWithValueFormatter(frag, valueFormatter))
                     }
-                    if let text = seriesTooltipResult.text {
+                    if let text = seriesTooltipResult.text, !text.isEmpty {
                         markupTextArrLegacy.append(text)
                     }
-                    cbParamsList.append(cbParams)   // upstream: cbParamsList.push(cbParams);
+                    cbParamsList.append(cbParams)
                 }
             }
         }
 
-        // In most cases, the second axis is displayed upper on the first one. So we reverse it to look better.
+        // In most cases, the second axis is displays upper on the first one.
+        // So we reverse it to look better.
         articleMarkup.blocks?.reverse()
         markupTextArrLegacy.reverse()
 
+        let positionExpr = e.position
         let orderMode = (singleTooltipModel.get("order") as? String).flatMap(TooltipOrderMode.init(rawValue:))
-        let useUTC = (ecModel.get("useUTC") as? Bool) ?? false
-        let textStyle = (singleTooltipModel.get("textStyle") as? TooltipTextStyleOption) ?? [:]
 
         let builtMarkupText = buildTooltipMarkup(
-            articleMarkup, markupStyleCreator, renderMode, orderMode, useUTC, textStyle
+            articleMarkup, markupStyleCreator, renderMode, orderMode, number.jsTruthy(ecModel.get("useUTC")),
+            (singleTooltipModel.get("textStyle") as? TooltipTextStyleOption) ?? [:]
         )
-        if let bmt = builtMarkupText, !bmt.isEmpty {
-            markupTextArrLegacy.insert(bmt, at: 0)
+        if let builtMarkupText = builtMarkupText, !builtMarkupText.isEmpty {
+            markupTextArrLegacy.insert(builtMarkupText, at: 0)
         }
         let blockBreak = renderMode == .richText ? "\n\n" : "<br/>"
         let allMarkupText = markupTextArrLegacy.joined(separator: blockBreak)
-        // upstream (TooltipView.ts:637-650):
-        //   this._showOrMove(singleTooltipModel, function () {
-        //       if (this._updateContentNotChangedOnAxis(dataByCoordSys, cbParamsList)) {
-        //           this._updatePosition(singleTooltipModel, positionExpr, point[0], point[1],
-        //                                this._tooltipContent, cbParamsList);
-        //       }
-        //       else {
-        //           this._showTooltipContent(singleTooltipModel, allMarkupText, cbParamsList,
-        //               Math.random() + '', point[0], point[1], positionExpr, null, markupStyleCreator);
-        //       }
-        //   });
-        //   The no-change branch leaves the content element (and its rich-text layout) UNTOUCHED and only
-        //   MOVES the box — the pointer sliding within one category must not rebuild the ZRText.
-        //   upstream's asyncTicket on the rebuild branch is `Math.random() + ''` (TooltipView.ts:648).
-        //   `positionExpr` is upstream's `const positionExpr = e.position` (the axis payload's position
-        //   override); the ported `DataByCoordSys` payload carries no `position`, so it stays nil and
-        //   `_showTooltipContent` falls back to the model's `position`.
-        //   `el` is nil — upstream's axis branch also passes no element, so a STRING `position` keyword
-        //   ('top'/'left'/…) is inert on the axis path in upstream too (it needs a hovered element).
-        _showOrMove(singleTooltipModel) { [weak self] in
-            guard let self = self else { return }
-            // (the memo is updated by the call itself, so it must run before the branch is taken)
-            let contentNotChanged = self._updateContentNotChangedOnAxis(dataByCoordSys, cbParamsList)
-            // note (divergence, safety — no upstream analogue): `&& self._tooltipContent.el != nil`.
-            //   `TooltipRichContent.getSize()` (upstream TooltipRichContent.ts:118) reads `this.el`
-            //   unguarded, and the richText `el` only exists once `setContent` has run. With
-            //   `showContent: false` (or `show: false`) `_showTooltipContent` returns BEFORE building it,
-            //   while `_updateContentNotChangedOnAxis` has already memoized the tree — so the next
-            //   identical hover would take this branch and dereference a nil `el` (a JS TypeError
-            //   upstream; a SIGTRAP here, PORTING.md §12). Falling through to `_showTooltipContent`
-            //   instead reproduces upstream's INTENT exactly: with showContent:false it returns early
-            //   again (nothing shown), and if the box is missing for any other reason it is rebuilt.
-            if contentNotChanged && self._tooltipContent.el != nil {
+
+        self._showOrMove(singleTooltipModel, { [weak self] in
+            guard let self = self, let tooltipContent = self._tooltipContent else { return }
+            // the box does not exist yet if the content was not shown last time (`showContent: false`).
+            if self._updateContentNotChangedOnAxis(dataByCoordSys, cbParamsList) && tooltipContent.el != nil {
                 self._updatePosition(
-                    tooltipModel: singleTooltipModel,
-                    positionExpr: nil,
-                    x: x, y: y,
-                    content: self._tooltipContent,
-                    params: .multiple(cbParamsList)
-                    // upstream passes no `el` on this branch either.
+                    singleTooltipModel,
+                    positionExpr,
+                    point[0], point[1],
+                    tooltipContent,
+                    .multiple(cbParamsList)
                 )
             }
             else {
                 self._showTooltipContent(
-                    tooltipModel: singleTooltipModel,
-                    defaultHtml: allMarkupText,
-                    params: .multiple(cbParamsList),   // the axis tooltip lists EVERY series at the value
-                    asyncTicket: number.jsNumberString(Double.random(in: 0..<1)),
-                    x: x,
-                    y: y,
-                    positionExpr: nil,
-                    el: nil,
-                    markupStyleCreator: markupStyleCreator
+                    singleTooltipModel, allMarkupText, .multiple(cbParamsList),
+                    number.jsNumberString(Double.random(in: 0..<1)),
+                    point[0], point[1], positionExpr, nil, markupStyleCreator
                 )
             }
-        }
+        })
+
+        // Do not trigger events here, because this branch only be entered
+        // from dispatchAction.
     }
 
-    // `axisPointerViewHelper.getValueLabel` (viewHelper.ts:147 — the crosshair VIEW helper is Phase
-    //   36): parse the axis value and format it with the axis scale's label. For a category axis (Ordinal
-    //   scale) this yields the category name (e.g. "B"); for a value axis (Interval scale) the numeric
-    //   label (honouring the axisPointer `label.precision`). The `label.formatter` callback is DEFERRED.
-    private func _axisValueLabel(_ value: Any?, _ axis: Axis2D?, _ precision: Any?) -> String {
-        guard let axis = axis, let value = value, !(value is NSNull) else {
-            return value.map { "\($0)" } ?? ""
-        }
-        let parsed = axis.scale.parse(value)
-        let tick = ScaleTick(value: parsed)
-        if let interval = axis.scale as? IntervalScale {
-            var opt = IntervalScaleGetLabelOpt()
-            if let p = precision, !(p is NSNull) { opt.precision = p }
-            return interval.getLabel(tick, opt)
-        }
-        return axis.scale.getLabel(tick)
-    }
-
-    // ------------------------------------------------------------------------
-    // _showComponentItemTooltip — ported from upstream (TooltipView.ts:740). The tooltip for a COMPONENT
-    //   item: an element that carries `ecData.tooltipConfig` (stamped by `setTooltipConfig`,
-    //   util/graphic.swift) instead of a series `dataIndex` — legend items, graphic elements, toolbox
-    //   icons, geo/map regions, matrix cells, timeline ticks, axis names/labels. The config's own option
-    //   is cascaded over the owning component's `tooltip` option and the global tooltip model, the
-    //   default content is the config's `content` (the item name), and the `formatter` receives the
-    //   config's `formatterParams` rather than a datum's `CallbackDataParams`.
-    //
-    //   note (signature): upstream is `private _showComponentItemTooltip(e, el, dispatchAction)`.
-    //     Like `_showAxisTooltip` (same reason — this view is NOT a `ComponentView`; the host
-    //     `EChartsView` owns it and drives the hover, see ARCHITECTURE), it is `public` here and takes
-    //     the pieces of `TryShowParams` this port threads: `el` (upstream's `cmptDispatcher`), the
-    //     pointer `point` (`e.offsetX`/`e.offsetY`) and `positionDefault`. `e.position` (the
-    //     per-dispatch override) is not threaded — the same TODO as `tryShow`, see `manuallyShowTip`.
-    //   The dispatchAction seam is the same pending merge closure used upstream. The component leg's
-    //   trailing showTip therefore wins over an axis hideTip produced by the same mousemove.
-    // ------------------------------------------------------------------------
-    public func _showComponentItemTooltip(
-        el: Element,
-        point: [Double],
-        positionDefault: String? = nil,
-        dispatchAction: @escaping (Payload) -> Void = { _ in }
+    private func _showSeriesItemTooltip(
+        _ e: TryShowParams,
+        _ dispatcher: Element,
+        _ dispatchAction: @escaping (Payload) -> Void
     ) {
-        guard let ecModel = self._ecModel, let globalTooltipModel = self._globalTooltipModel else {
+        guard let ecModel = self._ecModel, let globalTooltipModel = self._tooltipModel else {
+            return
+        }
+        let ecData = innerStore.getECData(dispatcher)
+        // Use dataModel in element if possible
+        // Used when mouseover on a element like markPoint or edge
+        // In which case, the data is not main data in series.
+        let seriesIndex = ecData.seriesIndex
+        let seriesModel = seriesIndex.flatMap { ecModel.getSeriesByIndex($0) }
+
+        // For example, graph link.
+        guard let dataModel = TooltipDataModel(ecData.dataModel, seriesModel),
+              let dataIndex = ecData.dataIndex,
+              let dataIndexInt = number.optionInt(dataIndex) else {
+            return
+        }
+        let dataType = ecData.dataType
+        let data = dataModel.getData(dataType)
+        let renderMode = self._renderMode
+
+        let positionDefault = e.positionDefault
+        let tooltipModel = buildTooltipModel(
+            [
+                data.getItemModel(dataIndexInt),
+                dataModel.model,
+                modelOfCoordinateSystem(seriesModel?.coordinateSystem)
+            ],
+            globalTooltipModel,
+            positionDefault.map { ["position": $0] }
+        )
+
+        let tooltipTrigger = tooltipModel.get("trigger")
+        if let tooltipTrigger = tooltipTrigger, !util.isNull(tooltipTrigger), tooltipTrigger as? String != "item" {
             return
         }
 
-        // upstream `_tryShow`, the `else if (el)` branch (TooltipView.ts:477): `this._lastDataByCoordSys
-        //   = null; this._cbParamsList = null;` — shared by BOTH the series- and the component-dispatcher
-        //   legs, so it is done here for the same reason `tryShow` does it (this content replaces whatever
-        //   the axis path put on screen; the axis no-change memo must not match against it afterwards).
-        self._lastDataByCoordSys = nil
-        self._cbParamsList = nil
+        var params = dataModel.getDataParams(dataIndex, dataType)
+        let markupStyleCreator = TooltipMarkupStyleCreator()
+        // Pre-create marker style for makers. Users can assemble richText
+        // text in `formatter` callback and use those markers style.
+        params.marker = .string(markupStyleCreator.makeTooltipMarker(
+            .item, format.convertToColorString(params.color), renderMode
+        ))
 
-        // upstream: const isHTMLRenderMode = this._renderMode === 'html';
+        // An element that is being removed can still be hovered while its data is gone. Upstream then
+        // throws in the `formatTooltip` of a graph edge.
+        guard let formatTooltipResult = dataModel.formatTooltip(dataIndex, false, dataType) else { return }
+        let seriesTooltipResult = normalizeTooltipFormatResult(formatTooltipResult)
+        let orderMode = (tooltipModel.get("order") as? String).flatMap(TooltipOrderMode.init(rawValue:))
+        let valueFormatter = tooltipModel.get("valueFormatter")
+        let markupText: String?
+        if let frag = seriesTooltipResult.frag {
+            markupText = buildTooltipMarkup(
+                extendWithValueFormatter(frag, valueFormatter),
+                markupStyleCreator,
+                renderMode,
+                orderMode,
+                number.jsTruthy(ecModel.get("useUTC")),
+                (tooltipModel.get("textStyle") as? TooltipTextStyleOption) ?? [:]
+            )
+        }
+        else {
+            markupText = seriesTooltipResult.text
+        }
+
+        let asyncTicket = "item_" + dataModel.name + "_" + number.jsNumberString(dataIndex)
+
+        self._showOrMove(tooltipModel, { [weak self] in
+            self?._showTooltipContent(
+                tooltipModel, markupText ?? "", .single(params), asyncTicket,
+                e.offsetX ?? 0, e.offsetY ?? 0, e.position, e.target,
+                markupStyleCreator
+            )
+        })
+
+        // FIXME
+        // duplicated showtip if manuallyShowTip is called from dispatchAction.
+        var showTip = Payload(type: "showTip")
+        showTip.other["dataIndexInside"] = dataIndex
+        showTip.other["dataIndex"] = Double(data.getRawIndex(dataIndexInt))
+        showTip.other["seriesIndex"] = seriesIndex
+        showTip.other["from"] = self.uid
+        dispatchAction(showTip)
+    }
+
+    func _showComponentItemTooltip(
+        _ e: TryShowParams,
+        _ el: Element,
+        _ dispatchAction: @escaping (Payload) -> Void
+    ) {
+        guard let ecModel = self._ecModel, let globalTooltipModel = self._tooltipModel else {
+            return
+        }
         let isHTMLRenderMode = self._renderMode == .html
-        // upstream: const ecData = getECData(el); const tooltipConfig = ecData.tooltipConfig;
         let ecData = innerStore.getECData(el)
-        // upstream reads `ecData.tooltipConfig` unguarded — `_tryShow` only routes here when it is
-        //   non-null (`else if (getECData(target).tooltipConfig != null)`). Guarded here so a direct
-        //   call cannot trap (PORTING.md §12: no optimistic force-unwraps).
         guard let tooltipConfig = ecData.tooltipConfig else {
             return
         }
-        // upstream: let tooltipOpt = tooltipConfig.option || {};
-        //   `ECData.TooltipConfig.option` is non-Optional in this port (`setTooltipConfig`
-        //     always builds one), so the `|| {}` fallback has no analogue.
+        // `tooltipConfig.option` is never a string here. `setTooltipConfig` and
+        //   `componentItemTooltipOption` convert it to `{content, formatter, encodeHTMLContent: true}`.
         var tooltipOpt = tooltipConfig.option
-        // upstream: let encodeHTMLContent = tooltipOpt.encodeHTMLContent;
         let encodeHTMLContent = tooltipOpt.encodeHTMLContent
-        // upstream:
-        //   if (isString(tooltipOpt)) {
-        //       const content = tooltipOpt;
-        //       tooltipOpt = { content: content, /* Fixed formatter */ formatter: content };
-        //       encodeHTMLContent = true;   // can't know if the content needs encoding → encode
-        //   }
-        //   note (divergence, TYPE): no analogue. Upstream's `tooltipConfig.option` is `string |
-        //     ComponentItemTooltipOption`; this port types it as the struct alone, and the string arm is
-        //     already normalized PROVIDER-side — `setTooltipConfig` (util/graphic.swift) turns a `String`
-        //     `itemTooltipOption` into `{formatter: <string>}` and always sets `content: itemName` and
-        //     `encodeHTMLContent: true`. So the shorthand still reaches the same cascade, just one hop
-        //     earlier; nothing is dropped.
 
-        // upstream:
-        //   if (encodeHTMLContent && isHTMLRenderMode && tooltipOpt.content) {
-        //       tooltipOpt = clone(tooltipOpt);      // clone might be unnecessary?
-        //       tooltipOpt.content = encodeHTML(tooltipOpt.content);
-        //   }
-        //   note (divergence, RENDER MODE): kept verbatim but DORMANT — `_renderMode` is FORCED
-        //     `.richText` in this native port (no DOM host), so `isHTMLRenderMode` is always false and
-        //     the content is never HTML-escaped. That is upstream's own behaviour for renderMode
-        //     'richText' (escaping `<`/`&` would be visible literal text in a `ZRText`), NOT a gap.
-        //     `tooltipOpt` is a Swift struct, so the plain assignment below IS upstream's `clone`.
         if (encodeHTMLContent ?? false) && isHTMLRenderMode, let content = tooltipOpt.content {
             tooltipOpt.content = format.encodeHTML(content)
         }
 
-        // upstream: const tooltipModelCascade = [tooltipOpt] as TooltipModelOptionCascade[];
         var tooltipModelCascade: [TooltipModelOptionCascade?] = [componentItemTooltipOptionBag(tooltipOpt)]
-        // upstream:
-        //   const cmpt = this._ecModel.getComponent(ecData.componentMainType, ecData.componentIndex);
-        //   if (cmpt) { tooltipModelCascade.push(cmpt as Model<TooltipableOption>); }
-        //   (`buildTooltipModel`'s `Model` arm reads `cmpt.get('tooltip', true)` off it.)
         if let componentMainType = ecData.componentMainType,
            let cmpt = ecModel.getComponent(componentMainType, ecData.componentIndex) {
             tooltipModelCascade.append(cmpt)
@@ -966,27 +762,17 @@ public final class TooltipView {
         // In most cases, component tooltip formatter has different params with series tooltip formatter,
         // so that they cannot share the same formatter. Since the global tooltip formatter is used for series
         // by convention, we do not use it as the default formatter for component.
-        // upstream: tooltipModelCascade.push({ formatter: tooltipOpt.content });
-        //   The key is OMITTED when `content` is nil: an `Any`-boxed `Optional.none` would satisfy
-        //   `Model._doGet`'s non-nil test and SHADOW the parent layers, whereas upstream's
-        //   `{formatter: undefined}` falls through to them (PORTING.md §8).
-        var contentFormatterLayer: [String: Any] = [:]
-        if let content = tooltipOpt.content { contentFormatterLayer["formatter"] = content }
-        tooltipModelCascade.append(contentFormatterLayer)
+        // without content, `{formatter: undefined}` falls through to the global formatter.
+        tooltipModelCascade.append(tooltipOpt.content.map { ["formatter": $0] } ?? [String: Any]())
 
-        // upstream:
-        //   const positionDefault = e.positionDefault;
-        //   const subTooltipModel = buildTooltipModel(tooltipModelCascade, this._tooltipModel,
-        //       positionDefault ? { position: positionDefault } : null);
+        let positionDefault = e.positionDefault
         let subTooltipModel = buildTooltipModel(
             tooltipModelCascade,
             globalTooltipModel,
             positionDefault.map { ["position": $0] }
         )
 
-        // upstream: const defaultHtml = subTooltipModel.get('content');
         let defaultHtml = (subTooltipModel.get("content") as? String) ?? ""
-        // upstream: const asyncTicket = Math.random() + '';
         let asyncTicket = number.jsNumberString(Double.random(in: 0..<1))
         // PENDING: this case do not support richText style yet.
         let markupStyleCreator = TooltipMarkupStyleCreator()
@@ -995,79 +781,48 @@ public final class TooltipView {
         // only works on coordinate system. In fact, we have not found case
         // that requires setting `trigger` nothing on component yet.
 
-        // upstream (TooltipView.ts:790): this._showOrMove(subTooltipModel, function () {
-        //     // Use formatterParams from element defined in component
-        //     // Avoid users modify it.
-        //     const formatterParams = clone(subTooltipModel.get('formatterParams') as any || {});
-        //     this._showTooltipContent(subTooltipModel, defaultHtml, formatterParams, asyncTicket,
-        //         e.offsetX, e.offsetY, e.position, el, markupStyleCreator);
-        // });
-        let x = point.count > 0 ? point[0] : 0
-        let y = point.count > 1 ? point[1] : 0
-        _showOrMove(subTooltipModel) { [weak self] in
-            // `ComponentItemTooltipLabelFormatterParams` is a Swift STRUCT, so reading it out of the
-            //   option bag already copies it — that IS upstream's defensive `clone`. `|| {}` becomes the
-            //   empty-ish params below (upstream's `{}` has no `$vars` either, so `formatTpl`
-            //   substitutes nothing and a function formatter sees empty fields).
+        self._showOrMove(subTooltipModel, { [weak self] in
+            // Use formatterParams from element defined in component
+            // Avoid users modify it.
             let formatterParams =
                 (subTooltipModel.get("formatterParams") as? ComponentItemTooltipLabelFormatterParams)
                 ?? ComponentItemTooltipLabelFormatterParams(componentType: "", name: "", vars: [])
             self?._showTooltipContent(
-                tooltipModel: subTooltipModel,
-                defaultHtml: defaultHtml,
-                params: .component(formatterParams),
-                asyncTicket: asyncTicket,
-                x: x,
-                y: y,
-                // upstream `e.position` — see the signature TODO above.
-                positionExpr: nil,
-                el: el,
-                markupStyleCreator: markupStyleCreator
+                subTooltipModel, defaultHtml, .component(formatterParams),
+                asyncTicket, e.offsetX ?? 0, e.offsetY ?? 0, e.position, el, markupStyleCreator
             )
-        }
+        })
 
-        // If not dispatch showTip, tip may be hidden by the axis handler in this same fan-out.
-        var payload = Payload(type: "showTip")
-        payload.other["from"] = uid
-        dispatchAction(payload)
+        // If not dispatch showTip, tip may be hide triggered by axis.
+        var showTip = Payload(type: "showTip")
+        showTip.other["from"] = self.uid
+        dispatchAction(showTip)
     }
 
-    // ------------------------------------------------------------------------
-    // _showTooltipContent — upstream (TooltipView.ts:812). The `formatter` (string/function) override
-    //   and the async `_ticket` ARE ported (see below). Callers reach this only through `_showOrMove`,
-    //   so `tooltip.showDelay` has already been honoured by the time it runs.
-    // ------------------------------------------------------------------------
     private func _showTooltipContent(
-        tooltipModel: Model,
-        defaultHtml: String,
-        params: TopLevelFormatterParams,
-        asyncTicket: String,
-        x: Double,
-        y: Double,
-        // upstream's `positionExpr` (`e.position`, the per-dispatch override) + `el` (the hovered
-        //   element) sit between `y` and `markupStyleCreator` — the parameter order is upstream's verbatim.
-        positionExpr positionExprIn: Any?,
-        el: Element?,
-        markupStyleCreator: TooltipMarkupStyleCreator
+        // Use Model<TooltipOption> instead of TooltipModel because this model may be from series or other options.
+        // Instead of top level tooltip.
+        _ tooltipModel: Model,
+        _ defaultHtml: String,
+        _ params: TopLevelFormatterParams,
+        _ asyncTicket: String,
+        _ x: Double,
+        _ y: Double,
+        _ positionExprIn: Any?,
+        _ el: Element?,
+        _ markupStyleCreator: TooltipMarkupStyleCreator
     ) {
-        // upstream: `// Reset ticket` / `this._ticket = '';` (TooltipView.ts:825)
+        // Reset ticket
         self._ticket = ""
 
-        // upstream: `if (!tooltipModel.get('showContent') || !tooltipModel.get('show')) return;`
-        let showContent = (tooltipModel.get("showContent") as? Bool) ?? true
-        let show = (tooltipModel.get("show") as? Bool) ?? true
-        if !showContent || !show {
+        if !number.jsTruthy(tooltipModel.get("showContent")) || !number.jsTruthy(tooltipModel.get("show")) {
             return
         }
 
-        let content = self._tooltipContent
-        content.setEnterable(tooltipModel.get("enterable") as? Bool)
+        guard let tooltipContent = self._tooltipContent else { return }
+        tooltipContent.setEnterable(number.jsTruthy(tooltipModel.get("enterable")))
 
-        // upstream:
-        //   const nearPoint = this._getNearestPoint(
-        //       [x, y], params, tooltipModel.get('trigger'),
-        //       tooltipModel.get('borderColor'), tooltipModel.get('defaultBorderColor', true));
-        //   const nearPointColor = nearPoint.color;
+        // upstream wraps the color in an object, `nearPoint.color`.
         let nearPointColor: ColorString? = _getNearestPoint(
             [x, y],
             params,
@@ -1076,41 +831,11 @@ public final class TooltipView {
             tooltipModel.get("defaultBorderColor", true) as? String
         )
 
-        // upstream `formatter` override of the default markup (TooltipView.ts:835-873).
-        //
-        //   STRING formatter: the time-axis `timeFormat` pre-pass (`timeFormat` == this port's
-        //     `time.format`) followed by `formatTpl`, which substitutes the datum's `$vars` (the
-        //     a/b/c/d/e aliases + the named vars).
-        //
-        //   FUNCTION formatter: upstream's signature is
-        //     `formatter(params, asyncTicket, callback) => string`,
-        //     where `callback(cbTicket, html)` may be invoked LATER (async content). Both the
-        //     synchronous return path and the async ticket path are ported.
-        //     `util.isFunction` is unreliable for Swift closures (no introspectable
-        //       metadata), so "is callable" is resolved STATICALLY by casting the option value to the
-        //       formatter signature — the established closure-in-option idiom (model/mixin/
-        //       dataFormat.swift:197). The CANONICAL shape is the already-ported
-        //       `TooltipFormatterCallback<T>` (util/types.swift) — the type `CommonTooltipOption.formatter`
-        //       documents. A JS function is additionally arity-tolerant while a Swift closure type is
-        //       not, so the 1-arg spelling upstream users most often write is accepted too:
-        //         trigger:'item'  `TooltipFormatterCallback<TooltipCallbackDataParams>`
-        //                         `(TooltipCallbackDataParams) -> String`
-        //         trigger:'axis'  `TooltipFormatterCallback<[TooltipCallbackDataParams]>`
-        //                         `([TooltipCallbackDataParams]) -> String`
-        //       The arity is matched against the params shape actually passed (single for the item
-        //       path, the list for the axis path) — exactly what upstream hands the JS function; an
-        //       array-typed closure is NOT invoked with a synthesized one-element array, and vice versa.
-        //
-        //   upstream's `html: string | HTMLElement | HTMLElement[]` union (and the final
-        //     `else { html = formatter }` arm, which assigns a non-string non-function `formatter` —
-        //     i.e. an `HTMLElement`) has no analogue here: renderMode is FORCED 'richText' and the
-        //     content host is a `ZRText`. A non-string/non-closure `formatter` is therefore ignored
-        //     (the default markup stands) rather than dropped into the box.
+        // `html` is always a string here. A `formatter` that is neither a string nor a function (an
+        //   HTML element upstream) is ignored.
         let formatter = tooltipModel.get("formatter")
         var html = defaultHtml
-        // upstream `if (formatter)` is a JS-truthy test, so an EMPTY-STRING formatter is falsy and the
-        //   default markup stands (PORTING.md §8: string truthiness is replicated explicitly).
-        if let formatter = formatter, (formatter as? String) != "" {
+        if let formatter = formatter, number.jsTruthy(formatter) {
             if let formatterStr = formatter as? String {
                 // upstream:
                 //   const useUTC = tooltipModel.ecModel.get('useUTC');
@@ -1119,26 +844,13 @@ public final class TooltipView {
                 //   html = formatter;
                 //   if (isTimeAxis) { html = timeFormat(params0.axisValue, html, useUTC); }
                 //   html = formatTpl(html, params, true);
-                let useUTC = (tooltipModel.ecModel?.get("useUTC") as? Bool) ?? false
+                let useUTC = number.jsTruthy(tooltipModel.ecModel?.get("useUTC"))
                 let params0: TooltipCallbackDataParams?
                 switch params {
                 case .single(let one): params0 = one
                 case .multiple(let list): params0 = list.first
-                // A COMPONENT-item tooltip's params are not `CallbackDataParams` and carry no
-                //   `axisType`/`axisValue`, so upstream's `params0.axisType` read is `undefined` there
-                //   and the time-axis pre-pass is skipped — the same result as `nil` here.
                 case .component: params0 = nil
                 }
-                // TODO: this test is DORMANT in the port. `axisType` is `axisModel.type`
-                //   (component/axisPointer/axisTrigger.swift, faithful to axisTrigger.ts), and upstream's
-                //   `ComponentModel.type` is `<mainType>.<subType>` — 'xAxis.time'. But the axis models
-                //   `ECharts.setOption` actually instantiates (`EChartsXAxisModel` / `EChartsYAxisModel`,
-                //   core/ECharts.swift) override `type` to the MAIN type alone ("xAxis"), so
-                //   `indexOf('time') >= 0` can never match and a `{yyyy}`-style template is left
-                //   unformatted on a time axis. The `subType` ("time") IS correct on those models — the
-                //   fix belongs on `EChartsXAxisModel.type`, not here, so the upstream expression is
-                //   kept verbatim. (`coord/axisModelCreator.swift`'s `AxisModel.type` already returns the
-                //   upstream form; it is simply not the class that gets instantiated.)
                 let isTimeAxis = params0?.axisType?.contains("time") ?? false
                 html = formatterStr
                 if isTimeAxis {
@@ -1160,17 +872,10 @@ public final class TooltipView {
                 TooltipFormatterAsyncCallback { [weak self] cbTicket, asyncHtml in
                     guard let self = self else { return }
                     if cbTicket == self._ticket {
-                        content.setContent(
+                        tooltipContent.setContent(
                             asyncHtml, markupStyleCreator, tooltipModel, nearPointColor, positionExprIn
                         )
-                        self._updatePosition(
-                            tooltipModel: tooltipModel,
-                            positionExpr: positionExprIn,
-                            x: x, y: y,
-                            content: content,
-                            params: params,
-                            el: el
-                        )
+                        self._updatePosition(tooltipModel, positionExprIn, x, y, tooltipContent, params, el)
                     }
                 }
             ) {
@@ -1181,28 +886,15 @@ public final class TooltipView {
             }
         }
 
-        content.setContent(html, markupStyleCreator, tooltipModel, nearPointColor, positionExprIn)
-        content.show()   // rich content: no-arg (upstream html `show(model, color)` args are html-only)
-        _updatePosition(
-            tooltipModel: tooltipModel,
-            positionExpr: positionExprIn,
-            x: x, y: y,
-            content: content,
-            params: params,
-            el: el
-        )
+        tooltipContent.setContent(html, markupStyleCreator, tooltipModel, nearPointColor, positionExprIn)
+        tooltipContent.show()
+        self._updatePosition(tooltipModel, positionExprIn, x, y, tooltipContent, params, el)
     }
 
-    // ------------------------------------------------------------------------
-    // The `isFunction(formatter)` arm of `_showTooltipContent` (TooltipView.ts:856-869), factored out
-    //   so the accepted Swift closure spellings sit in one place. The canonical shape is the ported
-    //   `TooltipFormatterCallback<T>` (util/types.swift), instantiated at the params shape actually
-    //   passed; the 1-arg spelling is accepted alongside it only because a JS function is arity-tolerant
-    //   and a Swift closure type is not. Returns `nil` when the option value is NOT callable at any of
-    //   them (upstream's final `else { html = formatter }` arm).
-    //   `this._ticket = asyncTicket` is assigned BEFORE the invocation, exactly like upstream, so a
-    //   `callback` fired synchronously from inside the formatter already matches the live ticket.
-    // ------------------------------------------------------------------------
+    // the `isFunction(formatter)` branch of `_showTooltipContent`. A JS function can be called with any
+    //   arguments, whereas a Swift closure in an option has exactly one type and `as?` does not convert it. So
+    //   for each kind of params the documented type `TooltipFormatterCallback<T>` is accepted, a closure that only
+    //   takes the params, and both of them with `Any` as params. Returns nil if `formatter` is no function.
     private func _callFunctionFormatter(
         _ formatter: Any,
         _ params: TopLevelFormatterParams,
@@ -1211,13 +903,10 @@ public final class TooltipView {
     ) -> String? {
         switch params {
         case .single(let params):
-            // upstream: `html = formatter(params, asyncTicket, callback)`
             if let formatter = formatter as? TooltipFormatterCallback<TooltipCallbackDataParams> {
                 self._ticket = asyncTicket
                 return formatter(params, asyncTicket, callback)
             }
-            // A 1-arg JS formatter (`params => ...`), the common spelling — arity-tolerant in JS, a
-            //   DISTINCT closure type in Swift, so it needs its own cast.
             if let formatter = formatter as? (TooltipCallbackDataParams) -> String {
                 self._ticket = asyncTicket
                 return formatter(params)
@@ -1232,20 +921,6 @@ public final class TooltipView {
                 return formatter(params)
             }
         case .component(let params):
-            // The COMPONENT-item path (`_showComponentItemTooltip`): upstream hands the SAME
-            //   `formatter(params, asyncTicket, callback)` call the component's `formatterParams`
-            //   (`{componentType, name, $vars, ...extra}`) instead of a datum's params — see the
-            //   `.component` note on `TopLevelFormatterParams` (component/tooltip/TooltipModel.swift).
-            //   The Swift closure must therefore be spelled at THAT params type; both arities are
-            //   accepted for the same reason as above.
-            //   note (Swift constraint): a component formatter reaches here off
-            //     `ECData.TooltipConfig.option.common`, which is a `CommonTooltipOption<Any>` — so the
-            //     type its own note (`TooltipFormatterCallback<FormatterParams>`, util/types.swift)
-            //     tells a user to spell is `TooltipFormatterCallback<Any>` HERE. Swift dynamic casts
-            //     between function types are EXACT, so BOTH spellings must be accepted or the documented
-            //     one is silently dropped and the user gets the default item-name content instead (the
-            //     same silent-drop the `position` callback note warns about). The `Any`-spelled arms
-            //     come last so a precisely-typed formatter still wins.
             if let formatter = formatter as? TooltipFormatterCallback<ComponentItemTooltipLabelFormatterParams> {
                 self._ticket = asyncTicket
                 return formatter(params, asyncTicket, callback)
@@ -1254,14 +929,22 @@ public final class TooltipView {
                 self._ticket = asyncTicket
                 return formatter(params)
             }
-            if let formatter = formatter as? TooltipFormatterCallback<Any> {
-                self._ticket = asyncTicket
-                return formatter(params, asyncTicket, callback)
-            }
-            if let formatter = formatter as? (Any) -> String {
-                self._ticket = asyncTicket
-                return formatter(params)
-            }
+        }
+        if let formatter = formatter as? TooltipFormatterCallback<Any> {
+            self._ticket = asyncTicket
+            return formatter(positionCallbackParams(params), asyncTicket, callback)
+        }
+        if let formatter = formatter as? (Any) -> String {
+            self._ticket = asyncTicket
+            return formatter(positionCallbackParams(params))
+        }
+        if util.isFunction(formatter) {
+            log.error(
+                "tooltip.formatter has an unsupported type: \(Swift.type(of: formatter)). "
+                    + "Use (TooltipCallbackDataParams) -> String, "
+                    + "or ([TooltipCallbackDataParams]) -> String for trigger 'axis'.",
+                true
+            )
         }
         return nil
     }
@@ -1309,59 +992,23 @@ public final class TooltipView {
         }
     }
 
-    // ------------------------------------------------------------------------
-    // _updatePosition — (upstream TooltipView.ts:905). Ports the `position` option in every upstream
-    //   form: the CALLBACK (`isFunction`), an ARRAY `[x, y]` (percent-aware via `parsePercent`), an
-    //   OBJECT box-layout (`getLayoutRect`), the STRING keywords 'inside'/'top'/'bottom'/'left'/'right'
-    //   around the hovered graphic element (`calcTooltipPosition`), and `align`/`verticalAlign` offsets;
-    //   falls back to the DEFAULT `refixTooltipPosition` (flip to the other side of the pointer, gap 20)
-    //   when no positionExpr; then applies `confineTooltipPosition` gated by `shouldTooltipConfine`
-    //   (true for richText unless `confine:false`).
-    //
-    //   note (divergence, faithful): upstream hands the callback `content.el`, typed
-    //     `HTMLDivElement | ZRText` — the HTML host's DIV or the richText host's `ZRText`. This port
-    //     forces renderMode 'richText' (no DOM host), so the third callback argument is ALWAYS the
-    //     `TooltipRichContent`'s `ZRText` (the `TooltipPositionCallback` typealias types it `Any?`,
-    //     matching the upstream union).
-    //   note (signature reconciliation): upstream's `params` here is the SAME
-    //     `TooltipCallbackDataParams | TooltipCallbackDataParams[]` union the `formatter` receives, so it
-    //     is threaded as the ported `TopLevelFormatterParams` enum (component/tooltip/TooltipModel.swift)
-    //     and unwrapped to the `TooltipPositionCallbackParams` (= `Any`) arm the callback signature names
-    //     — `.single` → one `CallbackDataParams`, `.multiple` → the `[CallbackDataParams]` list, exactly
-    //     what upstream passes on the item / axis paths respectively.
-    //   note (divergence): upstream's `isObject(positionExpr)` arm receives a plain JS object cast
-    //     to `BoxLayoutOptionMixin`. In this port an option object is an `[String: Any]` bag, so BOTH the
-    //     bag AND the typed `TooltipBoxLayoutOption` (the arm the `TooltipPositionCallback` return union
-    //     names) are accepted; the typed struct is normalized into the bag `getLayoutRect` reads.
-    //   note (divergence, LANGUAGE constraint — no upstream analogue): upstream's `isFunction(
-    //     positionExpr)` accepts ANY callable. Swift's `as? TooltipPositionCallback` is an EXACT function
-    //     -type cast: a closure written with a structurally-similar but differently-spelled signature
-    //     (`-> [Double]` instead of `-> Any`, a `CallbackDataParams` params slot instead of
-    //     `TooltipPositionCallbackParams`, …) is a DIFFERENT Swift type and fails the cast SILENTLY,
-    //     degrading to the default `refixTooltipPosition` placement. A `position` callback MUST therefore
-    //     be stored annotated: `["position": (cb as TooltipPositionCallback)]` (see the same note on
-    //     `CommonTooltipOption.position`, util/types.swift).
-    //   note (divergence): upstream's string-keyword branch is gated on the ELEMENT
-    //     (`isString(positionExpr) && el`) because `el.getBoundingRect()` is non-null there. This port's
-    //     `Element.getBoundingRect()` returns `BoundingRect?` and the BASE implementation returns nil
-    //     (Sources/ZRenderKit/Element.swift), so the branch is gated on the RECT instead: a non-nil `el`
-    //     with no bounding rect (a bare `Element`/`Group`-like target) deliberately degrades to the
-    //     default pointer-relative placement rather than anchoring at 0,0.
-    // ------------------------------------------------------------------------
+    // a `position` callback must have exactly the type `TooltipPositionCallback`, see there.
+    //   For a string `position`, upstream asks for `el`. Here an element can have no bounding rect (a plain
+    //   `Element`), then the box is placed next to the pointer.
     private func _updatePosition(
-        tooltipModel: Model,
-        positionExpr positionExprIn: Any?,
-        x: Double,   // Mouse x
-        y: Double,   // Mouse y
-        content: TooltipRichContent,
-        params: TopLevelFormatterParams,
-        el: Element? = nil
+        _ tooltipModel: Model,
+        _ positionExprIn: Any?,
+        _ x: Double,   // Mouse x
+        _ y: Double,   // Mouse y
+        _ content: TooltipRichContent,
+        _ params: TopLevelFormatterParams,
+        _ el: Element? = nil
     ) {
-        let viewWidth = _zr.getWidth() ?? 0
-        let viewHeight = _zr.getHeight() ?? 0
+        let viewWidth = self._api?.getWidth() ?? 0
+        let viewHeight = self._api?.getHeight() ?? 0
 
         // upstream: `positionExpr = positionExpr || tooltipModel.get('position')`.
-        var positionExpr = positionExprIn ?? tooltipModel.get("position")
+        var positionExpr = number.jsTruthy(positionExprIn) ? positionExprIn : tooltipModel.get("position")
 
         let contentSize = content.getSize()
         let width = contentSize.count > 0 ? contentSize[0] : 0
@@ -1413,7 +1060,7 @@ public final class TooltipView {
         //   above (`el.getBoundingRect()` is Optional in this port and nil on the Element base).
         else if let positionStr = positionExpr as? String, let rect = rect {
             let pos = calcTooltipPosition(
-                positionStr, rect, contentSize, asDouble(tooltipModel.get("borderWidth")) ?? 0
+                positionStr, rect, contentSize, number.optionNumber(tooltipModel.get("borderWidth")) ?? 0
             )
             px = pos[0]
             py = pos[1]
@@ -1462,40 +1109,10 @@ public final class TooltipView {
         content.moveTo(px, py)
     }
 
-    // ------------------------------------------------------------------------
     // FIXME
     // Should we remove this but leave this to user?
-    //
-    // _updateContentNotChangedOnAxis — upstream (TooltipView.ts:983). The trigger:'axis' NO-CHANGE test:
-    //   is the tree just built by `axisTrigger` EQUIVALENT to the one the box on screen was built from?
-    //   If so the caller skips rebuilding the content entirely and only calls `_updatePosition`, so the
-    //   pointer sliding within one category moves the SAME ZRText instead of discarding and re-laying-out
-    //   a new one every mousemove. Also the (only) place that memoizes `_lastDataByCoordSys` /
-    //   `_cbParamsList` — it stores the new tree/params on EVERY call, before returning.
-    //
-    //   Compared, recursively, exactly as upstream does (note it compares `value`/`axisType`/`axisId` but
-    //   NOT `axisDim`/`axisIndex` — kept verbatim; the axis id already identifies the axis) plus, per
-    //   series entry, `seriesIndex`/`dataIndex`; finally the hovered series' `cbParams.data` identity.
-    //
-    //   note (adaptation): upstream's `arr[i] || {} as T` out-of-range reads become bounds-checked
-    //     Optionals — an absent entry then fails every `===` below exactly like a `{}` placeholder's
-    //     `undefined` fields do. (`contentNotChanged` is only ever ANDed, never re-raised, so upstream's
-    //     `each` — which does not break — and these loops agree on the result regardless of order.)
-    //   note (adaptation): upstream `lastItem.value === thisItem.value` is JS strict equality over a
-    //     `ScaleDataValue` (`number | string | Date`); `tooltipStrictEquals` below is that same-type-only
-    //     test — the file-local `===` helper idiom `visual/VisualMapping.swift:986` and
-    //     `data/helper/dataValueHelper.swift:422` already use, under a scoped name because this copy
-    //     covers strictly more value kinds than either of those two (see its own note).
-    //   note (divergence, LANGUAGE constraint): upstream's LAST test is `lastCbParams.data !==
-    //     cbParams.data`, an IDENTITY comparison of the raw data item (`data.getRawDataItem`). A raw item
-    //     is a Swift VALUE in this port (a `Double`, a `[String: Any]` bag, an `[Any]` row), so reference
-    //     identity is unrepresentable for the non-class cases; `tooltipStrictEquals` therefore compares
-    //     them STRUCTURALLY (and by `===` when the item really is a class instance), which preserves
-    //     upstream's intent — "the datum behind this tooltip line changed" — for the shapes this produces.
-    //   The item leg is registered through `globalListener('itemTooltip')`, matching upstream: `_tryShow`
-    //   runs on every mousemove and its non-axis branches clear `_lastDataByCoordSys` before the pending
-    //   axis showTip is merged. `clearAxisTooltipMemo()` additionally invalidates render-side changes.
-    // ------------------------------------------------------------------------
+    // an index out of range is `undefined` upstream and nil here. Values are compared with
+    //   `tooltipStrictEquals`. The data items are values here, so they are compared by content, not by identity.
     private func _updateContentNotChangedOnAxis(
         _ dataByCoordSys: [DataByCoordSys],
         _ cbParamsList: [TooltipCallbackDataParams]
@@ -1570,207 +1187,152 @@ public final class TooltipView {
         return contentNotChanged
     }
 
-    // ------------------------------------------------------------------------
-    // clearAxisTooltipMemo — PORT-ONLY (no upstream analogue as a method; upstream nulls the same two
-    //   fields inline). Invalidate the `_updateContentNotChangedOnAxis` memo so the NEXT axis hover
-    //   rebuilds the content instead of only moving the box.
-    //   WHY it exists: upstream's per-mousemove `_tryShow` item leg nulls `_lastDataByCoordSys` on every
-    //   pointer move (TooltipView.ts:477/511), so a re-render can never leave stale content under the
-    //   memo. This port only runs `_tryShow` on element ENTER (see `_updateContentNotChangedOnAxis`'s
-    //   wiring note), so the invalidation has to come from the RENDER side instead:
-    //   `EChartsView._afterSetOption()` calls this after every `setOption` / post-action re-sync.
-    //   Deliberately NOT called from `setModel(_:)` — `EChartsView._ensureTooltipView()` runs that
-    //   immediately before every `_showAxisTooltip`, which would disable the no-change branch entirely.
-    // ------------------------------------------------------------------------
-    public func clearAxisTooltipMemo() {
-        _lastDataByCoordSys = nil
-        _cbParamsList = nil
+    private func _hide(_ dispatchAction: (Payload) -> Void) {
+        // Do not directly hideLater here, because this behavior may be prevented
+        // in dispatchAction when showTip is dispatched.
+
+        // FIXME
+        // duplicated hideTip if manuallyHideTip is called from dispatchAction.
+        self._lastDataByCoordSys = nil
+        self._cbParamsList = nil
+        var hideTip = Payload(type: "hideTip")
+        hideTip.other["from"] = self.uid
+        dispatchAction(hideTip)
     }
 
-    // ------------------------------------------------------------------------
-    // hide / _hide — upstream `_hide` (TooltipView.ts:1034) only DISPATCHES `hideTip`; the actual content
-    //   hide happens one hop later in `manuallyHideTip` (TooltipView.ts:398):
-    //       `if (this._tooltipModel) { tooltipContent.hideLater(this._tooltipModel.get('hideDelay')); }`
-    //   This port has no `update:'tooltip:manuallyHideTip'` view routing (see installTooltipActions'
-    //   note), so `EChartsView` calls `hide()` for BOTH hops — the `_hide` leave/mouseout leg and
-    //   the `hideTip` action. Hence `hideLater` (i.e. `tooltip.hideDelay`) lives here: the box stays up
-    //   for `hideDelay` ms after the pointer leaves, exactly as upstream, and `isShow()` flips to false
-    //   immediately (upstream `hideLater` sets `_show = false` up front "to avoid invoke hideLater
-    //   multiple times"). A subsequent `TooltipRichContent.show()` cancels the pending hide.
-    //
-    //   A pending DELAYED SHOW is deliberately NOT cancelled here: upstream `_hide`/`manuallyHideTip`
-    //   never touch `_showTimout` (only `_showOrMove`'s own `clearTimeout` does), so a `showDelay` timer
-    //   armed before the pointer left still fires. Faithful — see PORTING.md (fidelity over improvement).
-    //   note (divergence, small): when `_globalTooltipModel` is nil upstream skips the hide
-    //     entirely (`if (this._tooltipModel)`); here that degrades to an IMMEDIATE hide
-    //     (`hideLater(nil)`) so a model-less view can never strand a visible box.
-    // ------------------------------------------------------------------------
-    public func hide() {
-        // upstream `_hide` (TooltipView.ts:1040) AND `manuallyHideTip` (TooltipView.ts:401) both clear the
-        //   axis no-change memo before hiding — the box that is going away must never be reused by
-        //   `_updateContentNotChangedOnAxis` as "unchanged content" on the next axis hover.
-        //   `manuallyHideTip` clears the pointer position in the SAME statement
-        //   (`this._lastX = this._lastY = this._lastDataByCoordSys = null;`), and this function stands in
-        //   for that hop, so it is cleared here too: `_keepShow` (deferred) re-shows at `{x: _lastX,
-        //   y: _lastY}` and must not resurrect the tip at the last hovered pixel after a hide.
-        _lastX = nil
-        _lastY = nil
-        _lastDataByCoordSys = nil
-        _cbParamsList = nil
-        _tooltipContent.hideLater(_globalTooltipModel.flatMap { asDouble($0.get("hideDelay")) })
-    }
-
-    // ------------------------------------------------------------------------
-    // manuallyShowTip — of upstream `manuallyShowTip` (TooltipView.ts:292), seriesIndex branch only.
-    //   This is the `update:'tooltip:manuallyShowTip'` target of the `showTip` action. `EChartsView`
-    //   invokes it when a `showTip` payload is dispatched (the analogue of the upstream per-instance
-    //   view routing). Upstream's branch condition is `payload.seriesIndex != null` ONLY — the datum is
-    //   then resolved by `findPointFromSeries` → `modelUtil.queryDataIndex`, which accepts any of
-    //   `dataIndexInside` / `dataIndex` / `name` (TooltipView.ts:287 documents all three payload forms).
-    // ------------------------------------------------------------------------
-    public func manuallyShowTip(payload: Payload, ecModel: GlobalModel, api: ExtensionAPI?) {
-        _ = api
-        setModelIfNeeded(ecModel)
-
-        // upstream: `// Reset ticket` / `this._ticket = '';` (TooltipView.ts:305)
-        self._ticket = ""
-
-        // upstream: `if (payload.seriesIndex != null) { ... }` — no `dataIndex` requirement here.
-        guard let seriesIndex = asDouble(payload.other["seriesIndex"]),
-              let seriesModel = ecModel.getSeriesByIndex(seriesIndex) else {
+    public override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        guard let tooltipContent = self._tooltipContent else {
             return
         }
+        // upstream lets the timers run, which then find `_tooltipContent` null.
+        self._showTimout?.cancel()
+        self._showTimout = nil
+        self._refreshUpdateTimeout?.cancel()
+        self._refreshUpdateTimeout = nil
+        tooltipContent.dispose()
+        globalListener.unregister("itemTooltip", api)
 
-        // Resolve the datum ONCE, exactly as `findPointFromSeries` does internally
-        //   (`modelUtil.queryDataIndex(data, finder)`), and use that SAME index for the tooltip CONTENT.
-        //   queryDataIndex maps a raw `dataIndex` through `data.indexOfRawIndex` → an INSIDE index, which
-        //   is what `tryShow`/`formatTooltip`/`getDataParams` expect (upstream derives the content from
-        //   `pointInfo.el`'s ecData, i.e. also the inside index). Passing the RAW payload `dataIndex` here
-        //   would render datum A's markup at datum B's pixel whenever the data is filtered (dataZoom).
-        let data = seriesModel.getData()
-        let dataIndexAny = model.queryDataIndex(data, payload)
-        // upstream (findPointFromSeries): `if (dataIndex == null || dataIndex < 0 || isArray(dataIndex)) return`
-        if dataIndexAny is [Any] { return }
-        guard let dataIndex = asDouble(dataIndexAny), dataIndex >= 0 else { return }
-
-        // upstream (TooltipView.ts:356, the `payload.seriesIndex != null` branch):
-        //   const pointInfo = findPointFromSeries(payload, ecModel);
-        //   const cx = pointInfo.point[0]; const cy = pointInfo.point[1];
-        //   if (cx != null && cy != null) { this._tryShow({offsetX: cx, offsetY: cy, target: pointInfo.el,
-        //       position: payload.position, positionDefault: 'bottom'}, dispatchAction); }
-        //   Note upstream reaches this branch BEFORE the `payload.x/y` branch, so the data-driven point
-        //   wins over any x/y carried on the payload.
-        //   Upstream passes the WHOLE payload as the finder, so mirror the full finder bag here
-        //   (`isStacked` included — it selects the stackResultDimension branch).
-        let pointInfo = findPointFromSeries(
-            FindPointFinder(
-                seriesIndex: seriesIndex,
-                dataIndex: payload.other["dataIndex"],
-                dataIndexInside: payload.other["dataIndexInside"],
-                name: payload.other["name"],
-                isStacked: payload.other["isStacked"] as? Bool
-            ),
-            ecModel
-        )
-        // `pointInfo.el` (upstream's `target`) IS now threaded into `tryShow` → `_updatePosition`'s `el`,
-        //   so a STRING `position` keyword ('inside'/'top'/'bottom'/'left'/'right') and the `rect`
-        //   argument of a `position` CALLBACK work on the action-driven path too. `positionDefault:
-        //   'bottom'` is threaded as well (see the `tryShow` doc): "When manully trigger, the mouse is not
-        //   on the el, so we'd better to position tooltip on the bottom of the el".
-        // TODO: `position: payload.position` — the per-dispatch position override
-        //   (`TryShowParams.position`). `tryShow` has no `position` parameter yet, so a `showTip` payload
-        //   carrying its own `position` is ignored and the model's (or the 'bottom' default) is used.
-        // note (divergence, deliberate — the ONE entry that does NOT go through `_tryShow`):
-        //   upstream hands this to `_tryShow({offsetX, offsetY, target: pointInfo.el, …})` and lets the
-        //   dispatcher walk re-derive the series/dataIndex from `pointInfo.el`'s `ECData`. This entry
-        //   calls the BUILD half (`tryShow`) directly with the series/dataIndex it has ALREADY resolved
-        //   above (`queryDataIndex` → the INSIDE index, see the comment there), because
-        //   `findPointFromSeries` can resolve a POINT without an `el` (`data.getItemGraphicEl(dataIndex)`
-        //   is nil for a datum whose graphic was never created — e.g. large/progressive series), and
-        //   routing through `_tryShow` would then take its `e.target == nil` arm and `_hide` instead of
-        //   showing the tip the action explicitly asked for.
-
-        // upstream: `if (cx != null && cy != null)` — show NOTHING when the point could not be resolved.
-        //   (No payload-x/y or view-centre fallback: upstream reaches the `payload.x/y` branch only when
-        //   `payload.seriesIndex == null`.) The `.isFinite` test is the Swift analogue of the JS null
-        //   check: `Cartesian2D.dataToPoint` returns `[NaN, NaN]` for an out-of-extent value, and the
-        //   stacked branch seeds `[NaN, NaN]`, neither of which may be handed to `moveTo`.
-        guard pointInfo.point.count >= 2,
-              pointInfo.point[0].isFinite, pointInfo.point[1].isFinite else {
-            return
-        }
-        let px: Double = pointInfo.point[0]
-        let py: Double = pointInfo.point[1]
-
-        tryShow(
-            seriesModel: seriesModel,
-            dataIndex: dataIndex,
-            dataType: nil,
-            point: [px, py],
-            target: pointInfo.el,       // upstream: `target: pointInfo.el`
-            positionDefault: "bottom"   // upstream: `positionDefault: 'bottom'`
-        )
+        self._tooltipContent = nil
+        self._tooltipModel = nil
+        self._lastDataByCoordSys = nil
+        self._cbParamsList = nil
     }
 
-    // upstream `manuallyHideTip` (TooltipView.ts:389) — the `update:'tooltip:manuallyHideTip'` target.
-    //   Its content line — `tooltipContent.hideLater(this._tooltipModel.get('hideDelay'))` — is `hide()`
-    //   (see the notes there), which ALSO performs upstream's
-    //   `this._lastX = this._lastY = this._lastDataByCoordSys = null; this._cbParamsList = null;` reset
-    //   (TooltipView.ts:401-402) — all four fields, since `hide()` stands in for both hops.
-    //   The upstream second hideTip dispatch is unnecessary in this host because the action listener is
-    //   already the terminal view-routing hop; the `from` uid is still preserved on pending actions.
-    public func manuallyHideTip(payload: Payload, ecModel: GlobalModel, api: ExtensionAPI?) {
-        _ = (payload, ecModel, api)
-        hide()
-    }
-
-    private func setModelIfNeeded(_ ecModel: GlobalModel) {
-        if self._globalTooltipModel == nil || self._ecModel !== ecModel {
-            setModel(ecModel)
-        }
-    }
-
-    /// Dispose the hosted content (removes the ZRText from the zr).
-    public func dispose() {
-        // A pending `_showOrMove` timer must NOT fire after dispose — it would re-`setContent` and
-        //   re-`zr.add` the box that was just removed. (Upstream's `dispose` does not clear
-        //   `_showTimout` either, but its `_tooltipContent = null` makes the late callback throw
-        //   harmlessly; Swift has no such accident, so cancel explicitly. The callbacks also capture
-        //   `self` weakly, so a released view is doubly safe.)
-        _showTimout?.cancel()
-        _showTimout = nil
-        // upstream `dispose` (TooltipView.ts:1058): `this._lastDataByCoordSys = null; this._cbParamsList = null;`
-        _lastDataByCoordSys = nil
-        _cbParamsList = nil
-        _tooltipContent.dispose()
-    }
-
-    // ------------------------------------------------------------------------
-    // Test hooks — minimal accessors so a headless test can assert the tooltip appeared with the right
-    //   content. Not part of upstream's surface.
-    // ------------------------------------------------------------------------
-    /// The hosted `ZRText` tooltip box element (nil until `setContent` has run at least once).
-    public var contentEl: ZRText? { _tooltipContent.el }
-    /// Whether the tooltip box is currently shown (upstream `_tooltipContent.isShow()`).
-    public func isShown() -> Bool { _tooltipContent.isShow() }
+    // for tests and hosts, not in upstream.
+    /// The text element of the tooltip box, nil until there was something to show.
+    public var contentEl: ZRText? { return _tooltipContent?.el }
+    /// Whether the tooltip box is shown (upstream `_tooltipContent.isShow()`).
+    public func isShown() -> Bool { return _tooltipContent?.isShow() ?? false }
 }
 
-// ----------------------------------------------------------------------------
-// asDouble — coerce a JS-number-ish option/payload/data value (Int, Double, or a bridged NSNumber) to
-//   Double, and ONLY a number: a non-numeric value (String, Date, collection) and a real BOOLEAN both
-//   yield nil, so a caller can tell "this is a JS number" apart from "this is something else"
-//   (`tooltipStrictEquals` below relies on exactly that). Mirrors the Int-vs-Double option-read trap fix
-//   (payloads box small ints as `Int`); the NSNumber arm covers raw data items arriving from bridged
-//   JSON/plist collections (`SeriesData.getRawDataItem`).
-// ----------------------------------------------------------------------------
-private func asDouble(_ v: Any?) -> Double? {
-    // A real boolean is NOT a number in JS (`typeof true === 'boolean'`), and it has to be rejected
-    //   BEFORE the casts below: Foundation bridges `Bool` to an NSNumber that also casts to Double.
-    if jsBoolOrNil(v) != nil { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
+// upstream: function makeDispatchAction(payload, api)
+private func makeDispatchAction(_ payload: Payload, _ api: ExtensionAPI) -> (Payload) -> Void {
+    return (payload.other["dispatchAction"] as? (Payload) -> Void)
+        ?? { [weak api] payload in api?.dispatchAction(payload) }
+}
+
+// upstream's `DataModel` is any `Model` that mixes in `DataFormatMixin`. `getData`, `getDataParams` and
+//   `formatTooltip` are methods of its classes here, not of a common protocol, so the classes are told apart.
+private enum TooltipDataModel {
+    case series(SeriesModel)
+    case marker(MarkerModel)
+    case timeline(SliderTimelineModel)
+
+    /// upstream: ecData.dataModel || seriesModel
+    init?(_ dataModel: DataModel?, _ seriesModel: SeriesModel?) {
+        if let markerModel = dataModel as? MarkerModel { self = .marker(markerModel) }
+        else if let timelineModel = dataModel as? SliderTimelineModel { self = .timeline(timelineModel) }
+        else if let seriesModel = (dataModel as? SeriesModel) ?? seriesModel { self = .series(seriesModel) }
+        else { return nil }
+    }
+
+    var model: ComponentModel {
+        switch self {
+        case .series(let m): return m
+        case .marker(let m): return m
+        case .timeline(let m): return m
+        }
+    }
+
+    var name: String { return model.name }
+
+    func getData(_ dataType: SeriesDataType?) -> SeriesData {
+        switch self {
+        case .series(let m): return m.getData(dataType)
+        case .marker(let m): return m.getData(dataType)
+        case .timeline(let m): return m.getData(dataType)
+        }
+    }
+
+    func getDataParams(_ dataIndex: Double, _ dataType: SeriesDataType?) -> CallbackDataParams {
+        switch self {
+        case .series(let m): return m.getDataParams(dataIndex, dataType)
+        case .marker(let m): return m.getDataParams(dataIndex, dataType)
+        case .timeline(let m): return m.getDataParams(dataIndex, dataType)
+        }
+    }
+
+    func formatTooltip(_ dataIndex: Double, _ multipleSeries: Bool, _ dataType: SeriesDataType?) -> TooltipFormatResult? {
+        switch self {
+        case .series(let m): return m.formatTooltip(dataIndex, multipleSeries, dataType)
+        case .marker(let m): return m.formatTooltip(dataIndex, multipleSeries, dataType?.rawValue)
+        case .timeline(let m): return m.formatTooltip(dataIndex)
+        }
+    }
+}
+
+// upstream: valueFormatter ? extend({ valueFormatter }, frag) : frag
+//   a fragment is an object that was created for this tooltip, so it is changed instead of copied.
+private func extendWithValueFormatter(
+    _ frag: TooltipMarkupBlockFragment, _ valueFormatter: Any?
+) -> TooltipMarkupBlockFragment {
+    if frag.valueFormatter == nil {
+        frag.valueFormatter = resolveValueFormatterFunction(valueFormatter)
+    }
+    return frag
+}
+
+// not in upstream. A JS function can be called with any arguments, whereas a Swift closure in an option has
+//   exactly one type and `as?` does not convert it. So the types that a user is likely to write are accepted.
+private func resolveValueFormatterFunction(_ formatter: Any?) -> TooltipValueFormatter? {
+    guard let formatter = formatter, util.isFunction(formatter) else { return nil }
+
+    func value(_ v: Any?) -> Any { return v ?? NSNull() }
+    if let f = formatter as? TooltipValueFormatter { return f }
+    if let f = formatter as? (Any, Double) -> String { return { v, idx in f(value(v), Double(idx ?? 0)) } }
+    if let f = formatter as? (Any?, Double) -> String { return { v, idx in f(v, Double(idx ?? 0)) } }
+    if let f = formatter as? (Any, Int) -> String { return { v, idx in f(value(v), idx ?? 0) } }
+    if let f = formatter as? (Any?, Int) -> String { return { v, idx in f(v, idx ?? 0) } }
+    if let f = formatter as? (Any?, Int?) -> String { return { v, idx in f(v, idx) } }
+    if let f = formatter as? (Any) -> String { return { v, _ in f(value(v)) } }
+    if let f = formatter as? (Any?) -> String { return { v, _ in f(v) } }
+    if let f = formatter as? (Double) -> String { return { v, _ in f(number.numberCoerce(v)) } }
+    log.error(
+        "tooltip.valueFormatter has an unsupported type: \(type(of: formatter)). Use (Any, Double) -> String.", true
+    )
     return nil
+}
+
+// upstream reads `payload.tooltip` as `ComponentItemTooltipOption<unknown>`. Here it is an option bag or a string.
+private func componentItemTooltipOption(_ tooltip: Any?) -> ComponentItemTooltipOption<Any>? {
+    if let content = tooltip as? String, !content.isEmpty {
+        var common = CommonTooltipOption<Any>()
+        // Fixed formatter
+        common.formatter = content
+        // when `tooltipConfig.option` is a string rather than an object,
+        // we can't know if the content needs to be encoded
+        // for the sake of security, encode it by default.
+        return ComponentItemTooltipOption(
+            common: common, content: content, encodeHTMLContent: true, formatterParams: nil
+        )
+    }
+    guard let bag = tooltip as? [String: Any] else { return nil }
+    return ComponentItemTooltipOption(
+        common: commonTooltipOptionFromOptionBag(bag),
+        content: bag["content"] as? String,
+        encodeHTMLContent: number.jsTruthy(bag["encodeHTMLContent"]),
+        formatterParams: bag["formatterParams"] as? ComponentItemTooltipLabelFormatterParams
+    )
 }
 
 // ----------------------------------------------------------------------------
@@ -1817,14 +1379,7 @@ private func elementAtOrNil<T>(_ arr: [T], _ i: Int) -> T? {
 //     instances still compare by `===`, matching upstream exactly. The structural arms are strictly more
 //     permissive than upstream — i.e. they can only say "unchanged" where upstream (holding the same
 //     stored item, hence the same reference) also says "unchanged".
-//   NAMING (PORTING.md §2): deliberately NOT `jsStrictEquals`. Two file-private helpers of that name
-//     already exist in this module — `visual/VisualMapping.swift:986` (String/number only) and
-//     `data/helper/dataValueHelper.swift:422` (Bool/Double/String only; an Int-boxed number is `false`
-//     there) — and this one must cover strictly more kinds (Int/NSNumber coercion, Date, the structural
-//     collection arms, class identity). A third same-named copy giving DIFFERENT answers is the actual
-//     trap §2 warns about, so the scope is carried in the name instead. (`===` is a JS operator, not an
-//     upstream symbol, so §1 "names = upstream identifiers" does not pin the spelling.) If a canonical
-//     shared `===` helper is ever hoisted into `util/`, this is the most complete of the three bodies.
+//   `jsStrictEquals` (data/helper/dataValueHelper.swift) covers fewer kinds of values.
 // ----------------------------------------------------------------------------
 private func tooltipStrictEquals(_ a: Any?, _ b: Any?) -> Bool {
     switch (a, b) {
@@ -1846,8 +1401,8 @@ private func tooltipStrictEquals(_ a: Any?, _ b: Any?) -> Bool {
         return false
     }
     // number === number (Int/Double/NSNumber all read as a Double here)
-    if let na = asDouble(a), let nb = asDouble(b) { return na == nb }
-    if asDouble(a) != nil || asDouble(b) != nil { return false }
+    if let na = number.optionNumber(a), let nb = number.optionNumber(b) { return na == nb }
+    if number.optionNumber(a) != nil || number.optionNumber(b) != nil { return false }
     // Date === Date  (a `ScaleDataValue` arm; JS compares Date OBJECTS by reference, but a Swift `Date`
     //   is a value — same divergence as the collection arms below)
     if let da = a as? Date { return (b as? Date) == da }
@@ -2057,18 +1612,25 @@ private func positionCallbackParams(_ params: TopLevelFormatterParams) -> Toolti
     }
 }
 
+// upstream: `coordSys && coordSys.model`. A polar or a single axis is both the coordinate system and its master, here
+//   it conforms to the protocol of the master only.
+private func modelOfCoordinateSystem(_ coordSys: Any?) -> ComponentModel? {
+    return (coordSys as? CoordinateSystem)?.model ?? (coordSys as? CoordinateSystemMaster)?.model
+}
+
 // upstream `isCenterAlign` (TooltipView.ts:1205).
 private func isCenterAlign(_ align: String) -> Bool {
     return align == "center" || align == "middle"
 }
 
 // upstream `shouldTooltipConfine` (component/tooltip/helper.ts:27): honour the explicit `confine`
-// option, else confine only when the authored renderMode is richText. The native drawing transport
-// is ZRText, but Web `auto` resolves to HTML and must retain HTML's default `confine: false` semantics.
+//   option, else confine only when the authored renderMode is richText. The native drawing transport
+//   is ZRText, but Web `auto` resolves to HTML and must retain HTML's default `confine: false` semantics.
 private func shouldTooltipConfine(_ tooltipModel: Model) -> Bool {
-    if let confine = tooltipModel.get("confine") as? Bool {
-        return confine
+    if let confine = tooltipModel.get("confine"), !util.isNull(confine) {
+        return number.jsTruthy(confine)
     }
+    // In richText mode, the outside part can not be visible.
     return tooltipModel.get("renderMode") as? String == "richText"
 }
 
@@ -2085,8 +1647,7 @@ private func tplParamFromDataParams(_ params: CallbackDataParams) -> [String: An
     }
     // NOTE: no `marker` entry — `formatTpl` only ever reads the keys listed under `$vars` (util/
     //   format.swift), and `getDataParams` sets `$vars = [seriesName, name, value]` (+ `percent` for
-    //   pie/funnel). Upstream's `callbackDataParamsToTplParam` does not carry it either: a `{marker}`
-    //   token in a STRING formatter is left verbatim upstream too.
+    //   pie/funnel). A `{marker}` token in a STRING formatter is left verbatim upstream too.
     return tplParam
 }
 
@@ -2120,42 +1681,78 @@ private func tplParamFromComponentItemFormatterParams(
     return tplParam
 }
 
+/**
+ * Find target component by payload like:
+ * ```js
+ * { legendId: 'some_id', name: 'xxx' }
+ * { toolboxIndex: 1, name: 'xxx' }
+ * { geoName: 'some_name', name: 'xxx' }
+ * ```
+ * PENDING: at present only
+ *
+ * If not found, return null/undefined.
+ */
+private func findComponentReference(
+    _ payload: Payload,
+    _ ecModel: GlobalModel,
+    _ api: ExtensionAPI
+) -> (componentMainType: ComponentMainType, componentIndex: Double, el: Element)? {
+    let queryOptionMap = model.preParseFinder(payload.other).queryOptionMap
+    // upstream takes the first key of the payload. A Swift dictionary has no order, so the keys are sorted.
+    guard let componentMainType = queryOptionMap.keys().sorted().first, componentMainType != "series",
+          let queryOption = queryOptionMap.get(componentMainType) else {
+        return nil
+    }
+
+    let queryResult = model.queryReferringComponents(
+        ecModel,
+        componentMainType,
+        queryOption,
+        QueryReferringOpt(useDefault: false, enableAll: false, enableNone: false)
+    )
+    guard let cmptModel = queryResult.models.first else {
+        return nil
+    }
+
+    guard let view = api.getViewOfComponentModel(cmptModel) else { return nil }
+    let payloadName = payload.other["name"].map { number.jsString($0) }
+    var el: Element?
+    view.group.traverse { subEl in
+        if let tooltipConfig = innerStore.getECData(subEl).tooltipConfig, tooltipConfig.name == payloadName {
+            el = subEl
+            return true // stop
+        }
+        return false
+    }
+
+    guard let el = el else { return nil }
+    return (componentMainType, cmptModel.componentIndex, el)
+}
+
 // ============================================================================
 // Action registration — ported from install.ts (showTip / hideTip).
 // ============================================================================
-//
-// upstream install.ts registers `showTip`/`hideTip` with a `noop` handler; the REAL work is the
-//   `update:'tooltip:manuallyShowTip'` / `'tooltip:manuallyHideTip'` routing to the per-instance view.
-//   In the port there is no view-update routing, so `EChartsView` (which owns the single
-//   `TooltipView`) calls `manuallyShowTip`/`manuallyHideTip` directly when it dispatches/observes these
-//   actions. The action DESCRIPTORS are still registered faithfully (type/event/update) so the payloads
-//   flow through the ported dispatchAction pipeline.
-//
-// TODO: per-instance `update`-field routing (`tooltip:manuallyShowTip`) — needs the
-//   ComponentView update dispatch, which the path does not have. Multi-chart correctness (each
-//   chart's own tooltip view) rides on that routing; the single-chart headless path is driven by
-//   `EChartsView` invoking `manuallyShowTip`/`manuallyHideTip` on its owned view.
-//
-// noop handler (upstream `noop`).
 private let tooltipNoopAction: ActionHandler = { _, _, _ in nil }
 
-/// `tooltipInstall`-style registration the integrator invokes (from `ECharts.installOnce` /
-///   `EChartsView`). Idempotent: `registerAction` early-returns on a duplicate type.
+/// Called by `ECharts.installOnce`.
 public func installTooltipActions(_ registers: EChartsExtensionInstallRegisters) {
-    _ = registers   // mirror upstream signature; the `registerAction` is module-level (see below).
+    _ = registers   // `registerAction` is a function of the module here.
 
-    // registers.registerAction({ type:'showTip', event:'showTip', update:'tooltip:manuallyShowTip' }, noop)
+    /**
+     * @action
+     * @property {string} type
+     * @property {number} seriesIndex
+     * @property {number} dataIndex
+     * @property {number} [x]
+     * @property {number} [y]
+     */
     var showTip = ActionInfo(type: "showTip")
     showTip.event = "showTip"
     showTip.update = "tooltip:manuallyShowTip"
     registerAction(showTip, tooltipNoopAction)
 
-    // registers.registerAction({ type:'hideTip', event:'hideTip', update:'tooltip:manuallyHideTip' }, noop)
     var hideTip = ActionInfo(type: "hideTip")
     hideTip.event = "hideTip"
     hideTip.update = "tooltip:manuallyHideTip"
     registerAction(hideTip, tooltipNoopAction)
-
-    // `use(installAxisPointer)` (install.ts:27) — the trigger:'axis' path IS ported; axisPointer
-    //   is installed via EChartsView's axisTrigger wiring (component/axisPointer), not a tooltip-side use().
 }

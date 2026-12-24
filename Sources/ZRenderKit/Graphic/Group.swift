@@ -27,14 +27,11 @@ import Foundation
 // import BoundingRect from '../core/BoundingRect';        → Core/BoundingRect
 // import { MatrixArray } from '../core/matrix';           → Core/matrix
 // import Displayable from './Displayable';                → Displayable (graphic/Displayable.swift).
-// import { ZRenderType } from '../zrender';               → Element.ZRenderType (forward-declared placeholder)
+// import { ZRenderType } from '../zrender';               → ZRenderType (ZRender.swift)
 
 public typealias GroupProps = ElementProps   // upstream: interface GroupProps extends ElementProps {}
 
-// NOTE (CONVENTIONS §2): upstream `class Group extends Element`. `Element` is a (non-final)
-//   `class`, and `Group` is itself never subclassed, but we keep it `public final class`.
-// upstream `class Group extends Element` is NOT final — `chart/helper/Symbol` and others extend it.
-// `open` (not `final`) so EChartsKit's `Symbol` (a Group wrapping a symbol path) can subclass it.
+// `open`, because EChartsKit's `Symbol` (upstream chart/helper/Symbol) and others extend it.
 open class Group: Element {
 
     // upstream: readonly isGroup = true — Element declares `var isGroup` (default false); set in init.
@@ -58,6 +55,10 @@ open class Group: Element {
     //   like upstream. Storage walks it read-only (see GroupLike), so the copy is acceptable;
     //   revisit if a consumer mutates the returned array expecting it to alias `_children`.
     public func childrenRef() -> [Element] {
+        return self._children
+    }
+
+    public override func activeChildrenRef() -> [Element]? {
         return self._children
     }
 
@@ -351,30 +352,12 @@ open class Group: Element {
 // Storage will use childrenRef to get children to render.
 // upstream `interface GroupLike extends Element { childrenRef(): Element[] }`. Swift
 //   protocols cannot inherit from a class, so the `extends Element` part is dropped; conformers
-//   are expected to be `Element` subclasses (i.e. `Group`).
+//   are expected to be `Element` subclasses. They also override
+//   `Element.activeChildrenRef()`, which is what Storage calls.
 public protocol GroupLike: AnyObject {
     func childrenRef() -> [Element]
 }
 
 extension Group: GroupLike {}
-
-public extension Element {
-    /// Whether this element currently acts as a CONTAINER, and if so the children to descend into.
-    ///
-    /// Upstream duck-types `(el as GroupLike).childrenRef` — truthy whenever a `childrenRef` method is
-    /// present on the instance: `Group` and `ZRText` always have it; a `Path` acquires a monkey-patched
-    /// one ONLY while combine-morphing (`__morphChildrenRef` set by `combineMorph`). Returns the
-    /// children for a container, or `nil` for a leaf `Displayable`.
-    ///
-    /// This is the SINGLE source of truth for that decision so every traversal (`Storage`, the painter's
-    /// `flattenDisplayList`) duck-types identically. Narrowing it to a concrete type — `as? GroupLike`
-    /// alone (misses the combine-morph `Path`) or `isGroup` (also misses `ZRText`) — silently drops
-    /// rich-text spans or combine-morph sub-paths from the display list. Matches upstream Storage.ts.
-    func activeChildrenRef() -> [Element]? {
-        if let g = self as? GroupLike { return g.childrenRef() }
-        if let p = self as? Path, p.__morphChildrenRef != nil { return p.childrenRef() }
-        return nil
-    }
-}
 
 // upstream: export default Group;

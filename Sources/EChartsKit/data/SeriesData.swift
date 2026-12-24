@@ -26,7 +26,7 @@ import ZRenderKit
 // upstream imports (reused from sibling/ZRenderKit ports where available):
 //   import * as zrUtil from 'zrender/src/core/util';                 -> ZRenderKit.util
 //   import {PathStyleProps} from 'zrender/src/graphic/Path';         -> ZRenderKit.PathStyleProps
-//   import Model from '../model/Model';                              -> Model placeholder (util/types.swift); Phase 5c
+//   import Model from '../model/Model';                              -> model/Model.swift
 //   import DataDiffer from './DataDiffer';                           -> sibling data/DataDiffer.swift
 //   import {DataProvider, DefaultDataProvider} from './helper/dataProvider';  -> sibling data/helper/dataProvider.swift
 //   import {summarizeDimensions, DimensionSummary} from './helper/dimensionHelper';  -> sibling data/helper/dimensionHelper.swift
@@ -126,7 +126,7 @@ public struct DataCalculationInfo {   // upstream generic <SERIES_MODEL>
     public var isStackedByIndex: Bool
     public var stackedOverDimension: DimensionName
     public var stackResultDimension: DimensionName
-    public var stackedOnSeries: Model?   // SERIES_MODEL (model layer, Phase 5c)
+    public var stackedOnSeries: Model?   // SERIES_MODEL
 }
 
 // -----------------------------
@@ -164,10 +164,10 @@ public final class SeriesData: DataStackSeriesData {
      */
     private var _dimIdxToName: HashMap<DimensionName>?
 
-    // This link must stay strong while a chart is live: emphasis/blur and item visual code can retain
-    // a derived data list without separately retaining its model. The owning SeriesModel explicitly
-    // detaches it during chart disposal to break the JS-GC-style model <-> data cycle under Swift ARC.
-    public private(set) var hostModel: Model?
+    // note (ownership, PORTING §17): weak. The host model owns its data and is itself owned by the
+    //   GlobalModel, so it is alive for as long as its chart shows it. Code that keeps an old list across an
+    //   update (animation, universal transition) may find it nil afterwards.
+    public private(set) weak var hostModel: Model?
 
     /**
      * @readonly
@@ -178,13 +178,13 @@ public final class SeriesData: DataStackSeriesData {
      * @readonly
      * Host graph if List is used to store graph nodes / edges.
      */
-    public var graph: Graph?       // upstream: `graph?: Graph` — wired by the sibling data/Graph.swift port
+    public var graph: Graph?       // upstream: `graph?: Graph`
 
     /**
      * @readonly
      * Host tree if List is used to store tree nodes.
      */
-    public var tree: Tree?         // upstream: `tree?: Tree` — wired by the sibling data/Tree.swift port
+    public var tree: Tree?         // upstream: `tree?: Tree`
 
     private var _store: DataStore!
 
@@ -280,7 +280,7 @@ public final class SeriesData: DataStackSeriesData {
      */
     // upstream is generic `SeriesData<HostModel extends Model, Visual extends
     //   DefaultDataVisual>`. The generics are dropped (the type is referenced as a plain
-    //   `SeriesData` throughout the codebase): `HostModel` -> the `Model` placeholder, and
+    //   `SeriesData` throughout the codebase): `HostModel` -> `Model`, and
     //   `Visual` -> dynamic `[String: Any]` visual storage (`getVisual`/`setVisual` take String).
     public init(
         _ dimensionsInput: Any,   // SeriesDataSchema | SeriesDimensionDefineLoose[]
@@ -330,11 +330,8 @@ public final class SeriesData: DataStackSeriesData {
             }
             else if !(dimInfoInput is SeriesDimensionDefine) {
                 // new SeriesDimensionDefine(dimInfoInput)  — object-literal form
-                // TODO: `SeriesDimensionDefine.init` accepts only another
-                //   `SeriesDimensionDefine`; the object-literal dimension case is reduced to copying the
-                //   recognized `name` field — richer fields (type/coordDim) on a dict would be dropped, but
-                //   the model layer (Phase 5c) produces SeriesDimensionDefine objects, so this path is not
-                //   hit in practice. Widen the init when a dict dimension source lands.
+                // TODO: the object-literal dimension keeps only `name`; its other fields (type, coordDim, …)
+                //   are dropped, because `SeriesDimensionDefine.init` accepts only another `SeriesDimensionDefine`.
                 let d = SeriesDimensionDefine()
                 if let dict = dimInfoInput as? [String: Any], let nm = dict["name"] as? String {
                     d.name = nm
@@ -397,11 +394,6 @@ public final class SeriesData: DataStackSeriesData {
         }
     }
 
-    /// Called only from the owning series' terminal disposal path.
-    func detachHostModelForChartDispose() {
-        hostModel = nil
-    }
-
     /**
      *
      * Get concrete dimension name by dimension name or dimension index.
@@ -422,7 +414,9 @@ public final class SeriesData: DataStackSeriesData {
         // dimIdx = dim as DimensionIndex;  (TS type assertion; dimIdx already the recognized numeric index)
 
         if !self._dimOmitted {
-            return self.dimensions[Int(dimIdx!)]
+            // An index that no dimension has reads as `undefined` upstream, see the end of this method.
+            let i = Int(dimIdx!)
+            return self.dimensions.indices.contains(i) ? self.dimensions[i] : ""
         }
 
         // Retrieve from series dimension definition because it probably contains
@@ -474,16 +468,16 @@ public final class SeriesData: DataStackSeriesData {
      * @return recognized `DimensionIndex`. Otherwise return null/undefined (means `DimensionName`).
      */
     private func _recognizeDimIndex(_ dim: DimensionLoose) -> DimensionIndex? {
-        if util.isNumber(dim) {
-            return (dim as! Double)
+        if let dim = number.optionNumber(dim) {
+            return dim
         }
         // If being a number-like string but not being defined as a dimension name.
         if !(dim is NSNull)
-            && !jsIsNaN(dim)
+            && !number.numberCoerce(dim).isNaN
             && self._getDimInfo(dimAsName(dim)) == nil
             && (!self._dimOmitted || self._schema!.getSourceDimensionIndex(dimAsName(dim)) < 0)
         {
-            return jsToNumber(dim)   // +dim
+            return number.numberCoerce(dim)   // +dim
         }
         return nil
     }
@@ -501,11 +495,10 @@ public final class SeriesData: DataStackSeriesData {
      */
     public func getDimensionInfo(_ dim: SeriesDimensionLoose) -> SeriesDimensionDefine {
         // Do not clone, because there may be categories in dimInfo.
-        // POTENTIAL-BUG: upstream returns the value directly (may be undefined); force-unwrapped here
-        //   because callers pass concrete dims that exist in `_dimInfos`. A caller passing an unknown dim
-        //   would SIGTRAP rather than get undefined — the return type is non-optional, so widening it would
-        //   ripple to all callers; left as a guarded risk.
-        return self._getDimInfo(self.getDimension(dim))!
+        // upstream returns undefined for an unknown dimension, e.g. a misspelled `valueDim` of a
+        //   mark point, and the caller fails. The return type is not optional here, so an unnamed dimension,
+        //   which has no values, stands for it.
+        return self._getDimInfo(self.getDimension(dim)) ?? SeriesDimensionDefine()
     }
 
     /**
@@ -758,13 +751,10 @@ public final class SeriesData: DataStackSeriesData {
         if let ordinalMeta = ordinalMeta {
             // ordinalMeta.categories[ordinal as OrdinalNumber]
             let oi = (ordinal as? Double) ?? Double.nan   // numeric coercion (CONVENTIONS §1)
-            if oi.isFinite {
-                let i = Int(oi)
-                if i >= 0 && i < ordinalMeta.categories.count {
-                    return ordinalMeta.categories[i]
-                }
+            if oi >= 0 && oi < Double(ordinalMeta.categories.count) && oi == oi.rounded() {
+                return ordinalMeta.categories[Int(oi)]
             }
-            return Double.nan   // out-of-range -> undefined in JS
+            return NSNull()   // out-of-range -> undefined in JS
         }
         return ordinal
     }
@@ -843,7 +833,7 @@ public final class SeriesData: DataStackSeriesData {
         let len = dataDimIndicesOnCoord.count
         while i < len {
             // Ordinal type used on coord can not be string but only number, so we can use isNaN.
-            if jsIsNaN(self._store.get(dataDimIndicesOnCoord[i], idx)) {
+            if number.numberCoerce(self._store.get(dataDimIndicesOnCoord[i], idx)).isNaN {
                 return false
             }
             i += 1
@@ -888,7 +878,7 @@ public final class SeriesData: DataStackSeriesData {
             }
         }
         // const rawIndex = invertedIndices && invertedIndices[value];
-        let v = value.isFinite ? Int(value) : -1
+        let v = Int(exactly: value) ?? -1
         let rawIndex: Int? = (invertedIndices != nil && v >= 0 && v < invertedIndices!.count)
             ? invertedIndices![v] : nil
         if rawIndex == nil {   // rawIndex == null || isNaN(rawIndex)
@@ -1068,7 +1058,6 @@ public final class SeriesData: DataStackSeriesData {
         // const hostModel = this.hostModel;
         // const dataItem = this.getRawDataItem(idx) as ModelOption;
         // return new Model(dataItem, hostModel, hostModel && hostModel.ecModel);
-        // (model/Model has landed — Phase 5c — so this is now the faithful implementation.)
         let hostModel = self.hostModel
         // upstream: `getRawDataItem(idx) as ModelOption`. `OptionDataItem` and `ModelOption` are both the
         //   `Any` note alias, so the TS assertion cast is a no-op here — pass through directly
@@ -1097,7 +1086,7 @@ public final class SeriesData: DataStackSeriesData {
             // The DiffKeyGetter's FIRST arg is the value from getIndices() (the rawIndex), NOT the
             // loop position — upstream `function (idx) { return getId(list, idx); }` binds `idx` to
             // that value (DataDiffer calls keyGetter(arr[i], i)). Using the loop index instead would
-            // produce wrong diff keys on FILTERED data (e.g. dataZoom). See PORT_STATUS §24 #0.
+            // produce wrong diff keys on FILTERED data (e.g. dataZoom).
             { value, _ in
                 otherList != nil ? SeriesData.getId(otherList!, value as! Int) : ""
             },
@@ -1259,9 +1248,6 @@ public final class SeriesData: DataStackSeriesData {
      */
     public func setItemGraphicEl(_ idx: Int, _ el: Element?) {
         // const seriesIndex = this.hostModel && (this.hostModel as any).seriesIndex;
-        //   (was a note defaulting to 0 — with a live SeriesModel host the real index is stamped,
-        //   so the focus/blur fan-out targets the right series in MULTI-series charts; a hardcoded 0
-        //   made hovering series 1 blur against series 0's identity.)
         let seriesIndex: Double = (self.hostModel as? SeriesModel)?.seriesIndex ?? 0
 
         // `innerStore.setCommonECData` requires a non-optional `SeriesDataType` (sibling port);
@@ -1395,11 +1381,8 @@ public final class SeriesData: DataStackSeriesData {
                     // Only support the case that all values are distinct.
                     // invertedIndices[store.get(dimInfo.storeDimIndex, i)] = i;
                     let ord = (store.get(dimInfo.storeDimIndex!, i) as? Double) ?? Double.nan
-                    if ord.isFinite {
-                        let oi = Int(ord)
-                        if oi >= 0 && oi < invertedIndices.count {
-                            invertedIndices[oi] = i
-                        }
+                    if ord >= 0 && ord < Double(invertedIndices.count) {
+                        invertedIndices[Int(ord)] = i
                     }
                 }
                 data._invertedIndicesMap[dim] = invertedIndices
@@ -1475,11 +1458,9 @@ public final class SeriesData: DataStackSeriesData {
         //   the clone so a cloned tree/sunburst data keeps its per-node level-model parenting.
         //
         // CHANGABLE_METHODS (`filterSelf` / `selectRange`) are carried too — this is what makes legend
-        //   filtering reach a node+edge struct. `legendDataFilter` filters `seriesModel.getData()`, which
-        //   after the data task is a CLONE of the registered original, so without this copy the clone's
-        //   `filterSelf` fired nothing: `linkSeriesData`'s `changeInjection` never ran, `Graph.update()`
-        //   never re-mapped node dataIndex nor filtered `edgeData`, and a chord/graph/sankey chart kept
-        //   drawing ribbons to a node the user had just hidden (and kept its pre-click arc angles).
+        //   filtering reach a node+edge struct: `legendDataFilter` filters `seriesModel.getData()`, which
+        //   after the data task is a CLONE of the registered original, and its `filterSelf` has to run
+        //   `linkSeriesData`'s `changeInjection`, which re-maps node dataIndex and filters `edgeData`.
         //   Regression: Tests/EChartsKitTests/ZZGraphStructLegendFilterTests.swift.
         //   Safe to copy because the change injection is RECEIVER-INDEPENDENT: `changeInjection(opt, res)`
         //   only calls `opt.struct.update()` and never touches the list it was registered on, so firing it
@@ -1490,13 +1471,11 @@ public final class SeriesData: DataStackSeriesData {
                 target._wrappedMethodInjections[methodName, default: []].append(contentsOf: injections)
             }
         }
-        // STILL DIVERGENT (deliberately): the TRANSFERABLE_METHODS / `cloneShallow` injections are NOT
-        //   copied. Unlike the change injection, `transferInjection` branches on `isMainData(this)` — and
-        //   the ported closure captures the REGISTERED list where upstream rebinds `this`, so copying it
-        //   would re-link against the original instead of the clone. Reachable only from a clone-of-a-clone
+        // TODO: the TRANSFERABLE_METHODS / `cloneShallow` injections are NOT copied. `transferInjection`
+        //   branches on `isMainData(this)`, and the ported closure captures the REGISTERED list where upstream
+        //   rebinds `this`, so a copy would re-link against the original instead of the clone; `wrapMethod` has
+        //   to pass the receiver first. Reachable only from a clone-of-a-clone
         //   (`mapDataStatistic.swift`'s `series.setData(data.cloneShallow())` on `getData()`).
-        //   // TODO: to carry those too, first change `wrapMethod` to pass the receiver into the
-        //   stored closure instead of capturing it.
         target._getItemModelInjections = source._getItemModelInjections
 
         // CLONE_PROPERTIES
@@ -1535,18 +1514,14 @@ public final class SeriesData: DataStackSeriesData {
     // ----------------------------------------------------------------------------------
     // upstream: `interface SeriesData { getLinkedData(...); getLinkedDataAll(); }` (TS
     // declaration-merging), implemented by Graph.ts / Tree.ts.
-    // upstream runtime-attaches these to the instance (linkSeriesData.ts:182-183). Swift can't
-    //   attach methods at runtime, so the real logic lives as `LinkSeriesData.getLinkedData(thisData:)` /
-    //   `.getLinkedDataAll(thisData:)` static funcs (data/helper/linkSeriesData.swift), and Series.swift
-    //   routes through those. These instance stubs mirror the declaration-merged signature and are unused
-    //   (they fatalError if ever called directly).
+    // upstream runtime-attaches these to the instance (linkSeriesData.ts:182-183), so only a linked data has
+    //   them. Here `getLinkedData` returns nil for a data that is not linked.
     // ----------------------------------------------------------------------------------
-    public func getLinkedData(_ dataType: SeriesDataType? = nil) -> SeriesData {
-        _ = dataType
-        fatalError("getLinkedData: use LinkSeriesData.getLinkedData(thisData:) — instance stub not attached")
+    public func getLinkedData(_ dataType: SeriesDataType? = nil) -> SeriesData? {
+        return linkSeriesData.getLinkedData(self, dataType)
     }
-    public func getLinkedDataAll() -> [(data: SeriesData, type: SeriesDataType?)] {
-        fatalError("getLinkedDataAll: use LinkSeriesData.getLinkedDataAll(thisData:) — instance stub not attached")
+    public func getLinkedDataAll() -> [(data: SeriesData?, type: SeriesDataType?)] {
+        return linkSeriesData.getLinkedDataAll(self)
     }
 }
 
@@ -1565,40 +1540,7 @@ private func sparseSet<T>(_ arr: inout [T?], _ idx: Int, _ value: T?) {
 // coerces a number key to its string form; a string passes through.
 private func dimAsName(_ dim: Any?) -> DimensionName {
     if let s = dim as? String { return s }
-    return jsNumberOrStr(dim)
-}
-
-// JS `Number(value)` coercion used by `+dim` and `isNaN(dim)`. Number('')===0,
-// Number('  12 ')===12, Number('x')===NaN, Number(true)===1.
-private func jsToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return 0 }   // Number('') === 0
-        return Double(t) ?? Double.nan
-    }
-    if let b = v as? Bool { return b ? 1 : 0 }
-    return Double.nan   // Number(undefined) === NaN
-}
-private func jsIsNaN(_ v: Any?) -> Bool {
-    return jsToNumber(v).isNaN
-}
-
-// JS `value + ''` for a non-string key.
-private func jsNumberOrStr(_ v: Any?) -> String {
-    switch v {
-    case nil: return "undefined"
-    case let s as String: return s
-    case let d as Double:
-        if d.isNaN { return "NaN" }
-        if d.isInfinite { return d > 0 ? "Infinity" : "-Infinity" }
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    case let i as Int: return String(i)
-    case let b as Bool: return b ? "true" : "false"
-    default: return String(describing: v!)
-    }
+    return number.jsToString(dim)
 }
 
 // export default SeriesData;

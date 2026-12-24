@@ -25,18 +25,18 @@ import ZRenderKit
 // upstream imports:
 //   import { NullUndefined, Payload } from '../../util/types';        -> Optional / `Payload` (util/types.swift)
 //   import GlobalModel from '../../model/Global';                     -> `GlobalModel` (model/Global.swift)
-//   import DataZoomModel from './DataZoomModel';                      -> `DataZoomModel` (TASK 1, sibling; integrator reconciles)
+//   import DataZoomModel from './DataZoomModel';                      -> `DataZoomModel` (sibling DataZoomModel.swift)
 //   import { indexOf, createHashMap, assert, HashMap } from 'zrender/src/core/util';
 //       -> `util.*` (ZRenderKit); `HashMap`/`createHashMap` (util/modelUtil.swift shim)
 //   import SeriesModel from '../../model/Series';                     -> `SeriesModel` (model/Series.swift)
 //   import { CoordinateSystemHostModel } from '../../coord/CoordinateSystem';
-//       -> note: `CoordinateSystemHostModel` is ported (coord/CoordinateSystem.swift); modeled here as its `ComponentModel` supertype.
+//       -> note: modeled here as its `ComponentModel` supertype (`CoordinateSystemHostModel` is in coord/CoordinateSystem.swift).
 //   import { AxisBaseModel } from '../../coord/AxisBaseModel';        -> `AxisBaseModel` (coord/AxisBaseModel.swift)
 //   import type AxisProxy from './AxisProxy';                         -> `AxisProxy` (sibling AxisProxy.swift)
 //   import { makeInner } from '../../util/model';                     -> `model.makeInner` (util/modelUtil.swift)
 //   import type ComponentModel from '../../model/Component';          -> `ComponentModel` (model/Component.swift)
 //   import { getCachePerECPrepare, GlobalModelCachePerECPrepare } from '../../util/cycleCache';
-//       -> `getCachePerECPrepare` / `GlobalModelCachePerECPrepare` (coord/axisStatistics.swift stubs)
+//       -> `getCachePerECPrepare` / `GlobalModelCachePerECPrepare` (coord/axisStatistics.swift)
 
 
 // upstream: interface DataZoomPayloadBatchItem
@@ -239,7 +239,7 @@ public func collectReferCoordSysModelInfo(_ dataZoomModel: DataZoomModel) -> Dat
         guard let axisModel = axisModel else {
             return
         }
-        // getCoordSysModel() -> Any? (upstream CoordinateSystemHostModel, ported); narrow to ComponentModel.
+        // getCoordSysModel() -> Any? (upstream CoordinateSystemHostModel); narrow to ComponentModel.
         guard let coordSysModel = axisModel.getCoordSysModel() as? ComponentModel else {
             return
         }

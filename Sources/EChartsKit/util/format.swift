@@ -135,9 +135,8 @@ public enum format {
         if valueType == .ordinal {
             return util.isStringSafe(value)
                 ? stringToUserReadable(value as! String)
-                : util.isNumber(value)
-                ? (isNumberUserReadable(value as! Double) ? _str(value as! Double) : "-")
-                : "-"
+                : number.optionNumber(value).map { isNumberUserReadable($0) ? _str(value) : "-" }
+                ?? "-"
         }
         // By default.
         let numericResult = number.numericToNumber(value)
@@ -145,8 +144,8 @@ public enum format {
             ? _addCommas(numericResult)
             : util.isStringSafe(value)
             ? stringToUserReadable(value as! String)
-            : (value is Bool)
-            ? ((value as! Bool) ? "true" : "false")
+            : number.isJSBoolean(value)
+            ? number.jsString(value)
             : "-"
     }
 
@@ -210,12 +209,11 @@ public enum format {
      */
     public static func formatTplSimple(_ tpl: String, _ param: Dictionary<Any>, _ encode: Bool? = nil) -> String {
         var tpl = tpl
-        // upstream: `zrUtil.each(param, function (value, key) { ... })`. `util.each` has no dictionary
-        //   overload in ZRenderKit, so the dict is iterated directly.
-        // POTENTIAL-BUG: upstream iterates in JS object insertion order; Swift `Dictionary` iteration
-        //   order is unspecified, so if one key's replacement value itself contains another key's
-        //   `{key}` placeholder, the replacement order (and thus output) may differ from upstream.
-        for (key, value) in param {
+        // POTENTIAL-BUG: upstream iterates in JS object insertion order, which a Swift `Dictionary` does
+        //   not have, so if one key's replacement value itself contains another key's `{key}`
+        //   placeholder, the replacement order (and thus output) may differ from upstream.
+        for key in jsPropertyKeyOrder(Array(param.keys)) {
+            let value = param[key]
             tpl = _replaceFirst(
                 tpl,
                 "{" + key + "}",
@@ -236,7 +234,6 @@ public enum format {
         }
     }
     // upstream: `type TooltipMarker = string | RichTextTooltipMarker;` -> tagged enum (CONVENTIONS §2).
-    //   (This replaces the `typealias TooltipMarker = Any` placeholder in util/types.swift.)
     public enum TooltipMarker {
         case string(String)
         case rich(RichTextTooltipMarker)
@@ -432,10 +429,8 @@ public enum format {
     }
 
     // upstream: `export { truncateText } from 'zrender/src/graphic/helper/parseText';`
-    // zrender `graphic/helper/parseText` is not yet split into a standalone module — its
-    //   `truncateText` is ported inside Text.swift (`parseText.truncateText`). This re-export forwards to
-    //   it. The untyped `options` bag ({minChar, placeholder, maxIterations}) is not unpacked here (no
-    //   ported caller passes it); defaults are used, matching the common `truncateText(text, w, font)` call.
+    // `truncateText` is ported in Text.swift (`parseText.truncateText`).
+    // TODO: `options` ({minChar, placeholder, maxIterations}) is ignored.
     public static func truncateText(
         _ text: String,
         _ containerWidth: Double,
@@ -451,12 +446,11 @@ public enum format {
      * @param link url
      * @param target blank or self
      */
-    // browser-only (`window.open`), CONVENTIONS §9 (renderer/host seam). No-op natively.
     public static func windowOpen(_ link: String, _ target: String) {
         _ = link
         _ = target
-        // note (host seam): wire to the native host (e.g. UIApplication.open / NSWorkspace.open)
-        //   when a host-open channel is available; browser-only `window.open` has no direct equivalent.
+        // TODO: opens nothing (upstream: `window.open`), there is no callback for the host. So the `link` of a
+        //   title, a treemap node and a sunburst node has no effect.
     }
 
 
@@ -493,15 +487,15 @@ public enum format {
 
     // -----------------------------------------------------------------------------------------------
     // Private helpers — not part of upstream `format.ts`. Introduced to faithfully reproduce JS
-    // string/number coercions and the `./time` (pad/format) and `zrUtil.trim` calls that this file
-    // depends on, none of which are available as ported modules yet.
+    // string/number coercions.
     // -----------------------------------------------------------------------------------------------
 
     // JS `'' + x` / value coercion to string for number | string (and a few other primitives).
     static func _str(_ v: Any?) -> String {
-        return _strOrNil(v) ?? "undefined"   // JS String(undefined) === 'undefined'
+        // JS String(undefined) === 'undefined', String(null) === 'null'
+        return _strOrNil(v) ?? (v is NSNull ? "null" : "undefined")
     }
-    // Coercion that preserves nil (so `encodeHTML(nil)` can mirror `source == null ? '' : ...`).
+    // Coercion that preserves null (so `encodeHTML(nil)` can mirror `source == null ? '' : ...`).
     static func _strOrNil(_ v: Any?) -> String? {
         guard var value: Any = v else { return nil }
         // An `Any` option bag can retain one or more Optional wrappers (notably a dictionary subscript
@@ -511,21 +505,15 @@ public enum format {
             guard let child = Mirror(reflecting: value).children.first else { return nil }
             value = child.value
         }
-        switch value {
-        case let s as String: return s
-        case let d as Double: return number.jsNumberString(d)
-        case let b as Bool: return b ? "true" : "false"
-        case let i as Int: return String(i)
         // JS `String(array)` / `'' + array` joins elements with commas, recursively coercing each item;
         // this is what `{c}` relies on for multi-dimensional scatter values.
-        case let values as [Any]: return values.map { _strOrNil($0) ?? "" }.joined(separator: ",")
-        case let n as NSNumber: return number.jsNumberString(n.doubleValue)
-        default: return String(describing: value)
+        if let values = value as? [Any] {
+            return values.map { _strOrNil($0) ?? "" }.joined(separator: ",")
         }
+        return value is NSNull ? nil : number.jsString(value)
     }
 
     // zrUtil.trim — `str.replace(/^[\s﻿\xA0]+|[\s﻿\xA0]+$/g, '')`.
-    // forward to `util.trim` once it is ported to ZRenderKit.util.
     static func _trim(_ str: String) -> String {
         var set = CharacterSet.whitespacesAndNewlines
         set.insert(charactersIn: "\u{FEFF}\u{00A0}")

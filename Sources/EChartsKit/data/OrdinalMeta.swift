@@ -20,8 +20,8 @@
 
 // import {createHashMap, isObject, map, HashMap, isString} from 'zrender/src/core/util';
 //   -> `isObject`/`map`/`isString` are ZRenderKit.util.* ; `createHashMap`/`HashMap` are
-//      the EChartsKit local shim (same module — see util/model.swift; ZRenderKit has not
-//      yet ported them, see ZRenderKit/Core/util.swift note).
+//      the EChartsKit local shim (same module — see util/modelUtil.swift; ZRenderKit
+//      does not have them).
 // import Model from '../model/Model';                     -> Model (same-module forward ref)
 // import { OrdinalNumber, OrdinalRawValue } from '../util/types';  -> same module
 import Foundation
@@ -170,8 +170,7 @@ public final class OrdinalMeta {
         }
         // upstream: this._map = createHashMap<OrdinalNumber>(this.categories)
         // the EChartsKit `createHashMap` shim has no init-from-array overload
-        // (upstream seeds value->index from the array via `set(value, key)`); seed manually
-        // until ZRenderKit ports `createHashMap`.
+        // (upstream seeds value->index from the array via `set(value, key)`); seed manually.
         let map: HashMap<OrdinalNumber> = createHashMap()
         for i in 0..<self.categories.count {
             map.set(self.categories[i], OrdinalNumber(i))
@@ -190,23 +189,6 @@ private func getName(_ obj: Any?) -> OrdinalRawValue {
         return value
     }
     else {
-        return jsToString(obj)   // obj + ''
-    }
-}
-
-// JS `x + ''` string coercion for a value of unknown type. Not a standalone upstream symbol.
-private func jsToString(_ val: Any?) -> String {
-    switch val {
-    case nil: return "undefined"
-    case let s as String: return s
-    case let d as Double:
-        if d.isNaN { return "NaN" }
-        if d.isInfinite { return d > 0 ? "Infinity" : "-Infinity" }
-        if d == d.rounded() && Swift.abs(d) < 1e21 { return String(Int64(d)) }
-        return String(d)
-    case let i as Int: return String(i)
-    case let b as Bool: return b ? "true" : "false"
-    case is NSNull: return "null"
-    default: return String(describing: val!)
+        return number.jsToString(obj)   // obj + ''
     }
 }

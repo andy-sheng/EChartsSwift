@@ -1,7 +1,7 @@
 // Ported from echarts/src/component/dataZoom/SliderZoomView.ts — keep in sync with upstream
 // (drag-interaction slice: `_updateInterval` / `_onDragMove` / `_onDragEnd` / `_onClickPanel` /
 //  `_dispatchZoomAction`, plus the drift-wiring helper). The rendering half — `render` / `_renderHandle` /
-//  `_updateView` / `_updateDataInfo` / layout / `_getViewExtent` — lives in TASK 1's `SliderZoomView.swift`.
+//  `_updateView` / `_updateDataInfo` / layout / `_getViewExtent` — lives in `SliderZoomView.swift`.
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -24,25 +24,6 @@
 import Foundation
 import ZRenderKit
 
-// ============================================================================
-// TASK 1 (`SliderZoomView`) SURFACE consumed by this drag slice.
-// These stored properties / methods must be declared on `SliderZoomView` (matching upstream):
-//   - var dataZoomModel: SliderZoomModel
-//   - var api: ExtensionAPI                          // stored during `render`
-//   - var uid: String                                // ComponentView.uid (set in init) — used as `from`
-//   - var _range: [Double]                           // percent range [start, end], 0..100
-//   - var _handleEnds: [Double]                      // the two handle positions in the slider pixel extent
-//   - var _size: [Double]                            // [width, height] in slider-local coords
-//   - var _dragging: Bool
-//   - var _isOverDataInfoTriggerArea: Bool
-//   - var _displayables: SliderDisplayables          // must expose `sliderGroup: Group`,
-//                                                     //   `handles: [Path]` (0/1), `filler: Rect`
-//   - func _getViewExtent() -> [Double]              // returns [0, _size[0]]
-//   - func _updateView(_ nonRealtime: Bool)          // repositions handles/filler/labels
-//   - func _showDataInfo(_ isEmphasis: Bool)         // toggles handle-label visibility (used by _onDragEnd)
-// If TASK 1 names these differently, the Integrator reconciles at merge.
-// ============================================================================
-
 // upstream: const REALTIME_ANIMATION_CONFIG = { easing: 'cubicOut', duration: 100, delay: 0 } as const;
 private let REALTIME_ANIMATION_CONFIG: PayloadAnimationPart = {
     var p = PayloadAnimationPart()
@@ -58,11 +39,7 @@ private let HORIZONTAL = "horizontal"
 extension SliderZoomView {
 
     // ------------------------------------------------------------------------
-    // Drag wiring — call from TASK 1's `render`/`_renderHandle`/`_renderDataShadow`
-    // after the handle/filler elements are created, e.g.:
-    //     _wireDrift(displayables.handles[0], .at(0))
-    //     _wireDrift(displayables.handles[1], .at(1))
-    //     _wireDrift(displayables.filler,     .all)
+    // Drag wiring — called from `_renderHandle` with `.at(0)` / `.at(1)` and for the move zone with `.all`.
     // upstream sets these via `handle.attr({ draggable: true, drift: bind(this._onDragMove, this, handleIndex) })`.
     // Here we set `draggable = .true` + the `driftHandler` closure (the faithful seam for upstream's
     // assignable `drift` property; see Element.driftHandler). `[weak self]` breaks the
@@ -133,7 +110,7 @@ extension SliderZoomView {
 
         // upstream: dataZoomModel.get('zoomLock') ? 'all' : handleIndex
         let effectiveHandleIndex: SliderMoveHandleIndex =
-            dzDragTruthy(dataZoomModel.get("zoomLock")) ? .all : handleIndex
+            number.jsTruthy(dataZoomModel.get("zoomLock")) ? .all : handleIndex
 
         // minSpan/maxSpan are percents in the option; map to the pixel view extent (clamp = true).
         // upstream: minMaxSpan.minSpan != null ? linearMap(minMaxSpan.minSpan, percentExtent, viewExtend, true) : null
@@ -186,7 +163,7 @@ extension SliderZoomView {
 
         let changed = self._updateInterval(handleIndex, vertex[0])
 
-        let realtime = dzDragTruthy(self.dataZoomModel.get("realtime"))
+        let realtime = number.jsTruthy(self.dataZoomModel.get("realtime"))
 
         self._updateView(!realtime)
 
@@ -206,7 +183,6 @@ extension SliderZoomView {
     }
 
     // upstream: _onDragEnd() — clears the drag flag and, in non-realtime mode, dispatches once at drag end.
-    // Wire from TASK 1's handle/filler `ondragend` (or the drag-end seam) if separate drag-end events exist.
     public func _onDragEnd() {
         self._dragging = false
 
@@ -217,7 +193,7 @@ extension SliderZoomView {
 
         // While in realtime mode and stream mode, dispatch action when
         // drag end will cause the whole view rerender, which is unnecessary.
-        let realtime = dzDragTruthy(self.dataZoomModel.get("realtime"))
+        let realtime = number.jsTruthy(self.dataZoomModel.get("realtime"))
         if !realtime {
             self._dispatchZoomAction(false)
         }
@@ -225,15 +201,10 @@ extension SliderZoomView {
 
     // upstream: _onClickPanel(e) — a click on the slider panel recenters the window on the click point.
     //   `sliderGroup.transformCoordToLocal` maps the global click into slider-local coords.
-    // `transformCoordToLocal` (invert-transform of the global point) is a ported Group helper
-    //   (ZRenderKit Transformable). The caller (the panel click seam) supplies the already-localized
-    //   point, so `_onClickPanel` recenters the window on the click point (the drag handles remain the
-    //   primary interaction; the click-panel is a convenience).
+    // The caller (the click handler in SliderZoomView.swift) supplies the already-localized point.
     public func _onClickPanel(_ localX: Double, _ localY: Double) {
         let size = self._size
 
-        // upstream computes localPoint via sliderGroup.transformCoordToLocal(e.offsetX, e.offsetY);
-        //   here the caller (TASK 1's click seam) supplies the already-localized point.
         if localX < 0 || localX > size[0] || localY < 0 || localY > size[1] {
             return
         }
@@ -248,12 +219,9 @@ extension SliderZoomView {
         }
     }
 
-    // upstream: _dispatchZoomAction(realtime) — dispatch the Phase-32 `dataZoom` action with the new
+    // upstream: _dispatchZoomAction(realtime) — dispatch the `dataZoom` action with the new
     //   start/end percents. This re-filters + re-renders (the action handler calls `setRawRange`).
-    //   NOTE (throttle): upstream comments "This action will be throttled." The throttle wrapper
-    //   (`throttle`/`createOrUpdate` on `_dispatchZoomAction`) is a TODO: requires
-    //   `throttleUtil.createOrUpdate` (not ported) — here we dispatch directly. Faithful semantics
-    //   otherwise; only the frame-coalescing is deferred.
+    //   This action will be throttled (see `_dispatchZoomActionThrottled`).
     public func _dispatchZoomAction(_ realtime: Bool) {
         let range = self._range
 
@@ -272,9 +240,7 @@ extension SliderZoomView {
 
     // ------------------------------------------------------------------------
     // Brush select (upstream SliderZoomView.ts:987-1086). `_onBrushStart` fires from the clickPanel's
-    //   element mousedown; the mousemove/mouseup legs are zr-level listeners upstream — here the HOST
-    //   (EChartsView, which owns the live zr) forwards them to `_onBrush`/`_onBrushEnd` while
-    //   `_brushing` is set.
+    //   element mousedown; `_onBrush`/`_onBrushEnd` are listeners of the zr (see `_renderBackground`).
     // ------------------------------------------------------------------------
 
     // upstream: _onBrushStart(e) — record the down point and arm the brush.
@@ -286,10 +252,11 @@ extension SliderZoomView {
     }
 
     // upstream: _onBrush(e) — grow the rubber band while armed.
-    public func _onBrush(_ x: Double, _ y: Double) {
+    public func _onBrush(_ e: ElementEvent) {
         if self._brushing {
-            // upstream also `eventTool.stop(e.event)` (mobile scroll suppression) — no-op here.
-            self._updateBrushRect(x, y)
+            // For mobile device, prevent screen slider on the button.
+            e.stop?()
+            self._updateBrushRect(e.offsetX, e.offsetY)
         }
     }
 
@@ -390,15 +357,4 @@ private func dzApplyTransform(_ target: [Double], _ transform: MatrixArray?, _ i
     // `VectorArray` is `SIMD2<Double>`; adapt the [Double] pair in/out.
     let out = vector.applyTransform(VectorArray(target[0], target[1]), m)
     return [out[0], out[1]]
-}
-
-// JS truthiness for a model-read option value (ModelOption == Any). Mirrors `dataZoomModel.get('realtime')`
-//   / `get('zoomLock')` used in boolean position: nil/false/0/""/NaN → false; otherwise true.
-private func dzDragTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let i = v as? Int { return i != 0 }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

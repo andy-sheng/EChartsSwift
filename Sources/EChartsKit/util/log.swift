@@ -26,11 +26,15 @@ import ZRenderKit
 // import { map, isString, isFunction, eqNaN, isRegExp } from 'zrender/src/core/util';
 //   -> ZRenderKit `util` namespace (util.map / util.isString / util.isFunction / util.eqNaN / util.isRegExp).
 
-// `__DEV__` is a build-time global replaced by upstream's bundler. There is no
-//            shared env/config module in EChartsKit yet, so it is defined here as a module
-//            constant (defaults to dev). Move to a central config module once one exists, and
-//            remove this declaration to avoid a redeclaration collision.
+// `__DEV__` is a build-time global replaced by upstream's bundler: true in the development
+//            bundle, and in the production bundle the blocks it guards are gone. The build
+//            configuration decides it here, so that developer checks and hints never run in a
+//            released app. Code behind `if __DEV__` must therefore not be needed for the result.
+#if DEBUG
 internal let __DEV__: Bool = true
+#else
+internal let __DEV__: Bool = false
+#endif
 
 /// Free-function module `log.ts` -> caseless enum namespace `log` (CONVENTIONS §2).
 /// Call sites: upstream `error(...)` / `warn(...)` -> `log.error(...)` / `log.warn(...)`.

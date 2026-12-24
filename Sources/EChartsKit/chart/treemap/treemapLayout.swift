@@ -31,20 +31,20 @@
 import Foundation
 import ZRenderKit
 
-// upstream imports (mapped to the already-ported siblings / ZRenderKit where available):
+// upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';                    -> `util.*` (ZRenderKit).
 //   import BoundingRect, { RectLike } from 'zrender/src/core/BoundingRect'; -> BoundingRect / RectLike (ZRenderKit).
 //   import {MAX_SAFE_INTEGER} from '../../util/number';                 -> `number.MAX_SAFE_INTEGER` (util/number.swift).
 //   import * as layout from '../../util/layout';                        -> `layout.*` (util/layout.swift).
 //   import * as helper from '../helper/treeHelper';                     -> treeHelper (chart/helper/treeHelper.swift);
 //       its retrieveTargetInfo / getPathToRoot take `TreeNode`, so `TreemapLayoutNode` versions are kept below.
-//   import TreemapSeriesModel, { TreemapSeriesNodeItemOption } from './TreemapSeries'; -> sibling TreemapSeries.swift.
+//   import TreemapSeriesModel, { TreemapSeriesNodeItemOption } from './TreemapSeries'; -> TreemapSeries.swift.
 //   import GlobalModel from '../../model/Global';                       -> GlobalModel (model/Global.swift).
 //   import ExtensionAPI from '../../core/ExtensionAPI';                 -> ExtensionAPI (core/ExtensionAPI.swift).
 //   import { TreeNode } from '../../data/Tree';                         -> TreeNode (data/Tree.swift).
 //   import Model from '../../model/Model';                              -> Model (model/Model.swift).
 //   import { TreemapRenderPayload, TreemapMovePayload, TreemapZoomToNodePayload } from './treemapAction';
-//       -> note: treemapAction.ts not ported; payload read dynamically off `Payload` (util/types.swift).
+//       -> treemapAction.swift; payload read dynamically off `Payload` (util/types.swift).
 //   import { initExtentForUnion } from '../../util/model';              -> `model.initExtentForUnion`.
 //   import { RoamOptionMixin } from '../../util/types';                 -> type-only (dropped, CONVENTIONS §2).
 //   import { clampByZoomLimit } from '../../coord/View';                -> clampByZoomLimit (coord/View.swift);
@@ -154,7 +154,7 @@ public func treemapLayoutReset(
         ? (payload?.other["rootRect"] as? [String: Double])
         : nil
     // const viewRoot = seriesModel.getViewRoot();
-    //   `getViewRoot()` is `TreeNode?` in the sibling port (upstream is non-null); bail if absent
+    //   `getViewRoot()` is `TreeNode?` in the port (upstream is non-null); bail if absent
     //   (an unrooted series has nothing to lay out).
     guard let viewRoot = seriesModel.getViewRoot() else { return }
     let viewAbovePath = getPathToRoot(viewRoot)
@@ -187,7 +187,7 @@ public func treemapLayoutReset(
         // let sort = seriesOption.sort;
         var sort: Any? = seriesOptionDict?["sort"]
         // if (sort && sort !== 'asc' && sort !== 'desc') { sort = 'desc'; }
-        if jsTruthy(sort) && (sort as? String) != "asc" && (sort as? String) != "desc" {
+        if number.jsTruthy(sort) && (sort as? String) != "asc" && (sort as? String) != "desc" {
             // Default to be desc order.
             sort = "desc"
         }
@@ -328,7 +328,9 @@ private func squarify(
         let score = worst(row, rowFixedLength, options.squareRatio)
 
         // continue with this orientation
-        if score <= best {
+        // `score <= best` upstream. NaN, the result of an infinite size or an invalid `squareRatio`,
+        //   gets no better in the other orientation, and upstream tries forever.
+        if !(score > best) {
             i += 1
             best = score
         }
@@ -447,7 +449,7 @@ private func filterByThreshold(
     var sum = sum
 
     // visibleMin is not supported yet when no option.sort.
-    if !jsTruthy(orderBy) {
+    if !number.jsTruthy(orderBy) {
         return sum
     }
 
@@ -491,7 +493,7 @@ private func treemapSort(
     _ viewChildren: [TreemapLayoutNode],
     _ orderBy: Any?
 ) -> [TreemapLayoutNode] {
-    if jsTruthy(orderBy) {
+    if number.jsTruthy(orderBy) {
         let isAsc = (orderBy as? String) == "asc"
         var mutableChildren = viewChildren
         // viewChildren.sort(function (a, b) { ... });
@@ -539,7 +541,7 @@ private func statistic(
     if children.isEmpty {
         dataExtent = [Double.nan, Double.nan]
     }
-    else if (dimension as? String) == "value" && jsTruthy(orderBy) {
+    else if (dimension as? String) == "value" && number.jsTruthy(orderBy) {
         dataExtent = [
             treemapAsNumber(children[children.count - 1].getValue()),
             treemapAsNumber(children[0].getValue())
@@ -799,7 +801,7 @@ private func prunning(
 
 private func getUpperLabelHeight(_ model: Model) -> Double {
     // return model.get(PATH_UPPER_LABEL_SHOW) ? model.get(PATH_UPPER_LABEL_HEIGHT) : 0;
-    return jsTruthy(model.get(PATH_UPPER_LABEL_SHOW)) ? treemapAsNumber(model.get(PATH_UPPER_LABEL_HEIGHT)) : 0
+    return number.jsTruthy(model.get(PATH_UPPER_LABEL_SHOW)) ? treemapAsNumber(model.get(PATH_UPPER_LABEL_HEIGHT)) : 0
 }
 
 public func calculateCurrentZoom(
@@ -829,8 +831,8 @@ private struct TargetInfo {
 
 // upstream `helper.retrieveTargetInfo(payload, types, seriesModel)` from '../helper/treeHelper'
 //   resolves the payload's target node for the `treemapZoomToNode` / `treemapRootToNode` actions.
-//   treeHelper.retrieveTargetInfo IS ported (returns `{ node: TreeNode }`); `TreemapLayoutNode` is a
-//   typealias for `TreeNode`, so its result maps straight through.
+//   `TreemapLayoutNode` is a typealias for `TreeNode`, so the result of
+//   `treeHelper.retrieveTargetInfo` maps straight through.
 private func retrieveTargetInfo(
     _ payload: Payload?,
     _ types: [String],
@@ -854,10 +856,10 @@ private func getPathToRoot(_ node: TreemapLayoutNode) -> [TreemapLayoutNode] {
     return path
 }
 
-// upstream `import { clampByZoomLimit } from '../../coord/View'`. coord/View.swift ports it
-//   (public clampByZoomLimit); this local `Any?`-typed variant mirrors it.
+// upstream `import { clampByZoomLimit } from '../../coord/View'`. This local `Any?`-typed variant
+//   mirrors it.
 private func clampByZoomLimit(_ zoom: Double, _ zoomLimit: Any?) -> Double {
-    if let zoomLimit = zoomLimit as? [String: Any], jsTruthy(zoomLimit) {
+    if let zoomLimit = zoomLimit as? [String: Any], number.jsTruthy(zoomLimit) {
         // const zoomMin = zoomLimit.min || 0;
         let zoomMin = jsOr(zoomLimit["min"], 0)
         // const zoomMax = zoomLimit.max || Infinity;
@@ -871,14 +873,10 @@ private func clampByZoomLimit(_ zoom: Double, _ zoomLimit: Any?) -> Double {
 }
 
 // JS `x as number` coercion shim for the dynamic option/value bag (mirrors sunburstAsNumber):
-// a number stays; a leading array element is unwrapped; everything else -> NaN.
+// a number stays; a leading array element is unwrapped; a numeric string is parsed; else NaN.
 private func treemapAsNumber(_ v: Any?) -> Double {
-    guard let v = v else { return Double.nan }
-    if v is NSNull { return Double.nan }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
     if let arr = v as? [Any] { return treemapAsNumber(arr.first ?? nil) }
-    return Double.nan
+    return number.numberCoerce(v)
 }
 
 // Read a numeric field out of a node's dynamic `[String: Any]` layout dict (NaN when absent).
@@ -889,18 +887,7 @@ private func layoutNum(_ layout: Any?, _ key: String) -> Double {
     return Double.nan
 }
 
-// Mirrors JS `||`/`&&` truthiness for a dynamic `Any?` (nil / NSNull / false / 0 / NaN / "" are falsy).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
 // JS `a || fallback` numeric coercion: return Number(a) unless `a` is falsy, then `fallback`.
 private func jsOr(_ v: Any?, _ fallback: Double) -> Double {
-    return jsTruthy(v) ? treemapAsNumber(v) : fallback
+    return number.jsTruthy(v) ? treemapAsNumber(v) : fallback
 }

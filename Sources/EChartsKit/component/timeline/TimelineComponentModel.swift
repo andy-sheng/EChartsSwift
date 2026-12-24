@@ -74,11 +74,11 @@ open class TimelineModel: ComponentModel {
     // setCurrentIndex(currentIndex: number)
     open func setCurrentIndex(_ currentIndexIn: Int?) {
         // if (currentIndex == null) { currentIndex = this.option.currentIndex; }
-        var currentIndex = currentIndexIn ?? (tlReadInt(self.get("currentIndex")) ?? 0)
+        var currentIndex = currentIndexIn ?? (number.optionInt(self.get("currentIndex")) ?? 0)
         let count = self._data.count()
 
         // if (this.option.loop) { currentIndex = (currentIndex % count + count) % count; }
-        if tlTruthy(self.get("loop")) {
+        if number.jsTruthy(self.get("loop")) {
             if count > 0 {
                 currentIndex = ((currentIndex % count) + count) % count
             }
@@ -105,7 +105,7 @@ open class TimelineModel: ComponentModel {
      */
     // getCurrentIndex() { return this.option.currentIndex; }
     open func getCurrentIndex() -> Int {
-        return tlReadInt(self.get("currentIndex")) ?? 0
+        return number.optionInt(self.get("currentIndex")) ?? 0
     }
 
     /**
@@ -132,7 +132,7 @@ open class TimelineModel: ComponentModel {
      */
     // getPlayState() { return !!this.option.autoPlay; }
     open func getPlayState() -> Bool {
-        return tlTruthy(self.get("autoPlay"))
+        return number.jsTruthy(self.get("autoPlay"))
     }
 
     /**
@@ -267,7 +267,18 @@ open class TimelineModel: ComponentModel {
 //   `SeriesModel: ... DataFormatMixin`). The host-supplied requirements (ecModel/mainType/
 //   subType/componentIndex/id/name) come from the `ComponentModel` base; the `DataHost`
 //   `getData(dataType?)` witness is inherited from `TimelineModel` above.
-public final class SliderTimelineModel: TimelineModel, DataFormatMixin {
+public final class SliderTimelineModel: TimelineModel, DataFormatMixin, DataModel {
+
+    // upstream: SliderTimelineView assigns `timelineModel.formatTooltip` when it renders.
+    var _formatTooltip: ((_ dataIndex: Double) -> TooltipFormatResult?)?
+
+    public func formatTooltip(_ dataIndex: Double) -> TooltipFormatResult? {
+        return self._formatTooltip?(dataIndex)
+    }
+
+    public func getDataParams(_ dataIndex: Double, _ dataType: SeriesDataType?, _ el: Element?) -> CallbackDataParams {
+        return self.getDataParams(dataIndex, dataType)
+    }
 
     // static type = 'timeline.slider'; type = SliderTimelineModel.type;
     public override class var type: ComponentFullType { return "timeline.slider" }
@@ -377,29 +388,3 @@ public final class SliderTimelineModel: TimelineModel, DataFormatMixin {
 // ============================================================================
 // PORT helpers (local to the timeline component). JS truthiness + Int coercion for the dynamic bag.
 // ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!!x`).
-func tlTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-/// Coerce an option-bag number (may box as Int OR Double — the recurring Int-vs-Double trap).
-func tlReadInt(_ v: Any?) -> Int? {
-    if let i = v as? Int { return i }
-    if let d = v as? Double { return Int(d) }
-    if let n = v as? NSNumber { return n.intValue }
-    return nil
-}
-
-/// Coerce an option-bag number to Double (Int-vs-Double trap).
-func tlReadDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}

@@ -43,30 +43,25 @@ import ZRenderKit
 //        collapsed into the dynamic `[String: Any]` option bag (CONVENTIONS §2); the interface is
 //        preserved as commented source below.
 //   import { DataTransformOption, PipedDataTransformOption } from '../../data/helper/transform';
-//     -> note: `data/helper/transform.swift` is ported; here these types are only referenced by the
-//        collapsed option shape (the dynamic bag), so there is no direct use of them in this file.
+//     -> only referenced by the collapsed option shape (the dynamic bag), so not used in this file.
 //   import GlobalModel from '../../model/Global';                    -> `GlobalModel` (model/Global.swift).
 //   import Model from '../../model/Model';                           -> `Model` (model/Model.swift).
 //   import { disableTransformOptionMerge, SourceManager } from '../../data/helper/sourceManager';
 //     -> `disableTransformOptionMerge` / `SourceManager` (data/helper/sourceManager.swift).
 //   import { EChartsExtensionInstallRegisters } from '../../extension';
-//     -> `EChartsExtensionInstallRegisters` (registrar stub in coord/axisStatistics.swift, Phase 6b).
+//     -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift).
 
 // ================================================================================================
-// CLASS / PROTOCOL DECISION (documented per the port task):
+// CLASS / PROTOCOL DECISION:
 //
-// A forward-reference `protocol DatasetModel` already lives in data/helper/sourceHelper.swift — the
-// data layer (sourceManager/sourceHelper) references `DatasetModel` as the dataset host type without
-// importing this component-layer file (mirroring upstream's `DatasetModel | SeriesModel` host union,
-// where `SeriesModel` reaches the data layer via the `SourceManagerHost` marker).
+// `protocol DatasetModel` lives in data/helper/sourceHelper.swift — the data layer
+// (sourceManager/sourceHelper) references it as the dataset host type without importing this
+// component-layer file (mirroring upstream's `DatasetModel | SeriesModel` host union).
 //
-// A Swift CONCRETE class named `DatasetModel` would clash with that `protocol DatasetModel` (same
-// module, same name). The clash is unavoidable, so — exactly as the task's fallback prescribes — the
-// concrete class is named `DatasetModelImpl` and CONFORMS to the retained `protocol DatasetModel`.
-// The protocol was expanded (in sourceHelper.swift) to the surface the data layer calls on a dataset
-// host: `uid`, `ecModel`, `componentIndex`, `option`, `get(path, ignoreParent)`, `getSourceManager()`.
-// All but `getSourceManager()` are witnessed by `ComponentModel`/`Model` inheritance; `getSourceManager()`
-// is implemented here.
+// A Swift CONCRETE class named `DatasetModel` would clash with that protocol (same module, same name),
+// so the concrete class is named `DatasetModelImpl` and CONFORMS to `protocol DatasetModel`.
+// All of the protocol but `getSourceManager()` is witnessed by `ComponentModel`/`Model` inheritance;
+// `getSourceManager()` is implemented here.
 //
 // `DatasetModelImpl` additionally conforms to `SourceManagerHost` (sourceManager.swift) so it can be
 // passed to `SourceManager(self)` — the conformance is added via an extension below (`uid` inherited).
@@ -175,12 +170,9 @@ extension DatasetView: ClassManageable {}
 //       registers.registerComponentView(DatasetView);
 //   }
 //
-// PORT: the Phase-6b `EChartsExtensionInstallRegisters` stub does not yet expose
-//   `registerComponentModel` / `registerComponentView`; register directly against the class
-//   registries the ported GlobalModel/echarts driver actually reads — the same reachable path
-//   `ECharts` uses for models (`ComponentModel.registerClass(...)`). Swap the two bodies to
-//   `registers.registerComponentModel(...)` / `registers.registerComponentView(...)` once the
-//   registrar surface lands. `registers` is threaded through now to keep the upstream call shape.
+// note: `EChartsExtensionInstallRegisters` has no `registerComponentModel(Class)` /
+//   `registerComponentView(Class)`; register directly against the class registries.
+//   `registers` is threaded through to keep the upstream call shape.
 public func datasetInstall(_ registers: EChartsExtensionInstallRegisters) {
     _ = registers
     // registers.registerComponentModel(DatasetModel);

@@ -2,10 +2,10 @@
 
 import ZRenderKit
 // import {Dictionary} from 'zrender/src/core/types';                                 -> [String: T]                       (= zrender Dictionary)
-// import {makeInner, normalizeToArray} from '../../util/model';                       -> model.makeInner / model.normalizeToArray (util/model.swift)
+// import {makeInner, normalizeToArray} from '../../util/model';                       -> model.makeInner / model.normalizeToArray (util/modelUtil.swift)
 // import Model from '../Model';                                                       -> Model                             (sibling model/Model.swift: ref type with `get`)
 // import {ZRColor, PaletteOptionMixin, DecalObject, AriaOptionMixin} from '../../util/types'; -> ZRColor / PaletteOptionMixin / DecalObject / AriaOptionMixin (util/types.swift)
-// import GlobalModel from '../Global';                                                -> GlobalModel                       (util/types.swift stub; sibling model/Global.swift)
+// import GlobalModel from '../Global';                                                -> GlobalModel                       (sibling model/Global.swift)
 
 // upstream: type Inner<T> = (hostObj: PaletteMixin<PaletteOptionMixin>) => { paletteIdx: number; paletteNameMap: Dictionary<T>; };
 //   The host (`scope`) is only used as a `makeInner`/WeakMap identity key (an arbitrary
@@ -20,7 +20,8 @@ typealias Inner<T> = (AnyObject) -> PaletteInner<T>
 //   port verbatim.
 final class PaletteInner<T> {
     var paletteIdx: Double?
-    var paletteNameMap: [String: T]?
+    /// The value is nil for a name that got no color, see `getFromPalette`.
+    var paletteNameMap: [String: T?]?
 }
 
 private let innerColor: Inner<ZRColor> = model.makeInner { PaletteInner<ZRColor>() }
@@ -62,10 +63,9 @@ extension PaletteMixin {
         //   valid `ZRColor` upstream (`ZRColor = ColorString | GradientObject | PatternObject`), but
         //   `normalizeToArray<ZRColor>` cannot cast `[String]`→`[ZRColor]`, so it would yield `[]` and no
         //   series would ever get a palette color. Coerce raw strings → `.color` (and pass through any
-        //   already-typed `ZRColor`) so the palette is populated. Faithful bridge until the option ingest
-        //   stores typed `ZRColor` values directly.
+        //   already-typed `ZRColor`) so the palette is populated.
         let defaultPalette: [ZRColor] = coerceZRColorArray(self.get("color", true))
-        let layeredPalette = self.get("colorLayer", true) as? [[ZRColor]]
+        let layeredPalette = (self.get("colorLayer", true) as? [Any])?.map { coerceZRColorArray($0) }
         return getFromPalette(self, innerColor, defaultPalette, layeredPalette, name, scope, requestNum)
     }
 
@@ -93,13 +93,22 @@ public func getDecalFromPalette(
 
 
 // Coerce a raw dynamic `color` option (String / [String] / ZRColor / [ZRColor] / mixed [Any]) into a
-// `[ZRColor]`. A plain color string maps to `.string`. Not an upstream symbol — bridges the dynamic
+// `[ZRColor]`. A plain color string maps to `.color`. Not an upstream symbol — bridges the dynamic
 // option bag to the typed `ZRColor` enum (see `getColorFromPalette`).
 private func coerceZRColorArray(_ raw: Any?) -> [ZRColor] {
     func one(_ el: Any?) -> ZRColor? {
         if let z = el as? ZRColor { return z }
         if let s = el as? ColorString { return .color(s) }
-        return nil
+        switch zrPaintFromStyleValue(el) {
+        case .linearGradient(let g)?:
+            return .linearGradient(PaletteLinearGradient(
+                colorStops: g.colorStops, global: g.global, x: g.x, y: g.y, x2: g.x2, y2: g.y2
+            ))
+        case .radialGradient(let g)?:
+            return .radialGradient(PaletteRadialGradient(colorStops: g.colorStops, global: g.global, x: g.x, y: g.y, r: g.r))
+        case .pattern(let p)?: return .pattern(PalettePattern(pattern: p))
+        default: return nil
+        }
     }
     guard let raw = raw else { return [] }
     if let arr = raw as? [ZRColor] { return arr }
@@ -107,6 +116,37 @@ private func coerceZRColorArray(_ raw: Any?) -> [ZRColor] {
     if let arr = raw as? [Any] { return arr.compactMap(one) }
     if let single = one(raw) { return [single] }
     return []
+}
+
+// The gradients and patterns of an option in the form that `ZRColor` has for them.
+private struct PaletteLinearGradient: LinearGradientObject {
+    var id: Double?
+    var type = "linear"
+    var colorStops: [GradientColorStop]
+    var global: Bool?
+    var x: Double
+    var y: Double
+    var x2: Double
+    var y2: Double
+}
+private struct PaletteRadialGradient: RadialGradientObject {
+    var id: Double?
+    var type = "radial"
+    var colorStops: [GradientColorStop]
+    var global: Bool?
+    var x: Double
+    var y: Double
+    var r: Double
+}
+struct PalettePattern: PatternObjectBase {
+    var pattern: ZRenderKit.Pattern   // Has the image, which can be more than the string of an `ImagePatternObject`.
+    var id: Double?
+    var type: String? = "pattern"
+    var x: Double?
+    var y: Double?
+    var rotation: Double?
+    var scaleX: Double?
+    var scaleY: Double?
 }
 
 private func getNearestPalette<T>(
@@ -167,9 +207,11 @@ private func getFromPalette<T>(
         return nil
     }
 
-    let pickedPaletteItem = palette[Int(paletteIdx)]
+    // The index is shared by all series of one type, the palette is not: `undefined` when a series has fewer
+    //   colors than are used already.
+    let pickedPaletteItem = Int(paletteIdx) < palette.count ? palette[Int(paletteIdx)] : nil
     if !name.isEmpty {   // if (name)
-        scopeFields.paletteNameMap![name] = pickedPaletteItem
+        scopeFields.paletteNameMap!.updateValue(pickedPaletteItem, forKey: name)
     }
     scopeFields.paletteIdx = (paletteIdx + 1).truncatingRemainder(dividingBy: Double(palette.count))
 

@@ -37,9 +37,7 @@ import ZRenderKit
 //   import { calcBandWidth } from '../../coord/axisBand';               -> `calcBandWidth` (coord/axisBand.swift).
 //   import { createBandWidthBasedAxisContainShapeHandler, createMetricsNonOrdinalLinearPositiveMinGap,
 //       makeAxisStatKey } from '../helper/axisSnippets';
-//       -> TODO: requires chart/helper/axisSnippets.swift (the shared module is not
-//          ported; mirrored below as private stubs, same convention as barGrid.swift / barCommon.swift /
-//          candlestickLayout.swift). Remove and import the real symbols when the module lands.
+//       -> chart/helper/axisSnippets.swift.
 
 // upstream: const callOnlyOnce = makeCallOnlyOnce();
 private let callOnlyOnce: (EChartsExtensionInstallRegisters, () -> Void) -> Void = model.makeCallOnlyOnce()
@@ -49,7 +47,7 @@ private let callOnlyOnce: (EChartsExtensionInstallRegisters, () -> Void) -> Void
 //       ends: number[][]
 //       initBaseline: number
 //   }
-// Exposed for the boxplot View (deferred stage) — the BoxPath custom shape reads `ends` (the 4 body
+// Exposed for BoxplotView — the BoxPath custom shape reads `ends` (the 4 body
 // corners + whisker/median line endpoints) and `initBaseline`. Stored via `data.setItemLayout`.
 public struct BoxplotItemLayout {
     public var ends: [[Double]]
@@ -86,8 +84,8 @@ public func boxplotLayout(_ ecModel: GlobalModel) {
             let seriesIndex = Int(seriesModel.seriesIndex)
             layoutSingleSeries(
                 seriesModel,
-                baseResult.boxOffsetList[seriesIndex]!,
-                baseResult.boxWidthList[seriesIndex]!
+                baseResult.boxOffsetList[seriesIndex] ?? 0,
+                baseResult.boxWidthList[seriesIndex] ?? 0
             )
         }
     }
@@ -124,20 +122,11 @@ private func calculateBase(_ baseAxis: Axis, _ seriesCount: Double) -> BaseCalcu
     eachSeriesOnAxisOnKey(baseAxis, makeAxisStatKey(SERIES_TYPE_BOXPLOT)) { seriesModel in
         // let boxWidthBound = seriesModel.get('boxWidth');
         // if (!isArray(boxWidthBound)) { boxWidthBound = [boxWidthBound, boxWidthBound]; }
-        var boxWidthBound: [Any?]
         let raw = seriesModel.get("boxWidth")
-        if let arr = raw as? [Any?] {
-            boxWidthBound = arr
-        }
-        else if let arr = raw as? [Any] {
-            boxWidthBound = arr.map { $0 as Any? }
-        }
-        else {
-            boxWidthBound = [raw, raw]
-        }
+        let boxWidthBound: [Any?] = (raw as? [Any]) ?? [raw, raw]
         boundList[Int(seriesModel.seriesIndex)] = [
-            parsePercentOr0(boxWidthBound[0], bandWidth),
-            parsePercentOr0(boxWidthBound[1], bandWidth)
+            parsePercentOr0(boxWidthBound.count > 0 ? boxWidthBound[0] : nil, bandWidth),
+            parsePercentOr0(boxWidthBound.count > 1 ? boxWidthBound[1] : nil, bandWidth)
         ]
     }
 
@@ -169,7 +158,7 @@ private func calculateBase(_ baseAxis: Axis, _ seriesCount: Double) -> BaseCalcu
 private func layoutSingleSeries(_ seriesModel: BoxplotSeriesModel, _ offset: Double, _ boxWidth: Double) {
     // upstream `const coordSys = seriesModel.coordinateSystem;` narrowed to the concrete Cartesian2D
     //   (the base `coordinateSystem` is `Any?` in the port).
-    let coordSys = seriesModel.coordinateSystem as! Cartesian2D
+    guard let coordSys = seriesModel.coordinateSystem as? Cartesian2D else { return }
     let data = seriesModel.getData()
     let halfWidth = boxWidth / 2
     let cDimIdx = seriesModel.getWhiskerBoxesLayout() == "horizontal" ? 0 : 1
@@ -185,7 +174,7 @@ private func layoutSingleSeries(_ seriesModel: BoxplotSeriesModel, _ offset: Dou
     // upstream nested functions (defined after the loop in the source, but hoisted in JS). Ported as
     //   nested funcs capturing `data`, `coordSys`, `cDimIdx`, `vDimIdx`, `offset`, `halfWidth`.
     func getPoint(_ axisDimVal: Double, _ dim: String, _ dataIndex: Int) -> [Double] {
-        let val = boxplotToNumber(data.get(dim, dataIndex))
+        let val = number.numberOrNaN(data.get(dim, dataIndex))
         var p: [Any] = [0, 0]
         p[cDimIdx] = axisDimVal
         p[vDimIdx] = val
@@ -225,7 +214,7 @@ private func layoutSingleSeries(_ seriesModel: BoxplotSeriesModel, _ offset: Dou
     }
 
     for dataIndex in 0..<data.count() {
-        let axisDimVal = boxplotToNumber(data.get(cDim!, dataIndex))
+        let axisDimVal = number.numberOrNaN(data.get(cDim!, dataIndex))
 
         let median = getPoint(axisDimVal, vDims[2], dataIndex)
         let end1 = getPoint(axisDimVal, vDims[0], dataIndex)
@@ -277,52 +266,9 @@ public func registerBoxplotAxisHandlers(_ registers: EChartsExtensionInstallRegi
 // local port helpers (NOT in upstream boxplotLayout.ts).
 // ============================================================================
 
-// `data.get(...)` returns `ParsedValue` (Any); boxplot's 5-number data is stored as `Double`. Mirrors
-//   the upstream `as number` numeric coercions in `layoutSingleSeries`/`getPoint`.
-private func boxplotToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}
-
 // upstream `parsePercent(boxWidthBound[i], bandWidth) || 0`: JS `x || 0` collapses a falsy result
 //   (0 or NaN) to 0. `parsePercent` returns a `number`; map NaN -> 0 (0 is already 0).
 private func parsePercentOr0(_ option: Any?, _ percentBase: Double) -> Double {
     let p = number.parsePercent(option, percentBase)
     return p.isNaN ? 0 : p
-}
-
-
-// ============================================================================
-// TODO: stubs for `chart/helper/axisSnippets.ts` (PREREQ, not yet ported). Mirror the
-//   upstream one-liners so this file compiles; remove them and import the real symbols from
-//   chart/helper/axisSnippets.swift when it lands (as barGrid.swift / barCommon.swift do for their stubs).
-//
-//   export function makeAxisStatKey(seriesType): AxisStatKey
-//   export function createMetricsNonOrdinalLinearPositiveMinGap(axis): AxisStatMetrics
-//   export function createBandWidthBasedAxisContainShapeHandler(axisStatKey): AxisContainShapeHandler
-// ============================================================================
-
-private func makeAxisStatKey(_ seriesType: ComponentSubType) -> AxisStatKey {
-    return seriesType + AXIS_STAT_KEY_DELIMITER
-}
-
-private func createMetricsNonOrdinalLinearPositiveMinGap(_ axis: Axis) -> AxisStatMetrics? {
-    registerMetricImplLiPosMinGap()
-    return AxisStatMetrics(
-        // non-category scale do not use `liPosMinGap` to calculate `bandWidth`.
-        liPosMinGap: !helper.isOrdinalScale(axis.scale)
-    )
-}
-
-private func createBandWidthBasedAxisContainShapeHandler(_ axisStatKey: AxisStatKey) -> AxisContainShapeHandler {
-    // [AXIS_CONTAIN_SHAPE_COMMON_STRATEGY]: expand `Scale` extent by half bandWidth.
-    return { axis, ecModel in
-        let bandWidthResult = calcBandWidth(axis, CalculateBandWidthOpt(fromStat: CalculateBandWidthOpt.FromStat(key: axisStatKey)))
-        if number.isNullableNumberFinite(bandWidthResult.w2) {
-            return [-bandWidthResult.w2 / 2, bandWidthResult.w2 / 2]
-        }
-        return nil
-    }
 }

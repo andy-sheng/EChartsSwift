@@ -21,8 +21,7 @@
 import Foundation
 import ZRenderKit
 
-// import { EChartsExtensionInstallRegisters } from '../../extension';   -> note: registers/install
-//   boilerplate deferred to the Orchestrate driver (see `install` note at the bottom).
+// import { EChartsExtensionInstallRegisters } from '../../extension';   -> not used, see `install` at the bottom.
 // import ComponentView from '../../view/Component';                     -> `ComponentView` (view/ComponentView.swift).
 // import GridModel from '../../coord/cartesian/GridModel';              -> `GridModel` (coord/cartesian/GridModel.swift).
 // import GlobalModel from '../../model/Global';                         -> `GlobalModel` (model/Global.swift).
@@ -33,7 +32,7 @@ import ZRenderKit
 // import axisModelCreator from '../../coord/axisModelCreator';          -> `axisModelCreator` (coord/axisModelCreator.swift).
 // import Grid from '../../coord/cartesian/Grid';                        -> `Grid` (coord/cartesian/Grid.swift).
 // import {CartesianXAxisView, CartesianYAxisView} from '../axis/CartesianAxisView';
-//   -> sibling `CartesianXAxisView` / `CartesianYAxisView` (component/axis/CartesianAxisView.swift).
+//   -> component/axis/CartesianAxisView.swift.
 
 // Grid view
 // CONVENTIONS §2/§4: reference type extending the reference `ComponentView` -> `final class`.
@@ -54,7 +53,7 @@ public final class GridView: ComponentView {
 
         self.group.removeAll()
         // if (gridModel.get('show')) {
-        if truthy(gridModel.get("show")) {
+        if number.jsTruthy(gridModel.get("show")) {
             // style: defaults({ fill: gridModel.get('backgroundColor') }, gridModel.getItemStyle())
             // upstream `defaults({fill}, ...)` merges into a dynamic style object which the
             //   Rect consumes directly. Here the merge is done on the `[String: Any]` bag, then bridged
@@ -91,34 +90,10 @@ public final class GridView: ComponentView {
 
 }
 
-// JS truthiness of the dynamic `gridModel.get('show')` value (Any?): nil/false/0/""/NaN -> false,
-// everything else -> true. Modeled explicitly per CONVENTIONS §6 (the `show` option is a Bool, but
-// the getter is dynamically typed).
-private func truthy(_ value: Any?) -> Bool {
-    switch value {
-    case .none:
-        return false
-    case .some(let v):
-        if let b = v as? Bool { return b }
-        if let d = v as? Double { return d != 0 && !d.isNaN }
-        if let s = v as? String { return !s.isEmpty }
-        return true
-    }
-}
-
 // const extraOption: CartesianAxisOption = { /* gridIndex: 0, gridId: '', */ offset: 0 };
-// `extraOption` feeds `axisModelCreator` inside `install` below; both are registration
-//   wiring, deferred to the Orchestrate driver. Preserved as commented source for the diffable
-//   surface:
-//     let extraOption: [String: Any] = ["offset": 0.0]
 
 // export function install(registers: EChartsExtensionInstallRegisters) { ... }
-// registration boilerplate (registerComponentView/registerComponentModel/
-//   registerCoordinateSystem('cartesian2d', Grid), axisModelCreator for 'x'/'y', the
-//   CartesianXAxisView/CartesianYAxisView view registration, and the grid preprocessor that injects
-//   `option.grid = {}` when xAxis+yAxis are present) lives in the driver (`core/ECharts.swift`), not
-//   this render-layer file. Preserved as commented source for the diffable surface:
-//
+// The registration lives in core/ECharts.swift:
 //     export function install(registers) {
 //         registers.registerComponentView(GridView);
 //         registers.registerComponentModel(GridModel);

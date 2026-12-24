@@ -25,15 +25,12 @@ import ZRenderKit
 // import { HashMap } from 'zrender/src/core/util';                      -> [String: T] (a `HashMap` shim also exists in util/modelUtil.swift)
 // import { Group } from '../../util/graphic';                           -> Group (ZRenderKit)
 // import { Region } from './Region';                                    -> Region (coord/geo/Region.swift)
-//
-// `Region` (coord/geo/Region.swift) is ported — it is the geo region primitive that a
-//   `GeoResource.load` yields (drawn as filled polygon rings). It is referenced structurally below.
 
 // upstream: export type GeoSVGSourceInput = string | Document | SVGElement;
-//   `Document`/`SVGElement` are DOM types (SVG-map path, deferred per the phase brief) -> erased to `Any`.
+//   `Document`/`SVGElement` are DOM types -> erased to `Any`.
 public typealias GeoSVGSourceInput = Any
 // upstream: export type GeoJSONSourceInput = string | GeoJSON | GeoJSONCompressed;
-//   union erased to `Any` (dynamic source blob; narrowed by the loader once parseGeoJson lands).
+//   union erased to `Any` (dynamic source blob; narrowed by GeoJSONResource / parseGeoJson).
 public typealias GeoJSONSourceInput = Any
 
 // upstream: export interface NameMap { [regionName: string]: string }
@@ -131,7 +128,7 @@ public struct GeoJSONFeature {
 // Swift has no anonymous tagged union. The GeoJSON geometry variants are discriminated by
 //   their `type` string field at parse time (`parseGeoJson`, coord/geo/parseGeoJson.swift). Modeled as a dynamic
 //   `[String: Any]` bag (the `GeoJSONFeature.geometry` field). The concrete per-variant shapes are kept
-//   below as documented comments (coordinates typings preserved) so the future parser can switch on `type`:
+//   below as documented comments (coordinates typings preserved), `parseGeoJson` switches on `type`:
 //
 //   interface GeoJSONGeometryPoint                 { type: 'Point';           coordinates: number[]; }          -> coordinates: [Double]
 //   interface GeoJSONGeometryMultiPoint            { type: 'MultiPoint';      coordinates: number[][]; }        -> coordinates: [[Double]]
@@ -145,12 +142,11 @@ public struct GeoJSONFeature {
 //   interface GeoJSONGeometryMultiPolygonCompressed{ type: 'MultiPolygon';    coordinates: string[][]; encodeOffsets: number[][][]; }
 //   // interface GeoJSONGeometryGeometryCollection { type: 'GeometryCollection'; geometries: GeoJSONGeometry[]; } // not supported yet
 //
-// `GeoJSONGeometry` is ALREADY declared in coord/geo/Region.swift (forward-hoisted before
-//   geoTypes landed) as a class-based protocol (`GeoJSONPolygonGeometry` / `GeoJSONLineStringGeometry`
-//   conform) — that is the PARSED geometry contract used by `parseGeoJSON` / `GeoJSONRegion`, NOT the raw
-//   GeoJSON JSON union above. To avoid a redeclaration collision, it is NOT re-emitted here. The raw JSON
+// `GeoJSONGeometry` is declared in coord/geo/Region.swift as a class-based protocol
+//   (`GeoJSONPolygonGeometry` / `GeoJSONLineStringGeometry` conform) — that is the PARSED geometry contract
+//   used by `parseGeoJSON` / `GeoJSONRegion`, NOT the raw GeoJSON JSON union above. The raw JSON
 //   union (this upstream type) is consumed as a dynamic `[String: Any]` bag (see `GeoJSONFeature.geometry`).
-//   Consolidate ownership here once Region.swift is re-pointed. The compressed union is likewise a raw bag:
+//   The compressed union is likewise a raw bag:
 public typealias GeoJSONGeometryCompressed = [String: Any]
 
 // upstream:
@@ -159,10 +155,7 @@ public typealias GeoJSONGeometryCompressed = [String: Any]
 //     load(nameMap, nameProperty): { boundingRect; regions; regionsMap; };
 // }
 //   `type` is a string discriminant ('geoJSON' | 'geoSVG'). The `load` result triple (`GeoResourceLoadResult`)
-//   is ALREADY declared in coord/geo/GeoJSONResource.swift (forward-hoisted before geoTypes landed; its
-//   `regionsMap` is `HashMap<Region>`), so it is NOT re-emitted here — this protocol references it.
-//   NOTE: signature matches the existing implementer `GeoJSONResource` (nameMap / nameProperty are Optional
-//   there, per the upstream "can be null/undefined" doc-comments on `GeoJSONResource.load`).
+//   is declared in coord/geo/GeoJSONResource.swift (its `regionsMap` is `HashMap<Region>`).
 public protocol GeoResource: AnyObject {
     var type: String { get }                // 'geoJSON' | 'geoSVG'
     func load(_ nameMap: NameMap?, _ nameProperty: String?) -> GeoResourceLoadResult
@@ -170,8 +163,7 @@ public protocol GeoResource: AnyObject {
 
 // upstream:
 // export interface GeoSVGGraphicRoot extends Group { isGeoSVGGraphicRoot: boolean; }
-//   SVG-map path deferred per the phase brief. Group is a `final class` (ZRenderKit); adding a
-//   stored `isGeoSVGGraphicRoot` flag requires a subclass. Modeled as a protocol contract for now.
+//   Modeled as a protocol; `GeoSVGGraphicRootGroup` (coord/geo/GeoSVGResource.swift) conforms.
 public protocol GeoSVGGraphicRoot: AnyObject {
     var isGeoSVGGraphicRoot: Bool { get set }
 }
@@ -208,9 +200,5 @@ public protocol ProjectionStream: AnyObject {
 //     stream?(outStream: ProjectionStream): ProjectionStream
 // }
 //
-// `GeoProjection` is ALREADY declared in coord/geo/Region.swift (forward-hoisted before geoTypes
-//   landed) with a MINIMAL shape — `func project(_ point: [Double]) -> [Double]?` (Optional return; no
-//   `unproject` / `stream`) — because `Region.updateBBoxFromPoints` needs it and relies on the null-point
-//   guard. To avoid a redeclaration collision it is NOT re-emitted here. Consolidate the full upstream
-//   contract (add `unproject` + the optional `stream(_:)` returning `ProjectionStream?`, and widen `project`
-//   to non-optional per upstream) into THIS file once Region.swift's usage is reconciled.
+// `GeoProjection` is declared in coord/geo/Region.swift. `project` / `unproject` return an Optional there,
+//   because a projection may have no point for the input.

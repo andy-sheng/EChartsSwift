@@ -35,21 +35,10 @@
 import Foundation
 import ZRenderKit
 
-// JS truthiness for the dynamic `axisLabel.inside` option (nil/false/0/"" are falsy).
-private func legacyContainLabelTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
 // upstream: function layOutGridByContainLabel(axesList: Axis2D[], gridRect: LayoutRect): void
 func layOutGridByContainLabel(_ axesList: [Axis2D], _ gridRect: LayoutRect) {
     util.each(axesList) { axis, _ in
-        if !legacyContainLabelTruthy(axis.model.get(["axisLabel", "inside"])) {
+        if !number.jsTruthy(axis.model.get(["axisLabel", "inside"])) {
             if let labelUnionRect = axisHelper.estimateLabelUnionRect(axis) {
                 // upstream: const dim = axis.isHorizontal() ? 'height' : 'width';
                 let dimSizeBase = axis.isHorizontal() ? labelUnionRect.height : labelUnionRect.width

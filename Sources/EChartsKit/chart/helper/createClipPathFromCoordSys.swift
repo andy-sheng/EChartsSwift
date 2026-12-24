@@ -24,16 +24,15 @@ import ZRenderKit
 // upstream:
 // import * as graphic from '../../util/graphic';
 //   -> `graphic.Rect` / `graphic.Sector` / `graphic.Path` are re-exports of the zrender shapes, so
-//      ZRenderKit `Rect` / `Sector` / `Path` are used directly. `graphic.initProps` (a re-export of
-//      `animation/basicTransition.initProps`) is ported and is applied in `createGridClipPath`
-//      below.
+//      ZRenderKit `Rect` / `Sector` / `Path` are used directly. `graphic.initProps` ->
+//      `initProps` (animation/basicTransition.swift).
 // import {round} from '../../util/number';                        -> `number.round` (util/number.swift)
 // import SeriesModel from '../../model/Series';                   -> `SeriesModel` (this module)
 // import { NullUndefined, SeriesOption } from '../../util/types';
 //   -> `NullUndefined` collapses to Optional (CONVENTIONS §6); `SeriesOption` is only used to
 //      parametrize `SeriesModel<...>`, which is non-generic here (see `SeriesModelWithLineWidth`).
 // import type Cartesian2D from '../../coord/cartesian/Cartesian2D'; -> `Cartesian2D` (this module)
-// import type Polar from '../../coord/polar/Polar';                 -> coord/polar/Polar.swift (ported; the polar branch here is still deferred — see below).
+// import type Polar from '../../coord/polar/Polar';                 -> coord/polar/Polar.swift
 // import { CoordinateSystem, CoordinateSystemClipArea } from '../../coord/CoordinateSystem';
 //   -> `CoordinateSystem` / `CoordinateSystemClipArea` (coord/CoordinateSystem.swift)
 // import { assert, isFunction } from 'zrender/src/core/util';      -> `util.assert` / `util.isFunction`
@@ -108,8 +107,11 @@ public func createGridClipPath(
 
         // upstream:
         //   const duringCb = isFunction(during) ? (percent) => { during(percent, clipPath); } : null;
+        // Weak: the clip path owns the animator that stores this callback.
         let duringCb: ((Double) -> Void)? = util.isFunction(during)
-            ? { percent in during!(percent, clipPath) }
+            ? { [weak clipPath] percent in
+                if let clipPath = clipPath { during!(percent, clipPath) }
+            }
             : nil
 
         // upstream:
@@ -239,7 +241,7 @@ public func createCoordSysClipAreaSimply(
     let coordSys = seriesModel.coordinateSystem as? CoordinateSystem
 
     // upstream: seriesModel.get('clip', true) — default `clip: true`; used in a boolean `&&`.
-    let clip = (seriesModel.get("clip", true) as? Bool) ?? false
+    let clip = number.jsTruthy(seriesModel.get("clip", true))
 
     // upstream: (!coordSys.shouldClip || coordSys.shouldClip())
     //   `shouldClip` is optional; our protocol default returns nil. `!coordSys.shouldClip` (method
@@ -250,12 +252,6 @@ public func createCoordSysClipAreaSimply(
        (coordSys.shouldClip() ?? true) {
         // PENDING make `0.1` configurable, for example, `clipTolerance`?
         // upstream: return coordSys.getArea && coordSys.getArea(.1);
-        // POTENTIAL-BUG: `getArea` is an optional coord-sys method whose default returns nil, and (per the
-        //   note in Cartesian2D.getArea) the concrete `Cartesian2D.getArea` does NOT satisfy the
-        //   protocol witness (covariant `Cartesian2DArea` return vs the protocol's `CoordinateSystemClipArea?`
-        //   existential — Swift does not accept a covariant return as a witness), so this protocol-dispatched
-        //   call currently yields `nil` for cartesian2d. Fix requires unifying the `getArea` witness in
-        //   coord/cartesian/Cartesian2D.swift (out of this file's scope).
         return coordSys.getArea(0.1)
     }
     return nil

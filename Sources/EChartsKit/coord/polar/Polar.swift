@@ -30,7 +30,7 @@ import ZRenderKit
 //       `PolarModel` (a `ComponentModel` conforming to `CoordinateSystemHostModel`, so
 //       `.coordinateSystem: CoordinateSystemMaster?`).
 //   import { CoordinateSystem, CoordinateSystemMaster, CoordinateSystemClipArea } from '../CoordinateSystem';
-//       -> coord/CoordinateSystem.swift. See the CoordinateSystem-drop note on the class below.
+//       -> coord/CoordinateSystem.swift.
 //   import GlobalModel from '../../model/Global';                      -> GlobalModel.
 //   import { ParsedModelFinder, ParsedModelFinderKnown } from '../../util/model';
 //       -> ParsedModelFinder / ParsedModelFinderKnown (`[String: Any]`, util/modelUtil.swift).
@@ -44,13 +44,7 @@ public let polarDimensions: [DimensionName] = ["radius", "angle"]
 //   interface Polar { update(ecModel: GlobalModel, api: ExtensionAPI): void }
 //   class Polar implements CoordinateSystem, CoordinateSystemMaster { ... }
 //
-//   Reference type → `public final class`. Conforms to `CoordinateSystemMaster` only (dropping the
-//   `CoordinateSystem` conformance) for the same reason as Radar: Polar's `dataToPoint(data, clamp?,
-//   out?)` / `pointToData(point, clamp?, out?)` carry polar-specific signatures that do NOT match the
-//   `CoordinateSystem` protocol requirements (`dataToPoint(data, opt?)` / `pointToData(point, opt?)`),
-//   and every use site holds the concrete `Polar` type (PolarModel.coordinateSystem `as? Polar`,
-//   series `coordinateSystem as? Polar`). The polar-specific converters are therefore plain concrete
-//   methods. `CoordinateSystemMaster` is what the coord-sys registry/axisPointer needs.
+//   Reference type → `public final class`. The conformance to `CoordinateSystem` is at the end of the file.
 //
 //   The `interface Polar { update(...) }` declaration merges an `update` method that upstream attaches
 //   per-instance via `polarCreator` (`polar.update = updatePolarScale`). Swift can not rebind a method,
@@ -91,12 +85,15 @@ public final class Polar: CoordinateSystemMaster {
     public var axisPointerEnabled: Bool? = true
 
     // upstream: model: PolarModel;
-    //   The protocol requirement is `ComponentModel?`. Swift does not allow a mutable property with the
-    //   narrower `PolarModel!` type to witness it covariantly; doing so silently selected the protocol
-    //   extension's nil-returning default whenever Polar was used as `CoordinateSystemMaster`, which made
-    //   upstream axis-pointer collection skip every polar coordinate system. Keep the existential slot
-    //   at the protocol's exact type, just as Grid/Single do; polarCreator still injects a PolarModel.
-    public var model: ComponentModel?
+    //   Injected outside (by polarCreator). note: `PolarModel` is ported (coord/polar/PolarModel.swift).
+    // PROTOCOL-WITNESS: `CoordinateSystemMaster.model` is a `ComponentModel?`. A property of the type
+    //   `PolarModel!` does not witness it, and `coordSys.model` read through the protocol would be nil.
+    // note (ownership, PORTING §17): weak. The model owns the coordinate system.
+    private weak var _polarModel: PolarModel!
+    public var model: ComponentModel? {
+        get { return self._polarModel }
+        set { self._polarModel = newValue as? PolarModel }
+    }
 
     // upstream: boxCoordinateSystem?: CoordinateSystem  (CoordinateSystemMaster requirement).
     //   Not used by Polar; satisfies the protocol (upstream leaves it unset → undefined).
@@ -135,6 +132,9 @@ public final class Polar: CoordinateSystemMaster {
         return self._radiusAxis.contain(coord[0])
             && self._angleAxis.contain(coord[1])
     }
+
+    // upstream does not define the optional `getRect` for this coordinate system.
+    public func getRect() -> RectLike? { nil }
 
     /**
      * If contain data
@@ -468,3 +468,42 @@ public final class PolarArea: CoordinateSystemClipArea {
 }
 
 // export default Polar;  -> `public final class Polar` above.
+
+// The witnesses of `CoordinateSystem`. They forward to the typed members above, whose signatures or result types
+//   do not match the protocol: without them a call through the protocol would reach its nil default.
+extension Polar: CoordinateSystem {
+
+    public func dataToPoint(_ data: CoordinateSystemDataCoord, _ opt: Any?) -> [Double] {
+        return self.dataToPoint((data as? [ScaleDataValue]) ?? [], opt as? Bool)
+    }
+    public func pointToData(_ point: [Double], _ opt: Any?) -> Any? {
+        let result: [Double] = self.pointToData(point, opt as? Bool)
+        return result
+    }
+    @_disfavoredOverload
+    public func getAxis(_ dim: DimensionName?) -> Axis? {
+        let axis: Axis = self.getAxis(dim ?? "angle")
+        return axis
+    }
+    @_disfavoredOverload
+    public func getBaseAxis() -> Axis? {
+        let axis: Axis = self.getBaseAxis()
+        return axis
+    }
+    @_disfavoredOverload
+    public func getOtherAxis(_ axis: Axis) -> Axis? {
+        let other: Axis = self.getOtherAxis(axis)
+        return other
+    }
+    @_disfavoredOverload
+    public func getAxesByScale(_ scaleType: String) -> [Axis]? {
+        let axes: [Axis] = self.getAxesByScale(scaleType)
+        return axes
+    }
+    // Upstream `getArea()` of polar takes no tolerance.
+    @_disfavoredOverload
+    public func getArea(_ tolerance: Double?) -> CoordinateSystemClipArea? {
+        let area: PolarArea = self.getArea()
+        return area
+    }
+}

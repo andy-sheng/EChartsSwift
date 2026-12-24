@@ -209,9 +209,9 @@ func makeDefaultEncode(_ seriesModel: ParallelSeriesModel) -> OptionEncode? {
     //     'parallel', seriesModel.get('parallelIndex')
     // ) as ParallelModel;
     // note (CONVENTIONS trap 1): `parallelIndex` is stored as a bare `Int` in defaultOption, so it is
-    //   read through `numOpt` (never a bare `as? Double`, which would silently drop the Int).
+    //   read through `number.optionNumber` (never a bare `as? Double`, which would silently drop the Int).
     let parallelModel = seriesModel.ecModel?.getComponent(
-        "parallel", numOpt(seriesModel.get("parallelIndex"))
+        "parallel", number.optionNumber(seriesModel.get("parallelIndex"))
     ) as? ParallelModel
     // if (!parallelModel) { return; }
     guard let parallelModel = parallelModel else {
@@ -238,12 +238,3 @@ func convertDimNameToNumber(_ dimName: DimensionName) -> Double {
 }
 
 // export default ParallelSeriesModel;  -> `open class ParallelSeriesModel` above.
-
-// INT-vs-DOUBLE option reader (CONVENTIONS trap 1): `[String: Any]` option bags store numbers as bare
-// `Int`/`Double`/`NSNumber`; a plain `as? Double` silently drops an Int. Not an upstream symbol.
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}

@@ -22,58 +22,19 @@ import Foundation
 import ZRenderKit
 
 // ============================================================================================
-// SCOPE — STATIC SUBSET per CONVENTIONS §5 + the custom-port brief.
-//
-// This file faithfully ports the STATIC core of CustomView.ts:
-//   - `render` (the per-datum renderItem dispatch) — the enter/update/leave DIFF via `data.diff(oldData)`
-//     is now ported (per-datum graphic els are reused across renders; see the render note), including
-//     the real `applyLeaveTransition` leave path.
-//   - `createEl` + the per-type graphic-element builders (group/rect/circle/ring/sector/arc/
-//     polygon/polyline/line/bezierCurve/text/image/compoundPath; `path` SVG-data building deferred).
-//   - `updateElNormal` STATIC parts — apply shape + style + transform (x/y/rotation/scale) + z2.
-//   - `makeRenderItem` — the render-item `api` (value/coord/size/style/visual/font/getWidth/…) and
-//     `params`, plus the coord-system dispatch via the ported `prepareCustoms`.
-//   - `mergeChildren` group building.
-//
-// ALSO PORTED (was deferred in earlier waves — do NOT grep this file for a stale "deferred" claim):
-//   - the transition machinery is WIRED: `applyUpdateTransition` / `applyLeaveTransition`
-//     (animation/customGraphicTransition.swift) + `applyKeyframeAnimation` /
-//     `stopPreviousKeyframeAnimationAndRestore` (animation/customGraphicKeyframeAnimation.swift).
-//     The element's typed value-struct `shape` / `style` are re-applied right after
-//     `applyUpdateTransition` (see `applyTypedShapeAndStyle`'s FRAMEWORK GAP note), since the generic
-//     `attr(dict)` seam can only carry the animatable numeric/colour keys.
-//   - the top-level enter/update/leave DIFF (`data.diff(oldData)`) is PORTED in `render` (per-datum
-//     graphic els are reused across renders — the reset-on-update fix).
-//   - emphasis/blur/select STATES: `updateElOnState` / `setDefaultStateProxy` / `toggleHoverEmphasis`
-//     are ported (util/states is present) AND the per-state application loop that CALLS `updateElOnState`
-//     (the `for (STATES)` walk + `retrieveStateOption` + `updateZForEachState` per-state z2) is WIRED.
-//
-// DEFERRED (each marked // note at its site):
-//   - MORPH (universalTransition / morphPath).
-//   - the GROUP-CHILD by-name diff (`diffGroupChildren` / DataDiffer child-diff) — `mergeChildren`
-//     still rebuilds a group's children by index each render.
-//   - group-level `createClipPath` and the remaining Polar-specific clip nuances. Per-element
-//     `doCreateOrUpdateClipPath`, including enter/update transitions and `during`, is wired.
-//   - the complete legacy ec4 style compat remains deferred, but the normal-state `api.style()` label
-//     bridge is wired (legacy text fields are converted to attached textContent/textConfig).
-//   - `attachTextContent` / rich-label nuance — only basic `textContent` (a plain text child) is wired.
-//   - decal pattern (`createOrUpdatePatternFromDecal`) is WIRED in `updateElNormal`; universal
-//     transition and the incremental hover-layer stay deferred.
-//
-// upstream imports (Swift mapping / deferral):
+// upstream imports (Swift mapping):
 //   import { hasOwn, assert, isString, retrieve2, retrieve3, defaults, each, indexOf, map }
 //       from 'zrender/src/core/util';                                -> `util.*` (ZRenderKit).
-//   import * as graphicUtil from '../../util/graphic';               -> concrete ZRenderKit shapes;
-//       `graphicUtil.makePath` / `getShapeClass` NOT ported (see `createEl`).
-//   import { setDefaultStateProxy, toggleHoverEmphasis } from '../../util/states';  -> `states.*`
-//       (util/states.swift); both wired (updateElOnState + doCreateOrUpdateElOnDataIndex).
-//   import * as labelStyleHelper from '../../label/labelStyle';      -> `labelStyle` (label/labelStyle.swift); getFont wired in `font`.
+//   import * as graphicUtil from '../../util/graphic';               -> concrete ZRenderKit shapes and
+//       util/graphic.swift.
+//   import { setDefaultStateProxy, toggleHoverEmphasis } from '../../util/states';  -> `states.*`.
+//   import * as labelStyleHelper from '../../label/labelStyle';      -> `labelStyle` (label/labelStyle.swift).
 //   import { getDefaultLabel } from '../helper/labelHelper';         -> `labelHelper.getDefaultLabel` (label/labelHelper.swift).
 //   import { ...computeBarLayoutForCustomSeries } from '../../layout/barGrid';  -> layout/barGrid.swift.
-//   import DataDiffer from '../../data/DataDiffer';                  -> DEFERRED (child diff).
+//   import DataDiffer from '../../data/DataDiffer';                  -> `DataDiffer`.
 //   import Model from '../../model/Model';                           -> `Model`.
 //   import ChartView from '../../view/Chart';                        -> `ChartView` (view/Chart.swift).
-//   import { createClipPath } from '../helper/createClipPathFromCoordSys';  -> DEFERRED (group clip).
+//   import { createClipPath } from '../helper/createClipPathFromCoordSys';  -> `createClipPath`.
 //   import ...types... from '../../util/types';                      -> util/types.swift.
 //   import Element, { ElementTextConfig } from 'zrender/src/Element'; -> ZRenderKit `Element` / `ElementTextConfig`.
 //   import prepareCartesian2d from '../../coord/cartesian/prepareCustom';  -> `cartesian2dPrepareCustom`.
@@ -90,25 +51,20 @@ import ZRenderKit
 //   import { RectLike } from 'zrender/src/core/BoundingRect';        -> ZRenderKit `RectLike`.
 //   import Path, { PathStyleProps } from 'zrender/src/graphic/Path'; -> ZRenderKit `Path` / `PathStyleProps`.
 //   import { TextStyleProps } from 'zrender/src/graphic/Text';       -> ZRenderKit `TextStyleProps`.
-//   import { ...styleCompat... } from '../../util/styleCompat';      -> DEFERRED (ec4 compat not ported).
-//   import { ItemStyleProps } from '../../model/mixin/itemStyle';    -> DEFERRED (deprecated api.style).
+//   import { convertToEC4StyleForCustomSerise, isEC4CompatibleStyle, convertFromEC4CompatibleStyle,
+//       LegacyStyleProps, warnDeprecated } from '../../util/styleCompat';  -> util/styleCompat.swift.
+//   import { ItemStyleProps } from '../../model/mixin/itemStyle';    -> `ItemStyleProps`.
 //   import { throwError } from '../../util/log';                     -> `log.error` (util/log.swift).
-//   import { createOrUpdatePatternFromDecal } from '../../util/decal';  -> `createOrUpdatePatternFromDecal`
-//       (util/decal.swift) — a bare top-level func; wired in `updateElNormal`.
-//   import CustomSeriesModel, { ...many types... } from './CustomSeries';
-//       -> sibling `CustomSeries.swift` (CustomSeriesModel + the render-item api/param types +
-//          `customInnerStore`). Referenced; see the integration contract note near `makeRenderItem`.
+//   import { createOrUpdatePatternFromDecal } from '../../util/decal';  -> util/decal.swift.
+//   import CustomSeriesModel, { ...many types... } from './CustomSeries';  -> `CustomSeries.swift`.
 //   import { PatternObject } from 'zrender/src/graphic/Pattern';     -> ZRenderKit `Pattern`.
 //   import { applyLeaveTransition, applyUpdateTransition, ElementRootTransitionProp }
-//       from '../../animation/customGraphicTransition';              -> `applyLeaveTransition` /
-//       `applyUpdateTransition` (animation/customGraphicTransition.swift), bare top-level funcs.
+//       from '../../animation/customGraphicTransition';              -> animation/customGraphicTransition.swift.
 //   import { applyKeyframeAnimation, stopPreviousKeyframeAnimationAndRestore }
-//       from '../../animation/customGraphicKeyframeAnimation';       -> `applyKeyframeAnimation` /
-//       `stopPreviousKeyframeAnimationAndRestore` (animation/customGraphicKeyframeAnimation.swift),
-//       bare top-level funcs; both wired in `updateElNormal`.
+//       from '../../animation/customGraphicKeyframeAnimation';       -> animation/customGraphicKeyframeAnimation.swift.
 //   import type SeriesModel from '../../model/Series';               -> `SeriesModel`.
 //   import { getCustomSeries } from './customSeriesRegister';        -> `getCustomSeries` (subType fallback in makeRenderItem).
-//   import tokens from '../../visual/tokens';                        -> DEFERRED (used only in api.style).
+//   import tokens from '../../visual/tokens';                        -> `tokens`.
 //   import { getIncrementalId } from '../../util/model';             -> `model.getIncrementalId`.
 // ============================================================================================
 
@@ -147,10 +103,12 @@ private let DEFAULT_TRANSITION: [String] = ["x", "y"]
 private let GROUP_DIFF_PREFIX = "e\u{0}\u{0}"
 
 // upstream: type AttachedTxInfo = { isLegacy; normal/emphasis/blur/select: { cfg; conOpt } }
-//   Attached-text config carrier passed through the create/update pipeline. Basic-text subset only.
+//   Attached-text config carrier passed through the create/update pipeline.
 final class AttachedTxInfoState {
     var cfg: ElementTextConfig?
     var conOpt: Any?   // upstream: CustomElementOption | false | CustomElementOptionOnState
+    // Not in upstream: `conOpt` comes from a style of echarts 4 that has no text.
+    var isConvertedWithoutText = false
     init() {}
 }
 final class AttachedTxInfo {
@@ -186,8 +144,6 @@ private let attachedTxInfoTmp = AttachedTxInfo()
 // upstream: const prepareCustoms: Dictionary<PrepareCustomInfo> = { cartesian2d, geo, single, polar, calendar, matrix }
 //   Each ported `*PrepareCustom` takes a *concrete* coord-system type, so the JS `type`-keyed
 //   dictionary is realized as a switch on the coord-system instance (returns `{coordSys, api}` bag).
-//   cartesian2d's `prepareCustom` (coord/cartesian/cartesian2dPrepareCustom.swift) is now ported;
-//     custom-on-cartesian supplies api.coord/api.size via `cartesian2dPrepareCustom`.
 private func prepareCustoms(_ coordSys: Any?) -> [String: Any]? {
     if let cartesian = coordSys as? Cartesian2D {
         return cartesian2dPrepareCustom(cartesian)
@@ -211,36 +167,54 @@ private func prepareCustoms(_ coordSys: Any?) -> [String: Any]? {
 }
 
 
-// upstream: function isPath(el: Element): el is graphicUtil.Path { return el instanceof graphicUtil.Path; }
-private func isPath(_ el: Element) -> Bool {
-    return el is Path
-}
-// upstream: function isDisplayable(el: Element): el is Displayable { return el instanceof Displayable; }
-private func isDisplayable(_ el: Element) -> Bool {
-    return el is Displayable
-}
-// upstream: function copyElement(sourceEl, targetEl) { ... }
-//   Only reached on el-recreate (the DIFF path), which is DEFERRED here; retained faithfully for
-//   the (rare) same-render recreate.
+// upstream: function copyElement(sourceEl: Element, targetEl: Element)
 private func copyElement(_ sourceEl: Element, _ targetEl: Element) {
     targetEl.copyTransform(sourceEl)
-    if let target = targetEl as? Displayable, let source = sourceEl as? Displayable {
-        // upstream: targetEl.setStyle(sourceEl.style); z/z2/zlevel/invisible/ignore copied.
-        // note (language difference): `Displayable.style` is a typed struct; a generic
-        //   `setStyle(source.style)` across Path/Text/Image variants is not uniformly typed here. Copy
-        //   the scalar display props; the style copy is deferred (recreate path is off the static
-        //   critical path).
-        target.z = source.z
-        target.z2 = source.z2
-        target.zlevel = source.zlevel
-        target.invisible = source.invisible
-        target.ignore = source.ignore
-        // if (isPath(targetEl) && isPath(sourceEl)) { targetEl.setShape(sourceEl.shape); }
-        if let tp = targetEl as? Path, let sp = sourceEl as? Path {
-            _ = tp.setShape(sp.shape)
+    if let targetEl = targetEl as? Displayable, let sourceEl = sourceEl as? Displayable {
+        // upstream: targetEl.setStyle(sourceEl.style);
+        _ = targetEl.attr(["style": ownStyle(sourceEl)])
+        targetEl.z = sourceEl.z
+        targetEl.z2 = sourceEl.z2
+        targetEl.zlevel = sourceEl.zlevel
+        targetEl.invisible = sourceEl.invisible
+        targetEl.ignore = sourceEl.ignore
+        if let targetEl = targetEl as? Path, let shape = (sourceEl as? Path)?.shape {
+            // upstream: targetEl.setShape(sourceEl.shape);
+            // The two may have different shapes. As upstream, the target takes over the properties that both have.
+            // (Upstream also keeps the ones that it does not know, and hands them on to a later element.)
+            _ = targetEl.attr(["shape": shape.animationProps()])
         }
     }
 }
+
+// The own keys of `el.style`. The default values are in the prototype upstream, and are not copied with a style.
+private func ownStyle(_ el: Displayable) -> [String: Any] {
+    let defaultPathStyle: PathStyleProps? = el is Path ? DEFAULT_PATH_STYLE : nil
+    var style: [String: Any] = [:]
+    for key in OWN_STYLE_KEYS {
+        let value = (el.animationGet("style") as? AnimationTarget)?.animationGet(key)
+        let byDefault = defaultPathStyle.map { $0.animationGet(key) } ?? DEFAULT_COMMON_STYLE.animationGet(key)
+        let isDefault = value == nil
+            ? byDefault == nil
+            : byDefault != nil && isPrimitiveStyle(value) && number.jsString(value) == number.jsString(byDefault)
+        if !isDefault { style[key] = value ?? NSNull() }
+    }
+    return style
+}
+private func isPrimitiveStyle(_ value: Any?) -> Bool {
+    return value is String || value is Bool || number.optionNumber(value) != nil
+}
+private let OWN_STYLE_KEYS = [
+    "shadowBlur", "shadowOffsetX", "shadowOffsetY", "shadowColor", "opacity", "blend",
+    "fill", "stroke", "decal", "strokePercent", "strokeNoScale", "fillOpacity", "strokeOpacity",
+    "lineDash", "lineDashOffset", "lineWidth", "lineCap", "lineJoin", "miterLimit", "strokeFirst",
+    "text", "borderDash", "borderDashOffset", "font", "textFont", "fontStyle", "fontWeight", "fontFamily", "fontSize",
+    "align", "verticalAlign", "lineHeight", "width", "height", "tag",
+    "textShadowColor", "textShadowBlur", "textShadowOffsetX", "textShadowOffsetY",
+    "backgroundColor", "padding", "margin", "borderColor", "borderWidth", "borderRadius",
+    "x", "y", "rich", "overflow", "lineOverflow", "ellipsis", "placeholder", "truncateMinChar",
+    "image", "sx", "sy", "sWidth", "sHeight"
+]
 
 // upstream: export default class CustomChartView extends ChartView
 open class CustomChartView: ChartView {
@@ -283,12 +257,8 @@ open class CustomChartView: ChartView {
         }
 
         // upstream: data.diff(oldData).add(...).remove(...).update(...).execute();
-        //   The enter/update/leave DIFF — reuses per-datum graphic els across renders (keyed by data id).
-        //   This is the fix for the reset-on-update bug: a merge-mode setOption now ROUTES matched data
-        //   through the `.update` branch, which passes the EXISTING element to `createOrUpdateItem` so the
-        //   same object is reused (its shape/style/transform re-applied) instead of destroyed + recreated.
-        //   Element identity persists across renders (so any in-flight animation is not restarted, and
-        //   downstream tween/morph machinery — where wired — sees the prior element).
+        //   Reuses the graphic element of each datum across renders (keyed by data id), so a running
+        //   animation is not restarted.
         data.diff(oldData)
             .add { newIdx in
                 // upstream: createOrUpdateItem(api, null, newIdx, renderItem(newIdx, payload), ...);
@@ -314,14 +284,16 @@ open class CustomChartView: ChartView {
             }
             .execute()
 
-        // upstream:
-        //   const clipPath = customSeries.get('clip', true)
-        //       ? createClipPath(customSeries.coordinateSystem, false, customSeries) : null;
-        //   if (clipPath) { group.setClipPath(clipPath); } else { group.removeClipPath(); }
-        // TODO: `createClipPath` IS ported (chart/helper/createClipPathFromCoordSys), but
-        //   wiring the group-level clip for the custom series (its `coordinateSystem` access +
-        //   SeriesModelWithLineWidth conformance, plus the still-deferred Polar clip branch) is not done.
-        //   Static shape rendering does not require it.
+        // Do clipping
+        let clipPath: Path? = number.jsTruthy(customSeries.get("clip", true))
+            ? createClipPath(customSeries.coordinateSystem, false, customSeries)
+            : nil
+        if let clipPath = clipPath {
+            group.setClipPath(clipPath)
+        }
+        else {
+            group.removeClipPath()
+        }
 
         self._data = data
     }
@@ -347,9 +319,7 @@ open class CustomChartView: ChartView {
 
         // upstream: function setIncrementalAndHoverLayer(el) { ... el.incremental = getIncrementalId(...);
         //   el.ensureState('emphasis').hoverLayer = HOVER_LAYER_FOR_INCREMENTAL; }
-        // TODO: requires the incremental hover-layer (`el.incremental` +
-        //   HOVER_LAYER_FOR_INCREMENTAL emphasis state), not ported. The elements are still built +
-        //   collected below.
+        // TODO: neither is set yet, so progressive elements are drawn like ordinary ones.
 
         // upstream: for (let idx = params.start; idx < params.end; idx++) { ... }
         let start = Int(params.start)
@@ -359,31 +329,15 @@ open class CustomChartView: ChartView {
                 nil, nil, idx, renderItem(idx, payload), customSeries, self.group, data
             )
             if let el = el {
-                // el.traverse(setIncrementalAndHoverLayer)  — hover-layer wiring deferred (see above).
+                // el.traverse(setIncrementalAndHoverLayer)  — see the TODO above.
                 progressiveEls.append(el)
             }
         }
         self._progressiveEls = progressiveEls
     }
 
-    // upstream: eachRendered(cb) { graphicUtil.traverseElements(this._progressiveEls || this.group, cb); }
     open override func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // note (equivalent substitute): `graphicUtil.traverseElements` is not ported; the walk below
-        //   reproduces it — traverse the progressive els or group.
-        //   `traverseElements` invokes `cb` on each root element itself and then walks its descendants;
-        //   `Element.traverse` is empty UPSTREAM TOO (zrender Element.ts) and only `Group` overrides it, so invoke `cb` on
-        //   each root and recurse into groups.
-        if let progressiveEls = self._progressiveEls {
-            for el in progressiveEls {
-                _ = cb(el)
-                if let g = el as? Group {
-                    _ = g.traverse(cb)
-                }
-            }
-        }
-        else {
-            _ = self.group.traverse(cb)
-        }
+        traverseElements(self._progressiveEls ?? [self.group], cb)
     }
 
     // upstream: filterForExposedEvent(eventType, query, targetEl, packedEvent): boolean
@@ -417,7 +371,7 @@ open class CustomChartView: ChartView {
 // upstream: function createEl(elOption: CustomElementOption): Element
 //   NOTE: `CustomElementOption` is the dynamic element-spec bag; modeled as `[String: Any]` here
 //   (the renderItem callback returns these). Builds the empty typed element; shape/style/transform
-//   are applied later in `updateElNormal` (STATIC).
+//   are applied later in `updateElNormal`.
 private func createEl(_ elOption: [String: Any]) -> Element {
     let graphicType = elOption["type"] as? String
     let el: Element
@@ -432,14 +386,13 @@ private func createEl(_ elOption: [String: Any]) -> Element {
         //   const pathData = getPathData(shape);
         //   el = makePath(pathData, null, pathRect, shape.layout || 'center');
         //   (el as CustomPathElement).__customPathData = pathData;
-        // `graphicUtil.makePath` IS ported (ZRenderKit `makePath` in Tool/ToolPath) → SVG path-data
-        //   parsing is wired. `SVGPath` is a `Path` subclass; the opts are applied later in updateElNormal.
+        // The opts are applied later in updateElNormal.
         let shape = (elOption["shape"] as? [String: Any]) ?? [:]
         let pathData = getPathData(shape)
         var pathRect: RectLike? = nil
-        if let w = customToDouble(shape["width"]), let h = customToDouble(shape["height"]) {
+        if let w = number.optionNumber(shape["width"]), let h = number.optionNumber(shape["height"]) {
             pathRect = BoundingRect(
-                customToDouble(shape["x"]) ?? 0, customToDouble(shape["y"]) ?? 0, w, h
+                number.optionNumber(shape["x"]) ?? 0, number.optionNumber(shape["y"]) ?? 0, w, h
             )
         }
         let layout = (shape["layout"] as? String) ?? "center"
@@ -467,19 +420,17 @@ private func createEl(_ elOption: [String: Any]) -> Element {
             log.error("shape.paths must be specified in compoundPath")
         }
         let paths: [Path] = util.map(pathsOpt) { (pathOpt, _) -> Path in
-            // if (path.type === 'path') { return makePath(path.shape.pathData, path, null); }
-            // else { const Clz = getShapeClass(path.type); ... return new Clz(); }
-            //   `makePath` IS ported; a `type: 'path'` sub-path parses its `shape.pathData`. The `path`
-            //   opts bag is applied later (updateElNormal), so pass nil opts here (as the top-level
-            //   `path` element does). Other sub-path `type`s use the shape switch (getShapeClass
-            //   equivalent) below.
+            // Upstream passes `path` to `makePath`; here it is applied later (`updateElNormal`).
             let subType = pathOpt["type"] as? String
             if subType == "path" {
                 let subShape = pathOpt["shape"] as? [String: Any]
                 return makePath(getPathData(subShape), nil, nil)
             }
-            let child = makeShapeElement(subType) ?? Path()
-            return child
+            guard let Clz = getShapeClass(subType ?? "") else {
+                log.error("graphic type \"\(subType ?? "")\" can not be found.")
+                return Path()
+            }
+            return Clz(nil)
         }
         var cpShape = CompoundPathShape()
         cpShape.paths = paths
@@ -488,20 +439,18 @@ private func createEl(_ elOption: [String: Any]) -> Element {
         el = cp
     }
     else {
-        // upstream: const Clz = getShapeClass(graphicType); if (!Clz) throwError(...); el = new Clz();
-        // note (equivalent substitute): `graphicUtil.getShapeClass` (the extendShape string->class
-        //   registry) is not ported; the built-in shapes are switched explicitly in `makeShapeElement`.
-        if let shapeEl = makeShapeElement(graphicType) {
-            el = shapeEl
+        if let Clz = getShapeClass(graphicType ?? "") {
+            el = Clz(nil)
         }
         else {
+            // Upstream throws here.
             log.error("graphic type \"\(graphicType ?? "")\" can not be found.")
             el = Path()
         }
     }
 
     customInnerStore(el).customGraphicType = graphicType
-    el.name = (elOption["name"] as? String) ?? ""
+    el.name = nameOfOption(elOption)
 
     // Compat ec4: the default z2 lift is 1.
     // upstream: (el as ECElement).z2EmphasisLift = 1; (el as ECElement).z2SelectLift = 1;
@@ -515,31 +464,11 @@ private func createEl(_ elOption: [String: Any]) -> Element {
     return el
 }
 
-// getShapeClass(graphicType) substitute — the built-in shape registry. Returns an empty typed Path
-//   subclass for the given type name (shape values applied later in `applyShape`).
-private func makeShapeElement(_ graphicType: String?) -> Path? {
-    switch graphicType {
-    case "rect": return Rect()
-    case "circle": return Circle()
-    case "ellipse": return Ellipse()
-    case "sector": return Sector()
-    case "ring": return Ring()
-    case "arc": return Arc()
-    case "polygon": return Polygon()
-    case "polyline": return Polyline()
-    case "line": return Line()
-    case "bezierCurve": return BezierCurve()
-    default: return nil
-    }
-}
-
-
 /**
  * ----------------------------------------------------------
  * [STRATEGY_MERGE] / [STRATEGY_NULL] / [STRATEGY_TRANSITION]
  * (Full upstream doc-block retained in CustomView.ts; the merge/transition subtleties are largely
- *  a property of `applyUpdateTransition`, which is DEFERRED. The static apply below writes the
- *  final shape/style/transform directly — the correct end state for a single frame.)
+ *  a property of `applyUpdateTransition`.)
  * @return if `isMorphTo`, return `allPropsFinal`.
  */
 
@@ -577,45 +506,6 @@ private func updateElNormal(
         elOption["transition"] = DEFAULT_TRANSITION
     }
 
-    // FRAMEWORK GAP (the Int-vs-Double option-read trap): `applyUpdateTransition` applies the transform
-    //   props through `Element.attr`, whose `_setKnownKV` only accepts a `Double` — an Int-boxed literal
-    //   (`["x": 10, "position": [0, 5]]` in a `renderItem` return) would be silently dropped. The
-    //   ANIMATION payloads are hit even harder: `Animator.Track.addKeyframe` classifies a value with
-    //   `util.isNumber` (`value is Double`), so an Int-boxed `enterFrom: ["style": ["opacity": 0]]`
-    //   degrades the track to `discrete` and the from-frame is then dropped by `_setKnownKV` — the
-    //   fade-in silently becomes a snap. So coerce EVERY numeric leaf that reaches
-    //   `applyUpdateTransition` / `updateLeaveTo` / `applyKeyframeAnimation`: the root transform props
-    //   (+ the legacy `position`/`scale`/`origin` array aliases), the `enterFrom`/`leaveTo` bags at the
-    //   root and inside each `ELEMENT_ANIMATABLE_PROPS` sub-bag, and the `keyframeAnimation` keyframes.
-    //   JS has a single number type, so upstream has no analog.
-    // ideally this lives in the PROVIDER (customGraphicTransition /
-    //   customGraphicKeyframeAnimation) so the other consumer (GraphicComponentView) gets it too; kept
-    //   consumer-side here because that file is owned by another migration row.
-    for key in TRANSFORMABLE_PROPS where elOption[key] != nil {
-        if let d = customToDouble(elOption[key]) { elOption[key] = d }
-    }
-    // The legacy transform aliases — mirrors `LEGACY_TRANSFORM_PROPS_MAP` in customGraphicTransition.swift.
-    for legacyKey in ["position", "scale", "origin"] {
-        if let (a, b) = customVec2(elOption[legacyKey]) { elOption[legacyKey] = [a, b] }
-    }
-    for animKey in ["enterFrom", "leaveTo"] {
-        if let v = elOption[animKey] { elOption[animKey] = customCoerceNumericLeaves(v) }
-    }
-    if let kf = elOption["keyframeAnimation"] {
-        elOption["keyframeAnimation"] = customCoerceNumericLeaves(kf)
-    }
-    for bagName in ELEMENT_ANIMATABLE_PROPS where !bagName.isEmpty {
-        guard var bag = elOption[bagName] as? [String: Any] else { continue }
-        var touched = false
-        for animKey in ["enterFrom", "leaveTo"] {
-            if let v = bag[animKey] {
-                bag[animKey] = customCoerceNumericLeaves(v)
-                touched = true
-            }
-        }
-        if touched { elOption[bagName] = bag }
-    }
-
     // Do some normalization on style.
     var styleOpt = elOption["style"] as? [String: Any]
 
@@ -625,9 +515,7 @@ private func updateElNormal(
             //   const textOptionStyle = styleOpt as TextStyleProps;
             //   hasOwn(textOptionStyle, 'textFill') && (textOptionStyle.fill = textOptionStyle.textFill);
             //   hasOwn(textOptionStyle, 'textStroke') && (textOptionStyle.stroke = textOptionStyle.textStroke);
-            // Compatible with ec4: if `textFill`/`textStroke` exist they OVERWRITE fill/stroke — so the
-            //   normalized bag (not just `bridgeTextStyle`) carries the colour, and the transition
-            //   machinery (`applyPropsDirectly` / `prepareStyleTransitionFrom`) can see it too.
+            // Compatible with ec4: if `textFill` or `textStroke` exists use them.
             if let textFill = styleOpt?["textFill"] { styleOpt?["fill"] = textFill }
             if let textStroke = styleOpt?["textStroke"] { styleOpt?["stroke"] = textStroke }
         }
@@ -653,6 +541,7 @@ private func updateElNormal(
         if el is Displayable, let decalPattern = decalPattern {
             styleOpt?["decal"] = decalPattern
         }
+        plainPaints(&styleOpt!)
         elOption["style"] = styleOpt
     }
 
@@ -661,142 +550,13 @@ private func updateElNormal(
         el, elOption, seriesModel,
         ApplyUpdateTransitionOpts(dataIndex: dataIndex, isInit: isInit, clearStyle: true)
     )
-    // FRAMEWORK GAP (typed value-struct shape/style): `applyUpdateTransition` applies its final props
-    //   through the generic `el.attr(["shape"/"style": dict])` seam, which can only MERGE the keys the
-    //   element's `PathShape.animationSet` / `*StyleProps.animationSet` expose (numeric/colour fields of
-    //   an ALREADY-typed shape). A custom `renderItem` return also carries keys that only the typed
-    //   bridges below can express — `points`, `pathData`, a text `style.text`, an image `style.image`,
-    //   a rect `r` array, and the shape's own `fill: null` default. So re-apply the typed final shape and
-    //   style AFTER the transition (both accessors read/write the LIVE `path.shape` / `path.pathStyle`
-    //   per key, so a running animator keeps tweening on top of this and is not clobbered).
-    applyTypedShapeAndStyle(el, elOption)
-
     // upstream: applyKeyframeAnimation(el, elOption.keyframeAnimation, seriesModel);
     applyKeyframeAnimation(el, elOption["keyframeAnimation"], seriesModel)
 }
 
-// The typed-struct half of `applyUpdateTransition`'s `applyPropsDirectly` — see the FRAMEWORK GAP note
-//   at the call site. Transform / legacy-transform / misc props are handled by `applyUpdateTransition`.
-private func applyTypedShapeAndStyle(_ el: Element, _ elOption: [String: Any]) {
-    // Shape (typed struct per element kind).
-    if let shapeOpt = elOption["shape"] as? [String: Any], let path = el as? Path {
-        applyShape(path, customInnerStore(el).customGraphicType, shapeOpt)
-    }
-    // Style (typed struct per Displayable kind).
-    if let styleOpt = elOption["style"] as? [String: Any] {
-        applyStyle(el, styleOpt)
-    }
-    // Transform props (x/y/rotation/scale*/origin*, incl. the legacy `position`/`scale`/`origin` array
-    //   aliases) and the misc flags (ignore/silent/invisible/autoBatch) are applied by
-    //   `applyUpdateTransition` (prepareTransformAllPropsFinal + applyMiscProps).
-}
-
-// Build the concrete `PathShape` for the element's type from a `[String: Any]` shape bag, then
-//   `setShape`. Mirrors the per-type shape structs in ZRenderKit/Graphic/Shape. `x || 0` semantics
-//   → `customToDouble(...) ?? 0`.
-private func applyShape(_ path: Path, _ graphicType: String?, _ s: [String: Any]) {
-    func num(_ k: String, _ dflt: Double = 0) -> Double { customToDouble(s[k]) ?? dflt }
-    switch graphicType {
-    case "rect":
-        var shape = RectShape()
-        shape.x = num("x"); shape.y = num("y")
-        shape.width = num("width"); shape.height = num("height")
-        shape.r = bridgeRectRadius(s["r"])
-        _ = path.setShape(shape)
-    case "circle":
-        var shape = CircleShape()
-        shape.cx = num("cx"); shape.cy = num("cy"); shape.r = num("r")
-        _ = path.setShape(shape)
-    case "ellipse":
-        var shape = EllipseShape()
-        shape.cx = num("cx"); shape.cy = num("cy")
-        shape.rx = num("rx"); shape.ry = num("ry")
-        _ = path.setShape(shape)
-    case "sector":
-        var shape = SectorShape()
-        shape.cx = num("cx"); shape.cy = num("cy")
-        shape.r0 = num("r0"); shape.r = num("r")
-        shape.startAngle = num("startAngle"); shape.endAngle = num("endAngle", Double.pi * 2)
-        if let cw = s["clockwise"] as? Bool { shape.clockwise = cw }
-        _ = path.setShape(shape)
-    case "ring":
-        var shape = RingShape()
-        shape.cx = num("cx"); shape.cy = num("cy"); shape.r = num("r"); shape.r0 = num("r0")
-        _ = path.setShape(shape)
-    case "arc":
-        var shape = ArcShape()
-        shape.cx = num("cx"); shape.cy = num("cy"); shape.r = num("r")
-        shape.startAngle = num("startAngle"); shape.endAngle = num("endAngle", Double.pi * 2)
-        if let cw = s["clockwise"] as? Bool { shape.clockwise = cw }
-        _ = path.setShape(shape)
-    case "line":
-        var shape = LineShape()
-        shape.x1 = num("x1"); shape.y1 = num("y1")
-        shape.x2 = num("x2"); shape.y2 = num("y2")
-        shape.percent = num("percent", 1)
-        _ = path.setShape(shape)
-    case "polygon":
-        var shape = PolygonShape()
-        shape.points = bridgePoints(s["points"])
-        shape.smooth = customToDouble(s["smooth"])
-        _ = path.setShape(shape)
-    case "polyline":
-        var shape = PolylineShape()
-        shape.points = bridgePoints(s["points"])
-        shape.smooth = customToDouble(s["smooth"])
-        if let p = customToDouble(s["percent"]) { shape.percent = p }
-        _ = path.setShape(shape)
-    case "bezierCurve":
-        var shape = BezierCurveShape()
-        shape.x1 = num("x1"); shape.y1 = num("y1")
-        shape.x2 = num("x2"); shape.y2 = num("y2")
-        shape.cpx1 = num("cpx1"); shape.cpy1 = num("cpy1")
-        shape.cpx2 = customToDouble(s["cpx2"]); shape.cpy2 = customToDouble(s["cpy2"])
-        shape.percent = num("percent", 1)
-        _ = path.setShape(shape)
-    default:
-        // path / compoundPath / unknown — shape building deferred (makePath / paths).
-        break
-    }
-}
-
-// Apply a `[String: Any]` style bag to a Displayable, bridging into the element-kind's typed style
-//   struct. Minimal faithful key mapping (see per-kind bridges below).
-private func applyStyle(_ el: Element, _ s: [String: Any]) {
-    if let text = el as? ZRText {
-        text.useStyle(bridgeTextStyle(s))
-    }
-    else if let image = el as? ZRImage {
-        image.useStyle(bridgeImageStyle(s))
-    }
-    else if let path = el as? Path {
-        let bridged = bridgePathStyle(s)
-        path.useStyle(bridged)
-        // `null` is an authored paint value in custom renderItem output: it means no paint, while an
-        // omitted key inherits the shape/default style. Swift option bags preserve that distinction as
-        // NSNull, but the optional ZRColor bridge cannot. Re-apply explicit null after useStyle so a
-        // stroked ellipse/polygon does not inherit Path's generic black fill.
-        if s["fill"] is NSNull { path.pathStyle.fill = nil }
-        if s["stroke"] is NSNull { path.pathStyle.stroke = nil }
-        // FRAMEWORK GAP (fill-less stroke shapes: polyline/line/bezierCurve/arc/rose/trochoid): upstream
-        //   `useStyle` merges onto a PROTOTYPE (`Object.create(DEFAULT_PATH_STYLE)`), so a shape class's
-        //   own `getDefaultStyle()` (these declare `fill: null`) keeps shadowing the generic `fill:'#000'`
-        //   proto value as long as the caller's style bag never restates "fill". `PathStyleProps.fill` is a
-        //   Swift `ZRColor?` that cannot distinguish "shadowed by prototype (intentional nil)" from "absent",
-        //   so `Path.useStyle`/`createStyle` can only re-merge onto the GENERIC `DEFAULT_PATH_STYLE.fill`
-        //   ('#000') — a custom `renderItem` returning e.g. `{type:'polyline', style:{stroke:'#aaa'}}` (no
-        //   `fill` — official-custom-hexbin's court lines) would paint solid BLACK instead of unfilled.
-        //   Re-assert the shape's OWN default when the bridged style resolved no real fill (mirrors the
-        //   one-time correction Path._init() already does).
-        if s["fill"] == nil, bridged.fill == nil, let ownDefault = path.getDefaultStyle() {
-            path.pathStyle.fill = ownDefault.fill
-        }
-    }
-}
 
 // upstream: function updateElOnState(state, el, elStateOpt, styleOpt, attachedTxInfo): void
-//   Ported from util/states (ensureState / getState / setDefaultStateProxy — all present in
-//   ZRenderKit.Element + util/states.swift). `elStateOpt` mirrors upstream: it is not read here.
+//   `elStateOpt` mirrors upstream: it is not read here.
 private func updateElOnState(
     _ state: String,
     _ el: Element,
@@ -817,18 +577,13 @@ private func updateElOnState(
         if let styleFalse = styleOpt as? Bool, styleFalse == false {
             if let existingEmphasisState = elDisplayable.getState(state) {
                 existingEmphasisState.style = nil
-                if elDisplayable is ZRText { existingEmphasisState.textStyle = nil }
             }
         }
         else {
             // style is needed to enable default emphasis.
-            stateObj.style = styleOpt as? [String: Any]
-            // Upstream ZRText uses the same untyped `state.style` bag as every Displayable. The Swift
-            // port stores live text style in a typed side channel, so bridge the identical authored bag
-            // there as well; ZRText.useState reads it back when emphasis/blur/select is applied.
-            if elDisplayable is ZRText {
-                stateObj.textStyle = (styleOpt as? [String: Any]).map(bridgeTextStyle)
-            }
+            var style = styleOpt as? [String: Any]
+            if style != nil { plainPaints(&style!) }
+            stateObj.style = style
         }
         // upstream: if (txCfgOpt) stateObj.textConfig = txCfgOpt;
         if let txCfgOpt = txCfgOpt {
@@ -860,7 +615,7 @@ private func updateZ(
 
     // z2 must not be null/undefined, otherwise sort error may occur.
     // upstream: const optZ2 = elOption.z2; optZ2 != null && (elDisplayable.z2 = optZ2 || 0);
-    if let optZ2 = customToDouble(elOption["z2"]) {
+    if let optZ2 = number.optionNumber(elOption["z2"]) {
         elDisplayable.z2 = optZ2   // `optZ2 || 0` — a present numeric is kept as-is.
     }
 
@@ -870,7 +625,7 @@ private func updateZ(
     //   BELOW the deeper shapes and get painted over — invisible. zrender keeps an attached text adjacent
     //   to its host because `ZRText.update` copies the host's z/z2/zlevel down to its TSpans; mirror that
     //   at the host→text seam by giving the text the host's z-props (the stable-sort offset tiebreak then
-    //   keeps it right AFTER the host). Deferred per-state z is unaffected.
+    //   keeps it right AFTER the host).
     if let textEl = el.getTextContent() {
         textEl.z = elDisplayable.z
         textEl.zlevel = elDisplayable.zlevel
@@ -897,7 +652,7 @@ private func updateZForEachState(
         ? elOption
         : (retrieveStateOption(elOption, state) as? [String: Any])
     // const optZ2 = elStateOpt ? elStateOpt.z2 : null;
-    let optZ2 = elStateOpt.flatMap { customToDouble($0["z2"]) }
+    let optZ2 = elStateOpt.flatMap { number.optionNumber($0["z2"]) }
     // if (optZ2 != null) { stateObj = isNormal ? elDisplayable : ensureState(state); stateObj.z2 = optZ2 || 0; }
     if let optZ2 = optZ2 {
         if isNormal {
@@ -912,9 +667,7 @@ private func updateZForEachState(
 }
 
 // upstream: function makeRenderItem(customSeries, data, ecModel, api)
-//   Consumes the sibling `CustomSeries.swift` types: `CustomSeriesRenderItemAPI` (a protocol —
-//   realized by the concrete `CustomRenderItemAPI` below), `CustomSeriesRenderItemParams` (a struct),
-//   and the `CustomSeriesRenderItem` closure via `customSeries.getRenderItem()`.
+//   `CustomSeriesRenderItemAPI` is a protocol, realized by the concrete `CustomRenderItemAPI` below.
 private func makeRenderItem(
     _ customSeries: CustomSeriesModel,
     _ data: SeriesData,
@@ -938,9 +691,7 @@ private func makeRenderItem(
         // upstream DEV assert: renderItem present + coordSys supports custom.
         // upstream: prepareResult = coordSys.prepareCustoms ? coordSys.prepareCustoms(coordSys)
         //             : prepareCustoms[coordSys.type](coordSys);
-        // `coordSys.prepareCustoms` is modeled (a property on CoordinateSystem), but this
-        //   call site still only uses the built-in dispatch and does not yet consult the coordSys
-        //   override (relevant to external systems like bmap).
+        // TODO: `coordSys.prepareCustoms` (external systems like bmap) is not consulted, only the built-in ones.
         if let r = prepareCustoms(coordSys) {
             prepareResult = r
         }
@@ -951,7 +702,7 @@ private func makeRenderItem(
     // upstream: const userAPI = defaults({ getWidth, getHeight, getZr, getDevicePixelRatio, value,
     //     style, ordinalRawValue, styleEmphasis, visual, barLayout, currentSeriesIndices, font },
     //     prepareResult.api || {}) as CustomSeriesRenderItemAPI;
-    //   The sibling `CustomSeriesRenderItemAPI` is a *protocol* (not an object literal), so the api is a
+    //   `CustomSeriesRenderItemAPI` is a *protocol* (not an object literal), so the api is a
     //   concrete `CustomRenderItemAPI` (below) that closes over data/ecModel/extApi/coordSys + the
     //   coord/size closures from `prepareResult.api`. `currDataIndexInside` lives on that instance
     //   (upstream's closure-captured mutable state).
@@ -998,10 +749,11 @@ private func makeRenderItem(
             dataIndexInside: Double(dataIndexInside),
             dataInsideLength: dataInsideLength,
             itemPayload: itemPayload,
-            actionType: payload?.type
+            // `renderSeries` stands in an empty payload for a missing one.
+            actionType: payload.flatMap { $0.type.isEmpty ? nil : $0.type }
         )
 
-        return renderItem?(userParams, userAPI)
+        return normalizeOption(renderItem?(userParams, userAPI))
     }
 }
 
@@ -1017,7 +769,57 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
     let coordClosure: (([Double]) -> [Double])?
     let sizeClosure: (([Double], [Double]?) -> [Double])?
     // upstream: closure-captured `let currDataIndexInside: number;`
-    var currDataIndexInside: Int = 0
+    // Setting it resets the models of the current item, as the function that `makeRenderItem` returns does upstream.
+    var currDataIndexInside: Int = 0 {
+        didSet {
+            currItemModel = nil
+            currItemStyleModels = [:]
+            currLabelModels = [:]
+        }
+    }
+    private var currItemModel: Model?
+    private var currItemStyleModels: [String: Model] = [:]
+    private var currLabelModels: [String: Model] = [:]
+
+    private lazy var seriesItemStyleModels: [String: Model] = PATH_ITEM_STYLE.mapValues { customSeries.getModel($0) }
+    private lazy var seriesLabelModels: [String: Model] = PATH_LABEL.mapValues { customSeries.getModel($0) }
+
+    private func getItemModel(_ dataIndexInside: Int) -> Model {
+        if dataIndexInside != currDataIndexInside { return data.getItemModel(dataIndexInside) }
+        let itemModel = currItemModel ?? data.getItemModel(dataIndexInside)
+        currItemModel = itemModel
+        return itemModel
+    }
+    private func getItemStyleModel(_ dataIndexInside: Int, _ state: String) -> Model {
+        if !data.hasItemOption { return seriesItemStyleModels[state]! }
+        if dataIndexInside == currDataIndexInside, let itemStyleModel = currItemStyleModels[state] { return itemStyleModel }
+        let itemStyleModel = getItemModel(dataIndexInside).getModel(PATH_ITEM_STYLE[state])
+        if dataIndexInside == currDataIndexInside { currItemStyleModels[state] = itemStyleModel }
+        return itemStyleModel
+    }
+    private func getLabelModel(_ dataIndexInside: Int, _ state: String) -> Model {
+        if !data.hasItemOption { return seriesLabelModels[state]! }
+        if dataIndexInside == currDataIndexInside, let labelModel = currLabelModels[state] { return labelModel }
+        let labelModel = getItemModel(dataIndexInside).getModel(PATH_LABEL[state])
+        if dataIndexInside == currDataIndexInside { currLabelModels[state] = labelModel }
+        return labelModel
+    }
+
+    /// The style and the config of a label without its text, see `style`. Not in upstream: if no item has options,
+    /// all items have the ones of the series, that depend only on the color.
+    private var seriesTextStyles: [String: (TextStyleProps, ElementTextConfig)] = [:]
+    private func createTextStyleAndConfig(_ labelModel: Model, _ inheritColor: String) -> (TextStyleProps, ElementTextConfig) {
+        if !data.hasItemOption, let cached = seriesTextStyles[inheritColor] { return cached }
+        let opt = TextCommonParams(inheritColor: inheritColor)
+        // Now that the feature of "auto adjust text fill/stroke" has been migrated to zrender
+        // since ec5, we should set `isAttached` as `false` here and make compat in
+        // `convertToEC4StyleForCustomSerise`.
+        let created = (
+            labelStyle.createTextStyle(labelModel, nil, opt, false, true), labelStyle.createTextConfig(labelModel, opt, false)
+        )
+        if !data.hasItemOption { seriesTextStyles[inheritColor] = created }
+        return created
+    }
 
     init(
         customSeries: CustomSeriesModel, data: SeriesData, ecModel: GlobalModel, extApi: ExtensionAPI, coordSys: Any?,
@@ -1074,9 +876,7 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
 
     func getWidth() -> Double { return extApi.getWidth() }
     func getHeight() -> Double { return extApi.getHeight() }
-    // upstream: getZr: api.getZr, getDevicePixelRatio: api.getDevicePixelRatio — forwarded to
-    //   ExtensionAPI, which now exposes both (`getZr` returns the host `ZRenderType?`, nil in pure
-    //   headless; `getDevicePixelRatio` returns the painter dpr, 1 by default).
+    // upstream: getZr: api.getZr, getDevicePixelRatio: api.getDevicePixelRatio
     func getZr() -> Any? { return extApi.getZr() }
     func getDevicePixelRatio() -> Double { return extApi.getDevicePixelRatio() }
 
@@ -1106,8 +906,6 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
         let val = data.get(dimInfo.name, idx)
         // upstream: const ordinalMeta = dimInfo && dimInfo.ordinalMeta;
         //           return ordinalMeta ? ordinalMeta.categories[val as number] : val;
-        //   `SeriesDimensionDefine.ordinalMeta` IS modeled → wired. Numeric coercion of the ordinal
-        //   index mirrors SeriesData._getCategory (CONVENTIONS INT-vs-DOUBLE trap).
         if let ordinalMeta = dimInfo.ordinalMeta {
             let oi = (val as? Double) ?? Double.nan
             if oi.isFinite {
@@ -1120,51 +918,101 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
         return val
     }
 
-    // upstream (deprecated): function style(userProps?, dataIndexInside?): ZRStyleProps
-    //   The normal label compatibility path is intentionally kept because official ECharts 4-era
-    //   custom examples use `api.style()` to materialize `series.label` on the returned host shape.
+    /**
+     * @deprecated The original intention of `api.style` is enable to set itemStyle
+     * like other series. But it is not necessary and not easy to give a strict definition
+     * of what it returns. And since echarts5 it needs to be make compat work. So
+     * deprecates it since echarts5.
+     *
+     * By default, `visual` is applied to style (to support visualMap).
+     * `visual.color` is applied at `fill`. If user want apply visual.color on `stroke`,
+     * it can be implemented as:
+     * `api.style({stroke: api.visual('color'), fill: null})`;
+     *
+     * [Compat]: since ec5, RectText has been separated from its hosts el.
+     * so `api.style()` will only return the style from `itemStyle` but not handle `label`
+     * any more. But `series.label` config is never published in doc.
+     * We still compat it in `api.style()`. But not encourage to use it and will still not
+     * to pulish it to doc.
+     * @public
+     * @param dataIndexInside by default `currDataIndexInside`.
+     */
     func style(_ userProps: [String: Any]?, _ dataIndexInside: Double?) -> [String: Any] {
+        if __DEV__ {
+            warnDeprecated("api.style", "Please write literal style directly instead.")
+        }
+
         let idx = resolveIdx(dataIndexInside)
-        var out = (data.getItemVisual(idx, "style") as? [String: Any]) ?? [:]
 
-        let itemModel = data.getItemModel(idx)
-        let labelModel = itemModel.getModel("label")
-        if (labelModel.getShallow("show") as? Bool) == true {
-            let visualColor = out["fill"] as? String
-            let common = TextCommonParams(inheritColor: visualColor ?? "#000")
-            let textStyle = labelStyle.createTextStyle(labelModel, nil, common, false, false)
-            let textConfig = labelStyle.createTextConfig(labelModel, common, false)
-            let text = customSeries.getFormattedLabel(Double(idx), .normal, nil, nil, nil, nil)
-                ?? labelHelper.getDefaultLabel(data, Double(idx))
+        let style = data.getItemVisual(idx, "style") as? [String: Any]
+        let visualColor = plainPaint(style?["fill"])
+        let opacity = style?["opacity"]
 
-            if let text { out["text"] = text }
-            out["textPosition"] = textConfig.position ?? "inside"
-            if let offset = textConfig.offset { out["textOffset"] = offset }
-            if let rotation = textConfig.rotation { out["textRotation"] = rotation }
-            if let distance = textConfig.distance { out["textDistance"] = distance }
+        var itemStyle = getItemStyleModel(idx, NORMAL).getItemStyle()
+        if !util.isNull(visualColor) { itemStyle["fill"] = visualColor }
+        if !util.isNull(opacity) { itemStyle["opacity"] = opacity }
 
-            let position = (out["textPosition"] as? String) ?? "inside"
-            let isInside = position.contains("inside")
-            out["textFill"] = textStyle.fill
-                ?? (isInside ? (textConfig.insideFill ?? "#fff") : (visualColor ?? textConfig.outsideFill ?? "#000"))
-            if let stroke = textStyle.stroke { out["textStroke"] = stroke }
-            if let width = textStyle.lineWidth { out["textStrokeWidth"] = width }
-            if let font = textStyle.font { out["font"] = font }
-            if let align = textStyle.align { out["textAlign"] = align.rawValue }
-            if let verticalAlign = textStyle.verticalAlign { out["textVerticalAlign"] = verticalAlign.rawValue }
-            out["legacy"] = true
-        }
-        if let userProps = userProps {
-            for (k, v) in userProps { out[k] = v }
-        }
-        return out
+        let labelModel = getLabelModel(idx, NORMAL)
+        let (seriesTextStyle, textConfig) = createTextStyleAndConfig(labelModel, visualColor as? String ?? tokens.color.neutral99)
+        var textStyle = seriesTextStyle
+        textStyle.text = number.jsTruthy(labelModel.getShallow("show"))
+            ? customSeries.getFormattedLabel(Double(idx), .normal) ?? labelHelper.getDefaultLabel(data, Double(idx))
+            : nil
+
+        preFetchFromExtra(userProps, &itemStyle)
+        itemStyle = convertToEC4StyleForCustomSerise(itemStyle, textStyle, textConfig)
+
+        if let userProps = userProps { applyUserPropsAfter(&itemStyle, userProps) }
+        itemStyle["legacy"] = true
+
+        return itemStyle
     }
 
-    // upstream (deprecated): function styleEmphasis(userProps?, dataIndexInside?): ZRStyleProps  — DEFERRED.
+    /**
+     * @deprecated The reason see `api.style()`
+     * @public
+     * @param dataIndexInside by default `currDataIndexInside`.
+     */
     func styleEmphasis(_ userProps: [String: Any]?, _ dataIndexInside: Double?) -> [String: Any] {
-        // TODO: the full (deprecated) api.styleEmphasis requires the same label/styleCompat
-        //   surface as api.style (not ported); returns userProps as a best effort.
-        return userProps ?? [:]
+        if __DEV__ {
+            warnDeprecated("api.styleEmphasis", "Please write literal style directly instead.")
+        }
+
+        let idx = resolveIdx(dataIndexInside)
+
+        var itemStyle = getItemStyleModel(idx, EMPHASIS).getItemStyle()
+        let labelModel = getLabelModel(idx, EMPHASIS)
+        var textStyle = labelStyle.createTextStyle(labelModel, nil, nil, true, true)
+        textStyle.text = number.jsTruthy(labelModel.getShallow("show"))
+            ? customSeries.getFormattedLabel(Double(idx), .emphasis)
+                ?? customSeries.getFormattedLabel(Double(idx), .normal)
+                ?? labelHelper.getDefaultLabel(data, Double(idx))
+            : nil
+        let textConfig = labelStyle.createTextConfig(labelModel, nil, true)
+
+        preFetchFromExtra(userProps, &itemStyle)
+        itemStyle = convertToEC4StyleForCustomSerise(itemStyle, textStyle, textConfig)
+
+        if let userProps = userProps { applyUserPropsAfter(&itemStyle, userProps) }
+        itemStyle["legacy"] = true
+
+        return itemStyle
+    }
+
+    private func applyUserPropsAfter(_ itemStyle: inout [String: Any], _ extra: [String: Any]) {
+        for (key, value) in extra {
+            itemStyle[key] = value
+        }
+    }
+
+    private func preFetchFromExtra(_ extra: [String: Any]?, _ itemStyle: inout [String: Any]) {
+        // A trick to retrieve those props firstly, which are used to
+        // apply auto inside fill/stroke in `convertToEC4StyleForCustomSerise`.
+        // (It's not reasonable but only for a degree of compat)
+        if let extra = extra {
+            if number.jsTruthy(extra["textFill"]) { itemStyle["textFill"] = extra["textFill"] }
+            if number.jsTruthy(extra["textPosition"]) { itemStyle["textPosition"] = extra["textPosition"] }
+        }
     }
 
     // upstream: function visual(visualType, dataIndexInside?)
@@ -1174,7 +1022,7 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
         let styleVisualType: [String: String] = ["color": "fill", "borderColor": "stroke"]
         if let styleKey = styleVisualType[visualType] {
             let style = data.getItemVisual(idx, "style") as? [String: Any]
-            return style?[styleKey]
+            return plainPaint(style?[styleKey])
         }
         // upstream NON_STYLE_VISUAL_PROPS = { symbol, symbolSize, symbolKeepAspect, legendIcon, visualMeta,
         //   liftZ, decal }.
@@ -1194,7 +1042,7 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
             let baseAxis = cartesian.getBaseAxis()
             // computeBarLayoutForCustomSeries(defaults({axis: baseAxis}, opt))
             let layoutOpt = BarGridLayoutOption(
-                count: customToDouble(optBag["count"]) ?? 0,
+                count: number.optionNumber(optBag["count"]) ?? 0,
                 axis: baseAxis,
                 barWidth: optBag["barWidth"],
                 barMaxWidth: optBag["barMaxWidth"],
@@ -1228,8 +1076,8 @@ private final class CustomRenderItemAPI: CustomSeriesRenderItemAPI {
 //   coerce to `[Double]` (the coord-sys closures consume `[Double]`).
 private func toDoubleArray(_ v: Any?) -> [Double] {
     if let arr = v as? [Double] { return arr }
-    if let arr = v as? [Any] { return arr.map { customToDouble($0) ?? Double.nan } }
-    if let d = customToDouble(v) { return [d] }
+    if let arr = v as? [Any] { return arr.map { number.optionNumber($0) ?? Double.nan } }
+    if let d = number.optionNumber(v) { return [d] }
     return []
 }
 
@@ -1277,11 +1125,9 @@ private func createOrUpdateItem(
         data.setItemGraphicEl(dataIndex, el)
 
         // upstream: el && toggleHoverEmphasis(el, elOption.focus, elOption.blurScope, elOption.emphasisDisabled);
-        //   Ported (util/states.toggleHoverEmphasis); mirrors BarView's coercion of the option-bag
-        //   entries to the states API types. `elOption` is guaranteed non-nil past the guard above.
         let focus: InnerFocus? = elOption!["focus"]
         let blurScope = (elOption!["blurScope"] as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (elOption!["emphasisDisabled"] as? Bool) ?? false
+        let isDisabled = number.jsTruthy(elOption!["emphasisDisabled"])
         states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
     }
 
@@ -1298,7 +1144,7 @@ private func doCreateOrUpdateEl(
     _ group: Group
 ) -> Element? {
 
-    let elOption = customNormalizeLegacyText(elOptionIn)
+    var elOption = elOptionIn
 
     // upstream DEV assert: elOption not null.
 
@@ -1335,16 +1181,10 @@ private func doCreateOrUpdateEl(
     //   // Need to set morph: false explictly to disable automatically morphing.
     //   if ((elOption as CustomBaseZRPathOption).morph === false) { (el as ECElement).disableMorphing = true; }
     //   else if ((el as ECElement).disableMorphing) { (el as ECElement).disableMorphing = false; }
-    //   morph — still DEFERRED (path morphing is not wired into the custom series' transition path).
+    // TODO: `morph: false` is ignored, `getMorphInner(el).disableMorphing` is not set here.
     //
     // upstream: if (elOption.tooltipDisabled) { (el as ECElement).tooltipDisabled = true; }
-    //   NO LONGER DEFERRED. The stale reason ("ECElement not conformed") was only half the story:
-    //   `Element` still does not conform to `ECElement`, but the flag now has a real home — the
-    //   per-element side store `innerStore.getECElementProps` (util/innerStore.swift) — and a real
-    //   READER: `TooltipView._tryShow`'s `findEventDispatcher` walk (upstream TooltipView.ts:483) bails
-    //   out of the tooltip entirely when the hovered element or ANY ancestor carries it. Without this
-    //   assignment `renderItem`'s documented `tooltipDisabled: true` silently did nothing.
-    if (elOption["tooltipDisabled"] as? Bool) == true {
+    if number.jsTruthy(elOption["tooltipDisabled"]) {
         innerStore.getECElementProps(elUnwrapped).tooltipDisabled = true
     }
 
@@ -1356,7 +1196,7 @@ private func doCreateOrUpdateEl(
     attachedTxInfoTmp.isLegacy = false
 
     doCreateOrUpdateAttachedTx(
-        elUnwrapped, dataIndex, elOption, seriesModel, isInit, attachedTxInfoTmp
+        elUnwrapped, dataIndex, &elOption, seriesModel, isInit, attachedTxInfoTmp
     )
 
     // upstream: doCreateOrUpdateClipPath(el, dataIndex, elOption, seriesModel, isInit);
@@ -1381,9 +1221,6 @@ private func doCreateOrUpdateEl(
     //     const otherStateOpt = retrieveStateOption(elOption, stateName);
     //     const otherStyleOpt = retrieveStyleOptionOnState(elOption, otherStateOpt, stateName);
     //     updateElOnState(stateName, el, otherStateOpt, otherStyleOpt, attachedTxInfoTmp); } }
-    //   Now WIRED (util/states machinery ported): applies the renderItem emphasis/blur/select `style`
-    //   overrides onto the element's per-state objects (+ setDefaultStateProxy for auto color lift on
-    //   hover). The state-apply path (useState → animateTo) picks these up when the state activates.
     for stateName in STATES {
         if stateName != NORMAL {
             let otherStateOpt = retrieveStateOption(elOption, stateName)
@@ -1401,7 +1238,7 @@ private func doCreateOrUpdateEl(
 
     // upstream: if (toBeReplacedIdx >= 0) group.replaceAt(el, toBeReplacedIdx); else group.add(el);
     if toBeReplacedIdx >= 0 {
-        // upstream: group.replaceAt(el, toBeReplacedIdx);  — `Group.replaceAt` IS ported → wired.
+        // upstream: group.replaceAt(el, toBeReplacedIdx);
         _ = group.replaceAt(elUnwrapped, toBeReplacedIdx)
     }
     else {
@@ -1466,33 +1303,12 @@ private func doCreateOrUpdateClipPath(
     updateElNormal(nil, clipPath!, dataIndex, clipPathOpt, nil, seriesModel, isInit)
 }
 
-// Bridge a raw `textConfig` option bag (`elOption.textConfig`) into the typed `ElementTextConfig`
-//   struct — the normal-state slice of upstream's `processTxInfo` (`txCfg = stateOpt.textConfig`).
-//   Mirrors `GraphicView.swift`'s `bridgeElementTextConfig` (kept file-local: no shared export exists).
-private func bridgeCustomElementTextConfig(_ bag: [String: Any]?) -> ElementTextConfig? {
-    guard let bag = bag else { return nil }
-    var cfg = ElementTextConfig()
-    cfg.position = bag["position"]
-    cfg.rotation = customToDouble(bag["rotation"])
-    cfg.offset = bag["offset"] as? [Double]
-    cfg.origin = bag["origin"]
-    cfg.distance = customToDouble(bag["distance"])
-    cfg.local = bag["local"] as? Bool
-    cfg.insideFill = bag["insideFill"] as? String
-    cfg.insideStroke = bag["insideStroke"] as? String
-    cfg.outsideFill = bag["outsideFill"] as? String
-    cfg.outsideStroke = bag["outsideStroke"] as? String
-    cfg.inside = bag["inside"] as? Bool
-    return cfg
-}
-
 // upstream: function doCreateOrUpdateAttachedTx(el, dataIndex, elOption, seriesModel, isInit, attachedTxInfo)
-//   The normal-state textContent/textConfig path is wired, including rich text. Legacy ec4 detection
-//   and per-state text config remain deferred.
+//   `inout`: a style of ec4 is converted in place, and the element is updated with the result.
 private func doCreateOrUpdateAttachedTx(
     _ el: Element,
     _ dataIndex: Int,
-    _ elOption: [String: Any],
+    _ elOption: inout [String: Any],
     _ seriesModel: CustomSeriesModel,
     _ isInit: Bool,
     _ attachedTxInfo: AttachedTxInfo
@@ -1502,15 +1318,21 @@ private func doCreateOrUpdateAttachedTx(
         return
     }
 
-    // Upstream calls normal before emphasis for legacy-style detection. The explicit textContent /
-    // textConfig path is kept verbatim here; EC4 style conversion remains in customNormalizeLegacyText.
-    processTxInfo(elOption, nil, attachedTxInfo)
-    processTxInfo(elOption, EMPHASIS, attachedTxInfo)
+    // Normal must be called before emphasis, for `isLegacy` detection.
+    processTxInfo(&elOption, nil, attachedTxInfo)
+    processTxInfo(&elOption, EMPHASIS, attachedTxInfo)
 
     var txConOptNormal = attachedTxInfo.normal.conOpt
     let txConOptEmphasis = attachedTxInfo.emphasis.conOpt
     let txConOptBlur = attachedTxInfo.blur.conOpt
     let txConOptSelect = attachedTxInfo.select.conOpt
+
+    // Not in upstream, which makes an empty text for every element with `api.style()`: without a label there is
+    // nothing to draw.
+    if el.getTextContent() == nil && attachedTxInfo.normal.isConvertedWithoutText
+        && (txConOptEmphasis == nil || attachedTxInfo.emphasis.isConvertedWithoutText) {
+        return
+    }
 
     if txConOptNormal != nil || txConOptEmphasis != nil || txConOptBlur != nil || txConOptSelect != nil {
         if txConOptNormal as? Bool == false {
@@ -1550,67 +1372,69 @@ private func doCreateOrUpdateAttachedTx(
     }
 }
 
-// Explicit half of upstream processTxInfo. `customNormalizeLegacyText` runs before this function and
-// performs this port's EC4-compatible style conversion, so the state extraction below can remain the
-// same normal/emphasis lookup used by Web CustomView.
+// upstream: function processTxInfo(elOption, state: DisplayStateNonNormal, attachedTxInfo): void
 private func processTxInfo(
-    _ elOption: [String: Any],
+    _ elOption: inout [String: Any],
     _ state: String?,
     _ attachedTxInfo: AttachedTxInfo
 ) {
-    let stateOption: [String: Any]?
-    if let state {
-        stateOption = retrieveStateOption(elOption, state) as? [String: Any]
+    let stateOpt = state.map { retrieveStateOption(elOption, $0) as? [String: Any] } ?? elOption
+    let styleOpt = (
+        state == nil ? elOption["style"] : retrieveStyleOptionOnState(elOption, stateOpt, EMPHASIS)
+    ) as? [String: Any]
+
+    let elType = elOption["type"] as? String
+    var isConvertedWithoutText = false
+    var txCfg = stateOpt?["textConfig"] as? [String: Any]
+    let txConOptNormal = elOption["textContent"]
+    // `textContent: false` removes the text, see `doCreateOrUpdateAttachedTx`. (Upstream documents that, but
+    // makes `null` of it here.)
+    var txConOpt: Any? = util.isNull(txConOptNormal)
+        ? nil
+        : state.map { retrieveStateOption(txConOptNormal as? [String: Any], $0) } ?? txConOptNormal
+
+    if var styleOpt = styleOpt, (
+        // Because emphasis style has little info to detect legacy,
+        // if normal is legacy, emphasis is trade as legacy.
+        attachedTxInfo.isLegacy
+        || isEC4CompatibleStyle(styleOpt, elType, number.jsTruthy(txConOpt), txCfg != nil)
+    ) {
+        attachedTxInfo.isLegacy = true
+        let convertResult = convertFromEC4CompatibleStyle(&styleOpt, elType, state == nil)
+        // The style has been converted in place upstream.
+        if let state = state, var stateOpt = stateOpt, !util.isNull(stateOpt["style"]) {
+            stateOpt["style"] = styleOpt
+            elOption[state] = stateOpt
+        }
+        else {
+            elOption[state == nil ? "style" : "styleEmphasis"] = styleOpt
+        }
+        // Explicitly specified `textConfig` and `textContent` has higher priority than
+        // the ones generated by legacy style. Otherwise if users use them and `api.style`
+        // at the same time, they not both work and hardly to known why.
+        if txCfg == nil, let textConfig = convertResult.textConfig {
+            txCfg = textConfig
+        }
+        if !number.jsTruthy(txConOpt), let textContent = convertResult.textContent {
+            txConOpt = textContent
+            isConvertedWithoutText = util.isNull((textContent["style"] as? [String: Any])?["text"])
+        }
     }
-    else {
-        stateOption = elOption
-    }
-    let normalTextContent = elOption["textContent"]
-    let textContentOption: Any?
-    if state == nil {
-        textContentOption = normalTextContent
-    }
-    else if let normal = normalTextContent as? [String: Any], let state {
-        textContentOption = retrieveStateOption(normal, state)
-    }
-    else {
-        textContentOption = nil
+
+    if state == nil, var txConOptNormal = txConOpt as? [String: Any] {
+        // `textContent: {type: 'text'}`, the "type" is easy to be missing. So we tolerate it.
+        if !number.jsTruthy(txConOptNormal["type"]) { txConOptNormal["type"] = "text" }
+        if __DEV__ && (txConOptNormal["type"] as? String) != "text" {
+            // Do not tolerate incorrcet type for forward compat.
+            log.error("textContent.type must be \"text\"")
+        }
+        txConOpt = txConOptNormal
     }
 
     let info = state.map { attachedTxInfo[$0] } ?? attachedTxInfo.normal
-    info.cfg = bridgeCustomElementTextConfig(stateOption?["textConfig"] as? [String: Any])
-    info.conOpt = textContentOption
-}
-
-// Bridge a renderItem `textConfig` bag (`[String: Any]`) → `ElementTextConfig`. Upstream passes the raw
-//   object to `el.setTextConfig`; here it is mapped field-by-field onto the struct ZRenderKit consumes.
-private func customBridgeTextConfig(_ dict: [String: Any]) -> ElementTextConfig {
-    var cfg = ElementTextConfig()
-    // position: BuiltinTextPosition string | (number|string)[] — passed through as `Any?`.
-    if let pos = dict["position"], !(pos is NSNull) { cfg.position = pos }
-    if let rotation = customNumOpt(dict["rotation"]) { cfg.rotation = rotation }
-    if let distance = customNumOpt(dict["distance"]) { cfg.distance = distance }
-    if let local = dict["local"] as? Bool { cfg.local = local }
-    if let inside = dict["inside"] as? Bool { cfg.inside = inside }
-    if let origin = dict["origin"], !(origin is NSNull) { cfg.origin = origin }
-    if let offset = dict["offset"] as? [Any] {
-        cfg.offset = offset.compactMap { customNumOpt($0) }
-    }
-    if let insideFill = dict["insideFill"] as? String { cfg.insideFill = insideFill }
-    if let insideStroke = dict["insideStroke"] as? String { cfg.insideStroke = insideStroke }
-    if let outsideFill = dict["outsideFill"] as? String { cfg.outsideFill = outsideFill }
-    if let outsideStroke = dict["outsideStroke"] as? String { cfg.outsideStroke = outsideStroke }
-    return cfg
-}
-
-// A dynamic numeric option (Int / Double / NSNumber) → Double?, nil for missing / NSNull / non-numeric.
-private func customNumOpt(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
+    info.cfg = txCfg.map(elementTextConfig)
+    info.conOpt = txConOpt
+    info.isConvertedWithoutText = isConvertedWithoutText
 }
 
 // upstream: function retrieveStateOption(elOption, state): CustomElementOptionOnState
@@ -1632,43 +1456,8 @@ private func retrieveStyleOptionOnState(
     return style
 }
 
-// ECharts 5 compatibility for ECharts 4 custom-series styles. `api.style()` historically returned
-// `text`/`textFill`/`textPosition` on the host style; zrender 5 renders that text as an attached element.
-// Keep the conversion deliberately scoped to normal-state text generated by api.style(). Explicit
-// renderItem `textContent`/`textConfig` always wins.
-private func customNormalizeLegacyText(_ input: [String: Any]) -> [String: Any] {
-    guard input["textContent"] == nil, input["textConfig"] == nil,
-          let style = input["style"] as? [String: Any],
-          (style["legacy"] as? Bool) == true,
-          let text = style["text"] as? String
-    else { return input }
-
-    var output = input
-    var textStyle: [String: Any] = ["text": text]
-    if let value = style["textFill"] { textStyle["fill"] = value }
-    if let value = style["textStroke"] { textStyle["stroke"] = value }
-    if let value = style["textStrokeWidth"] { textStyle["lineWidth"] = value }
-    if let value = style["font"] { textStyle["font"] = value }
-    if let value = style["fontSize"] { textStyle["fontSize"] = value }
-    if let value = style["fontFamily"] { textStyle["fontFamily"] = value }
-    if let value = style["fontStyle"] { textStyle["fontStyle"] = value }
-    if let value = style["fontWeight"] { textStyle["fontWeight"] = value }
-    if let value = style["textAlign"] { textStyle["align"] = value }
-    if let value = style["textVerticalAlign"] { textStyle["verticalAlign"] = value }
-
-    var textConfig: [String: Any] = ["position": style["textPosition"] ?? "inside"]
-    if let value = style["textOffset"] { textConfig["offset"] = value }
-    if let value = style["textRotation"] { textConfig["rotation"] = value }
-    if let value = style["textDistance"] { textConfig["distance"] = value }
-
-    output["textContent"] = ["type": "text", "silent": true, "style": textStyle] as [String: Any]
-    output["textConfig"] = textConfig
-    return output
-}
-
 
 // upstream: function mergeChildren(api, el, dataIndex, elOption, seriesModel): void
-//   STATIC subset — build/replace children by index (or by name), rebuilding rather than diffing.
 private func mergeChildren(
     _ api: ExtensionAPI?,
     _ el: Group,
@@ -1680,7 +1469,7 @@ private func mergeChildren(
     let newLen = newChildren?.count ?? 0
     let mergeChildrenOpt = elOption["$mergeChildren"]
     // `diffChildrenByName` has been deprecated.
-    let byName = (mergeChildrenOpt as? String) == "byName" || (elOption["diffChildrenByName"] as? Bool) == true
+    let byName = (mergeChildrenOpt as? String) == "byName" || number.jsTruthy(elOption["diffChildrenByName"])
     let notMerge = (mergeChildrenOpt as? Bool) == false
 
     // For better performance on roam update, only enter if necessary.
@@ -1689,10 +1478,15 @@ private func mergeChildren(
     }
 
     if byName {
-        // upstream: diffGroupChildren({...}) — the DataDiffer by-name child diff.
-        // TODO: the by-name child DIFF (`diffGroupChildren` via DataDiffer) is deferred
-        //   (needs data/DataDiffer + the leave transition, both in other files); fall through to the
-        //   by-index merge below as a best-effort.
+        diffGroupChildren(DiffGroupContext(
+            api: api,
+            oldChildren: el.children(),
+            newChildren: newChildren ?? [],
+            dataIndex: dataIndex,
+            seriesModel: seriesModel,
+            group: el
+        ))
+        return
     }
 
     // upstream: notMerge && el.removeAll();
@@ -1743,16 +1537,60 @@ private func removeChildFromGroup(
     applyLeaveTransition(child, customInnerStore(group).option ?? [:], seriesModel)
 }
 
-// upstream: function diffGroupChildren / getKey / processAddUpdate / processRemove
-//   The by-NAME child DIFF machinery (DataDiffer + leave transition) is DEFERRED (see mergeChildren);
-//   `removeChildFromGroup` (the by-index trailing-child removal) is ported above.
-//   Retained here only as provenance markers.
-//   - diffGroupChildren(context) -> new DataDiffer(...).add/update/remove.execute()   (DEFERRED)
-//   - getKey(item, idx) -> item.name ?? GROUP_DIFF_PREFIX + idx
-private func getKey(_ item: Element?, _ idx: Int) -> String {
-    let name = item?.name
-    if let name = name, !name.isEmpty { return name }
+private struct DiffGroupContext {
+    let api: ExtensionAPI?
+    let oldChildren: [Element]
+    let newChildren: [Any]
+    let dataIndex: Int
+    let seriesModel: CustomSeriesModel
+    let group: Group
+}
+
+private func diffGroupChildren(_ context: DiffGroupContext) {
+    DataDiffer<DiffGroupContext>(
+        context.oldChildren,
+        context.newChildren,
+        getKey,
+        getKey,
+        context
+    )
+        .add { newIndex in processAddUpdate(context, newIndex, nil) }
+        .update { newIndex, oldIndex in processAddUpdate(context, newIndex, oldIndex) }
+        .remove { oldIndex in processRemove(context, oldIndex) }
+        .execute()
+}
+
+private func getKey(_ item: Any, _ idx: Int) -> String {
+    // An element made from an option without a name has the name "" here, where upstream sets `undefined`.
+    let name = (item as? Element)?.name ?? nameOfOption(normalizeElOption(item))
+    if !name.isEmpty { return name }
     return GROUP_DIFF_PREFIX + String(idx)
+}
+
+// `Element.name` is a string here. Upstream compares names as keys of an object, where a number is a string too.
+private func nameOfOption(_ elOption: [String: Any]?) -> String {
+    let name = elOption?["name"]
+    return util.isNull(name) ? "" : number.jsString(name)
+}
+
+private func processAddUpdate(_ context: DiffGroupContext, _ newIndex: Int, _ oldIndex: Int?) {
+    let child = oldIndex.map { context.oldChildren[$0] }
+    // upstream throws for a child that is null.
+    guard let childOption = normalizeElOption(context.newChildren[newIndex]) else { return }
+
+    _ = doCreateOrUpdateEl(
+        context.api,
+        child,
+        context.dataIndex,
+        childOption,
+        context.seriesModel,
+        context.group
+    )
+}
+
+private func processRemove(_ context: DiffGroupContext, _ oldIndex: Int) {
+    let child = context.oldChildren[oldIndex]
+    applyLeaveTransition(child, customInnerStore(child).option ?? [:], context.seriesModel)
 }
 
 // upstream: function getPathData(shape): string { return shape && (shape.pathData || shape.d); }
@@ -1780,224 +1618,30 @@ private func normalizeElOption(_ any: Any?) -> [String: Any]? {
     return any as? [String: Any]
 }
 
-// Int|Double coercion for numeric option keys (CONVENTIONS INT-vs-DOUBLE trap: never `as? Double`
-//   on a possibly Int-boxed default).
-private func customToDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
-
-// Deep Int→Double coercion for an animation payload (`enterFrom` / `leaveTo` / `keyframeAnimation`).
-//   See the FRAMEWORK GAP note in `updateElNormal`: the animator classifies a keyframe value with
-//   `util.isNumber` (`value is Double`) and `Element._setKnownKV` only accepts a `Double`, so an
-//   Int-boxed option literal (`["opacity": 0]`) is silently dropped. Bools/Strings (and any other
-//   value kind) pass through untouched; the walk is structural (dicts + arrays).
-private func customCoerceNumericLeaves(_ value: Any?) -> Any? {
-    guard let value = value else { return nil }
-    if value is Bool || value is String || value is Double { return value }
-    if let i = value as? Int { return Double(i) }
-    if let f = value as? Float { return Double(f) }
-    if let dict = value as? [String: Any] {
-        var out = dict
-        for (k, v) in dict { out[k] = customCoerceNumericLeaves(v) }
-        return out
-    }
-    if let arr = value as? [Any] {
-        return arr.map { customCoerceNumericLeaves($0) as Any }
-    }
-    if let n = value as? NSNumber { return n.doubleValue }
-    return value
-}
-
-// A `[x, y]` legacy transform-alias array (`position`/`scale`/`origin`) → the two Doubles.
-private func customVec2(_ v: Any?) -> (Double, Double)? {
-    if let arr = v as? [Double], arr.count >= 2 { return (arr[0], arr[1]) }
-    if let arr = v as? [Any], arr.count >= 2 {
-        return (customToDouble(arr[0]) ?? 0, customToDouble(arr[1]) ?? 0)
-    }
-    return nil
-}
-
-// `[[x,y], ...]` (Double|Int) → `[VectorArray]` for polygon/polyline points.
-private func bridgePoints(_ v: Any?) -> [VectorArray]? {
-    guard let arr = v as? [Any] else { return nil }
-    var out: [VectorArray] = []
-    for p in arr {
-        if let pair = p as? [Any], pair.count >= 2 {
-            out.append(VectorArray(customToDouble(pair[0]) ?? 0, customToDouble(pair[1]) ?? 0))
-        }
-        else if let pair = p as? [Double], pair.count >= 2 {
-            out.append(VectorArray(pair[0], pair[1]))
-        }
-    }
-    return out
-}
-
-// rect `r` — number | number[] → RectRadius.
-private func bridgeRectRadius(_ v: Any?) -> RectRadius? {
-    if let n = customToDouble(v) { return .number(n) }
-    if let arr = v as? [Any] {
-        return .array(arr.map { customToDouble($0) ?? 0 })
-    }
-    if let arr = v as? [Double] { return .array(arr) }
-    return nil
-}
-
-// color coercion — string | EChartsKit ZRColor | gradient dict | already-built ZRenderKit paint.
-private func toZRColor(_ v: Any?) -> ZRenderKit.ZRColor? {
-    if let z = v as? ZRenderKit.ZRColor { return z }   // renderItem may hand back a ZRenderKit paint directly
-    return zrPaintFromStyleValue(v)                    // String | EChartsKit.ZRColor | {type:'linear'|'radial',…}
-}
-
-// `[String: Any]` style bag → PathStyleProps (fill/stroke/lineWidth/opacity/… subset).
-private func bridgePathStyle(_ s: [String: Any]) -> PathStyleProps {
-    var out = PathStyleProps()
-    out.fill = toZRColor(s["fill"])
-    out.stroke = toZRColor(s["stroke"])
-    out.lineWidth = customToDouble(s["lineWidth"])
-    out.opacity = customToDouble(s["opacity"])
-    out.fillOpacity = customToDouble(s["fillOpacity"])
-    out.strokeOpacity = customToDouble(s["strokeOpacity"])
-    out.lineCap = s["lineCap"] as? String
-    out.lineJoin = s["lineJoin"] as? String
-    out.miterLimit = customToDouble(s["miterLimit"])
-    out.lineDashOffset = customToDouble(s["lineDashOffset"])
-    out.shadowBlur = customToDouble(s["shadowBlur"])
-    out.shadowOffsetX = customToDouble(s["shadowOffsetX"])
-    out.shadowOffsetY = customToDouble(s["shadowOffsetY"])
-    out.shadowColor = s["shadowColor"] as? String
-    out.strokeNoScale = s["strokeNoScale"] as? Bool
-    out.strokeFirst = s["strokeFirst"] as? Bool
-    if let dash = s["lineDash"] as? [Double] { out.lineDash = .values(dash) }
-    // fill/stroke gradients now bridge via `toZRColor` → `zrPaintFromStyleValue`.
-    // `decal` carries the tiling Pattern resolved by `createOrUpdatePatternFromDecal` in `updateElNormal`
-    //   (a raw decal OPTION dict left here is not a Pattern and is correctly ignored).
-    out.decal = s["decal"] as? Pattern
-    // TODO: the lineDash-string style-bridge case is still deferred.
-    return out
-}
-
-// `[String: Any]` style bag → TextStyleProps. Includes the ec4 textFill/textStroke compat and
-// the rich-token/background/border fields used by custom-series attached labels.
-private func bridgeTextStyle(_ s: [String: Any]) -> TextStyleProps {
-    var out = TextStyleProps()
-    out.text = s["text"] as? String
-    // Compatible with ec4: textFill/textStroke → fill/stroke. Upstream (CustomView.ts:508-515) lets
-    //   textFill/textStroke WIN when present, so mirror that precedence here (this is a fallback — the
-    //   normalization already happened on the style bag in `updateElNormal`).
-    out.fill = (s["textFill"] as? String) ?? (s["fill"] as? String)
-    out.stroke = (s["textStroke"] as? String) ?? (s["stroke"] as? String)
-    out.opacity = customToDouble(s["opacity"])
-    out.lineWidth = customToDouble(s["lineWidth"])
-    out.font = s["font"] as? String
-    out.fontFamily = s["fontFamily"] as? String
-    out.textFont = s["textFont"] as? String   // a real TextStyleProps field api.font(...) writes through
-    if let fs = customToDouble(s["fontSize"]) { out.fontSize = .number(fs) }
-    else if let fs = s["fontSize"] as? String { out.fontSize = .string(fs) }
-    if let align = s["align"] as? String { out.align = TextAlign(rawValue: align) }
-    if let va = s["verticalAlign"] as? String { out.verticalAlign = TextVerticalAlign(rawValue: va) }
-    out.lineHeight = customToDouble(s["lineHeight"])
-    out.width = customToDouble(s["width"])
-    out.height = customToDouble(s["height"])
-    out.x = customToDouble(s["x"])
-    out.y = customToDouble(s["y"])
-    // `overflow`/`ellipsis`/`truncateMinChar` — `parseText.parsePlainText` (ZRenderKit/Graphic/Text.swift)
-    //   already reads all three off `TextStyleProps`; only the bridge from the raw style bag was missing
-    //   (caught porting official-flame-graph: a `width` + `overflow:'truncate'` textContent style with no
-    //   bridge left every frame-name label full-width and overlapping its neighbors).
-    out.overflow = s["overflow"] as? String
-    out.ellipsis = s["ellipsis"] as? String
-    out.truncateMinChar = customToDouble(s["truncateMinChar"])
-    if let bg = s["backgroundColor"] as? String { out.backgroundColor = .string(bg) }
-    out.padding = bridgeTextNumberArray(s["padding"])
-    out.margin = bridgeTextNumberArray(s["margin"])
-    out.borderColor = s["borderColor"] as? String
-    out.borderWidth = customToDouble(s["borderWidth"])
-    out.borderRadius = bridgeTextNumberArray(s["borderRadius"])
-    out.fontStyle = (s["fontStyle"] as? String).flatMap(FontStyle.init(rawValue:))
-    out.fontWeight = bridgeTextFontWeight(s["fontWeight"])
-    if let rich = s["rich"] as? [String: Any] {
-        var tokens: [String: TextStylePropsPart] = [:]
-        for (name, rawToken) in rich {
-            guard let tokenBag = rawToken as? [String: Any] else { continue }
-            tokens[name] = bridgeTextStylePart(tokenBag)
-        }
-        out.rich = tokens
-    }
-    return out
-}
-
-private func bridgeTextNumberArray(_ value: Any?) -> NumberOrNumberArray? {
-    if let number = customToDouble(value) { return .number(number) }
-    if let values = value as? [Any] { return .array(values.compactMap(customToDouble)) }
-    if let values = value as? [Double] { return .array(values) }
-    return nil
-}
-
-private func bridgeTextFontWeight(_ value: Any?) -> FontWeight? {
-    if let number = customToDouble(value) { return .number(number) }
-    switch value as? String {
-    case "normal": return .normal
-    case "bold": return .bold
-    case "bolder": return .bolder
-    case "lighter": return .lighter
-    default: return nil
+// A color as upstream has it in a style: a string, a gradient or a pattern. The visuals of the data keep a color of
+// the palette as a `ZRColor`, and an option can describe a gradient or a pattern by a plain object.
+private func plainPaint(_ value: Any?) -> Any? {
+    if value == nil || value is String { return value }
+    switch zrPaintFromStyleValue(value) {
+    case .none: return value
+    case .some(.string(let color)): return color
+    case .some(.linearGradient(let gradient)): return gradient
+    case .some(.radialGradient(let gradient)): return gradient
+    case .some(.pattern(let pattern)): return pattern
     }
 }
 
-private func bridgeTextStylePart(_ s: [String: Any]) -> TextStylePropsPart {
-    var out = TextStylePropsPart()
-    out.fill = (s["fill"] as? String) ?? (s["color"] as? String)
-    out.stroke = (s["stroke"] as? String) ?? (s["textBorderColor"] as? String)
-    out.lineWidth = customToDouble(s["lineWidth"]) ?? customToDouble(s["textBorderWidth"])
-    out.opacity = customToDouble(s["opacity"])
-    out.font = s["font"] as? String
-    out.fontFamily = s["fontFamily"] as? String
-    if let fs = customToDouble(s["fontSize"]) { out.fontSize = .number(fs) }
-    else if let fs = s["fontSize"] as? String { out.fontSize = .string(fs) }
-    out.fontStyle = (s["fontStyle"] as? String).flatMap(FontStyle.init(rawValue:))
-    out.fontWeight = bridgeTextFontWeight(s["fontWeight"])
-    if let align = s["align"] as? String { out.align = TextAlign(rawValue: align) }
-    if let verticalAlign = s["verticalAlign"] as? String {
-        out.verticalAlign = TextVerticalAlign(rawValue: verticalAlign)
+private func plainPaints(_ style: inout [String: Any]) {
+    for key in ["fill", "stroke"] {
+        if let paint = style[key], !(paint is String) { style[key] = plainPaint(paint) }
     }
-    out.lineHeight = customToDouble(s["lineHeight"])
-    if let width = customToDouble(s["width"]) { out.width = .number(width) }
-    else if let width = s["width"] as? String { out.width = .string(width) }
-    out.height = customToDouble(s["height"])
-    if let bg = s["backgroundColor"] as? String { out.backgroundColor = .string(bg) }
-    out.padding = bridgeTextNumberArray(s["padding"])
-    out.margin = bridgeTextNumberArray(s["margin"])
-    out.borderColor = s["borderColor"] as? String
-    out.borderWidth = customToDouble(s["borderWidth"])
-    out.borderRadius = bridgeTextNumberArray(s["borderRadius"])
-    out.shadowColor = s["shadowColor"] as? String
-    out.shadowBlur = customToDouble(s["shadowBlur"])
-    out.shadowOffsetX = customToDouble(s["shadowOffsetX"])
-    out.shadowOffsetY = customToDouble(s["shadowOffsetY"])
-    return out
-}
-
-// `[String: Any]` style bag → ImageStyleProps.
-private func bridgeImageStyle(_ s: [String: Any]) -> ImageStyleProps {
-    var out = ImageStyleProps()
-    if let url = s["image"] as? String { out.image = .url(url) }
-    // TODO: non-URL ImageLike sources (HTMLImageElement/HTMLCanvasElement) have no native
-    //   analog in the string-URL bridge; deferred.
-    out.x = customToDouble(s["x"])
-    out.y = customToDouble(s["y"])
-    out.width = customToDouble(s["width"])
-    out.height = customToDouble(s["height"])
-    out.opacity = customToDouble(s["opacity"])
-    return out
 }
 
 // Path-data / image identity comparisons for `doesElNeedRecreate` (upstream `!==`).
 private func samePathData(_ a: String?, _ b: Any?) -> Bool {
     return a == (b as? String)
 }
+
 private func sameImage(_ a: Any?, _ b: Any?) -> Bool {
     return (a as? String) == (b as? String)
 }

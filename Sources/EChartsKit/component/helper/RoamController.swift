@@ -30,34 +30,26 @@ import ZRenderKit
 //   import { ZRElementEvent, RoamOptionMixin, NullUndefined } from '../../util/types'; -> `ElementEvent`.
 //   import { Bind3, isString, bind, defaults, extend, retrieve2 } from 'zrender/src/core/util';
 //   import { makeInner } from '../../util/model';             -> `model.makeInner`.
-//   import { retrieveZInfo } from '../../util/graphic';       -> `retrieveZInfo` (defined below; util/graphic
-//       has not landed it yet).
+//   import { retrieveZInfo } from '../../util/graphic';       -> `retrieveZInfo` (defined below).
 //   import type Component from '../../model/Component';       -> `ComponentModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';       -> `ExtensionAPI`.
 //   import { onIrrelevantElement } from './cursorHelper';     -> `onIrrelevantElement` (sibling).
 //   import Displayable from 'zrender/src/graphic/Displayable';-> `Displayable`.
 
-// upstream: `import { retrieveZInfo } from '../../util/graphic'`. Not yet landed in util/graphic.swift;
-//   reproduced here (reads z/zlevel/z2 off the component model with a 0 floor — enough for the roam
-//   listener precedence ordering). note: dedupe once util/graphic.retrieveZInfo lands.
+// upstream: `import { retrieveZInfo } from '../../util/graphic'`. It lives here: reads z/zlevel/z2 off the
+//   component model with a 0 floor. component/marker/MarkerView.swift and ECharts.swift use it too.
 public struct RoamZInfo {
     public var component: ComponentModel?
     public var z: Double
     public var zlevel: Double
     public var z2: Double
 }
-private func roamNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
 public func retrieveZInfo(_ model: ComponentModel) -> RoamZInfo {
     return RoamZInfo(
         component: model,
-        z: roamNum(model.get("z")) ?? 0,
-        zlevel: roamNum(model.get("zlevel")) ?? 0,
-        z2: roamNum(model.get("z2")) ?? 0
+        z: number.optionNumber(model.get("z")) ?? 0,
+        zlevel: number.optionNumber(model.get("zlevel")) ?? 0,
+        z2: number.optionNumber(model.get("z2")) ?? 0
     )
 }
 
@@ -120,7 +112,8 @@ final class RoamSetting {
     var roamTrigger: String?
     var isInSelf: (ElementEvent, Double, Double) -> Bool
     var isInClip: ((ElementEvent, Double, Double) -> Bool)?
-    var api: ExtensionAPI
+    // note (ownership, PORTING §17): weak, because a controller may be kept in a side table of the api.
+    weak var api: ExtensionAPI?
 
     var zoomOnMouseWheel: Any?
     var moveOnMouseMove: Any?
@@ -184,8 +177,8 @@ public final class RoamEventParams {
     public var originY: Double = 0
     // scrollMove
     public var scrollDelta: Double = 0
-    // upstream: `isAvailableBehavior: Bind3<...>` — a behavior checker for shared listeners. Rarely used
-    //   (graph does not); modeled as a closure taking the settings bag. note: settings typing.
+    // upstream: `isAvailableBehavior: Bind3<...>` — a behavior checker for shared listeners (used by
+    //   dataZoom/roams.swift); modeled as a closure taking the settings bag.
     public var isAvailableBehavior: ((RoamSettingLike) -> Bool)?
     public init() {}
 }
@@ -286,6 +279,7 @@ public final class RoamController {
         if !self._enabled || self._controlType != controlKey {
             // Disable previous first.
             self.disable()
+            self._opt = setting
 
             self._enabled = true
             self._controlType = controlKey
@@ -310,6 +304,9 @@ public final class RoamController {
         if self._enabled {
             self._enabled = false
             self._controlType = nil
+            // note (ownership, PORTING §17): a disabled controller is kept for later updates, so it must
+            //   not hold the last model any longer.
+            self._opt = nil
             guard let zr = self._zr else { return }
             removeRoamZrListener(zr, "mousedown", self._mousedownListener)
             removeRoamZrListener(zr, "mousemove", self._mousemoveListener)
@@ -331,7 +328,7 @@ public final class RoamController {
     func _checkPointer(_ e: ElementEvent, _ x: Double, _ y: Double) -> Bool {
         guard let opt = self._opt else { return false }
 
-        if onIrrelevantElement(e, opt.api, opt.component) {
+        if let api = opt.api, onIrrelevantElement(e, api, opt.component) {
             return false
         }
 
@@ -546,8 +543,7 @@ fileprivate final class RoamZrStore {
     // Listeners per event type, sorted by z2/z/zlevel descending.
     var roam: [String: [RoamListenerItem]] = [:]
     // Which event types already have the ONE uniform zr listener bound. (Upstream stores the listener
-    //   itself so it can be `zr.off`-ed; the port's Eventful cannot remove a specific closure — see
-    //   note in removeUniformListener — so the uniform is bound at most once ever per (zr, type).)
+    //   itself so it can be `zr.off`-ed; here it stays bound, see `removeUniformListener`.)
     var uniformBound: Set<String> = []
 }
 private let roamZrInner: (ZRender) -> RoamZrStore = model.makeInner { RoamZrStore() }
@@ -610,10 +606,8 @@ private func ensureUniformListener(_ zr: ZRender, _ eventType: String) {
 }
 
 // upstream: removeUniformListener(zr, eventType) — `zr.off(eventType, uniform)`.
-//   the port's Eventful cannot remove a SPECIFIC closure (no closure identity), and calling
-//   `zr.off(eventType)` with no handler would nuke unrelated listeners (EChartsView's own bindings). So
-//   the uniform listener stays bound; it reads the live (now empty) `store.roam[eventType]` list and
-//   fans out to nothing. `uniformBound` stays set so a re-enable does NOT double-bind. Faithful in effect.
+//   Here the uniform listener stays bound; it reads the live (now empty) `store.roam[eventType]` list and
+//   fans out to nothing. `uniformBound` stays set so a re-enable does NOT double-bind.
 private func removeUniformListener(_ zr: ZRender, _ eventType: String) {
     // Intentional no-op beyond leaving the empty list in place (see note above).
 }
@@ -674,11 +668,6 @@ private func isBehaviorSettingAvailable(_ setting: Any?, _ e: ElementEvent) -> B
         //   `e.event` is the underlying ZRRawEvent (see `ElementEvent.event`,
         //   Sources/ZRenderKit/Element.swift). An unknown/empty string maps to `undefined`
         //   upstream, i.e. falsy.
-        // TODO: the UIKit gesture -> ZRRawEvent bridge does not yet populate
-        //   shiftKey/ctrlKey/altKey — nothing in Sources/ writes them, every construction site
-        //   (ZRenderView / EChartsView / EChartsHostView) leaves the `false` default. Until the
-        //   bridge sets them from `UIEvent.modifierFlags`, a string-configured behavior
-        //   ('shift'|'ctrl'|'alt') always evaluates unavailable here.
         guard let rawEvent = e.event as? ZRRawEvent else { return false }
         switch key {
         case "shift": return rawEvent.shiftKey
@@ -687,6 +676,5 @@ private func isBehaviorSettingAvailable(_ setting: Any?, _ e: ElementEvent) -> B
         default: return false
         }
     }
-    // Non-bool, non-string truthy (e.g. a number) — treat truthy.
-    return setting != nil
+    return number.jsTruthy(setting)
 }

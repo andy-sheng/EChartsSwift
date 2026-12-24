@@ -22,44 +22,22 @@
 //   import { getPrecision, round, nice, quantityExponent, mathPow, mathMax, mathRound,
 //            mathLog, mathAbs, mathFloor, mathCeil } from '../util/number';
 //       -> sibling number.swift caseless enum `number` (qualified `number.*` at use sites).
-//   import type IntervalScale from './Interval';   -> real scale/Interval.swift; subtype import dropped (TS type-predicate only, see below)
-//   import type LogScale from './Log';             -> real scale/LogScale.swift; subtype import dropped (see below)
-//   import type Scale from './Scale';              -> real scale/Scale.swift
-//   import type TimeScale from './Time';           -> real scale/TimeScale.swift; subtype import dropped (see below)
+//   import type IntervalScale from './Interval';   -> scale/Interval.swift; subtype import dropped (TS type-predicate only, see below)
+//   import type LogScale from './Log';             -> scale/LogScale.swift; subtype import dropped (see below)
+//   import type Scale from './Scale';              -> scale/Scale.swift
+//   import type TimeScale from './Time';           -> scale/TimeScale.swift; subtype import dropped (see below)
 //   import { NullUndefined, ScaleTick } from '../util/types';
 //       -> NullUndefined collapses to Optional (CONVENTIONS §6); ScaleTick from sibling types.swift.
-//   import type OrdinalScale from './Ordinal';     -> real scale/Ordinal.swift; subtype import dropped (see below)
+//   import type OrdinalScale from './Ordinal';     -> scale/Ordinal.swift
 //   import { ScaleExtentFixMinMax, ScaleRawExtentResultFinal } from '../coord/scaleRawExtentInfo';
-//       -> real coord/scaleRawExtentInfo.swift (see below)
-//   import { isValidNumberForExtent } from '../util/model';   -> sibling model.swift (`model.*`)
-//   import { getScaleExtentForTickUnsafe } from './scaleMapper';   -> real scale/scaleMapper.swift (see below)
+//       -> coord/scaleRawExtentInfo.swift
+//   import { isValidNumberForExtent } from '../util/model';   -> sibling modelUtil.swift (`model.*`)
+//   import { getScaleExtentForTickUnsafe } from './scaleMapper';   -> scale/scaleMapper.swift
 
 // `Scale` (abstract base), `IntervalScale`, `LogScale`, `TimeScale` are imported by upstream only
 // for the TS type-predicate return types of `is*Scale` (e.g. `scale is IntervalScale`). Swift cannot
-// express type predicates, so those functions return `Bool` (see below) and reference only the real
+// express type predicates, so those functions return `Bool` (see below) and reference only the
 // `Scale` class from sibling `scale/Scale.swift`; the subtype imports are therefore dropped.
-
-// ============================================================================
-// FORWARD-REFERENCE PLACEHOLDERS — ALL RESOLVED
-// Upstream `scale/helper.ts` imports these from sibling files that, at the time
-// this file was first ported, were still in flight. Those siblings have all landed,
-// so the placeholders were removed and calls now resolve to the real types/APIs
-// (see the per-symbol notes below).
-// ============================================================================
-
-// './Ordinal' — OrdinalScale: real `final class OrdinalScale` now ported in scale/Ordinal.swift
-//   (placeholder removed per the contract above). It exposes `count()` and is a `Scale`, so it
-//   satisfies both `ordinalScaleCreateTicks` and the `getScaleExtentForTickUnsafe` placeholder.
-
-// '../coord/scaleRawExtentInfo' — ScaleExtentFixMinMax / ScaleRawExtentResultFinal are now the real,
-//   fully-ported types in coord/scaleRawExtentInfo.swift (placeholders removed per the contract above).
-//   `intervalScaleEnsureValidExtent` reads only `rawExtentResult.ctnShp`, which the real struct exposes.
-
-// './scaleMapper' — getScaleExtentForTickUnsafe(mapper): number[].
-//   The real implementation now lives in scale/scaleMapper.swift (`getScaleExtentForTickUnsafe(ScaleMapper)`);
-//   the former fatalError placeholder here (typed `OrdinalScale`) was superseded and REMOVED per the
-//   forward-reference contract above — leaving it caused an overload-resolution trap that routed some
-//   callers into the stub. All call sites resolve to the real `ScaleMapper` overload.
 
 
 // upstream: type intervalScaleNiceTicksResult = { interval, intervalPrecision, niceTickExtent }.

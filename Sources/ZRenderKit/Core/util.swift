@@ -1,16 +1,7 @@
 // Ported from zrender/src/core/util.ts — keep in sync with upstream
 //
-// SCOPE NOTE (per port guidance): `util.ts` is a large general-purpose helper module.
-// Only the numeric/array helpers actually consumed by the geometry layer
-// (vector/matrix/bbox/curve and the Path* family) are translated faithfully here —
-// `each`/`map`/`reduce`/`filter`/`find`/`indexOf`, `retrieve`/`retrieve2`/`retrieve3`,
-// `defaults`, `normalizeCssArray`, `eqNaN`, `guid`, `assert`, `noop`, and the
-// `RADIAN_TO_DEGREE` / `EPSILON` constants.
-//
-// The JS object-merge / runtime duck-typing / DOM / polyfill helpers do NOT map onto
-// Swift's static type system and are intentionally left as `// note` stubs below,
-// in their original upstream position, so the file still diffs line-for-line against
-// `util.ts`. See the consolidated note list at the bottom.
+// JS prototype plumbing, DOM and polyfill helpers do NOT map onto Swift. They are left as comments
+// in their original upstream position.
 
 import Foundation
 
@@ -42,8 +33,8 @@ public enum util {
     }
 
     public static func logError(_ args: Any...) {
-        // upstream forwards to console.error; geometry never calls this.
-        // print(args)
+        // upstream forwards to console.error; the unified log is the native console.
+        NSLog("%@", args.map { "\($0)" }.joined(separator: " "))
     }
 
     /**
@@ -69,6 +60,13 @@ public enum util {
      */
     public static func clone<T>(_ source: T) -> T {
         // if (source == null || typeof source !== 'object') return source;
+        // arrays of plain values are data. There is nothing in them to clone, and the
+        //   `[Any]` branch below would box every element.
+        let type = Swift.type(of: source as Any)
+        if isScalarType(type) || type == [Double].self || type == [[Double]].self
+            || type == [Int].self || type == [String].self {
+            return source
+        }
         if let dict = source as? [String: Any] {
             // !BUILTIN_OBJECT[typeStr] && !isPrimitive(source) && !isDom(source)
             if isPrimitiveBag(dict) {
@@ -168,8 +166,7 @@ public enum util {
         return target
     }
 
-    // assignProps(tar, src, props) — copies a key subset between option bags.
-    //            Use Swift `extend` over a filtered key list at call sites.
+    // assignProps(tar, src, props) — copies a key subset between option bags; not ported.
 
     /**
      * defaults — fill missing keys of `target` from `source`.
@@ -197,7 +194,7 @@ public enum util {
         return Array(obj.keys)
     }
 
-    // createCanvas = platformApi.createCanvas — renderer seam (§9), not ported.
+    // createCanvas = platformApi.createCanvas — renderer seam (§9), see Core/platform.swift.
 
     /**
      * 查询数组中元素的index
@@ -320,9 +317,18 @@ public enum util {
         guard let value = value else {
             return false
         }
-        // Array.isArray(value) — Swift dynamic cast covers covariant element arrays
-        // ([Double], [String], …) as well as [Any].
-        return value is [Any]
+        // Array.isArray(value) — covers covariant element arrays ([Double], [String], …) as
+        // well as [Any] and NSArray.
+        // `value is [Any]` boxes every element of a typed array just to answer the
+        //            question, so typed arrays are recognised through a marker protocol instead.
+        let type = Swift.type(of: value)
+        if type == [Any].self || type == [Double].self {
+            return true
+        }
+        if isScalarType(type) {
+            return false
+        }
+        return value is _SwiftArray || value is NSArray
     }
 
     public static func isFunction(_ value: Any?) -> Bool {
@@ -332,7 +338,13 @@ public enum util {
         // produces. This heuristic covers the callers that matter (e.g. DataStore's provider
         // getItem/count sanity assert). Non-function values (incl. metatypes) never match.
         guard let value = value else { return false }
-        return String(describing: Swift.type(of: value)).contains("->")
+        // building the description is slow, so the common option values are ruled out
+        //            first (this also keeps an *array of* functions from matching).
+        let type = Swift.type(of: value)
+        if isScalarType(type) || type is AnyClass || isArray(value) || value is _SwiftDictionary {
+            return false
+        }
+        return String(describing: type).contains("->")
     }
 
     public static func isString(_ value: Any?) -> Bool {
@@ -348,8 +360,68 @@ public enum util {
     public static func isNumber(_ value: Any?) -> Bool {
         // Faster than `objToString.call` several times in chromium and webkit.
         // And `new Number()` is rarely used.
-        // (All `number` map to `Double` per CONVENTIONS §1.)
-        return value is Double
+        // all `number` map to `Double` per CONVENTIONS §1, but a value that comes from
+        //            the user may be any Swift numeric type. Read it with `numberValue`.
+        return numberValue(value) != nil
+    }
+
+    /**
+     * The value as a JS `number`, or nil if `typeof value !== 'number'`.
+     *
+     * no upstream counterpart. JS has one `number` type, while a Swift property bag may
+     *            hold an Int, Float, CGFloat, NSNumber, … none of which casts to Double. Every read of
+     *            a user supplied number goes through here. Booleans are not numbers, also not
+     *            when they are boxed as NSNumber (`NSNumber(true) as? Double` is 1).
+     */
+    public static func numberValue(_ value: Any?) -> Double? {
+        guard let value = value else {
+            return nil
+        }
+        let type = Swift.type(of: value)
+        if type == Double.self {
+            return (value as! Double)
+        }
+        if type == Int.self {
+            return Double(value as! Int)
+        }
+        if type == String.self || type == Bool.self
+            // Bridging a collection to a class only to find that it is no NSNumber is slow.
+            || type == [Any].self || type == [String: Any].self || type == [Double].self {
+            return nil
+        }
+        // All the other numeric types bridge to NSNumber (except the two rare cases below).
+        if let number = value as? NSNumber {
+            return CFGetTypeID(number) == CFBooleanGetTypeID() ? nil : number.doubleValue
+        }
+        if type is AnyClass {
+            return nil
+        }
+        // Float16, Float80
+        if let number = value as? any BinaryFloatingPoint {
+            return Double(number)
+        }
+        // Int128, UInt128
+        if let number = value as? any BinaryInteger {
+            return Double(number)
+        }
+        return nil
+    }
+
+    /// The value as a `number[]`, or nil if it is not an array. An element that is not a number
+    /// becomes NaN. note: no upstream counterpart, see `numberValue`.
+    public static func numberArrayValue(_ value: Any?) -> [Double]? {
+        if let array = value as? [Double] {
+            return array
+        }
+        if let array = value as? [Any] {
+            return array.map { numberValue($0) ?? Double.nan }
+        }
+        return nil
+    }
+
+    /// The types that make up nearly all leaf values of an option, none of them an object.
+    private static func isScalarType(_ type: Any.Type) -> Bool {
+        return type == Double.self || type == String.self || type == Int.self || type == Bool.self
     }
 
     // Usage: `isObject(xxx)`
@@ -358,16 +430,27 @@ public enum util {
         guard let value = value else {
             return false
         }
-        // JS: arrays and dictionaries are `typeof === 'object'`; class instances too.
-        if value is [Any] || value is [String: Any] {
-            return true
-        }
-        if isFunction(value) {
-            return true
+        let type = Swift.type(of: value)
+        if isScalarType(type) {
+            return false
         }
         // upstream `typeof === 'object'` also matches user class instances /
-        //            option bags. We approximate with reference (class) types here.
-        return Mirror(reflecting: value).displayStyle == .class
+        //            option bags. We approximate with reference (class) types here. The boxed
+        //            primitives and `null` are classes in Foundation, but not objects in JS.
+        if type is AnyClass {
+            return !(value is NSNumber || value is NSString || value is NSNull)
+        }
+        // JS: arrays and dictionaries are `typeof === 'object'`; functions too.
+        return type == [String: Any].self || isArray(value) || value is _SwiftDictionary || isFunction(value)
+    }
+
+    /// `value == null` for a value that may hold a JS `null` as NSNull. note: no upstream
+    /// counterpart. `value is NSNull` gives the same answer, but it bridges a collection to a class first.
+    public static func isNull(_ value: Any?) -> Bool {
+        guard let value = value else {
+            return true
+        }
+        return Swift.type(of: value) == NSNull.self
     }
 
     public static func isBuiltInObject(_ value: Any?) -> Bool {
@@ -482,13 +565,24 @@ public enum util {
             // top | horizontal | bottom
             return [val[0], val[1], val[2], val[1]]
         }
+        else if len < 4 {
+            // Deviation: every caller reads four numbers. Upstream calculates with `undefined`, and the component
+            // disappears.
+            return val + [Double](repeating: 0, count: 4 - len)
+        }
         return val
     }
 
     public static func assert(_ condition: Bool, _ message: String? = nil) {
         if !condition {
             // upstream: throw new Error(message)
+            // a JS error is caught or ends one event handler, a Swift trap ends the app.
+            //            So only stop in debug builds, and report the problem in release builds.
+            #if DEBUG
             preconditionFailure(message ?? "")
+            #else
+            logError(message ?? "Assertion failed.")
+            #endif
         }
     }
 
@@ -594,8 +688,53 @@ public enum util {
 
     public static func noop() {}
 
+    // JS `String(n)`. Swift prints the same digits, but it writes the exponent in another way and
+    // uses it for other magnitudes, and it adds ".0" to whole numbers.
+    public static func numberToString(_ n: Double) -> String {
+        if n.isNaN { return "NaN" }
+        if n.isInfinite { return n > 0 ? "Infinity" : "-Infinity" }
+        // Every whole number below 2^53 is exact. Above that Int64(n) would print digits that JS does
+        // not, and it traps from 2^63 on.
+        if n == n.rounded(.towardZero) && Swift.abs(n) < 9007199254740992 {
+            return String(Int64(n))
+        }
+        let sign = n < 0 ? "-" : ""
+        let parts = String(Swift.abs(n)).split(separator: "e")
+        let mantissa = parts[0].split(separator: ".")
+        var whole = String(mantissa[0])
+        var fraction = mantissa.count > 1 && mantissa[1] != "0" ? String(mantissa[1]) : ""
+        guard parts.count > 1, let exponent = Int(parts[1]) else {
+            return sign + whole + (fraction.isEmpty ? "" : "." + fraction)
+        }
+        if exponent >= 21 || exponent < -6 {
+            return sign + whole + (fraction.isEmpty ? "" : "." + fraction)
+                + (exponent < 0 ? "e-" : "e+") + String(Swift.abs(exponent))
+        }
+        if exponent < 0 {
+            return sign + "0." + String(repeating: "0", count: -exponent - 1) + whole + fraction
+        }
+        fraction += String(repeating: "0", count: Swift.max(0, exponent - fraction.count))
+        whole += fraction.prefix(exponent)
+        fraction = String(fraction.dropFirst(exponent))
+        return sign + whole + (fraction.isEmpty ? "" : "." + fraction)
+    }
+
+    // JS ToInt32, which every bitwise operator applies to its operands (`n | 0`). NaN and Infinity
+    // give 0, where `Int(n)` traps.
+    static func toInt32(_ n: Double) -> Int32 {
+        if !n.isFinite { return 0 }
+        let m = n.rounded(.towardZero).truncatingRemainder(dividingBy: 4294967296)  // 2^32
+        return Int32(truncatingIfNeeded: Int64(m))
+    }
+
     public static let RADIAN_TO_DEGREE: Double = 180 / Double.pi
 
     // Number.EPSILON (=== 2^-52) maps to Swift's Double.ulpOfOne.
     public static let EPSILON: Double = Double.ulpOfOne
 }
+
+/// Tell `util.isArray` and `util.isObject` what a value is without looking at its elements.
+private protocol _SwiftArray {}
+extension Array: _SwiftArray {}
+private protocol _SwiftDictionary {}
+extension Dictionary: _SwiftDictionary {}

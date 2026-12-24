@@ -231,21 +231,7 @@ public final class OrdinalScale: Scale, ClassManageable {
         }
         else {
             // The val from user input might be float.
-            //   INT-vs-DOUBLE trap (CONVENTIONS §1): a numeric option can arrive Int-boxed (e.g. a
-            //   matrix `coord: [0, 0]`), so a bare `as! Double` would crash. Coerce Int/Double/NSNumber
-            //   to Double (JS `val as number` never throws); a non-number falls through to NaN.
-            if let d = val as? Double {
-                val = number.mathRound(d)
-            }
-            else if let i = val as? Int {
-                val = number.mathRound(Double(i))
-            }
-            else if let n = val as? NSNumber {
-                val = number.mathRound(n.doubleValue)
-            }
-            else {
-                val = Double.nan
-            }
+            val = number.mathRound(number.numberCoerce(val))
         }
         return val as! OrdinalNumber
     }
@@ -259,43 +245,45 @@ public final class OrdinalScale: Scale, ClassManageable {
     // order (needTransform, normalize, scale, transformIn, transformOut, contain, getExtent,
     // getExtentUnsafe, setExtent, setExtent2 — the trailing getFilter/sanitize/getDefaultStartValue
     // default to nil, mirroring that OrdinalScale does not define them).
+    // note (ownership, PORTING §17): the closures are stored on `this`, so they capture it unowned
+    //   (they never outlive the host), as `LogScale.mapperMethods` does.
     static func decoratedMethods(_ this: OrdinalScale) -> DecoratedScaleMapperMethods {
         return DecoratedScaleMapperMethods(
 
-            needTransform: {
+            needTransform: { [unowned this] in
                 return this._mapper.needTransform()
             },
 
-            normalize: { val in
+            normalize: { [unowned this] val in
                 return this._mapper.normalize(this._getTickNumber(val))
             },
 
-            scale: { val in
+            scale: { [unowned this] val in
                 return this.getRawOrdinalNumber(number.mathRound(this._mapper.scale(val)))
             },
 
-            transformIn: { val, opt in
+            transformIn: { [unowned this] val, opt in
                 return this._mapper.transformIn(this._getTickNumber(val), opt)
             },
 
-            transformOut: { val, opt in
+            transformOut: { [unowned this] val, opt in
                 return this.getRawOrdinalNumber(this._mapper.transformOut(val, opt))
             },
 
-            contain: { val in
+            contain: { [unowned this] val in
                 return this._mapper.contain(this._getTickNumber(val))
                     && val >= 0 && val < Double(this._ordinalMeta.categories.count)
             },
 
-            getExtent: {
+            getExtent: { [unowned this] in
                 return this._mapper.getExtent()
             },
 
-            getExtentUnsafe: { kind, depth in
+            getExtentUnsafe: { [unowned this] kind, depth in
                 return this._mapper.getExtentUnsafe(kind, depth)
             },
 
-            setExtent: { start, end in
+            setExtent: { [unowned this] start, end in
                 return this._mapper.setExtent(start, end)
             },
 
@@ -305,7 +293,7 @@ public final class OrdinalScale: Scale, ClassManageable {
              * But settings like `xxxAxis.min/max` can still modify the extent.
              * It is handled by constructor of `ScaleRawExtentInfo`.
              */
-            setExtent2: { kind, start, end in
+            setExtent2: { [unowned this] kind, start, end in
                 return this._mapper.setExtent2(kind, start, end)
             }
 
@@ -424,10 +412,11 @@ public final class OrdinalScale: Scale, ClassManageable {
                 ? categories[Int(ordinalNumber)] : nil
             // Note that if no data, ordinalMeta.categories is an empty array.
             // Return empty if it's not exist.
-            // BUGFIX: a collected category (from a dataset source) can be a BOXED Swift Optional
-            //   (`Any` wrapping `String?`), so plain interpolation printed `Optional("Matcha")`.
-            //   Unwrap any nested optional before stringifying.
-            return category == nil ? "" : "\(ordinalUnwrapAny(category!))"
+            // `category + ''`: a category can be a number of any type (a year in a dataset), an `NSNull`,
+            //   or a boxed Swift Optional.
+            guard let category = category.map(ordinalUnwrapAny), !(category is NSNull),
+                  Mirror(reflecting: category).displayStyle != .optional else { return "" }
+            return number.jsString(category)
         }
         // upstream returns `undefined` when blank; base `getLabel` is non-optional `String`.
         return ""
@@ -457,6 +446,7 @@ public final class OrdinalScale: Scale, ClassManageable {
         let cur = getScaleExtentForTickUnsafe(self._mapper)
         guard cur[1] < cur[0] else { return }   // extent is valid → leave it alone (dataZoom/custom safe)
         let n = self._ordinalMeta.categories.count
+        guard n > 0 else { return }             // no categories → no extent, as upstream
         let res = initBreakOrLinearMapper(nil, nil, [0, Double(n) - 1])
         self._mapper = res.mapper
         enableScaleMapperFreeze(self, res.mapper)
@@ -465,17 +455,7 @@ public final class OrdinalScale: Scale, ClassManageable {
 }
 
 // upstream: Scale.registerClass(OrdinalScale);
-//
-// this is top-level side-effecting registration that runs at TS module-load time.
-//   Swift has no module-load hook for library types, so it is exposed as an idempotent static
-//   that the ECharts bootstrap (`install`) must invoke. `OrdinalScale` conforms to
-//   `ClassManageable` (static `type`), so `OrdinalScale.self` is a valid `Constructor`.
-extension OrdinalScale {
-    @discardableResult
-    public static func registerScaleClass() -> Constructor {
-        return Scale.registerClass(OrdinalScale.self)
-    }
-}
+// Not registered, see Interval.swift.
 
 // upstream: export default OrdinalScale;  -> `public final class OrdinalScale` above.
 

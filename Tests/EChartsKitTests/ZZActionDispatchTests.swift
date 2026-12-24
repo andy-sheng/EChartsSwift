@@ -19,7 +19,6 @@ final class ZZActionDispatchTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
         ZZActionProbe.reset()
     }
 

@@ -1,28 +1,11 @@
 // Ported from echarts/src/animation/basicTransition.ts — keep in sync with upstream.
-// Real animation replacing the per-view no-op shims (BarView/CandlestickView). `initProps`/`updateProps`
-// animate via el.animateTo when the series has animation enabled, else set the props instantly.
 //
-// `getAnimationConfig` now consumes the global animation override from
-//   `ecModel.getUpdatePayload().animation` (dataZoom/resize actions), evaluates function-valued
-//   `animationDuration`/`animationDelay(dataIndex)` (staggered enter), and honors a `removeOpt`
-//   override on the leave path. The `getAnimationDelayParams` hook (pictorial bar per-element delay)
-//   is wired: `animateOrSetProps` reads `model.getAnimationDelayParams?(el, dataIndex)` (the optional
-//   stored closure on `Model`, assigned by PictorialBarView) and threads it as `extraDelayParams`.
-//
-// upstream's public `removeElement` (ts:272) is now a real top-level function (it used to be
-//   inlined into `fadeOutDisplayable`), so callers can drive an arbitrary leave-props animation —
-//   e.g. `scaleX/scaleY -> 0` — instead of only the opacity fade of `removeElementWithFadeOut`.
+// `getAnimationDelayParams` (pictorial bar per-element delay) is an optional stored closure on `Model`,
+//   assigned by PictorialBarView.
 import Foundation
 import ZRenderKit
 
 enum ECAnimType { case enter, update, leave }
-
-private func transNum(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
-}
 
 /// Return nil if animation is disabled.
 ///
@@ -74,14 +57,14 @@ func getAnimationConfig(
     if let f = delayVal as? AnimationDelayCallback {
         delay = f(Double(dataIndex), extraDelayParams)
     } else {
-        delay = transNum(delayVal) ?? 0
+        delay = number.optionNumber(delayVal) ?? 0
     }
     // Function-valued animationDuration(dataIndex).
     let duration: Double
     if let f = durationVal as? AnimationDurationCallback {
         duration = f(Double(dataIndex))
     } else {
-        duration = transNum(durationVal) ?? 0
+        duration = number.optionNumber(durationVal) ?? 0
     }
     return (duration: duration, delay: delay, easing: easing)
 }
@@ -160,10 +143,8 @@ func initProps(_ el: Element, _ props: [String: Any], _ model: Model? = nil,
 
 // upstream `AnimateOrSetPropsOption` — the OBJECT form of `initProps`/`updateProps`'s 4th parameter
 //   (`dataIndex?: number | AnimateOrSetPropsOption`). The scalar form is the overload above; this
-//   struct carries the fields the object form adds. Only `isFrom` is actually needed by a ported call
-//   site today (universalTransition's `fadeInElement`), but the whole (modeled) bag is kept so the
-//   signature stays diffable. `removeOpt` only affects the leave path (upstream `removeElement`); it
-//   is threaded through but inert on the enter/update forms that exist today.
+//   struct carries the fields the object form adds. `removeOpt` only affects the leave path (upstream
+//   `removeElement`); it is threaded through but inert on the enter/update forms.
 struct AnimateOrSetPropsOption {
     var dataIndex: Int?
     var cb: (() -> Void)?
@@ -197,15 +178,12 @@ func updateProps(_ el: Element, _ props: [String: Any], _ model: Model? = nil,
 ///
 /// Module-internal (upstream exports it via util/graphic.ts; every Swift consumer is in EChartsKit).
 func isElementRemoved(_ el: Element) -> Bool {
-    // note (zr-less driver): upstream's first check is `if (el.__zr) { return true }` — i.e. an
-    //   element NOT attached to a zr is already gone, so skip its leave animation. Upstream elements
-    //   are always attached, so that branch only ever fires for genuinely-detached elements. This port
+    // note (zr-less driver): upstream's first check is `if (!el.__zr) { return true }` — i.e. an
+    //   element NOT attached to a zr is already gone, so skip its leave animation. This port
     //   also runs WITHOUT a zr (bare `ECharts` — the headless render/PNG oracle and the unit tests),
-    //   where EVERY element has `__zr == nil`; taking the branch there made `removeElement` a no-op for
-    //   every consumer, so leave callbacks (which detach the element from its group) never fired and
-    //   removed elements lingered in the scene forever. The zr-less case therefore falls THROUGH here
-    //   and is settled synchronously by `animateOrSetProps` (see its `isRemove && el.__zr == nil`
-    //   note), which reaches the same end state and fires `cb`.
+    //   where EVERY element has `__zr == nil`; the branch would make `removeElement` a no-op there.
+    //   The zr-less case is settled synchronously by `animateOrSetProps` instead (see its
+    //   `isRemove && el.__zr == nil` note).
     for animator in el.animators {
         if animator.scope == "leave" {
             return true
@@ -254,8 +232,10 @@ private func fadeOutDisplayable(_ el: Displayable, _ model: Model?, _ dataIndex:
 
 /// Remove a graphic element, fading it (and its Group descendants) out first.
 func removeElementWithFadeOut(_ el: Element, _ model: Model? = nil, _ dataIndex: Int = -1) {
-    func doRemove() {
-        if let p = el.parent as? Group {
+    // note (ownership, PORTING §17): weak, because `el` (or a child of it) owns the animator that
+    //   stores this callback, and an interrupted animation never drops its callbacks.
+    let doRemove: () -> Void = { [weak el] in
+        if let el = el, let p = el.parent as? Group {
             _ = p.remove(el)
         }
     }

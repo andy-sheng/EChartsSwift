@@ -76,4 +76,53 @@ final class SunburstLabelTests: XCTestCase {
         XCTAssertEqual(piecesInside, piecesWithLabel,
                        "every sector's textConfig.inside must reflect the default 'inside' label position")
     }
+
+    /// The labels are fading in when another branch gets the focus. The values are those of echarts.js.
+    func test_labels_that_fade_in_end_blurred() {
+        let chart = EChartsView(width: 400, height: 400)
+        chart.setOption([
+            "animationDuration": 1000.0, "stateAnimation": ["duration": 300.0],
+            "series": [[
+                "type": "sunburst", "emphasis": ["focus": "ancestor"],
+                "data": [
+                    ["name": "A", "value": 3.0, "children": [["name": "A1", "value": 1.0], ["name": "A2", "value": 2.0]]] as [String: Any],
+                    ["name": "B", "value": 2.0, "children": [["name": "B1", "value": 2.0]]] as [String: Any]
+                ]
+            ] as [String: Any]]
+        ])
+        func elements() -> [Element] {
+            var result: [Element] = []
+            for root in chart.zr.storage.getRoots() {
+                _ = (root as? Group)?.traverse { child in
+                    result.append(child)
+                    if let label = child.getTextContent() { result.append(label) }
+                    return false
+                }
+            }
+            return result
+        }
+        let start = getTime()
+        func animate(to time: Double) {
+            for animator in elements().flatMap({ $0.animators }) {
+                if let clip = animator.getClip(), clip.step(start + time, 0) { clip.ondestroy() }
+            }
+        }
+        func opacities() -> [String: Double] {
+            var result: [String: Double] = [:]
+            for case let label as ZRText in elements() {
+                if let text = label.textStyle.text, !text.isEmpty { result[text] = label.textStyle.opacity ?? 1 }
+            }
+            return result
+        }
+        animate(to: 0)
+        animate(to: 100)
+        XCTAssertTrue(opacities().allSatisfy { $0.value < 1 }, "\(opacities())")
+
+        var payload = Payload(type: "sunburstHighlight")
+        payload.other = ["seriesIndex": 0.0, "targetNodeId": "A"]
+        chart.dispatchAction(payload)
+        for time in stride(from: 100.0, through: 2000, by: 100) { animate(to: time) }
+        XCTAssertEqual(opacities(), ["A": 1, "A1": 0.1, "A2": 0.1, "B": 0.1, "B1": 0.1])
+        chart.dispose()
+    }
 }

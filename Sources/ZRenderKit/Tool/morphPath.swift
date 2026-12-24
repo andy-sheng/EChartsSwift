@@ -17,11 +17,6 @@
 //   `saveAndModifyMethod` is modeled by direct hook assignment (commented with its upstream call);
 //   `restoreMethod` clears the matching hook. The generic `__mOriginal_<method>` save slot is folded
 //   into the typed hook being non-nil.
-//
-// ANIMATION HOOKUP: `morphPath` / `combineMorph` drive the morph via `toPath.animateTo({ __morphT: 1 })`
-//   (Element.animateTo). note: the Animator/animateTo path is now ported (Phase 3 — animateTo
-//   wires the real Animator system, see Element.swift), so tweening `__morphT` 0→1 drives the
-//   buildPath interpolation below, which is the real bar→pie geometry.
 
 import Foundation
 
@@ -579,16 +574,6 @@ public func morphPath(
 // https://jsfiddle.net/pissang/2jk7x145/
 // (zOrder commented out upstream — omitted.)
 
-// JS bitwise `&` coerces both operands via ToInt32 (truncate toward zero, mod 2^32, signed).
-private func toInt32(_ v: Double) -> Int32 {
-    if !v.isFinite { return 0 }
-    let m = v.rounded(.towardZero)
-    let mod = m.truncatingRemainder(dividingBy: 4294967296.0) // 2^32
-    var n = mod < 0 ? mod + 4294967296.0 : mod
-    if n >= 2147483648.0 { n -= 4294967296.0 } // 2^31
-    return Int32(n)
-}
-
 // https://github.com/w8r/hilbert/blob/master/hilbert.js#L30
 // https://jsfiddle.net/pissang/xdnbzg6v/
 private func hilbert(_ x0: Double, _ y0: Double, _ minX: Double, _ minY: Double, _ maxX: Double, _ maxY: Double) -> Double {
@@ -603,10 +588,10 @@ private func hilbert(_ x0: Double, _ y0: Double, _ minX: Double, _ minY: Double,
         var rx: Double = 0
         var ry: Double = 0
 
-        if (toInt32(x) & toInt32(s)) > 0 {
+        if (util.toInt32(x) & util.toInt32(s)) > 0 {
             rx = 1
         }
-        if (toInt32(y) & toInt32(s)) > 0 {
+        if (util.toInt32(y) & util.toInt32(s)) > 0 {
             ry = 1
         }
 

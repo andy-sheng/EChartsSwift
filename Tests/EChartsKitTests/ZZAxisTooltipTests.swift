@@ -1,17 +1,17 @@
 // Phase 35 regression test — the COMBINED axis tooltip (tooltip: { trigger: "axis" }) actually APPEARS
 // on hover, proven HEADLESSLY through the REAL pointer → globalListener → axisTrigger → showTip chain.
 //
-// Unlike ZZTooltipHoverTests (trigger:"item", driven by the element `mouseover` → tryShow item path),
+// Unlike ZZTooltipHoverTests (trigger:"item", the `itemTooltip` part of globalListener),
 // this test proves the trigger:"axis" chain fires end to end:
 //
 //     EChartsView._injectPointerForTest("mousemove", x, y)
 //       -> zr.handler.mousemove(ZRRawEvent)                 (ZRenderKit Handler)
 //       -> handler bubbles a zr-level "mousemove" ElementEvent
-//       -> globalListener's mousemove listener (bound by EChartsView._bindAxisPointerListeners)
+//       -> globalListener's mousemove listener (registered by AxisPointerView)
 //       -> axisTrigger(payload{currTrigger,x,y}, ecModel, api)  (component/axisPointer/axisTrigger)
 //            -> axis.pointToData -> snap to nearest series datum -> dataByCoordSys tree
 //            -> dispatch showTip{ dataByCoordSys } through the pend/merge stage
-//       -> EChartsView._realDispatchAxisPointer(showTip)
+//       -> showTip action -> TooltipView.manuallyShowTip
 //       -> TooltipView._showAxisTooltip(dataByCoordSys)     (a ZRText box on the LIVE zr)
 //
 // It does NOT call _showAxisTooltip directly — the combined tooltip MUST be produced by the injected
@@ -22,13 +22,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZAxisTooltipTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
 
     private func makeAxisBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
@@ -62,7 +55,7 @@ final class ZZAxisTooltipTests: XCTestCase {
         _ = view.zr.storage.getDisplayList(true)
 
         // Precondition: no tooltip has been shown yet.
-        XCTAssertNil(view.tooltipView, "no tooltip view should exist before any hover")
+        XCTAssertEqual(view.tooltipView?.isShown(), false, "no tooltip before any hover")
 
         // ---- (1) Inject a mousemove at category "B" → the COMBINED axis tooltip must APPEAR. ----
         view._injectPointerForTest(type: "mousemove", zrX: bx, zrY: gy)

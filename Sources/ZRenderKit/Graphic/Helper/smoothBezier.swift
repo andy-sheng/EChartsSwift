@@ -3,7 +3,7 @@
 // 贝塞尔平滑曲线
 //
 // CONVENTIONS §3: upstream uses gl-matrix out-param vector functions (v2Min/v2Max/v2Scale/
-//   v2Add/v2Sub etc.) that mutate a caller-owned array in place. The Phase-0 `vector` enum is
+//   v2Add/v2Sub etc.) that mutate a caller-owned array in place. The `vector` enum is
 //   value-returning, so every `v2Foo(out, a, b)` becomes `out = vector.foo(a, b)`.
 
 import Foundation
@@ -28,6 +28,8 @@ public func smoothBezier(
     _ constraint: [VectorArray]? = nil
 ) -> [VectorArray] {
     var cps: [VectorArray] = []
+    // upstream fails on a box without two corners.
+    let constraint = (constraint?.count ?? 0) < 2 ? nil : constraint
 
     var v: VectorArray = VectorArray()
     var v1: VectorArray = VectorArray()

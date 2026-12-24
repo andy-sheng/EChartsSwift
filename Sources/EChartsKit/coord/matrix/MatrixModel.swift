@@ -28,20 +28,18 @@ import ZRenderKit
 //     BoxLayoutOptionMixin, CommonTooltipOption, ComponentOption, ItemStyleOption, LabelOption,
 //     LineStyleOption, NullUndefined, OrdinalNumber, OrdinalRawValue, PositionSizeOption
 // } from '../../util/types';                                          -> option interfaces dropped (dynamic option bag, CONVENTIONS §2)
-// import Matrix from './Matrix';                                       -> Matrix (coord/matrix/Matrix.swift — coord-sys master; sibling in a later phase)
-// import { MatrixDim, MatrixXYLocator } from './MatrixDim';            -> MatrixDim (coord/matrix/MatrixDim.swift — sibling in a later phase)
-// import { MatrixBodyCorner } from './MatrixBodyCorner';               -> MatrixBodyCorner (coord/matrix/MatrixBodyCorner.swift — sibling in a later phase)
+// import Matrix from './Matrix';                                       -> Matrix (coord/matrix/Matrix.swift — coord-sys master)
+// import { MatrixDim, MatrixXYLocator } from './MatrixDim';            -> MatrixDim (coord/matrix/MatrixDim.swift)
+// import { MatrixBodyCorner } from './MatrixBodyCorner';               -> MatrixBodyCorner (coord/matrix/MatrixBodyCorner.swift)
 // import { CoordinateSystemHostModel } from '../CoordinateSystem';     -> CoordinateSystemHostModel (coord/CoordinateSystem.swift)
-// import tokens from '../../visual/tokens';                            -> tokens.* (visual/tokens.ts not ported yet; values inlined below, see NOTE)
+// import tokens from '../../visual/tokens';                            -> tokens.* (visual/tokens.swift; values inlined below, see NOTE)
 
-// `Matrix` / `MatrixDim` / `MatrixBodyCorner` (coord/matrix/{Matrix,MatrixDim,MatrixBodyCorner}.swift)
-//   are ported siblings. This file references those types:
+// This file references:
 //   - `Matrix` is the coordinate-system master, registered via
 //     CoordinateSystemManager.register("matrix", <creator>) (matrix is a nonSeriesBox coord sys; see the
 //     hardcode in CoordinateSystemManager.register).
 //   - `MatrixDim(dim, dimModel)` builds the x/y header dimension tree; exposes `getOrdinalMeta()`.
 //   - `MatrixBodyCorner(kind, model, dims)` resolves body / corner cell options.
-//   Re-narrow once these land.
 
 // upstream:
 // export interface MatrixOption extends ComponentOption, BoxLayoutOptionMixin { ... }
@@ -54,11 +52,10 @@ import ZRenderKit
 //   all of the above are TypeScript option/param interfaces describing the dynamic option
 //   shape; per CONVENTIONS §2 they are modeled as the dynamic option bag ([String: Any]) and NOT emitted
 //   as standalone Swift structs. The rich `data[i].coord` cell-locating documentation (see upstream
-//   MatrixBodyCornerBaseOption) is consumed by Matrix / MatrixBodyCorner (later-phase siblings).
+//   MatrixBodyCornerBaseOption) is consumed by Matrix / MatrixBodyCorner.
 
-// NOTE: visual/tokens.ts is not ported yet (visual/ lands in a later phase). The individual `tokens.*`
-// values consumed by the defaults are inlined verbatim as their resolved constants (mirrors
-// coord/calendar/CalendarModel.swift). Re-wire to the real `tokens` namespace once visual/tokens.swift lands:
+// NOTE: the individual `tokens.*` values consumed by the defaults are inlined verbatim as their
+// resolved constants (mirrors coord/calendar/CalendarModel.swift). They have to follow visual/tokens.swift:
 //   tokens.color.secondary  = color.neutral70 = '#54555a'
 //   tokens.color.borderTint = color.neutral20 = '#cfd2d7'
 //   tokens.color.border     = color.neutral30 = '#b7b9be'
@@ -144,7 +141,7 @@ public final class MatrixModel: ComponentModel, CoordinateSystemHostModel {
 
     // coordinateSystem: Matrix;
     //   upstream types this the concrete `Matrix` (a `CoordinateSystemMaster`), injected once
-    //   the coordinate system is built. `Matrix` (coord/matrix/Matrix.swift) is a sibling in a later phase;
+    //   the coordinate system is built;
     //   typed here as the `CoordinateSystemMaster?` required by `CoordinateSystemHostModel`
     //   (narrow via `as? Matrix` at use), mirroring PolarModel / CalendarModel.
     public var coordinateSystem: CoordinateSystemMaster?
@@ -161,9 +158,7 @@ public final class MatrixModel: ComponentModel, CoordinateSystemHostModel {
     // private _body: MatrixBodyCorner<'body'>;
     // private _corner: MatrixBodyCorner<'corner'>;
     //   upstream parameterizes `MatrixBodyCorner` by the string-literal kind ('body' / 'corner').
-    //   Swift has no string-literal generic param; the forward `MatrixBodyCorner` type is referenced
-    //   non-generically here (the kind is also passed as the ctor's first arg). Re-narrow once the sibling
-    //   lands (it may become an enum-parameterized or non-generic type).
+    //   Swift has no string-literal generic param; the kind is only passed as the ctor's first arg.
     private var _body: MatrixBodyCorner?
     private var _corner: MatrixBodyCorner?
 

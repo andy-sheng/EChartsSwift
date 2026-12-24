@@ -18,70 +18,22 @@
 * under the License.
 */
 //
-// ============================================================================
-// WHAT THIS FILE IS  (Phase 35, TASK 2 — the trigger:"axis" core)
-// ============================================================================
 // The default `axisTrigger(payload, ecModel, api)`: given a pointer `point` (payload.x/y), it walks the
-// collected axisPointer coord-system/axis info (built by modelHelper.collect — TASK 1), resolves the
+// collected axisPointer coord-system/axis info (built by modelHelper.collect), resolves the
 // AXIS VALUE at the pointer on each involved axis (`axis.pointToData`), snaps it to the nearest series
 // data per axis (`buildPayloadsBySeries`), and assembles `dataByCoordSys` (the DataByCoordSys/DataByAxis
 // tree). It then dispatches a `showTip` action carrying `dataByCoordSys` (consumed by the tooltip
 // trigger:"axis" path — `TooltipView._showAxisTooltip`), or `hideTip` if nothing resolved.
 //
-// SCOPE / DEFERRED:
-//   - `updateModelActually` writes each axisPointer model's `status`/`value`/`seriesDataIndices` (the
-//     crosshair STATUS). It is ported (it is pure computation), but the DRAW of that crosshair (the
-//     axisPointer VIEW render) is Phase 36 — see the note in `updateModelActually`.
-//   - `dispatchHighDownActually` (highlight/downplay fan-out on axis hover) IS ported — the Phase-30
-//     emphasis engine backs it. Its per-instance diff store is keyed on `api` (upstream keys on
-//     `api.getZr()`; this port's ExtensionAPI has no `getZr()` yet — documented deviation).
-//   - `series.getAxisTooltipData` (candlestick/boxplot/themeRiver custom axis-snap) is ported via the
-//     fileprivate `AxisTooltipDataSeries` protocol (ThemeRiverSeries conforms; candlestick/boxplot are
-//     not ported so they take the default `indicesOfNearest` path). `link.mapper` (linked-axis value
-//     mapping) + `makeMapperParam` are ported: the user callback is stored opaquely (Any?) and invoked
-//     when a Swift closure of the matching shape is supplied, else the source value passes through.
+// `link.mapper` (linked-axis value mapping) is stored as given (`Any?`) and invoked when it is a Swift
+//   closure of the matching shape, else the source value passes through.
 //
 // import {makeInner, ModelFinderObject} from '../../util/model';   -> `model.*` (util/modelUtil.swift)
-// import * as modelHelper from './modelHelper';                    -> `modelHelper.*` (TASK 1 — see contract)
+// import * as modelHelper from './modelHelper';                    -> `modelHelper.*`
 // import findPointFromSeries from './findPointFromSeries';         -> findPointFromSeries (sibling file)
 // import GlobalModel / ExtensionAPI                                -> GlobalModel / ExtensionAPI
-// import AxisPointerModel, { AxisPointerOption } from './AxisPointerModel'; -> AxisPointerModel (TASK 1)
+// import AxisPointerModel, { AxisPointerOption } from './AxisPointerModel'; -> AxisPointerModel
 // import { isNullableNumberFinite } from '../../util/number';      -> number.isNullableNumberFinite
-//
-// ============================================================================
-// INTEGRATION CONTRACT — TASK 1 (parallel task; reconcile at the single build)
-// ============================================================================
-// This file consumes these TASK-1 symbols (faithful to modelHelper.ts / AxisPointerModel.ts). If TASK 1's
-// names/shapes differ, reconcile HERE — the coupling is localized to the field/method accesses below:
-//
-//   open class AxisPointerModel : ComponentModel {
-//       var coordSysAxesInfo: Any?    // holds the CollectionResult (cast at use); set by collect(...)
-//   }
-//
-//   final class CollectionResult {                   // ReturnType<modelHelper.collect>
-//       var coordSysAxesInfo: [String: [String: AxisInfo]]   // [coordSysKey][axisKey] -> AxisInfo
-//       var axesInfo:         [String: AxisInfo]             // [axisKey] -> AxisInfo (flat)
-//       var coordSysMap:      [String: CoordinateSystemMaster] // [coordSysKey] -> master
-//       var seriesInvolved:   Bool
-//   }
-//
-//   final class AxisInfo {                            // REFERENCE type (identity compared via `===`)
-//       var axis: Axis
-//       var key: String
-//       var coordSys: CoordinateSystemMaster
-//       var axisPointerModel: Model                  // Model<CommonAxisPointerOption>
-//       var triggerTooltip: Bool
-//       var triggerEmphasis: Bool
-//       var involveSeries: Bool
-//       var snap: Bool
-//       var useHandle: Bool
-//       var seriesModels: [SeriesModel]
-//       var linkGroup: LinkGroup?
-//       var seriesDataCount: Double?
-//   }
-//   final class LinkGroup { var axesInfo: [String: AxisInfo]; var mapper: Any? /* link callback */ }
-//
-//   public func makeKey(_ model: ComponentModel) -> String   // TASK 1 free function (modelHelper.swift)
 
 import Foundation
 import ZRenderKit
@@ -101,6 +53,26 @@ public struct AxisTriggerDataIndex: Equatable {
         self.seriesIndex = seriesIndex
         self.dataIndexInside = dataIndexInside
         self.dataIndex = dataIndex
+    }
+
+    /// The form in which it is kept in the option, where a user may read it (`getOption`).
+    func toOption() -> [String: Any] {
+        return ["seriesIndex": seriesIndex, "dataIndexInside": dataIndexInside, "dataIndex": dataIndex]
+    }
+
+    /// Reads `axisPointer.seriesDataIndices`.
+    static func fromOption(_ value: Any?) -> [AxisTriggerDataIndex]? {
+        guard let list = value as? [Any] else { return nil }
+        return list.compactMap { item in
+            guard let item = item as? [String: Any],
+                  let seriesIndex = number.optionNumber(item["seriesIndex"]),
+                  let dataIndex = number.optionNumber(item["dataIndex"]) else { return nil }
+            return AxisTriggerDataIndex(
+                seriesIndex: seriesIndex,
+                dataIndexInside: number.optionNumber(item["dataIndexInside"]) ?? dataIndex,
+                dataIndex: dataIndex
+            )
+        }
     }
 }
 
@@ -152,7 +124,7 @@ public final class DataByCoordSysCollection {
 // upstream: ShowValueMap = Dictionary<{ value; payloadBatch }>. Boxed so nested funcs mutate by reference.
 final class ShowValueMapBox {
     struct Item { var value: Any?; var payloadBatch: [AxisTriggerDataIndex]? }
-    var map: [String: Item] = [:]
+    let map: HashMap<Item> = createHashMap()
 }
 
 // upstream: `outputPayload` — the event obj for echarts.connect (ModelFinderObject + axesInfo). Boxed so
@@ -182,7 +154,7 @@ public func axisTrigger(
     let currTrigger = payload.other["currTrigger"] as? String
     // upstream: let point = [payload.x, payload.y];  (may be undefined/NaN → illegalPoint)
     var point: [Double] = []
-    if let x = atAsDouble(payload.other["x"]), let y = atAsDouble(payload.other["y"]) {
+    if let x = number.optionNumber(payload.other["x"]), let y = number.optionNumber(payload.other["y"]) {
         point = [x, y]
     }
     let finder = payload
@@ -191,7 +163,7 @@ public func axisTrigger(
         (payload.other["dispatchAction"] as? (Payload) -> Void) ?? { p in api.dispatchAction(p) }
 
     // upstream: const coordSysAxesInfo = (ecModel.getComponent('axisPointer')).coordSysAxesInfo;
-    //   (TASK 1 types `AxisPointerModel.coordSysAxesInfo` as `Any?` — the volatile `CollectionResult`.)
+    //   (`AxisPointerModel.coordSysAxesInfo` is `Any?` — the volatile `CollectionResult`.)
     guard let apModel = ecModel.getComponent("axisPointer") as? AxisPointerModel,
           let coordSysAxesInfo = apModel.coordSysAxesInfo as? CollectionResult else {
         // Pending: See #6121. But we are not able to reproduce it yet.
@@ -199,18 +171,10 @@ public func axisTrigger(
     }
 
     // upstream: if (illegalPoint(point)) { point = findPointFromSeries({seriesIndex, dataIndex}, ecModel).point; }
-    // note (cross-file migration, wave 1 — consumer of `findPointFromSeries`): VERIFIED NO-OP.
-    //   This consumer was already wired to the canonical sibling-file symbol
-    //   (`@discardableResult public func findPointFromSeries(_ finder: FindPointFinder, _ ecModel:
-    //   GlobalModel) -> (point: [Double], el: Element?)`, findPointFromSeries.swift) with the correct
-    //   call shape, so the migration required no code change. `finder.other["seriesIndex"]/["dataIndex"]`
-    //   is the correct read (`struct Payload` has no typed seriesIndex/dataIndex fields), and there is
-    //   exactly one definition of `findPointFromSeries`/`FindPointFinder` in the tree — no shadowed
-    //   consumer-local redefinition. Recorded here so the empty diff is auditable.
     if illegalPoint(point) {
         point = findPointFromSeries(
             FindPointFinder(
-                seriesIndex: atAsDouble(finder.other["seriesIndex"]),
+                seriesIndex: number.optionNumber(finder.other["seriesIndex"]),
                 // Do not use dataIndexInside from other ec instance. FIXME: auto detect it?
                 dataIndex: finder.other["dataIndex"]
             ),
@@ -230,11 +194,11 @@ public func axisTrigger(
     let dataByCoordSys = DataByCoordSysCollection()
 
     // ---- Process for triggered axes. (upstream axisTrigger.ts:164) --------------------------------
-    for (coordSysKey, coordSys) in coordSysAxesInfo.coordSysMap {
+    coordSysAxesInfo.coordSysMap.each { coordSys, coordSysKey in
         // If a point given, it must be contained by the coordinate system.
         let coordSysContainsPoint = isIllegalPoint || coordSys.containPoint(point)
 
-        for (_, axisInfo) in (coordSysAxesInfo.coordSysAxesInfo[coordSysKey] ?? [:]) {
+        coordSysAxesInfo.coordSysAxesInfo.get(coordSysKey)?.each { axisInfo, _ in
             let axis = axisInfo.axis
             let inputAxisInfo = findInputAxisInfo(inputAxesInfo, axisInfo)
             // If no inputAxesInfo, no axis is restricted.
@@ -251,31 +215,29 @@ public func axisTrigger(
     }
 
     // ---- Process for linked axes. (upstream axisTrigger.ts:183) ------------------------------------
-    var linkTriggers: [String: Any?] = [:]
-    for (tarKey, tarAxisInfo) in axesInfo {
-        guard let linkGroup = tarAxisInfo.linkGroup else { continue }
+    let linkTriggers: HashMap<Any?> = createHashMap()
+    axesInfo.each { tarAxisInfo, tarKey in
+        guard let linkGroup = tarAxisInfo.linkGroup else { return }
         // If axis has been triggered in the previous stage, it should not be triggered by link.
-        if showValueMap.map[tarKey] != nil { continue }
-        for (srcKey, srcAxisInfo) in linkGroup.axesInfo {
+        if showValueMap.map.hasKey(tarKey) { return }
+        linkGroup.axesInfo.each { srcAxisInfo, srcKey in
             // If srcValItem exist, source axis is triggered, so link to target axis.
-            if srcAxisInfo !== tarAxisInfo, let srcValItem = showValueMap.map[srcKey] {
+            if srcAxisInfo !== tarAxisInfo, let srcValItem = showValueMap.map.get(srcKey) {
                 // upstream: let val = srcValItem.value;
                 //   linkGroup.mapper && (val = tarAxisInfo.axis.scale.parse(linkGroup.mapper(
                 //       val, makeMapperParam(srcAxisInfo), makeMapperParam(tarAxisInfo))));
-                //   The user `link.mapper` is stored opaquely (Any?) from the option bag; when a Swift
-                //   closure of the matching shape is supplied it is invoked and its result re-parsed onto
-                //   the target axis scale, otherwise the source value passes through unchanged.
+                //   Any other kind of `mapper` than this closure leaves the source value unchanged.
                 var val: Any? = srcValItem.value
                 if let mapper = linkGroup.mapper as? (Any?, [String: Any], [String: Any]) -> Any? {
                     let mapped = mapper(val, makeMapperParam(srcAxisInfo), makeMapperParam(tarAxisInfo))
                     val = tarAxisInfo.axis.scale.parse(mapped ?? NSNull())
                 }
-                linkTriggers[tarAxisInfo.key] = val
+                linkTriggers.set(tarAxisInfo.key, val)
             }
         }
     }
-    for (tarKey, val) in linkTriggers {
-        if let ai = axesInfo[tarKey] {
+    linkTriggers.each { val, tarKey in
+        if let ai = axesInfo.get(tarKey) {
             processOnAxis(ai, val, showValueMap, dataByCoordSys, true, outputPayload)
         }
     }
@@ -310,7 +272,7 @@ fileprivate func processOnAxis(
 
     // Heavy calculation. So put it after axis.containData checking.
     // (buildPayloadsBySeries needs a numeric axis value — `pointToData`/link values are numeric.)
-    guard let numValue = atAsDouble(newValueIn) else {
+    guard let numValue = number.optionNumber(newValueIn) else {
         showPointer(showValueMap, axisInfo, newValueIn, nil)   // defensive: non-numeric → pointer only
         return
     }
@@ -357,12 +319,9 @@ fileprivate func buildPayloadsBySeries(_ value: Double, _ axisInfo: AxisInfo)
         let seriesNestestValue: Any?
 
         // upstream: if (series.getAxisTooltipData) { ... } else { indicesOfNearest ... }
-        //   `getAxisTooltipData` is the candlestick/boxplot/themeRiver custom axis-snap (returns the
-        //   nearest data index + value). Only ThemeRiverSeries implements it in this port; it is
-        //   dispatched through the fileprivate `AxisTooltipDataSeries` protocol (retroactive conformance
-        //   at the bottom of this file). Candlestick/boxplot are not ported → they take the default path.
+        //   (`AxisTooltipDataSeries` below; of the built-in series only themeRiver has it.)
         //   Note: unlike the else branch, the getAxisTooltipData branch does NOT early-continue on an
-        //   empty result — it falls through to the isNullableNumberFinite check (faithful to upstream).
+        //   empty result — it falls through to the isNullableNumberFinite check.
         if let tooltipSeries = series as? AxisTooltipDataSeries {
             let result = tooltipSeries.getAxisTooltipData(dataDim, value, axis)
             dataIndices = result.dataIndices.map { Double($0) }
@@ -382,7 +341,7 @@ fileprivate func buildPayloadsBySeries(_ value: Double, _ axisInfo: AxisInfo)
         }
 
         // upstream: if (!isNullableNumberFinite(seriesNestestValue)) return; (continue to next series)
-        let nearestNum = atAsDouble(seriesNestestValue)
+        let nearestNum = number.optionNumber(seriesNestestValue)
         if !number.isNullableNumberFinite(nearestNum) { continue }
         let nearest = nearestNum!
 
@@ -416,7 +375,7 @@ fileprivate func showPointer(
     _ value: Any?,
     _ payloadBatch: [AxisTriggerDataIndex]?
 ) {
-    showValueMap.map[axisInfo.key] = ShowValueMapBox.Item(value: value, payloadBatch: payloadBatch)
+    showValueMap.map.set(axisInfo.key, ShowValueMapBox.Item(value: value, payloadBatch: payloadBatch))
 }
 
 // upstream: showTooltip (axisTrigger.ts:335)
@@ -436,7 +395,7 @@ fileprivate func showTooltip(
     }
 
     guard let coordSysModel = axisInfo.coordSys.model else { return }
-    let coordSysKey = makeKey(coordSysModel)   // TASK 1 free function (modelHelper.swift)
+    let coordSysKey = makeKey(coordSysModel)
     let coordSysItem: DataByCoordSys
     if let existing = dataByCoordSys.map[coordSysKey] {
         coordSysItem = existing
@@ -457,7 +416,8 @@ fileprivate func showTooltip(
         value: value,
         axisIndex: axisModel!.componentIndex,
         axisDim: axis.dim,
-        axisType: axisModel!.type,
+        // `type` of the axis models here is only the main type, upstream it is e.g. 'xAxis.time'.
+        axisType: axisModel!.mainType + "." + axisModel!.subType,
         axisId: axisModel!.id,
         seriesDataIndices: payloadBatch,     // upstream payloadBatch.slice() — arrays are value types here
         // Caution: viewHelper.getValueLabel is on the "view stage"; prepare params here (volatile model).
@@ -468,31 +428,29 @@ fileprivate func showTooltip(
 
 // upstream: updateModelActually (axisTrigger.ts:384)
 //   Sets each axisPointer model's status/value/seriesDataIndices — the crosshair STATUS.
-//   note (Phase 36): the DRAW of that crosshair is the axisPointer VIEW render; this only computes
-//   the status. When the axisPointer view lands, its `render` reads these `option` fields.
 fileprivate func updateModelActually(
     _ showValueMap: ShowValueMapBox,
-    _ axesInfo: [String: AxisInfo],
+    _ axesInfo: HashMap<AxisInfo>,
     _ outputPayload: AxisTriggerOutput
 ) {
     var outputAxesInfo: [[String: Any]] = []
     // Basic logic: If no 'show' required, 'hide' this axisPointer.
-    for (key, axisInfo) in axesInfo {
+    axesInfo.each { axisInfo, key in
         var option = (axisInfo.axisPointerModel.option as? [String: Any]) ?? [:]
-        let valItem = showValueMap.map[key]
+        let valItem = showValueMap.map.get(key)
 
         if let valItem = valItem {
             if !axisInfo.useHandle { option["status"] = "show" }
             if let v = valItem.value { option["value"] = v }
             // For label formatter param and highlight.
-            option["seriesDataIndices"] = (valItem.payloadBatch ?? [])
+            option["seriesDataIndices"] = (valItem.payloadBatch ?? []).map { $0.toOption() }
         }
         else {
             // When always show (e.g., handle used), remain original value and status. If hide, value
             // still need to be set (consider click legend to toggle axis blank).
             if !axisInfo.useHandle { option["status"] = "hide" }
         }
-        axisInfo.axisPointerModel.option = option
+        setAxisPointerOption(axisInfo, option)
 
         // If status is 'hide', should be no info in payload.
         if (option["status"] as? String) == "show" {
@@ -535,38 +493,35 @@ fileprivate func dispatchTooltipActually(
         p.other["dataIndex"] = s.dataIndex
         p.other["seriesIndex"] = s.seriesIndex
     }
-    // The trigger:"axis" payload — consumed by TooltipView._showAxisTooltip (Phase 35 / parallel).
+    // Consumed by TooltipView._showAxisTooltip.
     p.other["dataByCoordSys"] = dataByCoordSys.list
     dispatchAction(p)
 }
 
-// upstream: dispatchHighDownActually (axisTrigger.ts:450). Keyed on `api` (upstream on `api.getZr()` —
-//   deviation: ExtensionAPI has no getZr() yet).
+// upstream: dispatchHighDownActually (axisTrigger.ts:450). Keyed on `api`, upstream on `api.getZr()`.
 final class AxisPointerHighlightStore {
-    var lastHighlights: [String: AxisTriggerDataIndex] = [:]
+    var lastHighlights: HashMap<AxisTriggerDataIndex> = createHashMap()
     init() {}
 }
 private let axisPointerHighlightInner: (ExtensionAPI) -> AxisPointerHighlightStore =
     model.makeInner { AxisPointerHighlightStore() }
 
 fileprivate func dispatchHighDownActually(
-    _ axesInfo: [String: AxisInfo],
+    _ axesInfo: HashMap<AxisInfo>,
     _ dispatchAction: (Payload) -> Void,
     _ api: ExtensionAPI
 ) {
     // FIXME highlight status modification should be a stage of main process? (setOption/legend conflicts)
     let store = axisPointerHighlightInner(api)
     let lastHighlights = store.lastHighlights
-    var newHighlights: [String: AxisTriggerDataIndex] = [:]
+    let newHighlights: HashMap<AxisTriggerDataIndex> = createHashMap()
 
     // Update highlight/downplay status per axisPointer model. Build a hash map, removing duplicates.
-    for (_, axisInfo) in axesInfo {
+    axesInfo.each { axisInfo, _ in
         let option = (axisInfo.axisPointerModel.option as? [String: Any]) ?? [:]
         if (option["status"] as? String) == "show" && axisInfo.triggerEmphasis {
-            if let sdis = option["seriesDataIndices"] as? [AxisTriggerDataIndex] {
-                for batchItem in sdis {
-                    newHighlights["\(Int(batchItem.seriesIndex))|\(Int(batchItem.dataIndex))"] = batchItem
-                }
+            for batchItem in AxisTriggerDataIndex.fromOption(option["seriesDataIndices"]) ?? [] {
+                newHighlights.set("\(batchItem.seriesIndex)|\(batchItem.dataIndex)", batchItem)
             }
         }
     }
@@ -575,11 +530,11 @@ fileprivate func dispatchHighDownActually(
     // Diff.
     var toHighlight: [PayloadItem] = []
     var toDownplay: [PayloadItem] = []
-    for (key, batchItem) in lastHighlights {
-        if newHighlights[key] == nil { toDownplay.append(makeHighDownItem(batchItem)) }
+    lastHighlights.each { batchItem, key in
+        if !newHighlights.hasKey(key) { toDownplay.append(makeHighDownItem(batchItem)) }
     }
-    for (key, batchItem) in newHighlights {
-        if lastHighlights[key] == nil { toHighlight.append(makeHighDownItem(batchItem)) }
+    newHighlights.each { batchItem, key in
+        if !lastHighlights.hasKey(key) { toHighlight.append(makeHighDownItem(batchItem)) }
     }
 
     if !toDownplay.isEmpty {
@@ -626,9 +581,7 @@ fileprivate func makeMapperParam(_ axisInfo: AxisInfo) -> [String: Any] {
     return item
 }
 
-// upstream duck-typed `series.getAxisTooltipData` — the custom axis-snap on candlestick/boxplot/themeRiver.
-//   Swift routes it through this fileprivate protocol; ThemeRiverSeries already declares the matching
-//   method (retroactive conformance below). Candlestick/boxplot are not ported.
+// upstream duck-typed `series.getAxisTooltipData` — the custom axis-snap of themeRiver.
 fileprivate protocol AxisTooltipDataSeries {
     func getAxisTooltipData(_ dim: Any?, _ value: Double, _ baseAxis: Any?) -> (dataIndices: [Int], nestestValue: Double?)
 }
@@ -641,7 +594,7 @@ fileprivate func findInputAxisInfo(
 ) -> [String: Any]? {
     for inputAxisInfo in (inputAxesInfo ?? []) {
         if axisInfo.axis.dim == (inputAxisInfo["axisDim"] as? String)
-            && axisInfo.axis.model!.componentIndex == atAsDouble(inputAxisInfo["axisIndex"]) {
+            && axisInfo.axis.model!.componentIndex == number.optionNumber(inputAxisInfo["axisIndex"]) {
             return inputAxisInfo
         }
     }
@@ -652,12 +605,4 @@ fileprivate func findInputAxisInfo(
 fileprivate func illegalPoint(_ point: [Double]?) -> Bool {
     guard let point = point, point.count >= 2 else { return true }
     return point[0].isNaN || point[1].isNaN
-}
-
-// atAsDouble — coerce a JS-number-ish option/payload value (Int or Double) to Double.
-//   (Int-vs-Double option-read trap: small numbers box as `Int`.)
-private func atAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    return nil
 }

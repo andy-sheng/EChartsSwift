@@ -29,9 +29,7 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                 -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';               -> SeriesData (data/SeriesData.swift).
 //   import { BrushCommonSelectorsForSeries } from '../../component/brush/selector';
-//       -> BrushCommonSelectorsForSeries IS ported (component/brush/brushVisual.swift); the `brushSelector`
-//          override below is LIVE and reads the item layout written by the `pointsLayout("effectScatter")`
-//          stage via `data.getItemLayout(dataIndex)`.
+//       -> BrushCommonSelectorsForSeries (component/brush/brushVisual.swift).
 //   import { SymbolDrawItemModelOption } from '../helper/baseDraw';
 //       -> type-only (describes the `rippleEffect` option sub-tree); the dynamic option tree is `[String: Any]`.
 
@@ -79,9 +77,6 @@ open class EffectScatterSeriesModel: SeriesModel {
     public override class var type: ComponentFullType { return "series.effectScatter" }
 
     // upstream: static readonly dependencies = ['grid', 'polar'];
-    //   only grid/cartesian2d is renderable now (polar coord system is wired via the ported
-    //   Polar, but the effectScatter static render below only guards cartesian2d + polar); the dependency
-    //   list is kept verbatim so registration/topo order matches.
     public override class var dependencies: [String] {
         return ["grid", "polar"]
     }
@@ -99,7 +94,7 @@ open class EffectScatterSeriesModel: SeriesModel {
     // upstream: getInitialData(option, ecModel): SeriesData {
     //     return createSeriesData(null, this, { useEncodeDefaulter: true });
     // }
-    //   Identical to Scatter/Line — reuses the ported createSeriesData + real SourceManager (Phase 6c).
+    //   Identical to Scatter/Line.
     open override func getInitialData(_ option: ModelOption?, _ ecModel: GlobalModel?) -> SeriesData? {
         return createSeriesData(nil, self, CreateSeriesDataOpt(useEncodeDefaulter: true))
     }
@@ -132,8 +127,7 @@ open class EffectScatterSeriesModel: SeriesModel {
 
             // Ripple effect config
             // rippleEffect is the ANIMATED expanding-ring config consumed by helper/EffectSymbol
-            //   (period/scale/brushType/number) — EffectSymbolElement.swift has landed and EffectScatterView
-            //   routes through SymbolDraw(EffectSymbol), which renders these rings.
+            //   (period/scale/brushType/number).
             "rippleEffect": [
                 "period": 4.0,
                 // Scale of ripple

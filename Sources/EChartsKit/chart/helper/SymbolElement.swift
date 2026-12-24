@@ -1,7 +1,7 @@
 // Ported from echarts/src/chart/helper/Symbol.ts — keep in sync with upstream.
 // FILE NAMED SymbolElement.swift (not Symbol.swift): its basename would collide with util/symbol.swift
-//   at the object-file level on case-insensitive APFS (SwiftPM names .o by basename) — see the
-//   swiftpm-port-mechanical-traps note. The class is still `Symbol` (identifiers are case-sensitive).
+//   at the object-file level on case-insensitive APFS (SwiftPM names .o by basename). The class is still
+//   `Symbol` (identifiers are case-sensitive).
 /*
 * Licensed to the Apache Software Foundation (ASF) under one
 * or more contributor license agreements.  See the NOTICE file
@@ -131,18 +131,9 @@ open class Symbol: Group {
         return self._symbolType
     }
 
-    /// Get the symbol path element (the Group's only child).
-    /// TODO [EChartsKit/SymbolElement.getSymbolPath.ecSymbol]: upstream returns `ECSymbol`
-    ///   (`Path | ZRImage`); this accessor keeps its `Path?` return type because every call site wants
-    ///   the path style/shape, so it yields nil for an `image://` symbol. Consequence: the Element-level
-    ///   consumers (LineView's symbol label fade in/out, circularLayoutHelper's label
-    ///   setTextConfig/emphasis, TreeView) silently skip image symbols. The faithful fix is widening
-    ///   this to `Displayable?` and adding `as? Path` at the few shape/style consumers; that requires
-    ///   a coordinated signature change across four other files, so it is tracked rather than done here.
-    ///   No regression: before the ZRImage branch was enabled an `image://` symbol produced no child
-    ///   at all, so these call sites already saw nil.
-    public func getSymbolPath() -> Path? {
-        return self.childAt(0) as? Path
+    /// Get the symbol path element (the Group's only child): a `Path`, or a `ZRImage` for an `image://` symbol.
+    public func getSymbolPath() -> Displayable? {
+        return self.childAt(0) as? Displayable
     }
 
     public func highlight() {
@@ -173,9 +164,8 @@ open class Symbol: Group {
         self.silent = false
 
         let symbolType = (data.getItemVisual(idx, "symbol") as? String) ?? "circle"
-        // Marker symbols are hosted by MarkPointModel, while normal scatter/line symbols are hosted
-        // by a SeriesModel. Both are animatable Models. Narrowing this to SeriesModel silently made
-        // markPoint entrance animation snap to its final scale.
+        // Marker symbols are hosted by MarkPointModel, normal scatter/line symbols by a SeriesModel. Both
+        // can animate, so the model is not narrowed to SeriesModel.
         let animationModel = data.hostModel
         let symbolSize = Symbol.getSymbolSize(data, idx)
         let z2 = Symbol.getSymbolZ2(data, idx)
@@ -183,7 +173,7 @@ open class Symbol: Group {
         let disableAnimation = opts?.disableAnimation ?? false
 
         if isInit {
-            let keepAspect = data.getItemVisual(idx, "symbolKeepAspect") as? Bool
+            let keepAspect = number.jsTruthy(data.getItemVisual(idx, "symbolKeepAspect"))
             self._createSymbol(symbolType, data, idx, symbolSize, z2, keepAspect)
         }
         else if let symbolPath = self.childAt(0) as? Displayable {
@@ -203,23 +193,14 @@ open class Symbol: Group {
         if isInit, let symbolPath = self.childAt(0) as? Displayable {
             if !disableAnimation {
                 // Always fade in (there is a fadeOut when the symbol is removed).
-                var target: [String: Any] = [
+                let target: [String: Any] = [
                     "scaleX": self._sizeX,
-                    "scaleY": self._sizeY
+                    "scaleY": self._sizeY,
+                    "style": ["opacity": symbolPath.style?.opacity ?? 1] as [String: Any]
                 ]
-                if let path = symbolPath as? Path {
-                    let opacity = path.pathStyle.opacity ?? 1
-                    target["style"] = ["opacity": opacity] as [String: Any]
-                    path.pathStyle.opacity = 0
-                }
-                // TODO (ZRImage enter fade): upstream also tweens `style.opacity` 0 -> opacity for
-                //   an image symbol. ZRenderKit animates `style` through `StyleAnimationAccessor`, which
-                //   writes the inherited `Displayable.style` (CommonStyleProps) mirror — the painter reads
-                //   `ZRImage.imageStyle.opacity`, so an animated opacity would never reach the pixels and
-                //   the image would stay at 0 (invisible). Until ZRImage exposes an imageStyle animation
-                //   accessor, image symbols scale in without the opacity tween.
                 symbolPath.scaleX = 0
                 symbolPath.scaleY = 0
+                symbolPath.style?.opacity = 0
                 initProps(symbolPath, target, animationModel, idx)
             }
         }
@@ -274,7 +255,7 @@ open class Symbol: Group {
 
             focus = emphasisModel.get("focus")
             blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-            emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+            emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
 
             labelStatesModels = labelStyle.getLabelStatesModels(itemModel)
 
@@ -282,7 +263,7 @@ open class Symbol: Group {
             cursorStyle = itemModel.getShallow("cursor") as? String
         }
 
-        let symbolRotate = symbolAsDouble(data.getItemVisual(idx, "symbolRotate"))
+        let symbolRotate = number.optionNumber(data.getItemVisual(idx, "symbolRotate"))
         symbolPath.rotation = (symbolRotate ?? 0) * Double.pi / 180
 
         let symbolOffset = symbol.normalizeSymbolOffset(data.getItemVisual(idx, "symbolOffset"), symbolSize)
@@ -296,21 +277,13 @@ open class Symbol: Group {
         }
 
         let symbolStyle = data.getItemVisual(idx, "style") as? [String: Any]
-        let visualColor = symbolColorString(symbolStyle?["fill"])
+        let visualColor = symbolStyle?["fill"]
 
         // upstream: `if (symbolPath instanceof ZRImage) { ... } else { ... }`
         if let imagePath = symbolPath as? ZRenderKit.ZRImage {
             // upstream: useStyle(extend({image, x, y, width, height}, symbolStyle)) — the image's own
             //   geometry overlaid with the item visual style bag.
             imagePath.useStyle(symbolImageStyleFromDict(imagePath.imageStyle, symbolStyle))
-            // TODO [ZRenderKit/Image.ZRImage.stateStyleSync]: the emphasis/select/blur state styles
-            //   set below (and `toggleHoverEmphasis`) write the inherited `Displayable.style`
-            //   (CommonStyleProps), but ZRImage renders from its own `imageStyle` and `_syncCommonStyle`
-            //   is one-way (imageStyle -> style), so every state style applied to an image symbol is
-            //   silently inert (hover/select on an `image://` symbol renders no change). Same gap
-            //   PictorialBarView tracks under this id; the fix belongs in
-            //   Sources/ZRenderKit/Graphic/Image.swift (mirror the applied CommonStyleProps subset back
-            //   into `imageStyle` before `dirtyStyle()`).
         }
         else if let symbolPath = symbolPath as? Path {
             // upstream branches `__isEmptyBrush` to CLONE symbolStyle before useStyle (an empty symbol
@@ -320,17 +293,15 @@ open class Symbol: Group {
             symbolPath.useStyle(barStyleFromDict(symbolStyle))
             // upstream (Symbol.ts:296-297): `symbolPath.style.decal = null;`
             //   "Disable decal because symbol scale will been applied on the decal."
-            //   FAITHFUL: scatter/symbol series intentionally do NOT texture with a decal (the symbol's
-            //   transform scale would distort the tile) — `barStyleFromDict` bridged style.decal above, so
-            //   this clears it back to match upstream. Do not remove: it is not a deferral.
+            //   `barStyleFromDict` bridged style.decal above, so this clears it like upstream.
             symbolPath.pathStyle.decal = nil
-            if let ec = symbolPath as? ECSymbol, let vc = visualColor {
-                ec.setColor(.string(vc), opts?.symbolInnerColor)
+            if let ec = symbolPath as? ECSymbol, let paint = zrPaintFromStyleValue(visualColor) {
+                ec.setColor(paint, opts?.symbolInnerColor)
             }
             symbolPath.pathStyle.strokeNoScale = true
         }
 
-        let liftZ = symbolAsDouble(data.getItemVisual(idx, "liftZ"))
+        let liftZ = number.optionNumber(data.getItemVisual(idx, "liftZ"))
         let z2Origin = self._z2
         if let liftZ = liftZ {
             if z2Origin == nil {
@@ -353,7 +324,7 @@ open class Symbol: Group {
             : labelHelper.getDefaultLabel(data, Double(idx))
         labelOpt.inheritColor = visualColor
         // `as? Double` alone would silently drop an Int-boxed opacity (the Int-vs-Double option trap).
-        labelOpt.defaultOpacity = symbolAsDouble(symbolStyle?["opacity"])
+        labelOpt.defaultOpacity = number.optionNumber(symbolStyle?["opacity"])
         labelStyle.setLabelStyle(symbolPath, labelStatesModels, labelOpt)
 
         self._sizeX = symbolSize[0] / 2
@@ -369,7 +340,7 @@ open class Symbol: Group {
         if hoverScale == nil || (hoverScale as? Bool) == true {
             scaleRatio = Swift.max(1.1, 3 / self._sizeY)
         }
-        else if let n = symbolAsDouble(hoverScale), n.isFinite, n > 0 {
+        else if let n = number.optionNumber(hoverScale), n.isFinite, n > 0 {
             scaleRatio = n
         }
         else {
@@ -390,7 +361,8 @@ open class Symbol: Group {
     }
 
     // upstream: fadeOut(cb, seriesModel, opt?: {fadeLabel, animation?}) — remove the symbol with a fade.
-    public func fadeOut(_ cb: (() -> Void)? = nil, _ seriesModel: SeriesModel?,
+    //   The host of the data of a marker is a component model.
+    public func fadeOut(_ cb: (() -> Void)? = nil, _ seriesModel: Model?,
                         _ opt: SymbolFadeOutOpt? = nil) {
         guard let symbolPath = self.childAt(0) as? Displayable else { cb?(); return }
         let dataIndex = innerStore.getECData(self).dataIndex.map { Int($0) } ?? -1
@@ -419,10 +391,6 @@ open class Symbol: Group {
             symbolPath.removeTextContent()
         }
 
-        // TODO [ZRenderKit/Image.ZRImage.stateStyleSync]: for a ZRImage symbol the `style.opacity`
-        //   half of these leave props is inert (ZRImage renders from `imageStyle`, and only
-        //   Path/Text style animation accessors exist), so an image symbol leaves by scaleX/scaleY -> 0
-        //   only. Same tracked gap as the state styles in `_updateCommon` and the enter fade above.
         removeElement(
             symbolPath,
             [
@@ -442,7 +410,7 @@ open class Symbol: Group {
     }
     // upstream: static getSymbolZ2(data, idx) -> data.getItemVisual(idx, 'z2')
     public static func getSymbolZ2(_ data: SeriesData, _ idx: Int) -> Double? {
-        return symbolAsDouble(data.getItemVisual(idx, "z2"))
+        return number.optionNumber(data.getItemVisual(idx, "z2"))
     }
 }
 
@@ -459,8 +427,7 @@ func symbolColorString(_ v: Any?) -> String? {
 //   the keys it actually carries. `fill`/`stroke`/`decal` have no counterpart on `ImageStyleProps` (an
 //   image symbol is not tinted by the item style — `ZRImage.setColor` is a no-op); upstream copies them
 //   onto the style object where the image renderer ignores them, so dropping them is faithful.
-//   THE single definition of this bridge: PictorialBarView's `updateCommon` (same upstream expression)
-//   calls it too — its private `pbImageStyleFromDict` copy was deleted in favour of this one.
+//   PictorialBarView's `updateCommon` (same upstream expression) calls it too.
 func symbolImageStyleFromDict(_ base: ImageStyleProps?, _ style: Any?) -> ImageStyleProps {
     // Upstream builds a FRESH object literal carrying only the five geometry keys plus whatever
     //   `symbolStyle` supplies and hands it to `useStyle` (which, lacking STYLE_MAGIC_KEY, routes
@@ -475,19 +442,11 @@ func symbolImageStyleFromDict(_ base: ImageStyleProps?, _ style: Any?) -> ImageS
     s.width = base?.width
     s.height = base?.height
     guard let d = style as? [String: Any] else { return s }
-    if let v = symbolAsDouble(d["opacity"]) { s.opacity = v }
-    if let v = symbolAsDouble(d["shadowBlur"]) { s.shadowBlur = v }
-    if let v = symbolAsDouble(d["shadowOffsetX"]) { s.shadowOffsetX = v }
-    if let v = symbolAsDouble(d["shadowOffsetY"]) { s.shadowOffsetY = v }
+    if let v = number.optionNumber(d["opacity"]) { s.opacity = v }
+    if let v = number.optionNumber(d["shadowBlur"]) { s.shadowBlur = v }
+    if let v = number.optionNumber(d["shadowOffsetX"]) { s.shadowOffsetX = v }
+    if let v = number.optionNumber(d["shadowOffsetY"]) { s.shadowOffsetY = v }
     if let v = d["shadowColor"] as? String { s.shadowColor = v }
     if let v = d["blend"] as? String { s.blend = v }
     return s
-}
-
-// Numeric coercion (defaultOptions box numbers as Int OR Double — the Int-vs-Double trap).
-func symbolAsDouble(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
 }

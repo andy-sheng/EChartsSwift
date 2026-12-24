@@ -33,12 +33,12 @@ public func negativeDataFilter(_ seriesType: String) -> StageHandler {
         // upstream `data.filterSelf(function (idx) {...})`. The port's `FilterCb` receives an args array;
         //   with no dims the trailing (only) element is the dataIndex `i` (DataStore.filter: `cb([Double(i)])`).
         _ = data.filterSelf { args in
-            let idx = Int(negativeDataFilterNumberOf(args.last) ?? 0)
+            let idx = Int(number.optionNumber(args.last) ?? 0)
             // handle negative value condition
             guard let valueDim = data.mapDimension("value") else { return true }
             let curValue = data.get(valueDim, idx)
             // upstream: isNumber(curValue) && !isNaN(curValue) && curValue < 0 -> drop
-            if let num = negativeDataFilterNumberOf(curValue), !num.isNaN, num < 0 {
+            if let num = number.optionNumber(curValue), !num.isNaN, num < 0 {
                 return false
             }
             return true
@@ -46,14 +46,4 @@ public func negativeDataFilter(_ seriesType: String) -> StageHandler {
         return nil
     }
     return handler
-}
-
-// upstream `isNumber(curValue)`: true only when the raw value is a JS number. A boxed String / nil
-// is not a number, so those data are kept (return nil here → the caller keeps them).
-private func negativeDataFilterNumberOf(_ v: Any?) -> Double? {
-    guard let v = v else { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
 }

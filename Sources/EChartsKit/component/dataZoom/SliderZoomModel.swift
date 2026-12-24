@@ -25,7 +25,7 @@ import ZRenderKit
 // import { BoxLayoutOptionMixin, ZRColor, LineStyleOption, AreaStyleOption, ItemStyleOption,
 //     LabelOption, ComponentOnMatrixOptionMixin, ComponentOnCalendarOptionMixin } from '../../util/types';
 //   -> option interfaces (`SliderDataZoomOption`, `SliderHandleLabelOption`) modeled by the
-//      `[String: Any]` bag (CONVENTIONS §2). Only the defaultOption is emitted; the VIEW logic is DEFERRED.
+//      `[String: Any]` bag (CONVENTIONS §2). Only the defaultOption is emitted.
 // import { inheritDefaultOption } from '../../util/component';       -> component.inheritDefaultOption
 // import tokens from '../../visual/tokens';                          -> `tokens` (visual/tokens.swift)
 

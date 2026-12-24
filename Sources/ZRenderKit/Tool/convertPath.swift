@@ -90,8 +90,9 @@ public func pathToBezierCurves(_ path: PathProxy) -> [[Double]] {
             // 如果第一个命令是 L, C, Q
             // 则 previous point 同绘制命令的第一个 point
             // 第一个命令为 Arc 的情况下会在后面特殊处理
-            xi = data[i]
-            yi = data[i + 1]
+            // a path that is only a `Z` has no such point. upstream reads `undefined` there.
+            xi = i < data.count ? data[i] : 0
+            yi = i + 1 < data.count ? data[i + 1] : 0
 
             x0 = xi
             y0 = yi
@@ -100,6 +101,11 @@ public func pathToBezierCurves(_ path: PathProxy) -> [[Double]] {
                 // Start point
                 currentSubpath = [x0, y0]
             }
+        }
+
+        // a path like "zL10,10" draws without a subpath, where upstream throws.
+        if currentSubpath == nil && (cmd == CMD.L || cmd == CMD.C || cmd == CMD.Q || cmd == CMD.A) {
+            currentSubpath = [xi, yi]
         }
 
         switch cmd {

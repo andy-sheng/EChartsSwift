@@ -39,27 +39,23 @@ import ZRenderKit
 //       only, no Swift types emitted.
 //   import SeriesModel from '../../model/Series';                    -> SeriesModel (model/Series.swift).
 //   import Graph from '../../data/Graph';                            -> Graph / GraphNode / GraphEdge
-//       (data/Graph.swift — the sibling graph-data track).
+//       (data/Graph.swift).
 //   import GlobalModel from '../../model/Global';                    -> GlobalModel (model/Global.swift).
 //   import { VectorArray } from 'zrender/src/core/vector';           -> `[Double]`.
 //   import { ForceLayoutInstance } from './forceLayout';
-//       -> forceLayout (iterative physics) IS ported (chart/graph/forceLayout.swift, returning the concrete
-//          `ForceLayoutInstance`); the `forceLayout` slot stays `Any?` (that concrete type isn't bound here).
+//       -> the concrete `ForceLayoutInstance` (chart/graph/forceLayout.swift); the slot is typed `Any?`.
 //   import { LineDataVisual } from '../../visual/commonVisualTypes';  -> type-only.
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
 //       -> createTooltipMarkup (component/tooltip/tooltipMarkup.swift).
 //   import { defaultSeriesFormatTooltip } from '../../component/tooltip/seriesFormatTooltip';
 //       -> defaultSeriesFormatTooltip (component/tooltip/seriesFormatTooltip.swift).
 //   import {initCurvenessList, createEdgeMapForCurveness} from '../helper/multipleGraphEdgeHelper';
-//       -> multipleGraphEdgeHelper IS ported (chart/helper/multipleGraphEdgeHelper.swift — auto-curveness
-//          for multiple edges); the two calls in `getInitialData` are commented out below.
+//       -> `multipleGraphEdgeHelper` (chart/helper/multipleGraphEdgeHelper.swift).
 //   import tokens from '../../visual/tokens';
-//       -> visual/tokens.ts IS ported (visual/tokens.swift); the consumed values are still inlined verbatim in
+//       -> visual/tokens.swift; the consumed values are inlined verbatim in
 //          `defaultOption` (tokens.color.neutral50 = '#86878c', tokens.color.primary = neutral80 = '#3c3c41').
 //   import { isViewCoordSys } from '../../coord/View';
-//       -> TODO: isViewCoordSys IS ported (coord/View.swift), but View's CoordinateSystem
-//          protocol conformance is dropped there, so it cannot be applied to filter the `Any?` slot; the
-//          graph's roam is deferred anyway, so `__ownRoamView` returns the slot unfiltered (harmless).
+//       -> the cast to `GraphViewCoordSys` in `__ownRoamView`.
 
 // export const SERIES_TYPE_GRAPH = 'graph';
 public let SERIES_TYPE_GRAPH = "graph"
@@ -135,7 +131,7 @@ private final class GraphEdgeLabelItemModel: Model {
 }
 
 // upstream: class GraphSeriesModel extends SeriesModel<GraphSeriesOption> implements RoamHostModel
-open class GraphSeriesModel: SeriesModel {
+open class GraphSeriesModel: SeriesModel, RoamHostModel {
 
     // static readonly type = 'series.' + SERIES_TYPE_GRAPH;
     // readonly type = GraphSeriesModel.type;
@@ -159,12 +155,11 @@ open class GraphSeriesModel: SeriesModel {
      * Preserved points during layouting
      */
     // preservedPoints?: Dictionary<VectorArray>;
-    //   `Dictionary<VectorArray>` -> `[String: [Double]]`. Populated by the (deferred) force layout.
+    //   `Dictionary<VectorArray>` -> `[String: [Double]]`. Populated by the force layout.
     open var preservedPoints: [String: [Double]]?
 
     // forceLayout?: ForceLayoutInstance;
-    // forceLayout (iterative physics) IS ported (chart/graph/forceLayout.swift); this slot
-    //   stays typed `Any?` (the concrete `ForceLayoutInstance` type isn't bound here).
+    //   Typed `Any?`; the readers cast it to `ForceLayoutInstance` (chart/graph/forceLayout.swift).
     open var forceLayout: Any?
 
     // hasSymbolVisual = true;
@@ -181,13 +176,13 @@ open class GraphSeriesModel: SeriesModel {
         // Provide data for legend select — graph legend entries are CATEGORY names, so both the encoded
         //   and raw accessors resolve to the categories data (upstream passes getCategoriesData for both).
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getCategoriesData() },
-            { [unowned self] in self.getCategoriesData() }
+            { [weak self] in self?.getCategoriesData() },
+            { [weak self] in self?.getCategoriesData() }
         )
 
         // this.fillDataTextStyle(option.edges || option.links);
-        let opt = option as? [String: Any]
-        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"])
+        let opt = self.option as? [String: Any]
+        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"], opt?["edges"] != nil ? "edges" : "links")
 
         self._updateCategoriesData()
     }
@@ -197,8 +192,8 @@ open class GraphSeriesModel: SeriesModel {
         super.mergeOption(newSeriesOption, ecModel)
 
         // this.fillDataTextStyle(option.edges || option.links);
-        let opt = newSeriesOption as? [String: Any]
-        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"])
+        let opt = self.option as? [String: Any]
+        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"], opt?["edges"] != nil ? "edges" : "links")
 
         self._updateCategoriesData()
     }
@@ -210,10 +205,8 @@ open class GraphSeriesModel: SeriesModel {
 
         // defaultEmphasis(option, 'edgeLabel', ['show']);
         // modelUtil.defaultEmphasis takes an `inout DisplayStateHostOption?` value struct
-        //   (CONVENTIONS §4); the dynamic option tree here is the `[String: Any]` bag. Rather than bridge
-        //   the bag to the typed struct (as super's own top-level `defaultEmphasis(option,'label',...)`
-        //   still defers), the identical logic is inlined verbatim against the bag for this single
-        //   `edgeLabel`/`['show']` call — mutating `self.option` in place (upstream mutates the passed
+        //   (CONVENTIONS §4); the dynamic option tree here is the `[String: Any]` bag, so the same logic is
+        //   inlined against the bag — mutating `self.option` in place (upstream mutates the passed
         //   `option`, which at call time IS `self.option`, matching super.mergeDefaultAndTheme's write-back).
         let key = "edgeLabel"
         let subOpts = ["show"]
@@ -267,11 +260,11 @@ open class GraphSeriesModel: SeriesModel {
         }
 
         // return graph.data;
-        return graph.data
+        return graph.takeData()
     }
 
     // function beforeLink(nodeData: SeriesData, edgeData: SeriesData) { ... }
-    //   Hoisted in upstream; a stored closure here. Captures `self` for `_categoriesModels`.
+    //   Hoisted in upstream; a method here.
     private func beforeLink(_ nodeData: SeriesData, _ edgeData: SeriesData) {
         // Overwrite nodeData.getItemModel to
         // nodeData.wrapMethod('getItemModel', function (model) {
@@ -284,21 +277,13 @@ open class GraphSeriesModel: SeriesModel {
         //     }
         //     return model;
         // });
-        // SeriesData.wrapMethod('getItemModel', …) IS live — the injection is stored in
-        //   SeriesData._getItemModelInjections and threaded through every getItemModel() call (see
-        //   data/SeriesData.swift), and it survives cloneShallow via transferProperties. So this
-        //   per-category parentModel reparenting DOES take effect (category itemStyle/label inheritance).
         nodeData.wrapMethod("getItemModel") { [weak self] args in
             guard let self = self, let model = args.first as? Model else { return args.first as Any? }
             let categoriesModels = self._categoriesModels
             // const categoryIdx = model.getShallow('category');
-            //   `category` is `number | string`; read it via a coercion that survives Int/Double/NSNumber
-            //   boxing (a raw `as? Double` returns nil for an Int-literal option — the Int-vs-Double
-            //   option-read trap — which would silently drop the reparenting).
-            let categoryIdx = graphCategoryIndex(model.getShallow("category"))
             // const categoryModel = categoriesModels[categoryIdx];
-            let categoryModel = (categoryIdx >= 0 && categoryIdx < categoriesModels.count)
-                ? categoriesModels[categoryIdx] : nil
+            let categoryModel = graphCategoryIndex(model.getShallow("category"), categoriesModels.count)
+                .map { categoriesModels[$0] }
             if let categoryModel = categoryModel {
                 categoryModel.parentModel = model.parentModel
                 model.parentModel = categoryModel
@@ -359,7 +344,7 @@ open class GraphSeriesModel: SeriesModel {
         return self.getGraph().edgeData
     }
 
-    // Phase 45: route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`), so the
+    // Route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`), so the
     //   states engine's object-focus branch (`{node:[…], edge:[…]}`) resolves edge dispatchers against the
     //   EDGE data, not the node data. The base `getData()` returns the node (main) data.
     open override func getData(_ dataType: SeriesDataType? = nil) -> SeriesData {
@@ -462,7 +447,8 @@ open class GraphSeriesModel: SeriesModel {
         self._categoriesModels = categoriesData.mapArray { args in
             // `each` (empty dims) passes `[idx]`; idx is the dataIndex.
             let idx = Int((args.last as? Double) ?? 0)
-            return categoriesData.getItemModel(idx)
+            // note (ownership, PORTING §17): `holdParentWeakly`, because `self` keeps the models.
+            return categoriesData.getItemModel(idx).holdParentWeakly()
         }.compactMap { $0 as? Model }
     }
 
@@ -474,7 +460,7 @@ open class GraphSeriesModel: SeriesModel {
         let base = super.isAnimationEnabled() ?? false
         let isForce = (self.get("layout") as? String) == "force"
         // Not enable animation when do force layout
-        let layoutAnimation = jsTruthy(self.get(["force", "layoutAnimation"]))
+        let layoutAnimation = number.jsTruthy(self.get(["force", "layoutAnimation"]))
         return base && !(isForce && layoutAnimation)
     }
 
@@ -482,14 +468,10 @@ open class GraphSeriesModel: SeriesModel {
     //     const coordSys = this.coordinateSystem;
     //     return isViewCoordSys(coordSys) && coordSys;
     // }
-    open func __ownRoamView() -> Any? {
+    open func __ownRoamView() -> View? {
         // Be an exclusive coord sys of graph series iff it is a `View` coord sys.
         // Otherwise graph series is based on an external geo or Cartesian.
-        let coordSys = self.coordinateSystem
-        // TODO: isViewCoordSys IS ported, but View's CoordinateSystem conformance is
-        //   dropped (coord/View.swift) so the `View`-ness filter cannot be applied here; the
-        //   `coordinateSystem` slot is returned unfiltered (roam is deferred anyway).
-        return coordSys
+        return (self.coordinateSystem as? GraphViewCoordSys)?.view
     }
 
     // static defaultOption: GraphSeriesOption = { ... }
@@ -598,28 +580,12 @@ open class GraphSeriesModel: SeriesModel {
 
 // export default GraphSeriesModel;  -> `open class GraphSeriesModel` above.
 
-// Mirrors JavaScript `||`/`&&` truthiness for a dynamic `Any?` value (nil / NSNull / false / 0 / NaN /
-// "" are falsy). Used by `isAnimationEnabled` for `this.get(['force', 'layoutAnimation'])`. File-private
-// per port convention.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-// Coerce a node's `category` option (typed `number | string` upstream) to an array index for
-// `categoriesModels[categoryIdx]`. Mirrors JS array indexing: a number (Int/Double/NSNumber boxing) or
-// an all-numeric string ('0') indexes the array; any other value yields no match. Returns -1 when the
-// value is absent or non-indexable (so the caller's `>= 0 && < count` guard skips reparenting).
-// File-private per port convention.
-private func graphCategoryIndex(_ v: Any?) -> Int {
-    guard let v = v, !(v is NSNull) else { return -1 }
-    if let i = v as? Int { return i }
-    if let d = v as? Double, d.isFinite { return Int(d) }
-    if let s = v as? String, let i = Int(s) { return i }
-    return -1
+/// The index that a node's `category` (`number | string`) stands for in a list of `count` categories. As in a
+/// JS array, a numeric string is an index too, and anything that is not one of the indices finds nothing.
+func graphCategoryIndex(_ category: Any?, _ count: Int) -> Int? {
+    guard let d = (category as? String).flatMap({ Double($0) }) ?? number.optionNumber(category),
+          let idx = Int(exactly: d), idx >= 0, idx < count else {
+        return nil
+    }
+    return idx
 }

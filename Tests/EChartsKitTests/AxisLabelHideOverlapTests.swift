@@ -10,10 +10,6 @@ import ZRenderKit
 
 final class AxisLabelHideOverlapTests: XCTestCase {
 
-    // Other suites register empty-data `series.bar` doubles into the GLOBAL registry; re-register the
-    // real model so this suite (which needs the real category-axis data pipeline) is order-independent.
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     // 20 long category labels over a 300px-wide axis. `interval: 0` disables the "auto" thinning so a
     // label element is emitted for EVERY category (the overlap must then be resolved by hideOverlap).
     private func denseCategoryOption(hideOverlap: Bool?) -> [String: Any] {

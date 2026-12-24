@@ -36,8 +36,7 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                  -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData (data/SeriesData.swift).
 //   import tokens from '../../visual/tokens';
-//       -> note: tokens (visual/tokens.swift) is ported; `tokens.color.neutral00` / `tokens.color.primary`
-//          are inlined as their resolved constants in defaultOption below.
+//       -> inlined as resolved constants in defaultOption below.
 
 // ============================================================================
 // The upstream `type`/`interface` declarations (FunnelLabelOption, FunnelStatesMixin,
@@ -69,8 +68,8 @@ open class FunnelSeriesModel: SeriesModel {
         // Enable legend selection for each DATA ITEM (funnel legend entries are item names). Use functions
         //   (not direct data refs) because the data reference may change; the provider defers access.
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getData() },
-            { [unowned self] in self.getRawData() }
+            { [weak self] in self?.getData() },
+            { [weak self] in self?.getRawData() }
         )
 
         // Extend labelLine emphasis
@@ -167,7 +166,7 @@ open class FunnelSeriesModel: SeriesModel {
         if sum == 0 {
             params.percent = 0
         } else {
-            let value = valueDim.flatMap { funnelSeriesAsDouble(data.get($0, Int(dataIndex))) } ?? 0
+            let value = valueDim.flatMap { number.optionNumber(data.get($0, Int(dataIndex))) } ?? 0
             params.percent = number.round(value / sum * 100, 2)
         }
         // params.$vars.push('percent');
@@ -178,9 +177,7 @@ open class FunnelSeriesModel: SeriesModel {
 
     // upstream: static defaultOption: FunnelSeriesOption = { ... }
     //   LOAD-BEARING: `coordinateSystemUsage: 'box'` is what `createBoxLayoutReference` / `getLayoutRect`
-    //   key on to resolve the funnel's view rect (funnel has NO coordinate system). The full
-    //   label/labelLine/itemStyle/emphasis/select subtree is kept VERBATIM even though most rendering is
-    //   deferred (it is the diffable option surface).
+    //   key on to resolve the funnel's view rect (funnel has NO coordinate system).
     open override class var defaultOption: ModelOption? {
         return [
             "coordinateSystemUsage": "box",
@@ -219,8 +216,6 @@ open class FunnelSeriesModel: SeriesModel {
             ] as [String: Any],
             "itemStyle": [
                 // color: 各异,
-                // tokens.color.neutral00 inlined as its resolved constant ('#fff');
-                //   visual/tokens.swift is ported (Tokens.color.neutral00) if a live read is wanted.
                 "borderColor": "#fff",   // tokens.color.neutral00
                 "borderWidth": 1.0
             ] as [String: Any],
@@ -231,8 +226,6 @@ open class FunnelSeriesModel: SeriesModel {
             ] as [String: Any],
             "select": [
                 "itemStyle": [
-                    // tokens.color.primary inlined as its resolved constant (color.neutral80);
-                    //   visual/tokens.swift is ported (Tokens.color.primary) if a live read is wanted.
                     "borderColor": "#3c3c41"   // tokens.color.primary
                 ] as [String: Any]
             ] as [String: Any]
@@ -243,28 +236,8 @@ open class FunnelSeriesModel: SeriesModel {
 
 // export default FunnelSeriesModel;  -> `open class FunnelSeriesModel` above.
 
-// Coerce a stored `ParsedValue` (Any) to a Double for the `data.get(valueDim, i) as number` read in
-//   `getDataParams`; nil when the slot is absent/non-numeric.
 // Faithful JS `a && b`: returns `b` when `a` is truthy, otherwise `a`. Used to gate `labelLine.show`
 //   on `label.show` (both are boolean `show` options, but any-typed in the dynamic bag).
 private func funnelLogicalAnd(_ a: Any?, _ b: Any?) -> Any? {
-    return funnelIsTruthy(a) ? b : a
-}
-
-// JS truthiness for the dynamic-bag values that flow through `funnelLogicalAnd`.
-private func funnelIsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let i = v as? Int { return i != 0 }
-    if let d = v as? Double { return d != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
-
-private func funnelSeriesAsDouble(_ v: Any?) -> Double? {
-    if v == nil || v is NSNull { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let s = v as? String { return Double(s) }
-    return nil
+    return number.jsTruthy(a) ? b : a
 }

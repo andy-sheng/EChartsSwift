@@ -27,9 +27,9 @@ import ZRenderKit
 // import ComponentModel from '../../model/Component';                 -> ComponentModel (model/Component.swift)
 // import { AxisModelExtendedInCreator } from '../axisModelCreator';   -> AxisModelExtendedInCreator (coord/axisModelCreator.swift)
 // import {AxisModelCommonMixin} from '../axisModelCommonMixin';       -> AxisModelCommonMixin (coord/axisModelCommonMixin.swift, protocol)
-// import { AxisBaseOption } from '../axisCommonTypes';                -> AxisBaseOption (dynamic option bag, see axisModelCreator.swift; note)
-// import AngleAxis from './AngleAxis';                                -> AngleAxis (coord/polar/AngleAxis.swift; sibling this phase — note: `axis` slot typed `Any` via AxisBaseModel)
-// import RadiusAxis from './RadiusAxis';                              -> RadiusAxis (coord/polar/RadiusAxis.swift; sibling this phase — same)
+// import { AxisBaseOption } from '../axisCommonTypes';                -> AxisBaseOption (dynamic option bag, see axisModelCreator.swift)
+// import AngleAxis from './AngleAxis';                                -> AngleAxis (coord/polar/AngleAxis.swift; the `axis` slot is typed `Any` via AxisBaseModel)
+// import RadiusAxis from './RadiusAxis';                              -> RadiusAxis (coord/polar/RadiusAxis.swift; same)
 // import { AxisBaseModel } from '../AxisBaseModel';                   -> AxisBaseModel (coord/AxisBaseModel.swift)
 // import { SINGLE_REFERRING } from '../../util/model';                -> model.SINGLE_REFERRING (util/modelUtil.swift)
 
@@ -79,8 +79,8 @@ open class PolarAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     public override class var type: ComponentFullType { return "polarAxis" }
 
     // axis: AngleAxis | RadiusAxis;
-    //   -> the `axis` slot is provided by the `AxisBaseModel` base (typed `Any` until coord/polar/AngleAxis
-    //      + RadiusAxis land; narrow via `as? AngleAxis` / `as? RadiusAxis` at use).
+    //   -> the `axis` slot is provided by the `AxisBaseModel` base (typed `Any`; narrow via
+    //      `as? AngleAxis` / `as? RadiusAxis` at use).
 
     // getCoordSysModel(): ComponentModel {
     //     return this.getReferringComponents('polar', SINGLE_REFERRING).models[0];
@@ -89,7 +89,7 @@ open class PolarAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     //   `AxisModelCommonMixin.getCoordSysModel()` protocol requirement returns `Any?`, so the return is
     //   left as the raw `models[0]` (a `ComponentModel`), narrowed to `PolarModel` at the call site
     //   (mirrors CartesianAxisModel.getCoordSysModel → GridModel).
-    public func getCoordSysModel() -> Any? {
+    public override func getCoordSysModel() -> Any? {
         let models = self.getReferringComponents("polar", model.SINGLE_REFERRING).models
         return models.first
     }
@@ -115,6 +115,7 @@ open class PolarAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     // Merge `axisDefault[axisType]` + the polar extra option UNDER the user option (user wins). This is
     //   the reduction of the generated subclass's `static defaultOption` + AxisModel.mergeDefaultAndTheme.
     open override func mergeDefaultAndTheme(_ option: ModelOption?, _ ecModel: GlobalModel?) {
+        mergeAxisTheme(option, ecModel)
         super.mergeDefaultAndTheme(option, ecModel)
         guard var target = self.option as? [String: Any] else { return }
         // axisType is resolved from the (already user-merged) option (data ⇒ category, else value).
@@ -160,8 +161,8 @@ open class PolarAxisModel: AxisBaseModel, AxisModelExtendedInCreator {
     //       const axisBreakHelper = getAxisBreakHelper();
     //       return axisBreakHelper ? axisBreakHelper.updateModelAxisBreak(this, payload) : {breaks: []};
     //   }
-    //   Mirrors SingleAxisModel/axisModelCreator; getAxisBreakHelper() returns nil until the axis-break
-    //   feature installer lands, so this stays inert until then but now dispatches faithfully once wired.
+    // TODO: component/axis/axisBreakHelper.ts is not ported: getAxisBreakHelper() returns nil, so the breaks
+    //   of an axis can not be expanded or collapsed.
     public func updateAxisBreaks(_ payload: BaseAxisBreakPayload) -> AxisBreakUpdateResult {
         let axisBreakHelper = getAxisBreakHelper()
         return axisBreakHelper != nil
@@ -233,17 +234,6 @@ public let radiusAxisExtraOption: RadiusAxisOption = [
 //   axisModelCreator(registers, 'angle', AngleAxisModel, angleAxisExtraOption);
 //   axisModelCreator(registers, 'radius', RadiusAxisModel, radiusAxisExtraOption);
 //
-// the real registration belongs in the ported component/polar/install.swift (not this phase).
-//   This helper mirrors that call pair so the angle/radius component models get the polar extra defaults
-//   merged over `axisDefault[axisType]` (see coord/axisModelCreator.swift). Call it from the polar
-//   install once the extension registrar wiring lands (Phase 6b).
-//   NOTE: `axisModelCreator` currently ignores `BaseAxisModelClass` (it cannot subclass a runtime metatype
-//   — see axisModelCreator.swift note), so the generated axis models are the file-scope `AxisModel`
-//   rather than AngleAxisModel/RadiusAxisModel; `AngleAxisModel.self` / `RadiusAxisModel.self` are passed
-//   for API fidelity and to reconcile once that wiring lands.
-public func installPolarAxisModels(_ registers: EChartsExtensionInstallRegisters) {
-    // Model and view for angleAxis and radiusAxis
-    axisModelCreator(registers, "angle", AngleAxisModel.self, angleAxisExtraOption)
-    axisModelCreator(registers, "radius", RadiusAxisModel.self, radiusAxisExtraOption)
-}
+// core/ECharts.swift registers AngleAxisModel / RadiusAxisModel themselves, and their
+//   `polarAxisExtraOption` merges the extra defaults over `axisDefault[axisType]`.
 // ============================================================================

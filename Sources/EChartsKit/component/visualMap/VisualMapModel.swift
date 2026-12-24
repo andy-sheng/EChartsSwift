@@ -228,7 +228,7 @@ open class VisualMapModel: ComponentModel {
             var indices: [Double] = []
             util.each(seriesTargets) { target, _ in
                 if let seriesIndex = target["seriesIndex"], !(seriesIndex is NSNull) {
-                    indices.append(vmToDouble(seriesIndex))
+                    indices.append(number.numberCoerce(seriesIndex))
                 }
                 else if let seriesId = target["seriesId"], !(seriesId is NSNull) {
                     // Find series by ID
@@ -257,8 +257,9 @@ open class VisualMapModel: ComponentModel {
         userOption.index = optionSeriesIndex
         userOption.id = optionSeriesId
 
+        guard let ecModel = self.ecModel else { return [] }   // The app can keep the model longer than its chart.
         let seriesModels = model.queryReferringComponents(
-            self.ecModel!,
+            ecModel,
             "series",
             userOption,
             QueryReferringOpt(useDefault: false, enableAll: true, enableNone: false)
@@ -317,7 +318,7 @@ open class VisualMapModel: ComponentModel {
         _ edgeSymbolsIn: [String]? = nil
     ) -> String {
         let option = self.option as? [String: Any] ?? [:]
-        let precision = vmToDouble(option["precision"])
+        let precision = number.numberCoerce(option["precision"])
         let dataBound = self.dataBound
         let formatter = option["formatter"]
         var isMinMax = false
@@ -336,8 +337,17 @@ open class VisualMapModel: ComponentModel {
             if val == dataBound[0] { return "min" }
             if val == dataBound[1] { return "max" }
             // (+val).toFixed(Math.min(precision, 20))
-            let digits = Int(Swift.min(precision, 20))
-            return number.roundStr(val, Double(digits))
+            //   where NaN means 0
+            return number.roundStr(val, precision.isNaN ? 0 : Swift.min(precision, 20).rounded(.towardZero))
+        }
+
+        // A missing end is `undefined` upstream.
+        func end(_ interval: [Any], _ index: Int) -> Double {
+            return index < interval.count ? number.numberCoerce(interval[index]) : Double.nan
+        }
+        func text(_ index: Int) -> String {
+            let texts = textValue as? [Any] ?? []
+            return number.jsToString(index < texts.count ? texts[index] : nil)
         }
 
         // const textValue = isCategory ? value : (isMinMax ? [toFixed(v[0]), toFixed(v[1])] : toFixed(v))
@@ -347,10 +357,10 @@ open class VisualMapModel: ComponentModel {
         }
         else if isMinMax {
             let arr = value as? [Any] ?? []
-            textValue = [toFixed(vmToDouble(arr[0])), toFixed(vmToDouble(arr[1]))]
+            textValue = [toFixed(end(arr, 0)), toFixed(end(arr, 1))]
         }
         else {
-            textValue = toFixed(vmToDouble(value))
+            textValue = toFixed(number.numberCoerce(value))
         }
 
         if util.isString(formatter) {
@@ -358,8 +368,8 @@ open class VisualMapModel: ComponentModel {
             // .replace('{value}', ...) / .replace('{value2}', ...)
             // Note: JS String.replace replaces the FIRST occurrence only; Swift
             // replacingOccurrences replaces all. In practice `{value}`/`{value2}` appear once.
-            let tv0 = isMinMax ? (textValue as? [String] ?? [])[0] : (textValue as? String ?? "")
-            let tv1 = isMinMax ? (textValue as? [String] ?? [])[1] : (textValue as? String ?? "")
+            let tv0 = isMinMax ? text(0) : number.jsToString(textValue)
+            let tv1 = isMinMax ? text(1) : number.jsToString(textValue)
             return fmt
                 .replacingOccurrences(of: "{value}", with: tv0)
                 .replacingOccurrences(of: "{value2}", with: tv1)
@@ -369,30 +379,29 @@ open class VisualMapModel: ComponentModel {
             if isMinMax {
                 let arr = value as? [Any] ?? []
                 if let fn = formatter as? (Double, Double) -> String {
-                    return fn(vmToDouble(arr[0]), vmToDouble(arr[1]))
+                    return fn(end(arr, 0), end(arr, 1))
                 }
             }
             else if let fn = formatter as? (Double) -> String {
-                return fn(vmToDouble(value))
+                return fn(number.numberCoerce(value))
             }
             // Non-coercible closure signature falls through to the default text below.
         }
 
         if isMinMax {
             let arr = value as? [Any] ?? []
-            let tv = textValue as? [String] ?? []
-            if vmToDouble(arr[0]) == dataBound[0] {
-                return edgeSymbols[0] + " " + tv[1]
+            if end(arr, 0) == dataBound[0] {
+                return edgeSymbols[0] + " " + text(1)
             }
-            else if vmToDouble(arr[1]) == dataBound[1] {
-                return edgeSymbols[1] + " " + tv[0]
+            else if end(arr, 1) == dataBound[1] {
+                return edgeSymbols[1] + " " + text(0)
             }
             else {
-                return tv[0] + " - " + tv[1]
+                return text(0) + " - " + text(1)
             }
         }
         else { // Format single value (includes category case).
-            return textValue as? String ?? ""
+            return number.jsToString(textValue)
         }
     }
 
@@ -408,7 +417,7 @@ open class VisualMapModel: ComponentModel {
         // So we do not support the feature "auto min/max".
 
         // const extent = asc([thisOption.min, thisOption.max] as [number, number]);
-        let extent = number.asc([vmToDouble(thisOption["min"]), vmToDouble(thisOption["max"])])
+        let extent = number.asc([number.numberCoerce(thisOption["min"]), number.numberCoerce(thisOption["max"])])
 
         self._dataExtent = extent
     }
@@ -425,7 +434,7 @@ open class VisualMapModel: ComponentModel {
     //   upstream returns the RAW `this.option.dimension` (a `DimensionLoose` — a dimension NAME string OR a
     //   store index number); the `: number` annotation upstream is inaccurate. It must NOT be coerced to a
     //   number — a `dimension: 'depth'` (name) survives here and is resolved to a store index by
-    //   `data.getDimensionIndex(_:)` below. (The old `vmToDoubleOpt` coercion turned `'depth'` into nil,
+    //   `data.getDimensionIndex(_:)` below. (A numeric coercion would turn `'depth'` into nil,
     //   dropping the mapping onto the fallback last-dimension → wrong colors.)
     open func getDimension(_ seriesIndex: Double) -> DimensionLoose? {
         let thisOption = self.option as? [String: Any] ?? [:]
@@ -433,7 +442,7 @@ open class VisualMapModel: ComponentModel {
         if let seriesTargets = seriesTargets {
             let target = util.find(seriesTargets) { target, _ -> Bool in
                 let hasIndex = (target["seriesIndex"] != nil && !(target["seriesIndex"] is NSNull))
-                    && vmToDouble(target["seriesIndex"]) == seriesIndex
+                    && number.numberCoerce(target["seriesIndex"]) == seriesIndex
                 var hasId = false
                 if let tid = target["seriesId"], !(tid is NSNull),
                    let series = self.ecModel?.getSeriesByIndex(seriesIndex) {
@@ -675,14 +684,14 @@ open class VisualMapModel: ComponentModel {
                 // symbolSize can be object when categories defined.
                 // eachVisual(symbolSize, function (value) { value > max && (max = value); });
                 VisualMapping.eachVisual(symbolSize) { value, _ in
-                    let d = vmToDouble(value)
+                    let d = number.numberCoerce(value)
                     if d > maxVal { maxVal = d }
                 }
                 // visuals.symbolSize = mapVisual(symbolSize, function (value) {
                 //     return linearMap(value, [0, max], [0, itemSize[0]], true);
                 // });
                 visualsBag["symbolSize"] = VisualMapping.mapVisual(symbolSize) { value, _ in
-                    return number.linearMap(vmToDouble(value), [0, maxVal], [0, itemSize[0]], true)
+                    return number.linearMap(number.numberCoerce(value), [0, maxVal], [0, itemSize[0]], true)
                 } as Any
             }
 
@@ -703,7 +712,7 @@ open class VisualMapModel: ComponentModel {
     open func isCategory() -> Bool {
         // return !!this.option.categories;
         let thisOption = self.option as? [String: Any] ?? [:]
-        return jsTruthyVM(thisOption["categories"])
+        return number.jsTruthy(thisOption["categories"])
     }
 
     /**
@@ -793,31 +802,6 @@ open class VisualMapModel: ComponentModel {
 // Local helpers (not upstream symbols)
 // -----------------------------------------------------------------------------
 
-// Int|Double|NSNumber|String -> Double coercion (CONVENTIONS trap #1: never read a numeric option
-// with a bare `as? Double`, which drops bare Int literals stored in the `[String: Any]` bag).
-private func vmToDouble(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
-}
-
-// Same coercion but preserving JS `null`/`undefined` -> nil (used where upstream keeps the value
-// optional, e.g. option.dimension / target.dimension).
-private func vmToDoubleOpt(_ v: Any?) -> Double? {
-    guard let v = v, !(v is NSNull) else { return nil }
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s)
-    default: return nil
-    }
-}
-
 // The RAW `option.dimension` (a `DimensionLoose`: a dimension NAME string OR a store index number),
 //   preserved as-is for `data.getDimensionIndex(_:)` to resolve. Only `null`/`undefined` (nil / NSNull /
 //   absent) collapses to nil — a name string like `'depth'` must pass through unchanged (upstream returns
@@ -839,32 +823,13 @@ private func vmParseFloat(_ v: Any?) -> Double {
     }
 }
 
-// JS truthiness shim for the dynamic option bag (`false`/`0`/`''`/null/undefined are falsy).
-private func jsTruthyVM(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
-}
-
 // JS `a || b` returning a value (used for `symbolExists = a.symbol || b.symbol`): returns the first
 // truthy operand, else the second.
 private func jsTruthyOr(_ a: Any?, _ b: Any?) -> Any? {
-    return jsTruthyVM(a) ? a : b
+    return number.jsTruthy(a) ? a : b
 }
 
 // JS `series.id === target.seriesId` where id is a String and seriesId is OptionId (string | number).
 private func vmEqualId(_ id: String, _ query: Any?) -> Bool {
-    switch query {
-    case let s as String: return id == s
-    case let d as Double: return id == String(d) || (Double(id) == d)
-    case let i as Int: return id == String(i) || (Double(id) == Double(i))
-    case let n as NSNumber: return id == "\(n)" || (Double(id) == n.doubleValue)
-    default: return false
-    }
+    return (query as? String ?? number.optionNumber(query).map(number.jsNumberString)) == id
 }

@@ -26,11 +26,11 @@ import ZRenderKit
 // import CartesianAxisModel from './AxisModel';                          -> CartesianAxisModel (coord/cartesian/AxisModel.swift)
 // import SeriesModel from '../../model/Series';                          -> SeriesModel (model/Series.swift)
 // import { SINGLE_REFERRING } from '../../util/model';                   -> model.SINGLE_REFERRING (util/modelUtil.swift)
-// import { LayoutRect } from '../../util/layout';                        -> LayoutRect (util/layout.swift — not yet ported; placeholder at bottom)
+// import { LayoutRect } from '../../util/layout';                        -> LayoutRect (alias of BoundingRect, at the bottom of this file)
 // import AxisBuilder, { AxisBuilderCfg, AxisBuilderSharedContext } from '../../component/axis/AxisBuilder';
-//                                                                        -> AxisBuilder / AxisBuilderCfg / AxisBuilderSharedContext (component/axis, Phase 6b — placeholders at bottom)
+//                                                                        -> AxisBuilder / AxisBuilderCfg / AxisBuilderSharedContext (component/axis/AxisBuilder.swift)
 // import { isIntervalOrLogScale } from '../../scale/helper';             -> helper.isIntervalOrLogScale (scale/helper.swift)
-// import type Cartesian2D from './Cartesian2D';                          -> Cartesian2D (coord/cartesian/Cartesian2D.swift — not yet ported; placeholder at bottom)
+// import type Cartesian2D from './Cartesian2D';                          -> Cartesian2D (coord/cartesian/Cartesian2D.swift)
 // import ExtensionAPI from '../../core/ExtensionAPI';                    -> ExtensionAPI (core/ExtensionAPI.swift)
 // import { NullUndefined } from 'zrender/src/core/types';                -> collapses to Optional (CONVENTIONS §6)
 // import type Axis2D from './Axis2D';                                    -> Axis2D (coord/cartesian/Axis2D.swift)
@@ -120,12 +120,10 @@ public enum cartesianAxisHelper {
         layout.labelDirection = dirMap[rawAxisPosition]!
         layout.labelOffset = otherAxisOnZeroOf != nil ? posBound[idx[rawAxisPosition]!] - posBound[idx["onZero"]!] : 0
 
-        // upstream truthiness on the option value; a boolean option is expected here, so
-        //   `(... as? Bool) == true` reproduces `undefined -> false`, `true -> true`.
-        if (axisModel.get(["axisTick", "inside"]) as? Bool) == true {
+        if number.jsTruthy(axisModel.get(["axisTick", "inside"])) {
             layout.tickDirection = -layout.tickDirection
         }
-        if (util.retrieve(opt.labelInside as Any?, axisModel.get(["axisLabel", "inside"])) as? Bool) == true {
+        if number.jsTruthy(util.retrieve(opt.labelInside as Any?, axisModel.get(["axisLabel", "inside"]))) {
             layout.labelDirection = -layout.labelDirection
         }
 
@@ -157,10 +155,12 @@ public enum cartesianAxisHelper {
             && (seriesModel.coordinateSystem as? CoordinateSystem)?.type == "cartesian2d"
     }
 
+    // upstream throws when an axis does not exist; here the error is logged and nil returned, so that
+    //   the series gets no coordinate system.
     public static func findAxisModels(_ seriesModel: SeriesModel) -> (
         xAxisModel: CartesianAxisModel,
         yAxisModel: CartesianAxisModel
-    ) {
+    )? {
         var axisModelMap: [String: CartesianAxisModel?] = [
             "xAxisModel": nil,
             "yAxisModel": nil
@@ -177,23 +177,21 @@ public enum cartesianAxisHelper {
 
             if __DEV__ {
                 if axisModel == nil {
-                    // upstream `throw new Error(...)`; surfaced as fatalError (no throwing signature). __DEV__-only.
                     let axisIndexOrId = util.retrieve3(
                         seriesModel.get(axisType + "Index"),
                         seriesModel.get(axisType + "Id"),
                         0 as Any?
                     ) ?? 0
-                    fatalError(axisType + " \"" + "\(axisIndexOrId)" + "\" not found")
+                    log.error(axisType + " \"" + "\(axisIndexOrId)" + "\" not found")
                 }
             }
 
             axisModelMap[key] = axisModel
         }
 
-        return (
-            xAxisModel: axisModelMap["xAxisModel"]!!,
-            yAxisModel: axisModelMap["yAxisModel"]!!
-        )
+        guard let xAxisModel = axisModelMap["xAxisModel"] ?? nil,
+              let yAxisModel = axisModelMap["yAxisModel"] ?? nil else { return nil }
+        return (xAxisModel: xAxisModel, yAxisModel: yAxisModel)
     }
 
     public static func createCartesianAxisViewCommonPartBuilder(
@@ -257,27 +255,6 @@ public enum cartesianAxisHelper {
 public typealias CartesianAxisHashKey = String
 
 
-// ============================================================================
-// FORWARD-REFERENCE TYPES
-// Upstream `coord/cartesian/cartesianAxisHelper.ts` imports these from sibling files. Of those,
-// `coord/cartesian/Cartesian2D` and `component/axis/AxisBuilder` are now fully ported (their former
-// placeholders here were removed — see the note at the end of this file). Only `util/layout`'s
-// `LayoutRect` remains a lightweight alias to BoundingRect (below).
-// The agent that ports the remaining source file MUST replace that alias
-// with the real, fully-ported type/API (mirrors the contract in scale/helper.swift).
-// NOTE: `AxisBuilder` itself already has an (empty) placeholder `final class AxisBuilder {}` in
-//   coord/cartesian/Axis2D.swift; the members it needs here are grafted via an extension below.
-// ============================================================================
-
 // '../../util/layout' — LayoutRect: upstream `interface LayoutRect extends BoundingRect`.
 //   Only `.x` / `.y` / `.width` / `.height` are read here, all provided by ZRenderKit's BoundingRect.
-public typealias LayoutRect = BoundingRect  // replace with real util/layout.swift LayoutRect
-
-// './Cartesian2D' — Cartesian2D: upstream `class Cartesian2D extends Cartesian<Axis2D> implements
-//   CoordinateSystem`. Now provided by the real `coord/cartesian/Cartesian2D.swift`; the former
-//   placeholder class was removed to avoid an invalid redeclaration.
-
-// NOTE: the former placeholders `AxisBuilderCfg` / `AxisBuilderSharedContext` / `extension AxisBuilder`
-//   (constructor / __getRawCfg / updateCfg) were removed; the real types now live in
-//   component/axis/AxisBuilder.swift. The `AxisBuilderCfg(CartesianAxisLayout)` convenience init used
-//   above is provided there.
+public typealias LayoutRect = BoundingRect

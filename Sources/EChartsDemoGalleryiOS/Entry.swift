@@ -1,6 +1,6 @@
 // Entry.swift — EChartsDemoGalleryiOS entry point.
 //
-// The iOS twin of the macOS gallery (Sources/EChartsDemoGallery/Entry.swift): the SAME demo
+// The iOS twin of the macOS gallery (Examples/PainterGallery/Sources/EChartsDemoGallery/Entry.swift): the SAME demo
 // registry (EChartsDemoCore), rendered two ways per demo —
 //   - NATIVE:  EChartsKit → ECharts → ZRenderKit → NativePainter, live in an EChartsHostView
 //   - REAL:    the same option fed to echarts.js (upstream/echarts/dist) in a WKWebView
@@ -24,7 +24,7 @@ import EChartsDemoCore
 // ---------------------------------------------------------------------------
 // FitBox — scale-to-fit container for a fixed-logical-size content view.
 //
-// The native chart lays out at the demo's logical size (ECharts has no resize hook), so the
+// The native chart keeps the demo's logical size, like the web pane it is compared with, so the
 // host view keeps bounds = demo.width × demo.height and is transform-scaled to fit — the exact
 // visual analog of the web pane's `<meta viewport width=demo.width>` scaling. UIKit routes touches
 // through the transform, so interaction coordinates stay logical for free.
@@ -131,6 +131,7 @@ final class DemoDetailViewController: UIViewController {
         l.text = s
         l.font = .systemFont(ofSize: 11, weight: .medium)
         l.textColor = .secondaryLabel
+        l.setContentCompressionResistancePriority(.required, for: .vertical)   // the panes yield, see updatePaneAspect
         return l
     }
 
@@ -168,10 +169,12 @@ final class DemoDetailViewController: UIViewController {
             stack.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -12),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: g.bottomAnchor, constant: -12),
 
-            webView.topAnchor.constraint(equalTo: webPane.topAnchor),
-            webView.leadingAnchor.constraint(equalTo: webPane.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: webPane.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: webPane.bottomAnchor),
+            // The page scales to the width of the web view, so in a pane that is too low the web view gets
+            // narrower (see updatePaneAspect), as FitBox makes the native chart.
+            webView.centerXAnchor.constraint(equalTo: webPane.centerXAnchor),
+            webView.centerYAnchor.constraint(equalTo: webPane.centerYAnchor),
+            webView.widthAnchor.constraint(lessThanOrEqualTo: webPane.widthAnchor),
+            webView.heightAnchor.constraint(lessThanOrEqualTo: webPane.heightAnchor),
         ])
 
         if let d = currentDemo { render(d) }
@@ -196,6 +199,9 @@ final class DemoDetailViewController: UIViewController {
             c.priority = .defaultHigh   // yields if the stacked panes would overflow the safe area
             return c
         }
+        let fill = webView.widthAnchor.constraint(equalTo: webPane.widthAnchor)
+        fill.priority = .defaultLow
+        aspectConstraints += [webView.heightAnchor.constraint(equalTo: webView.widthAnchor, multiplier: ratio), fill]
         NSLayoutConstraint.activate(aspectConstraints)
     }
 
@@ -210,8 +216,8 @@ final class DemoDetailViewController: UIViewController {
         navigationItem.prompt = demo.summary
         updatePaneAspect()
 
-        // Native pane: a FRESH host per demo at the demo's logical size (ECharts lays out at
-        // init size), scale-to-fit via FitBox. Recreating also clears the previous demo's scene.
+        // Native pane: a FRESH host per demo at the demo's logical size, scale-to-fit via FitBox.
+        // Recreating also clears the previous demo's scene.
         hostView?.dispose()
         nativeFit?.removeFromSuperview()
         hostView = nil
@@ -259,8 +265,11 @@ final class DemoDetailViewController: UIViewController {
 final class GallerySplitViewController: UISplitViewController, UISplitViewControllerDelegate {
     private let list = DemoListViewController(style: .plain)
     private let detail = DemoDetailViewController()
+    private let collapsedTopColumn: UISplitViewController.Column
 
     init(initialDemoName: String? = nil) {
+        let namedDemo = initialDemoName.flatMap(EChartsDemoRegistry.byName)
+        collapsedTopColumn = namedDemo == nil ? .primary : .secondary
         super.init(style: .doubleColumn)
         delegate = self
         preferredDisplayMode = .oneBesideSecondary
@@ -271,18 +280,17 @@ final class GallerySplitViewController: UISplitViewController, UISplitViewContro
             self.detail.show(demo)
             self.show(.secondary)
         }
-        let initialDemo = initialDemoName.flatMap(EChartsDemoRegistry.byName)
-            ?? EChartsDemoRegistry.everything.first
-        if let initialDemo { detail.show(initialDemo) }
+        if let initialDemo = namedDemo ?? EChartsDemoRegistry.everything.first { detail.show(initialDemo) }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    // Collapse (iPhone) onto the demo LIST, not the detail, so launch shows the picker.
+    // Collapse (iPhone) onto the demo LIST, not the detail, so launch shows the picker, unless the
+    // launch names a demo (ECHARTS_DEMO).
     func splitViewController(_ svc: UISplitViewController,
                              topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column)
-        -> UISplitViewController.Column { .primary }
+        -> UISplitViewController.Column { collapsedTopColumn }
 }
 
 @main

@@ -12,11 +12,6 @@ import ZRenderKit
 
 final class ZZGraphRoamTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(GraphSeriesModel.self)
-    }
-
     /// A 2-node `layout:'none'` graph with `roam:true`. Nodes at data (10,10) and (90,90); one link.
     private func makeGraphView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)

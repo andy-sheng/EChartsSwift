@@ -20,8 +20,8 @@
 
 // import {each, isString} from 'zrender/src/core/util';   -> ZRenderKit util.each / util.isString
 // import SeriesDimensionDefine from '../SeriesDimensionDefine';                 -> data/SeriesDimensionDefine.swift
-// import SeriesModel from '../../model/Series';                                 -> SeriesModel placeholder (util/types.swift); model layer is Phase 5c
-// import SeriesData, { DataCalculationInfo } from '../SeriesData';              -> SeriesData placeholder (util/types.swift); SeriesData is not yet ported
+// import SeriesModel from '../../model/Series';                                 -> SeriesModel (model/Series.swift)
+// import SeriesData, { DataCalculationInfo } from '../SeriesData';              -> SeriesData (data/SeriesData.swift)
 // import type { SeriesOption, SeriesStackOptionMixin, DimensionName } from '../../util/types';  -> util/types.swift (DimensionName)
 // import { isSeriesDataSchema, SeriesDataSchema } from './SeriesDataSchema';    -> data/helper/SeriesDataSchema.swift
 // import DataStore from '../DataStore';                                         -> sibling data/DataStore (this phase)
@@ -142,7 +142,7 @@ public func enableDataStack(
     // compatible: when `stack` is set as '', do not stack.
     // `seriesModel.get('stack')` via the DataStackSeriesModel surface. JS `!!` truthiness on
     // the returned option (a string); '' counts as false.
-    let mayStack = jsTruthy((seriesModel as DataStackSeriesModel).get("stack"))
+    let mayStack = number.jsTruthy((seriesModel as DataStackSeriesModel).get("stack"))
     var stackedByDimInfo: SeriesDimensionDefine?
     var stackedDimInfo: SeriesDimensionDefine?
     var stackResultDimension: String?
@@ -314,15 +314,4 @@ public func getStackedDimension(_ data: SeriesData, _ targetDim: String) -> Dime
     return isDimensionStacked(data, targetDim)
         ? ((data.getCalculationInfo("stackResultDimension") as? DimensionName) ?? targetDim)   // SeriesData conforms
         : targetDim
-}
-
-// JS truthiness shim for `seriesModel.get('stack')` (CONVENTIONS §5/§6). nil/false/0/NaN/""
-// are falsy; everything else is truthy.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

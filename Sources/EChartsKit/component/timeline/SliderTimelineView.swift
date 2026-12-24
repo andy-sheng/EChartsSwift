@@ -22,7 +22,7 @@
 import Foundation
 import ZRenderKit
 
-// upstream imports (mapped to this port; only the tooltip-CONTENT imports are DEFERRED — see notes below):
+// upstream imports:
 //   import BoundingRect from 'zrender/src/core/BoundingRect';        -> `BoundingRect`.
 //   import * as matrix from 'zrender/src/core/matrix';               -> `matrix.*`.
 //   import * as graphic from '../../util/graphic';                   -> ZRenderKit scene types + local helpers.
@@ -39,9 +39,6 @@ import ZRenderKit
 //   import { enableHoverEmphasis } from '../../util/states';         -> `states.enableHoverEmphasis`.
 //   import { makeInner } from '../../util/model';                    -> `model.makeInner`
 //       (util/modelUtil.swift — WeakMap-backed, object-identity keyed; same call shape).
-//   Only the tooltip-CONTENT imports (getECData, createTooltipMarkup) remain DEFERRED — hover
-//     emphasis, click, pointer drag and the play/stop timer ARE ported (see `_renderAxisTick`,
-//     `_renderCurrentPointer`, `_doPlayStop`). (// TODO markers at the call sites.)
 
 // upstream: class TimelineView extends ComponentView { static type = 'timeline'; }
 //   The thin base — SliderTimelineView extends it. (CONVENTIONS §2: `open class`.)
@@ -80,6 +77,10 @@ private final class TimelineLabelInner {
 }
 private let labelDataIndexStore: (ZRText) -> TimelineLabelInner = model.makeInner { TimelineLabelInner() }
 
+// type TimelineSymbol = ReturnType<typeof createSymbol>;
+//   A `Path`, or a `ZRImage` for an `image://` symbol.
+public typealias TimelineSymbol = Displayable & ECSymbol
+
 // upstream: class SliderTimelineView extends TimelineView
 //   Not further subclassed → `final class` (CONVENTIONS §2).
 public final class SliderTimelineView: TimelineView {
@@ -91,9 +92,9 @@ public final class SliderTimelineView: TimelineView {
     public private(set) var _axis: TimelineAxis!
     public private(set) var _mainGroup: Group!
     public private(set) var _labelGroup: Group!
-    public private(set) var _currentPointer: Path?
+    public private(set) var _currentPointer: TimelineSymbol?
     public private(set) var _progressLine: Line?
-    public private(set) var _tickSymbols: [Path] = []
+    public private(set) var _tickSymbols: [TimelineSymbol] = []
     public private(set) var _tickLabels: [ZRText] = []
 
     // upstream stored `api`/`model` (assigned in init + render). Cached here so the click/play handlers
@@ -130,7 +131,7 @@ public final class SliderTimelineView: TimelineView {
         self._progressLine = nil
 
         // if (timelineModel.get('show', true)) { ... }
-        if timelineModel.get("show", true) as? Bool ?? true {
+        if number.jsTruthy(timelineModel.get("show", true)) {
 
             let layoutInfo = self._layout(timelineModel, api)
             let mainGroup = self._createGroup(true)   // '_mainGroup'
@@ -139,8 +140,13 @@ public final class SliderTimelineView: TimelineView {
             let axis = self._createAxis(layoutInfo, timelineModel)
             self._axis = axis
 
-            // TODO: deferred — timelineModel.formatTooltip = ... (tooltip CONTENT:
-            //   createTooltipMarkup not ported).
+            timelineModel._formatTooltip = { [weak self, weak timelineModel] dataIndex in
+                guard let scale = self?._axis?.scale, let data = timelineModel?.getData(),
+                      let idx = number.optionInt(dataIndex), idx >= 0, idx < data.count() else { return nil }
+                let value = number.optionNumber(data.get("value", idx)) ?? dataIndex
+                let name = scale.getLabel(ScaleTick(value: value))
+                return createTooltipMarkup("nameValue", TooltipMarkupNameValueBlock(value: name, noName: true))
+            }
 
             // each(['AxisLine', 'AxisTick', 'Control', 'CurrentPointer'], name => this['_render'+name](...));
             self._renderAxisLine(layoutInfo, mainGroup, axis, timelineModel)
@@ -206,7 +212,7 @@ public final class SliderTimelineView: TimelineView {
         }
         else {
             // is number
-            parsedLabelPos = tlReadDouble(labelPosOpt)
+            parsedLabelPos = number.optionNumber(labelPosOpt)
         }
 
         // parsedLabelPos >= 0 || parsedLabelPos === '+'
@@ -235,24 +241,24 @@ public final class SliderTimelineView: TimelineView {
         // const controlModel = timelineModel.getModel('controlStyle');
         let controlModel = timelineModel.getModel("controlStyle")
         // const showControl = controlModel.get('show', true);
-        let showControl = controlModel.get("show", true) as? Bool ?? true
+        let showControl = number.jsTruthy(controlModel.get("show", true))
         // const controlSize = showControl ? controlModel.get('itemSize') : 0;
-        let controlSize = showControl ? (tlReadDouble(controlModel.get("itemSize")) ?? 0) : 0
+        let controlSize = showControl ? (number.optionNumber(controlModel.get("itemSize")) ?? 0) : 0
         // const controlGap = showControl ? controlModel.get('itemGap') : 0;
-        let controlGap = showControl ? (tlReadDouble(controlModel.get("itemGap")) ?? 0) : 0
+        let controlGap = showControl ? (number.optionNumber(controlModel.get("itemGap")) ?? 0) : 0
         let sizePlusGap = controlSize + controlGap
 
         // let labelRotation = timelineModel.get(['label', 'rotate']) || 0;  labelRotation *= PI/180;
-        let labelRotation = (tlReadDouble(timelineModel.get(["label", "rotate"])) ?? 0) * Double.pi / 180
+        let labelRotation = (number.optionNumber(timelineModel.get(["label", "rotate"])) ?? 0) * Double.pi / 180
 
         var playPosition: [Double]?
         var prevBtnPosition: [Double]?
         var nextBtnPosition: [Double]?
         // const controlPosition = controlModel.get('position', true);
         let controlPosition = controlModel.get("position", true) as? String
-        let showPlayBtn = showControl && (controlModel.get("showPlayBtn", true) as? Bool ?? true)
-        let showPrevBtn = showControl && (controlModel.get("showPrevBtn", true) as? Bool ?? true)
-        let showNextBtn = showControl && (controlModel.get("showNextBtn", true) as? Bool ?? true)
+        let showPlayBtn = showControl && number.jsTruthy(controlModel.get("showPlayBtn", true))
+        let showPrevBtn = showControl && number.jsTruthy(controlModel.get("showPrevBtn", true))
+        let showNextBtn = showControl && number.jsTruthy(controlModel.get("showNextBtn", true))
         var xLeft: Double = 0
         var xRight = mainLength
 
@@ -270,7 +276,7 @@ public final class SliderTimelineView: TimelineView {
         var axisExtent = [xLeft, xRight]
 
         // if (timelineModel.get('inverse')) { axisExtent.reverse(); }
-        if tlTruthy(timelineModel.get("inverse")) {
+        if number.jsTruthy(timelineModel.get("inverse")) {
             axisExtent.reverse()
         }
 
@@ -384,7 +390,7 @@ public final class SliderTimelineView: TimelineView {
         scale.getTicksOverride = { _ in
             var ticks: [ScaleTick] = []
             _ = data.mapArray(["value"]) { args in
-                ticks.append(ScaleTick(value: tlReadDouble(args.first ?? nil) ?? 0))
+                ticks.append(ScaleTick(value: number.optionNumber(args.first ?? nil) ?? 0))
                 return nil
             }
             return ticks
@@ -421,13 +427,13 @@ public final class SliderTimelineView: TimelineView {
         let axisExtent = axis.getExtent()
 
         // if (!timelineModel.get(['lineStyle', 'show'])) { return; }
-        if !tlTruthy(timelineModel.get(["lineStyle", "show"])) {
+        if !number.jsTruthy(timelineModel.get(["lineStyle", "show"])) {
             return
         }
 
         // style: extend({lineCap:'round'}, timelineModel.getModel('lineStyle').getLineStyle())
         var lineStyleDict = timelineModel.getModel("lineStyle").getLineStyle()
-        lineStyleDict["lineCap"] = "round"
+        if lineStyleDict["lineCap"] == nil { lineStyleDict["lineCap"] = "round" }
 
         var lineShape = LineShape()
         lineShape.x1 = axisExtent[0]; lineShape.y1 = 0
@@ -441,10 +447,10 @@ public final class SliderTimelineView: TimelineView {
         _ = group.add(line)
 
         // progressLine — from axisExtent[0] to current pointer x (or axisExtent[0] if no pointer yet).
-        let lineWidth = tlReadDouble(lineStyleDict["lineWidth"])
+        // style: defaults({ lineCap: 'round', lineWidth: line.style.lineWidth }, getModel(['progress', 'lineStyle']).getLineStyle())
         var progressLineStyle = timelineModel.getModel(["progress", "lineStyle"]).getLineStyle()
         progressLineStyle["lineCap"] = "round"
-        if progressLineStyle["lineWidth"] == nil, let lw = lineWidth { progressLineStyle["lineWidth"] = lw }
+        progressLineStyle["lineWidth"] = line.pathStyle.lineWidth
 
         var progShape = LineShape()
         progShape.x1 = axisExtent[0]
@@ -472,21 +478,21 @@ public final class SliderTimelineView: TimelineView {
 
         // The value is dataIndex, see the customized scale.
         let count = data.count()
-        for tick in ticks {
+        for (tickIndex, tick) in ticks.enumerated() {
             let tickCoord = axis.dataToCoord(tick.value)
             // upstream: `data.getItemModel(tick.value)`. For the standard `axisType:'category'` timeline
             //   the tick value IS the dataIndex (see TimelineModel._initData). For a value/time axisType
             //   the value is the raw datum, so upstream relies on JS out-of-bounds → `undefined` → an
             //   empty Model; the Swift provider would crash on an OOB index. Clamp to the valid range
             //   (exact for the category case; a graceful non-crashing fallback otherwise).
-            let itemModel = data.getItemModel(timelineClampIndex(Int(tick.value), count))
+            let itemModel = data.getItemModel(timelineClampIndex(tick.value, count))
             let itemStyleModel = itemModel.getModel("itemStyle")
             let hoverStyleModel = itemModel.getModel(["emphasis", "itemStyle"])
             let progressStyleModel = itemModel.getModel(["progress", "itemStyle"])
 
             // symbolOpt.onclick = bind(this._changeTimeline, this, tick.value)
             //   giveSymbol(itemModel, itemStyleModel, group, {x: tickCoord, y: 0, onclick})
-            let el = timelineGiveSymbol(itemModel, itemStyleModel, group, x: tickCoord, y: 0)
+            guard let el = giveSymbol(itemModel, itemStyleModel, group, ["x": tickCoord, "y": 0.0]) else { continue }
             let tickValue = tick.value
             _ = el.on("click", { [weak self] _, _ in
                 self?._changeTimeline(tickValue)
@@ -501,7 +507,17 @@ public final class SliderTimelineView: TimelineView {
             // enableHoverEmphasis(el);
             states.enableHoverEmphasis(el)
 
-            // TODO: deferred — tooltip ecData (getECData(el).dataIndex/dataModel), tooltip CONTENT.
+            let ecData = innerStore.getECData(el)
+            if number.jsTruthy(itemModel.get("tooltip")) {
+                // upstream sets `tick.value`, which is only an index if the axis is a category axis.
+                //   There is one tick per data item, so its position is the index on every axis.
+                ecData.dataIndex = Double(tickIndex)
+                ecData.dataModel = timelineModel
+            }
+            else {
+                ecData.dataIndex = nil
+                ecData.dataModel = nil
+            }
 
             self._tickSymbols.append(el)
         }
@@ -514,7 +530,7 @@ public final class SliderTimelineView: TimelineView {
         let labelModel = axis.getLabelModel()
 
         // if (!labelModel.get('show')) { return; }
-        if !tlTruthy(labelModel.get("show")) {
+        if !number.jsTruthy(labelModel.get("show")) {
             return
         }
 
@@ -527,7 +543,7 @@ public final class SliderTimelineView: TimelineView {
             // if (labelItem.tick.offInterval) { return; }
             if labelItem.tick.offInterval ?? false { continue }
             // The tickValue is dataIndex, see the customized scale. (Clamp: same as _renderAxisTick.)
-            let dataIndex = timelineClampIndex(Int(labelItem.tick.value), data.count())
+            let dataIndex = timelineClampIndex(labelItem.tick.value, data.count())
 
             let itemModel = data.getItemModel(dataIndex)
             let normalLabelModel = itemModel.getModel("label")
@@ -590,7 +606,7 @@ public final class SliderTimelineView: TimelineView {
         // const playState = timelineModel.getPlayState();
         let playState = timelineModel.getPlayState()
         // const inverse = timelineModel.get('inverse', true);
-        let inverse = tlTruthy(timelineModel.get("inverse", true))
+        let inverse = number.jsTruthy(timelineModel.get("inverse", true))
 
         // makeBtn(position, iconName, onclick, willRotate?)
         func makeBtn(_ position: [Double]?, _ iconName: String, _ onclick: @escaping () -> Void, _ willRotate: Bool = false) {
@@ -599,19 +615,19 @@ public final class SliderTimelineView: TimelineView {
             // const iconSize = parsePercent(retrieve2(controlStyle[iconName+'BtnSize'], controlSize), controlSize);
             let btnSizeOpt = timelineModel.get(["controlStyle", iconName + "BtnSize"])
             let iconSize = number.parsePercent(
-                util.retrieve2(tlReadDouble(btnSizeOpt), controlSize) ?? controlSize,
+                util.retrieve2(number.optionNumber(btnSizeOpt), controlSize) ?? controlSize,
                 controlSize
             )
             // const rect = [0, -iconSize/2, iconSize, iconSize];
             let rect = [0, -iconSize / 2, iconSize, iconSize]
             // makeControlIcon(timelineModel, iconName+'Icon', rect, { x, y, originX, originY, rotation, style, onclick })
-            let btn = makeControlIcon(
+            guard let btn = makeControlIcon(
                 timelineModel, iconName + "Icon", rect,
                 x: position[0], y: position[1],
                 originX: controlSize / 2, originY: 0,
                 rotation: willRotate ? -rotation : 0,
                 style: itemStyle
-            )
+            ) else { return }
             _ = btn.on("click", { _, _ in onclick(); return nil })
             // btn.ensureState('emphasis').style = hoverStyle;
             btn.ensureState("emphasis").style = hoverStyle
@@ -638,58 +654,27 @@ public final class SliderTimelineView: TimelineView {
         let clampedIndex = Swift.max(0, Swift.min(currentIndex, data.count() - 1))
         let pointerModel = data.getItemModel(clampedIndex).getModel("checkpointStyle")
 
-        // Reuse the checkpoint symbol across renders. Upstream intentionally keeps `_currentPointer`
-        // after `group.removeAll()`, re-adds it to the new main group, and animates both the pointer and
-        // freshly-created progress line to the new index.
-        let previousPointer = self._currentPointer
-        let pointer = timelineGiveSymbol(
-            pointerModel, pointerModel, self._mainGroup,
-            x: previousPointer?.x ?? 0, y: previousPointer?.y ?? 0,
-            reuse: previousPointer
+        let callback = GiveSymbolCallback(
+            onCreate: { [weak self] pointer in
+                pointer.draggable = .true
+                pointer.driftHandler = { [weak self] dx, dy, e in
+                    self?._handlePointerDrag(dx, dy, e)
+                }
+                _ = pointer.on("dragend", { [weak self] _, args in
+                    self?._handlePointerDragend(args.first as? ElementEvent)
+                    return nil
+                })
+                pointerMoveTo(pointer, self?._progressLine, clampedIndex, axis, timelineModel, true)
+            },
+            onUpdate: { [weak self] pointer in
+                pointerMoveTo(pointer, self?._progressLine, clampedIndex, axis, timelineModel)
+            }
         )
-        let toCoord = axis.dataToCoord(tlReadDouble(data.get("value", clampedIndex)) ?? 0)
-        self._currentPointer = pointer
 
-        if previousPointer == nil || !tlTruthy(timelineModel.get(["checkpointStyle", "animation"], true)) {
-            pointer.x = toCoord
-            pointer.y = 0
-            if let progressLine = self._progressLine {
-                var shape = (progressLine.shape as? LineShape) ?? LineShape()
-                shape.x2 = toCoord
-                progressLine.shape = shape
-            }
-        }
-        else {
-            let pointerModel = timelineModel.getModel("checkpointStyle")
-            var cfg = ElementAnimateConfig()
-            cfg.duration = tlReadDouble(pointerModel.get("animationDuration", true)) ?? 0
-            cfg.easing = .named((pointerModel.get("animationEasing", true) as? String) ?? "linear")
-            _ = pointer.stopAnimation(nil, true)
-            pointer.animateTo(["x": toCoord, "y": 0.0], cfg)
-            if let progressLine = self._progressLine {
-                progressLine.animateTo(["shape": ["x2": toCoord] as [String: Any]], cfg)
-            }
-        }
-        pointer.updateTransform()
-
-        // upstream `callback.onCreate`: make the checkpoint pointer draggable and route drift/dragend to
-        //   the timeline-change handlers. The Draggable mixin calls `pointer.drift(dx, dy, e)` on each
-        //   move (delegated to `driftHandler`) and dispatches a 'dragend' element event at mouseup.
-        pointer.draggable = .true
-        pointer.driftHandler = { [weak self] dx, dy, e in
-            self?._handlePointerDrag(dx, dy, e)
-        }
-        _ = pointer.on("dragend", { [weak self] _, args in
-            self?._handlePointerDragend(args.first as? ElementEvent)
-            return nil
-        })
-
-        // Sync the progress line end to the pointer (upstream `pointerMoveTo` sets progressLine.shape.x2).
-        if let progressLine = self._progressLine {
-            var shape = (progressLine.shape as? LineShape) ?? LineShape()
-            shape.x2 = toCoord
-            progressLine.shape = shape
-        }
+        // Reuse when exists, for animation and drag.
+        self._currentPointer = giveSymbol(
+            pointerModel, pointerModel, self._mainGroup, [:], self._currentPointer, callback
+        )
     }
 
     // ────────────────────────────── _handlePlayClick ──────────────────────────────
@@ -741,7 +726,7 @@ public final class SliderTimelineView: TimelineView {
         guard let timelineModel = self._timelineModel else { return }
 
         // if (trigger || (targetDataIndex !== getCurrentIndex() && get('realtime'))) { _changeTimeline(...) }
-        if trigger || (targetDataIndex != timelineModel.getCurrentIndex() && tlTruthy(timelineModel.get("realtime"))) {
+        if trigger || (targetDataIndex != timelineModel.getCurrentIndex() && number.jsTruthy(timelineModel.get("realtime"))) {
             self._changeTimeline(targetDataIndex)
         }
     }
@@ -759,12 +744,12 @@ public final class SliderTimelineView: TimelineView {
         let item = DispatchWorkItem { [weak self] in
             guard let self = self, let timelineModel = self._timelineModel else { return }
             self._changeTimeline(
-                timelineModel.getCurrentIndex() + (tlTruthy(timelineModel.get("rewind", true)) ? -1 : 1)
+                timelineModel.getCurrentIndex() + (number.jsTruthy(timelineModel.get("rewind", true)) ? -1 : 1)
             )
         }
         self._timer = item
         // playInterval is in ms; asyncAfter takes seconds.
-        let intervalMs = tlReadDouble(model.get("playInterval")) ?? 2000
+        let intervalMs = number.optionNumber(model.get("playInterval")) ?? 2000
         DispatchQueue.main.asyncAfter(deadline: .now() + intervalMs / 1000.0, execute: item)
     }
 
@@ -785,7 +770,7 @@ public final class SliderTimelineView: TimelineView {
 
         // data.each(['value'], (value, dataIndex) => { ... }) — the dataIndex is the last arg element.
         data.each(["value"]) { args in
-            let value = tlReadDouble(args.first ?? nil) ?? 0
+            let value = number.optionNumber(args.first ?? nil) ?? 0
             let dataIndex = Int((args.last as? Double) ?? 0)
             let coord = axis.dataToCoord(value)
             let d = Swift.abs(coord - axisCoord)
@@ -818,7 +803,7 @@ public final class SliderTimelineView: TimelineView {
             nextIndex = s == "+" ? currentIndex + 1 : currentIndex - 1
         }
         else {
-            nextIndex = Int(tlReadDouble(nextIndexArg) ?? 0)
+            nextIndex = number.optionInt(nextIndexArg) ?? 0
         }
 
         // this.api.dispatchAction({ type: 'timelineChange', currentIndex: nextIndex, from: this.uid })
@@ -850,10 +835,11 @@ public final class SliderTimelineView: TimelineView {
 // ────────────────────────────── module helpers (file-local) ──────────────────────────────
 
 /// Clamp a per-item dataIndex into `[0, count-1]` (see the `_renderAxisTick` note). Returns 0 when
-/// empty (harmless — the loops that call it don't run when there are no ticks).
-private func timelineClampIndex(_ idx: Int, _ count: Int) -> Int {
-    if count <= 0 { return 0 }
-    return Swift.max(0, Swift.min(idx, count - 1))
+/// empty (harmless — the loops that call it don't run when there are no ticks). `idx` can be any value
+/// of the scale, also NaN when the data are not dates and there is no `axisType: 'category'`.
+private func timelineClampIndex(_ idx: Double, _ count: Int) -> Int {
+    if count <= 0 || idx.isNaN { return 0 }
+    return Int(Swift.max(0, Swift.min(idx, Double(count - 1))))
 }
 
 // function getViewRect(model, api)
@@ -867,16 +853,14 @@ private func getViewRect(_ model: SliderTimelineModel, _ api: ExtensionAPI) -> B
 }
 
 // function makeControlIcon(timelineModel, objPath, rect, opts)
-//   PORT: `graphic.createIcon` is not ported as a namespace fn; reproduce its `path://` branch via
-//   `makePath` (same as ScrollableLegendView.scrollLegendCreateIcon), then apply position/style.
 private func makeControlIcon(
     _ timelineModel: TimelineModel, _ objPath: String, _ rect: [Double],
     x: Double, y: Double, originX: Double, originY: Double, rotation: Double, style: [String: Any]
-) -> Path {
+) -> Displayable? {
     // graphic.createIcon(timelineModel.get(['controlStyle', objPath]), opts, new BoundingRect(rect...))
     let iconStr = (timelineModel.get(["controlStyle", objPath]) as? String) ?? ""
     let br = BoundingRect(rect[0], rect[1], rect[2], rect[3])
-    let icon: Path = timelineCreateIcon(iconStr, br)
+    guard let icon = createIcon(iconStr, nil, br) else { return nil }
 
     // opts: x, y, originX, originY, rotation, rectHover:true
     icon.x = x
@@ -885,87 +869,110 @@ private func makeControlIcon(
     icon.originY = originY
     icon.rotation = rotation
 
-    // TODO createIcon won't use style in opt.  if (style) { icon.setStyle(style); }
-    //   Merge the control itemStyle onto the icon's style (keep the makePath default strokeNoScale).
-    var merged: [String: Any] = style
-    if merged["fill"] == nil, let f = style["color"] { merged["fill"] = f }
-    icon.useStyle(barStyleFromDict(merged))
-    icon.pathStyle.strokeNoScale = true
-    icon.dirtyStyle()
+    // TODO createIcon won't use style in opt.
+    icon.attr(["style": style])
 
     return icon
 }
 
-/// Reproduce `graphic.createIcon`'s `path://` branch: `makePath(str, {rectHover:true,
-///   style:{strokeNoScale:true}}, rect, 'center')`.
-private func timelineCreateIcon(_ iconStr: String, _ rect: BoundingRect) -> Path {
-    let pathData = iconStr.hasPrefix("path://") ? String(iconStr.dropFirst("path://".count)) : iconStr
-    let path = ZRenderKit.makePath(pathData, nil, rect, "center")
-    path.pathStyle.strokeNoScale = true
-    path.dirtyStyle()
-    return path
+private struct GiveSymbolCallback {
+    var onCreate: (TimelineSymbol) -> Void
+    var onUpdate: (TimelineSymbol) -> Void
 }
 
+/**
+ * Create symbol or update symbol
+ * opt: basic position and event handlers
+ */
 // function giveSymbol(hostModel, itemStyleModel, group, opt, symbol?, callback?)
-//   STATIC-RENDER reduction: always the create branch (no reuse across renders), no event/drag/anim
-//   wiring. Faithfully reproduces: createSymbol → strokeNoScale → item style (color as fill) →
-//   scale by symbolSize/2 → symbolOffset → symbolRotate → updateTransform.
-@discardableResult
-private func timelineGiveSymbol(
-    _ hostModel: Model, _ itemStyleModel: Model, _ group: Group, x: Double, y: Double,
-    reuse: Path? = nil
-) -> Path {
-    // const color = itemStyleModel.get('color');
-    let color = itemStyleModel.get("color") as? String
+//   The caller binds the click handler.
+private func giveSymbol(
+    _ hostModel: Model, _ itemStyleModel: Model, _ group: Group, _ optIn: [String: Any],
+    _ symbolIn: TimelineSymbol? = nil, _ callback: GiveSymbolCallback? = nil
+) -> TimelineSymbol? {
+    let color = zrPaintFromStyleValue(itemStyleModel.get("color"))
 
-    // const symbolType = hostModel.get('symbol');
-    let sym: Path
-    if let reuse {
-        sym = reuse
+    let symbolEl: TimelineSymbol
+    if let symbolIn = symbolIn {
+        symbolEl = symbolIn
+        if let color = color { symbolEl.setColor(color, nil) }
+        _ = group.add(symbolEl) // Group may be new, also need to add.
+        callback?.onUpdate(symbolEl)
     }
     else {
         let symbolType = (hostModel.get("symbol") as? String) ?? "circle"
-        // symbol = createSymbol(symbolType, -1, -1, 2, 2, color); symbol.setStyle('strokeNoScale', true);
-        let symbolEc = symbol.createSymbol(symbolType, -1, -1, 2, 2, color.map { ZRenderKit.ZRColor.string($0) })
-        sym = (symbolEc as? Path) ?? Path()
+        guard let created = symbol.createSymbol(symbolType, -1, -1, 2, 2, color) as? TimelineSymbol else { return nil }
+        symbolEl = created
+        _ = symbolEl.setStyle("strokeNoScale", true)
+        _ = group.add(symbolEl)
+        callback?.onCreate(symbolEl)
     }
-    _ = group.add(sym)
 
-    // const itemStyle = itemStyleModel.getItemStyle(['color']); symbol.setStyle(itemStyle);
-    var styleDict = itemStyleModel.getItemStyle(["color"])
-    // createSymbol's color arg set the fill; re-add it so `useStyle` (a REPLACE) keeps it.
-    if styleDict["fill"] == nil, let c = color { styleDict["fill"] = c }
-    sym.useStyle(barStyleFromDict(styleDict))
-    sym.pathStyle.strokeNoScale = true
-    sym.dirtyStyle()
+    // Style
+    let itemStyle = itemStyleModel.getItemStyle(["color"])
+    if let path = symbolEl as? Path {
+        path.setStyle(barStyleFromDict(itemStyle))
+    }
+    else {
+        _ = symbolEl.attr("style", itemStyle)
+    }
 
-    // z2: 100 (from merge({rectHover:true, z2:100}, opt))
-    sym.z2 = 100
+    // Transform and events.
+    var opt = optIn
+    opt["rectHover"] = true
+    opt["z2"] = 100.0
 
-    // const symbolSize = normalizeSymbolSize(hostModel.get('symbolSize'));
     let symbolSize = symbol.normalizeSymbolSize((hostModel.get("symbolSize") as Any?) ?? 12.0)
-    // opt.scaleX = symbolSize[0]/2; opt.scaleY = symbolSize[1]/2;
-    sym.scaleX = symbolSize.0 / 2
-    sym.scaleY = symbolSize.1 / 2
 
-    // symbolOffset
-    var ox = x
-    var oy = y
-    if let off = symbol.normalizeSymbolOffset(hostModel.get("symbolOffset"), [symbolSize.0, symbolSize.1]) {
-        ox += off.0
-        oy += off.1
+    opt["scaleX"] = symbolSize.0 / 2
+    opt["scaleY"] = symbolSize.1 / 2
+
+    let symbolOffset = symbol.normalizeSymbolOffset(hostModel.get("symbolOffset"), [symbolSize.0, symbolSize.1])
+    if let symbolOffset = symbolOffset {
+        opt["x"] = (number.optionNumber(opt["x"]) ?? 0) + symbolOffset.0
+        opt["y"] = (number.optionNumber(opt["y"]) ?? 0) + symbolOffset.1
     }
-    sym.x = ox
-    sym.y = oy
 
-    // opt.rotation = (symbolRotate || 0) * PI / 180 || 0;
-    let symbolRotate = tlReadDouble(hostModel.get("symbolRotate")) ?? 0
-    sym.rotation = symbolRotate * Double.pi / 180
+    let symbolRotate = number.optionNumber(hostModel.get("symbolRotate")) ?? 0
+    opt["rotation"] = symbolRotate * Double.pi / 180
 
-    // symbol.updateTransform();  (strokeNoScale bounding-rect fix — see upstream FIXME)
-    sym.updateTransform()
+    _ = symbolEl.attr(opt)
 
-    return sym
+    // FIXME
+    // (1) When symbol.style.strokeNoScale is true and updateTransform is not performed,
+    // getBoundingRect will return wrong result.
+    // (This is supposed to be resolved in zrender, but it is a little difficult to
+    // leverage performance and auto updateTransform)
+    // (2) All of ancesters of symbol do not scale, so we can just updateTransform symbol.
+    symbolEl.updateTransform()
+
+    return symbolEl
+}
+
+// function pointerMoveTo(pointer, progressLine, dataIndex, axis, timelineModel, noAnimation?)
+private func pointerMoveTo(
+    _ pointer: TimelineSymbol, _ progressLine: Line?, _ dataIndex: Int, _ axis: TimelineAxis,
+    _ timelineModel: SliderTimelineModel, _ noAnimation: Bool = false
+) {
+    if pointer.dragging {
+        return
+    }
+
+    let pointerModel = timelineModel.getModel("checkpointStyle")
+    let toCoord = axis.dataToCoord(number.optionNumber(timelineModel.getData().get("value", dataIndex)) ?? 0)
+
+    if noAnimation || !number.jsTruthy(pointerModel.get("animation", true)) {
+        _ = pointer.attr(["x": toCoord, "y": 0.0])
+        _ = progressLine?.attr(["shape": ["x2": toCoord]])
+    }
+    else {
+        var animationCfg = ElementAnimateConfig()
+        animationCfg.duration = number.optionNumber(pointerModel.get("animationDuration", true)) ?? 0
+        animationCfg.easing = .named((pointerModel.get("animationEasing", true) as? String) ?? "linear")
+        _ = pointer.stopAnimation(nil, true)
+        pointer.animateTo(["x": toCoord, "y": 0.0], animationCfg)
+        progressLine?.animateTo(["shape": ["x2": toCoord]], animationCfg)
+    }
 }
 
 // export default SliderTimelineView;  -> `public final class SliderTimelineView` above.

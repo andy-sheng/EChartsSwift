@@ -26,9 +26,8 @@ import ZRenderKit
 //   import TimelineModel from './TimelineModel';          -> `TimelineModel`.
 //   import { defaults } from 'zrender/src/core/util';     -> `util.defaults`.
 //   import { EChartsExtensionInstallRegisters } from '../../extension';
-//       -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift stub); the stub does not
-//          model `registerAction`, so this calls the module-level `registerAction` directly (same as
-//          installDataZoomAction / installToolboxActions).
+//       -> `EChartsExtensionInstallRegisters` (coord/axisStatistics.swift); it has no `registerAction`, so
+//          this calls the module-level `registerAction` directly.
 //   import ExtensionAPI from '../../core/ExtensionAPI';   -> `ExtensionAPI`.
 //   The `TimelineChangePayload` / `TimelinePlayChangePayload` interfaces collapse to `Payload`
 //     (fields read from `payload.other[...]`).
@@ -46,11 +45,11 @@ public func installTimelineAction(_ registers: EChartsExtensionInstallRegisters)
         let timelineModel = ecModel.getComponent("timeline") as? TimelineModel
 
         // if (timelineModel && payload.currentIndex != null) { ... }
-        if let timelineModel = timelineModel, let currentIndex = tlReadInt(payload.other["currentIndex"]) {
+        if let timelineModel = timelineModel, let currentIndex = number.optionInt(payload.other["currentIndex"]) {
             timelineModel.setCurrentIndex(currentIndex)
 
             // if (!timelineModel.get('loop', true) && timelineModel.isIndexMax() && timelineModel.getPlayState())
-            if !(timelineModel.get("loop", true) as? Bool ?? true)
+            if !number.jsTruthy(timelineModel.get("loop", true))
                 && timelineModel.isIndexMax()
                 && timelineModel.getPlayState() {
                 timelineModel.setPlayState(false)
@@ -91,8 +90,8 @@ public func installTimelineAction(_ registers: EChartsExtensionInstallRegisters)
         // const timelineModel = ecModel.getComponent('timeline') as TimelineModel;
         let timelineModel = ecModel.getComponent("timeline") as? TimelineModel
         // if (timelineModel && payload.playState != null) { timelineModel.setPlayState(payload.playState); }
-        if let timelineModel = timelineModel, let playState = payload.other["playState"] as? Bool {
-            timelineModel.setPlayState(playState)
+        if let timelineModel = timelineModel, let playState = payload.other["playState"], !util.isNull(playState) {
+            timelineModel.setPlayState(number.jsTruthy(playState))
         }
         return nil
     }

@@ -20,7 +20,7 @@
 
 // import { assert, clone, createHashMap, isFunction, keys, map, reduce } from 'zrender/src/core/util';
 //   -> `assert`/`clone`/`isFunction`/`keys`/`map`/`reduce` are ZRenderKit.util.* ;
-//      `createHashMap`/`HashMap` are the EChartsKit local shim (same module — util/model.swift).
+//      `createHashMap`/`HashMap` are the EChartsKit local shim (same module — util/modelUtil.swift).
 // import { DimensionIndex, DimensionName, NullUndefined, OptionDataItem, ParsedValue,
 //          ParsedValueNumeric, UNDEFINED_STR } from '../util/types';   -> same module (util/types.swift)
 // import { DataProvider } from './helper/dataProvider';                -> same module (data/helper/dataProvider.swift)
@@ -549,7 +549,7 @@ public final class DataStore {
         if !(idx >= 0 && idx < self._count) {
             return Double.nan
         }
-        let dimStore = self.chunk(Int(dim))
+        let dimStore = Int(exactly: dim).flatMap(self.chunk)
         return dimStore != nil ? dimStore![self.getRawIndex(idx)] : Double.nan
     }
 
@@ -600,7 +600,7 @@ public final class DataStore {
         if !(rawIdx >= 0 && rawIdx < self._rawCount) {
             return Double.nan
         }
-        let dimStore = self.chunk(Int(dim))
+        let dimStore = Int(exactly: dim).flatMap(self.chunk)
         return dimStore != nil ? dimStore![rawIdx] : Double.nan
     }
 
@@ -641,12 +641,17 @@ public final class DataStore {
         // Use quick select?
         dimDataArray = number.asc(dimDataArray)
         let len = self.count()
+        // `len` also counts the rows without a value, so an index can lie beyond the end of
+        //   `dimDataArray`. JS reads `undefined` there, which is NaN for the consumers.
+        func itemOrNaN(_ i: Int) -> Double {
+            return i < dimDataArray.count ? dimDataArray[i] : Double.nan
+        }
         // calculate median
         return len == 0
             ? 0
             : len % 2 == 1
-            ? dimDataArray[(len - 1) / 2]
-            : (dimDataArray[len / 2] + dimDataArray[len / 2 - 1]) / 2
+            ? itemOrNaN((len - 1) / 2)
+            : (itemOrNaN(len / 2) + itemOrNaN(len / 2 - 1)) / 2
     }
 
     /**
@@ -1002,7 +1007,9 @@ public final class DataStore {
         var area: Double
         var nextRawIndex: Int
 
-        var newIndices = getIndicesCtor(self._rawCount)(Swift.min((Int(ceil(Double(len) / Double(frameSize))) + 2) * 2, len))
+        // upstream caps the size at `len`, although a bucket that contains both numbers and NaN
+        //   takes two entries. The entries beyond the end of a typed array are silently lost in JS.
+        var newIndices = getIndicesCtor(self._rawCount)((Int(ceil(Double(len) / Double(frameSize))) + 2) * 2)
 
         // First frame use the first data.
         newIndices[sampledIndex] = currentRawIndex
@@ -1242,6 +1249,11 @@ public final class DataStore {
         if self._count == 0 {
             return
         }
+        // Upstream throws for a dimension that the store does not have, e.g. a wrong `visualMap.dimension`.
+        guard dims.allSatisfy({ Int(exactly: $0).flatMap(self.chunk) != nil }) else {
+            log.error("Unknown dimension in \(dims)")
+            return
+        }
         let dimSize = dims.count
         let chunks = self._chunks
 
@@ -1354,7 +1366,8 @@ public final class DataStore {
             var val: [ParsedValue] = []
             let chunks = self._chunks
             for i in 0..<chunks.count {
-                val.append(chunks[i][rawIdx])
+                // Nothing is stored for an item that is gone, as in `get`.
+                val.append(rawIdx >= 0 && rawIdx < chunks[i].count ? chunks[i][rawIdx] : Double.nan)
             }
             return val
         }
@@ -1504,8 +1517,7 @@ public final class DataStore {
     //   matching JS's `Number('x') === NaN` for a non-numeric value.
     fileprivate static func numericValue(_ v: ParsedValue) -> Double {
         if let d = v as? Double { return d }
-        if let i = v as? Int { return Double(i) }
-        return Double.nan
+        return number.optionNumber(v) ?? Double.nan
     }
 
     // Emulate assignment into an `Int32Array` element (ECMAScript `ToInt32`): truncate toward

@@ -1,15 +1,12 @@
 // Ported from echarts/src/model/internalComponentCreator.ts — keep in sync with upstream
 
 // import GlobalModel from './Global';
-//     -> GlobalModel: referenced via the conventional public API (currently the
-//        `GlobalModel` protocol placeholder in util/types.swift; sibling model files
-//        provide the real class this phase).
+//     -> GlobalModel (model/Global.swift).
 // import { ComponentOption, ComponentMainType } from '../util/types';  → sibling types.swift
 // import { createHashMap, assert } from 'zrender/src/core/util';
-//     -> createHashMap: local shim in util/modelUtil.swift (note: deferred — ZRenderKit does
-//        not yet export createHashMap; the EChartsKit-side shim stands in);
+//     -> createHashMap: local shim in util/modelUtil.swift (ZRenderKit does not export createHashMap);
 //        assert: ZRenderKit util.assert.
-// import { isComponentIdInternal } from '../util/model';  → model.isComponentIdInternal (model.swift)
+// import { isComponentIdInternal } from '../util/model';  → model.isComponentIdInternal (modelUtil.swift)
 
 import ZRenderKit
 

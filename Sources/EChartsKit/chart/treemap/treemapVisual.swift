@@ -23,10 +23,7 @@ import ZRenderKit
 
 // upstream imports:
 //   import VisualMapping, { VisualMappingOption } from '../../visual/VisualMapping';
-//       -> `VisualMapping` / `VisualMappingOption` (visual/VisualMapping.swift, ported). The range-based
-//          per-child color mapping (buildVisualMapping builds a VisualMapping; mapVisual applies
-//          `mapping.mapValueToVisual`) is wired below via the `VisualMapping(VisualMappingOption(bag))`
-//          idiom (same as visualSolution.swift).
+//       -> `VisualMapping` / `VisualMappingOption` (visual/VisualMapping.swift).
 //   import { each, extend, isArray } from 'zrender/src/core/util';    -> `util.each` / `util.extend` / `util.isArray`.
 //   import TreemapSeriesModel, { TreemapSeriesNodeItemOption } from './TreemapSeries';  -> sibling TreemapSeries.swift.
 //   import { TreemapLayoutNode, TreemapItemLayout } from './treemapLayout';
@@ -82,19 +79,13 @@ public let treemapVisual: StageHandler = {
             return nil
         }
 
-        // The default level-0 `color` range is the global palette. `setDefault` (at series init) captured
-        //   it from `ecModel.get('color')`, but the global default palette is not yet merged at that point,
-        //   so the frozen range is empty. Pass the render-time palette as a fallback range so the children
-        //   still get distributed the palette colors (matches echarts, whose level-0 color IS the palette).
-        let fallbackPalette: [Any] = (ecModel.get("color", false) as? [Any]) ?? []
         travelTree(
             root, // Visual should calculate from tree root but not view root.
             [:],
             // seriesModel.getViewRoot().getAncestors() — `getViewRoot()` is `TreeNode?` in the sibling
             //   port (upstream is non-null); an absent view root yields no ancestors.
             seriesModel.getViewRoot()?.getAncestors() ?? [],
-            seriesModel,
-            fallbackPalette
+            seriesModel
         )
         return nil
     }
@@ -106,8 +97,7 @@ private func travelTree(
     _ node: TreeNode,
     _ designatedVisual: TreemapVisual,
     _ viewRootAncestors: [TreeNode],
-    _ seriesModel: TreemapSeriesModel,
-    _ fallbackPalette: [Any]
+    _ seriesModel: TreemapSeriesModel
 ) {
     // const nodeModel = node.getModel<TreemapSeriesNodeItemOption>();
     //   `node.getModel()` is `Model?` (nil for dataIndex < 0); upstream assumes non-null.
@@ -162,7 +152,7 @@ private func travelTree(
     }
     else {
         let mapping = buildVisualMapping(
-            node, nodeModel, nodeLayout, nodeItemStyleModel, visuals, viewChildren, fallbackPalette
+            node, nodeModel, nodeLayout, nodeItemStyleModel, visuals, viewChildren
         )
 
         // Designate visual to children.
@@ -174,7 +164,7 @@ private func travelTree(
                 let childVisual = mapVisual(
                     nodeModel, visuals, child, index, mapping, seriesModel
                 )
-                travelTree(child, childVisual, viewRootAncestors, seriesModel, fallbackPalette)
+                travelTree(child, childVisual, viewRootAncestors, seriesModel)
             }
         }
     }
@@ -226,10 +216,12 @@ private func buildVisuals(
 
 private func calculateColor(_ visuals: TreemapVisual) -> Any? {
     // let color = getValueVisualDefine(visuals, 'color') as ColorString;
-    var color = getValueVisualDefine(visuals, "color") as? String
+    let color = getValueVisualDefine(visuals, "color")
 
     // if (color) {
-    if let colorStr = color, treemapVisualJsTruthy(colorStr) {
+    if number.jsTruthy(color) {
+        // The colour functions leave a gradient as it is.
+        guard let colorStr = color as? String else { return color }
         // const colorAlpha = getValueVisualDefine(visuals, 'colorAlpha') as number;
         let colorAlpha = getValueVisualDefine(visuals, "colorAlpha") as? Double
         // const colorSaturation = getValueVisualDefine(visuals, 'colorSaturation') as number;
@@ -243,8 +235,7 @@ private func calculateColor(_ visuals: TreemapVisual) -> Any? {
         if let colorAlpha = colorAlpha, colorAlpha != 0, !colorAlpha.isNaN {
             mutColor = ZRenderKit.color.modifyAlpha(mutColor, colorAlpha) ?? mutColor
         }
-        color = mutColor
-        return color
+        return mutColor
     }
     return nil
 }
@@ -259,15 +250,6 @@ private func calculateBorderColor(
         return ZRenderKit.color.modifyHSL(thisNodeColor, nil, nil, .number(borderColorSaturation))
     }
     return nil
-}
-
-// True when the node's inherited `visuals` already carry an explicit (non-'none') color, in which case
-//   the palette fallback must NOT override the user/level-specified color range.
-private func visualsHasExplicitColor(_ visuals: TreemapVisual) -> Bool {
-    let c = visuals["color"]
-    if c == nil || c is NSNull { return false }
-    if let s = c as? String { return !s.isEmpty && s != "none" }
-    return true
 }
 
 private func getValueVisualDefine(_ visuals: TreemapVisual, _ name: String) -> Any? {
@@ -286,8 +268,7 @@ private func buildVisualMapping(
     _ nodeLayout: [String: Any],
     _ nodeItemStyleModel: Model,
     _ visuals: TreemapVisual,
-    _ viewChildren: [TreeNode],
-    _ fallbackPalette: [Any]
+    _ viewChildren: [TreeNode]
 ) -> TreemapVisualMapping? {
     // if (!viewChildren || !viewChildren.length) { return; }
     if viewChildren.isEmpty {
@@ -305,19 +286,6 @@ private func buildVisualMapping(
         }
     }
 
-    // Fallback: the frozen level-0 color range came up empty (see travelTree note), so use the
-    //   render-time palette as the color range for this node's children. Only applies when no explicit
-    //   color range/visual was configured (the common auto-palette case).
-    // TODO: non-upstream fallback (no counterpart in treemapVisual.ts) — the real gap is `setDefault`
-    //   capturing the palette BEFORE the global default merge, so level-0's `color` range is empty. Prefer
-    //   fixing `setDefault` to read the palette lazily and deleting this branch (and `visualsHasExplicitColor`
-    //   / the `fallbackPalette` parameter threaded through travelTree) once treemap output is re-validated
-    //   against the ECharts oracle — the visual-priority write-through restored in TreemapSeries may already
-    //   make it redundant.
-    if rangeVisual == nil && !fallbackPalette.isEmpty && !visualsHasExplicitColor(visuals) {
-        rangeVisual = ["name": "color", "range": fallbackPalette as Any]
-    }
-
     // if (!rangeVisual) { return; }
     if rangeVisual == nil {
         return nil
@@ -332,9 +300,9 @@ private func buildVisualMapping(
     var dataExtent = (nodeLayout["dataExtent"] as? [Double]) ?? [Double.nan, Double.nan]   // .slice()
     if dataExtent.count >= 2 {
         // visualMin != null && visualMin < dataExtent[0] && (dataExtent[0] = visualMin);
-        if let vMin = treemapVisualAsDouble(visualMin), vMin < dataExtent[0] { dataExtent[0] = vMin }
+        if let vMin = number.optionNumber(visualMin), vMin < dataExtent[0] { dataExtent[0] = vMin }
         // visualMax != null && visualMax > dataExtent[1] && (dataExtent[1] = visualMax);
-        if let vMax = treemapVisualAsDouble(visualMax), vMax > dataExtent[1] { dataExtent[1] = vMax }
+        if let vMax = number.optionNumber(visualMax), vMax > dataExtent[1] { dataExtent[1] = vMax }
     }
 
     // const colorMappingBy = nodeModel.get('colorMappingBy');
@@ -419,28 +387,4 @@ private func mapVisual(
     }
 
     return childVisuals
-}
-
-// Numeric coercion for an option value; nil when unset/non-numeric (mirrors the JS `x != null` numeric
-// guard used for visualMin / visualMax). Not an upstream symbol.
-private func treemapVisualAsDouble(_ v: Any?) -> Double? {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
-}
-
-// JS truthiness of a color value (a non-empty string is truthy; nil / NSNull / "" are falsy). Mirrors
-// the `if (color)` / `if (colorSaturation)` guards. Not an upstream symbol.
-private func treemapVisualJsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let s as String: return !s.isEmpty
-    case let d as Double: return d != 0 && !d.isNaN
-    default: return true
-    }
 }

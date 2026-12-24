@@ -120,10 +120,22 @@ final class UniversalTransitionTests: XCTestCase {
         // ChartView.remove. Universal transition still owns the old SeriesData and reads each source
         // path through its complete parent transform chain. Clearing TreemapView's container here
         // detached the old node hierarchy and made the official transition start at (0, 0).
-        _ = source.getComputedTransform()
-        let after = source.transformCoordToGlobal(0, 0)
-        XCTAssertEqual(after[0], before[0], accuracy: 1e-6)
-        XCTAssertEqual(after[1], before[1], accuracy: 1e-6)
+        // The first frame of the morph is the old tile, at its old place on the canvas.
+        let firstFrames = paths(view.ec, Sector.self).filter { isMorphing($0) }.compactMap { sector -> BoundingRect? in
+            sector.__morphT = 0
+            sector.dirtyShape()
+            guard let rect = sector.getBoundingRect()?.clone() else { return nil }
+            if let transform = sector.getComputedTransform() { rect.applyTransform(transform) }
+            return rect
+        }
+        XCTAssertFalse(firstFrames.isEmpty)
+        for rect in firstFrames {
+            XCTAssertGreaterThanOrEqual(rect.x, 39)
+            XCTAssertGreaterThanOrEqual(rect.y, 99)
+        }
+        XCTAssertTrue(
+            firstFrames.contains { abs($0.x - before[0]) < 3 && abs($0.y - before[1]) < 3 }, "\(firstFrames), \(before)"
+        )
 
         let incoming = paths(view.ec, Sector.self)
         XCTAssertFalse(incoming.isEmpty)

@@ -34,14 +34,16 @@ public protocol LegendVisualProviderLike {
 /// it to the legend component.
 public final class LegendVisualProvider: LegendVisualProviderLike {
 
-    private let _getDataWithEncodedVisual: () -> SeriesData
-    private let _getRawData: () -> SeriesData
+    // note (ownership, PORTING §17): the series owns its provider, so the functions hold the series
+    //   weakly. They give nil when the series is gone; a provider then answers as if there were no data.
+    private let _getDataWithEncodedVisual: () -> SeriesData?
+    private let _getRawData: () -> SeriesData?
 
     public init(
         // Function to get data after filtered. It stores all the encoding info.
-        _ getDataWithEncodedVisual: @escaping () -> SeriesData,
+        _ getDataWithEncodedVisual: @escaping () -> SeriesData?,
         // Function to get raw data before filtered.
-        _ getRawData: @escaping () -> SeriesData
+        _ getRawData: @escaping () -> SeriesData?
     ) {
         self._getDataWithEncodedVisual = getDataWithEncodedVisual
         self._getRawData = getRawData
@@ -49,25 +51,25 @@ public final class LegendVisualProvider: LegendVisualProviderLike {
 
     public func getAllNames() -> [String] {
         // We find the name from the raw data. In case it's filtered by the legend component.
-        let rawData = self._getRawData()
+        guard let rawData = self._getRawData() else { return [] }
         var names: [String] = []
         for i in 0..<rawData.count() { names.append(rawData.getName(i)) }
         return names
     }
 
     public func containName(_ name: String) -> Bool {
-        let rawData = self._getRawData()
+        guard let rawData = self._getRawData() else { return false }
         return rawData.indexOfName(name) >= 0
     }
 
     public func indexOfName(_ name: String) -> Int {
         // Only get data when necessary (data may not be prepared at construction time).
-        let dataWithEncodedVisual = self._getDataWithEncodedVisual()
+        guard let dataWithEncodedVisual = self._getDataWithEncodedVisual() else { return -1 }
         return dataWithEncodedVisual.indexOfName(name)
     }
 
     public func getItemVisual(_ dataIndex: Int, _ key: String) -> Any? {
-        let dataWithEncodedVisual = self._getDataWithEncodedVisual()
+        guard let dataWithEncodedVisual = self._getDataWithEncodedVisual() else { return nil }
         return dataWithEncodedVisual.getItemVisual(dataIndex, key)
     }
 }

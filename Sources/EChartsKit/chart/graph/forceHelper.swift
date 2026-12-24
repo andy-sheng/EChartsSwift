@@ -309,7 +309,8 @@ public func forceLayout(
     }
 
     // const initialFriction = opts.friction == null ? 0.6 : opts.friction;
-    let initialFriction = opts.friction == nil ? 0.6 : opts.friction!
+    // with a friction that is no finite number the steps of upstream never finish.
+    let initialFriction = opts.friction.flatMap { $0.isFinite ? $0 : nil } ?? 0.6
 
     return ForceLayoutInstance(
         nodes: nodes,
@@ -324,7 +325,7 @@ public func forceLayout(
 
 // Deterministic replacement for `Math.random() - 0.5`, seeded on an integer index and an axis (0/1).
 //   Two decorrelated additive-recurrence (Weyl / golden-ratio) sequences give a well-spread, stable
-//   scatter in [-0.5, 0.5). The port bans Math.random/Date.now (see PORT_STATUS); this keeps the force
+//   scatter in [-0.5, 0.5). Rendering must not depend on random numbers or the clock; this keeps the force
 //   simulation's initial cloud + degenerate-overlap tiebreak fully reproducible.
 private func detScatter(_ i: Int, _ axis: Int) -> Double {
     // 1/phi and 1/phi^2 for the plastic/golden constants — irrational, low-discrepancy.

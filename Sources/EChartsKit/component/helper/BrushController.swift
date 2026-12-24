@@ -137,9 +137,9 @@ public final class BrushCoverConfig {
         if let v = coverConfig["panelId"] as? String { c.panelId = v }
         if let v = coverConfig["brushMode"] as? String { c.brushMode = v }
         if let v = coverConfig["brushStyle"] as? [String: Any] { c.brushStyle = v }
-        if let v = coverConfig["transformable"] as? Bool { c.transformable = v }
-        if let v = coverConfig["removeOnClick"] as? Bool { c.removeOnClick = v }
-        if let v = brushCoerceDouble(coverConfig["z"]) { c.z = v }
+        if let v = coverConfig["transformable"] { c.transformable = number.jsTruthy(v) }
+        if let v = coverConfig["removeOnClick"] { c.removeOnClick = number.jsTruthy(v) }
+        if let v = number.optionNumber(coverConfig["z"]) { c.z = v }
         return c
     }
 }
@@ -167,9 +167,9 @@ public final class BrushCoverCreatorConfig {
         self.init(brushType: bag["brushType"] as? String)
         self.brushMode = bag["brushMode"] as? String
         self.brushStyle = bag["brushStyle"] as? [String: Any]
-        self.transformable = bag["transformable"] as? Bool
-        self.removeOnClick = bag["removeOnClick"] as? Bool
-        self.z = brushCoerceDouble(bag["z"])
+        self.transformable = bag["transformable"].map(number.jsTruthy)
+        self.removeOnClick = bag["removeOnClick"].map(number.jsTruthy)
+        self.z = number.optionNumber(bag["z"])
     }
 
     // merge(clone(DEFAULT_BRUSH_OPT), brushOption, true)
@@ -355,14 +355,7 @@ public final class BrushController {
     private var _uid: String = ""
 
     // private _handlers: {[eventName: string]: (this: BrushController, e: ElementEvent) => void} = {};
-    //   note (Eventful.off closure-identity gap): ZRenderKit's `Eventful.off(event, handler)` cannot
-    //   remove ONE handler (Swift closures are not comparable — see the POTENTIAL-BUG note in
-    //   Core/Eventful.swift), and `zr.off(event)` would nuke every other listener of that event
-    //   (Draggable's, the host's). So the three pointer handlers are registered on the zr ONCE (on the
-    //   first `_doEnableBrush`) and each one early-returns while the brush is disabled — `_brushType`
-    //   is the same "is the brush active" gate upstream uses in `resetCursor`. Observable behavior is
-    //   identical; only the (inert) listener registration outlives a `disableBrush`.
-    private var _handlersMounted: Bool = false
+    private var _handlers = ZrListeners()
 
     // The composed event bus (upstream: `extends Eventful`).
     private let _eventful = Eventful()
@@ -380,7 +373,7 @@ public final class BrushController {
         baseUID += 1
 
         // each(pointerHandlers, (handler, eventName) => { this._handlers[eventName] = bind(handler, this); });
-        //   -> `_mountHandlers()` below (bound lazily, see the `_handlers` note).
+        //   -> bound in `_doEnableBrush`.
     }
 
     // ---- the composed Eventful surface (upstream: inherited from Eventful) ----
@@ -428,7 +421,12 @@ public final class BrushController {
         }
 
         // each(this._handlers, (handler, eventName) => { zr.on(eventName, handler); });
-        self._mountHandlers()
+        for (eventName, handler) in pointerHandlers {
+            self._handlers.on(zr, eventName, { [weak self] e in
+                guard let self = self else { return }
+                handler(self, e)
+            })
+        }
 
         // this._brushType = brushOption.brushType;
         self._brushType = brushOption.brushType
@@ -443,8 +441,7 @@ public final class BrushController {
         interactionMutex.release(zr, MUTEX_RESOURCE_KEY, self._uid)
 
         // each(this._handlers, (handler, eventName) => { zr.off(eventName, handler); });
-        //   -> see the `_handlers` note: the listeners stay registered but go inert once
-        //      `_brushType` is nil (each one checks it first).
+        self._handlers.off(zr)
 
         // this._brushType = this._brushOption = null;
         self._brushType = nil
@@ -617,40 +614,6 @@ public final class BrushController {
     public func dispose() {
         self.unmount()
         self.off()
-    }
-
-    // ------------------------------------------------------------------
-    // The zr pointer listeners (upstream `pointerHandlers` + `_handlers`).
-    // ------------------------------------------------------------------
-    private func _mountHandlers() {
-        if self._handlersMounted { return }
-        self._handlersMounted = true
-
-        let zr = self._zr
-
-        // mousedown
-        _ = zr.on("mousedown", { [weak self] _, args in
-            guard let self = self, let e = args.first as? ElementEvent else { return nil }
-            guard self._brushType != nil else { return nil }   // see the `_handlers` note
-            pointerHandlerMousedown(self, e)
-            return nil
-        })
-
-        // mousemove
-        _ = zr.on("mousemove", { [weak self] _, args in
-            guard let self = self, let e = args.first as? ElementEvent else { return nil }
-            guard self._brushType != nil else { return nil }
-            pointerHandlerMousemove(self, e)
-            return nil
-        })
-
-        // mouseup
-        _ = zr.on("mouseup", { [weak self] _, args in
-            guard let self = self, let e = args.first as? ElementEvent else { return nil }
-            guard self._brushType != nil else { return nil }
-            pointerHandlerMouseup(self, e)
-            return nil
-        })
     }
 }
 
@@ -841,6 +804,7 @@ private func createBaseRectCover(
         let el = Rect()
         el.name = nameSequence.joined()
         var st = PathStyleProps()
+        st.fill = .string("#000")
         st.opacity = 0
         el.pathStyle = st
         el.draggable = .true
@@ -869,7 +833,7 @@ private func updateBaseRect(
     _ brushOption: BrushCoverConfig
 ) {
     // const lineWidth = brushOption.brushStyle.lineWidth || 0;
-    let lineWidth = brushCoerceDouble(brushOption.brushStyle?["lineWidth"]) ?? 0
+    let lineWidth = number.optionNumber(brushOption.brushStyle?["lineWidth"]) ?? 0
     let handleSize = Swift.max(lineWidth, MIN_RESIZE_LINE_WIDTH)
     let x = localRange[0][0]
     let y = localRange[1][0]
@@ -957,11 +921,11 @@ private func makeStyle(_ brushOption: BrushCoverConfig) -> PathStyleProps {
     //   | shadowOffsetY | shadowColor.
     if let fill = bag["fill"] { style.fill = brushZRColor(fill) }
     if let stroke = bag["stroke"] { style.stroke = brushZRColor(stroke) }
-    if let lw = brushCoerceDouble(bag["lineWidth"]) { style.lineWidth = lw }
-    if let op = brushCoerceDouble(bag["opacity"]) { style.opacity = op }
-    if let v = brushCoerceDouble(bag["shadowBlur"]) { style.shadowBlur = v }
-    if let v = brushCoerceDouble(bag["shadowOffsetX"]) { style.shadowOffsetX = v }
-    if let v = brushCoerceDouble(bag["shadowOffsetY"]) { style.shadowOffsetY = v }
+    if let lw = number.optionNumber(bag["lineWidth"]) { style.lineWidth = lw }
+    if let op = number.optionNumber(bag["opacity"]) { style.opacity = op }
+    if let v = number.optionNumber(bag["shadowBlur"]) { style.shadowBlur = v }
+    if let v = number.optionNumber(bag["shadowOffsetX"]) { style.shadowOffsetX = v }
+    if let v = number.optionNumber(bag["shadowOffsetY"]) { style.shadowOffsetY = v }
     if let v = bag["shadowColor"] as? String { style.shadowColor = v }
     return style
 }
@@ -1238,7 +1202,11 @@ private func determineBrushType(_ brushType: BrushTypeUncertain, _ panel: BrushP
 }
 
 // const pointerHandlers: Dictionary<(this: BrushController, e: ElementEvent) => void> = { ... }
-//   (bound onto the zr in `_mountHandlers`.)
+private let pointerHandlers: KeyValuePairs<String, (_ controller: BrushController, _ e: ElementEvent) -> Void> = [
+    "mousedown": pointerHandlerMousedown,
+    "mousemove": pointerHandlerMousemove,
+    "mouseup": pointerHandlerMouseup
+]
 
 // mousedown
 private func hasDraggableTargetOrAncestor(_ target: Element?) -> Bool {

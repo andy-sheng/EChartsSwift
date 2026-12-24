@@ -23,18 +23,15 @@ import ZRenderKit
 
 // upstream imports:
 //   import { EChartsExtensionInstallRegisters } from '../../extension';
-//   import PictorialBarView from './PictorialBarView';                 -> sibling PictorialBarView.swift (ported).
-//   import PictorialBarSeriesModel from './PictorialBarSeries';        -> sibling PictorialBarSeries.swift (ported).
+//   import PictorialBarView from './PictorialBarView';                 -> sibling PictorialBarView.swift.
+//   import PictorialBarSeriesModel from './PictorialBarSeries';        -> sibling PictorialBarSeries.swift.
 //   import { createProgressiveLayout, createCrossSeriesLayoutHandler, registerBarGridAxisHandlers }
-//       from '../../layout/barGrid';                                   -> layout/barGrid.swift (ported).
+//       from '../../layout/barGrid';                                   -> layout/barGrid.swift.
 //   import { SERIES_TYPE_PICTORIAL_BAR } from '../../layout/barCommon';  -> layout/barCommon.swift.
 
 // export function install(registers) { ... }
-// registration boilerplate lives in the Orchestrate/Integrate driver (core/ECharts.swift),
-//   not this render-layer file (same convention as boxplotInstall.swift). All five registration calls are
-//   accounted for there — see the `-- chart/bar/installPictorialBar.ts --` block in `installOnce()` and the
-//   layout stage; the mapping is tabulated under INTEGRATION SURFACE below.
-//   Preserved as commented source for the diffable surface:
+// The driver does the registration (core/ECharts.swift, same convention as boxplotInstall.swift), see
+//   INTEGRATION SURFACE below. Preserved as commented source for the diffable surface:
 //
 //     export function install(registers) {
 //         registers.registerChartView(PictorialBarView);
@@ -51,39 +48,12 @@ import ZRenderKit
 //         registerBarGridAxisHandlers(registers);
 //     }
 //
-// INTEGRATION SURFACE (WIRED in `ECharts.installOnce()` — core/ECharts.swift; bullets in upstream
-//   `install()` order. Ported except where a note below records a deferral/deviation):
-//   - registerChartView:   `_chartViewFactories["pictorialBar"] = { PictorialBarView() }`
-//                          (chart/bar/PictorialBarView.swift)
-//   - registerSeriesModel: `ComponentModel.registerClass(PictorialBarSeriesModel.self)`
-//                          (chart/bar/PictorialBarSeries.swift; ECharts.swift `-- chart/bar/installPictorialBar.ts --`)
-//   - registerLayout(PRIORITY.VISUAL.LAYOUT):
-//                          `createCrossSeriesLayoutHandler(SERIES_TYPE_PICTORIAL_BAR)` held as
-//                          `ECharts._pictorialBarLayoutHandler` (layout/barGrid.swift); its `overallReset`
-//                          runs in the layout stage.
-//   - registerLayout(PRIORITY.VISUAL.PROGRESSIVE_LAYOUT):
-//                          `createProgressiveLayout(SERIES_TYPE_PICTORIAL_BAR)` held as
-//                          `ECharts._pictorialBarProgressiveLayoutHandler` (layout/barGrid.swift); driven
-//                          through `runSeriesStageHandler` right after the cross-series handler.
-//                          The driver additionally gates BOTH pictorialBar layout stages on
-//                          `!ecModel.getSeriesByType(SERIES_TYPE_PICTORIAL_BAR).isEmpty`; that guard is a
-//                          cheap early-out, not a behaviour change — see the canonical GUARD note on the
-//                          `if` itself in core/ECharts.swift (layout stage,
-//                          `-- chart/bar/installPictorialBar.ts --`).
-//                          TODO: `createProgressiveLayout` does not port upstream's
-//                          `plan: createRenderPlanner()` — layout/barGrid.swift sets `handler.plan = nil`
-//                          (the ported `StageHandlerPlan` typealias cannot express "no reset"), so the
-//                          `reset` stage re-runs every pass instead of being plan-gated.
-//                          note (ordering deviation): upstream's `PRIORITY.VISUAL.PROGRESSIVE_LAYOUT`
-//                          places this after EVERY overall layout stage; the driver has no priority buckets
-//                          and calls the two pictorialBar stages inline back-to-back, so later overall
-//                          stages (pieLayout, funnelLayout, candlestickLayout, boxplotLayout,
-//                          sunburstLayoutStageHandler, treemapLayout) now run AFTER it. Benign today —
-//                          pictorialBar only consumes bandWidth/offset/size from the cross-series handler
-//                          above — revisit if any later overall stage must prepare information for it.
-//   - registerBarGridAxisHandlers(registers):
-//                          `registerBarGridAxisHandlers(_registers)` (layout/barGrid.swift) is called once
-//                          from the bar wiring and registers BOTH "bar" and "pictorialBar" axis handlers
-//                          (barGrid.swift `register("bar")` / `register("pictorialBar")`, guarded by
-//                          `callOnlyOnce`), so pictorialBar needs no second call — matching upstream, where
-//                          the same `callOnlyOnce` makes the duplicate install-time call a no-op.
+// INTEGRATION SURFACE (core/ECharts.swift; bullets in upstream `install()` order):
+//   - registerChartView:   `_chartViewFactories["pictorialBar"]`
+//   - registerSeriesModel: `ComponentModel.registerClass(PictorialBarSeriesModel.self)` in `installOnce()`
+//   - registerLayout(PRIORITY.VISUAL.LAYOUT): `ECharts._pictorialBarLayoutHandler`
+//   - registerLayout(PRIORITY.VISUAL.PROGRESSIVE_LAYOUT): `ECharts._pictorialBarProgressiveLayoutHandler`,
+//                          run right after the cross-series handler. For the guard around both and the order
+//                          of the layout stages see the notes at the `if` in the layout stage.
+//   - registerBarGridAxisHandlers(registers): called once from the bar wiring, it registers BOTH the "bar"
+//                          and the "pictorialBar" axis handlers.

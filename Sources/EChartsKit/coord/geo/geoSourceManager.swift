@@ -23,7 +23,7 @@ import ZRenderKit
 
 // upstream imports:
 //   import { createHashMap } from 'zrender/src/core/util';       -> `createHashMap` (modelUtil.swift shim).
-//   import { GeoSVGResource } from './GeoSVGResource';           -> GeoSVGResource (sibling; SVG path DEFERRED).
+//   import { GeoSVGResource } from './GeoSVGResource';           -> GeoSVGResource (sibling, GeoSVGResource.swift).
 //   import { GeoJSON, GeoJSONSourceInput, GeoResource, GeoSpecialAreas, NameMap, GeoSVGSourceInput }
 //       from './geoTypes';                                       -> geoTypes.swift sibling (see GeoJSONResource.swift).
 //   import { GeoJSONResource } from './GeoJSONResource';         -> GeoJSONResource (sibling, GeoJSONResource.swift).
@@ -86,7 +86,7 @@ public enum geoSourceManager {
         //     const resource = new GeoSVGResource(mapName, (rawDef as SVGMapInput).svg);
         //     storage.set(mapName, resource);
         // }
-        if let svg = rawDefDict?["svg"], jsTruthy(svg) {
+        if let svg = rawDefDict?["svg"], number.jsTruthy(svg) {
             let resource = GeoSVGResource(mapName, svg)
             storage.set(mapName, resource)
         }
@@ -174,24 +174,5 @@ public enum geoSourceManager {
 
 // JS `a || b` (falsy-coalescing): pick `a` when truthy, else `b`.
 private func firstTruthy(_ a: Any?, _ b: Any?) -> Any? {
-    return jsTruthy(a) ? a : b
-}
-
-// JS truthiness on a dynamic value (nil/NSNull/false/0/""/NaN are falsy). Mirrors the
-//   private `jsTruthy` helpers used elsewhere in the port (see coord/axisTickLabelBuilder.swift).
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let d as Double: return d != 0 && !d.isNaN
-    case let i as Int: return i != 0
-    case let n as NSNumber:
-        if n === kCFBooleanTrue { return true }
-        if n === kCFBooleanFalse { return false }
-        let d = n.doubleValue
-        return d != 0 && !d.isNaN
-    case let s as String: return !s.isEmpty
-    default: return true
-    }
+    return number.jsTruthy(a) ? a : b
 }

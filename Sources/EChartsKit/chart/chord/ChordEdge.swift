@@ -26,18 +26,15 @@ import ZRenderKit
 //   import type PathProxy from 'zrender/src/core/PathProxy';       -> ZRenderKit `PathProxy`.
 //   import { extend, isString } from 'zrender/src/core/util';      -> shape-from-layout build + `isString` bridge (see below).
 //   import * as graphic from '../../util/graphic';                 -> ZRenderKit `Path` / `LinearGradient`;
-//       `graphic.updateProps` is ported (animation/basicTransition.swift); wiring the enter/update
-//       ribbon transition into this static-render view is DEFERRED by design (see note in updateData).
+//       `graphic.updateProps` -> animation/basicTransition.swift.
 //   import SeriesData from '../../data/SeriesData';                -> `SeriesData`.
 //   import { GraphEdge } from '../../data/Graph';                  -> data/Graph.swift `GraphEdge`.
 //   import type Model from '../../model/Model';                    -> `Model`.
 //   import { getSectorCornerRadius } from '../helper/sectorHelper';-> `getSectorCornerRadius`
 //       (only consumed by the `extend(cornerRadius, layout)` merge — cornerRadius is not used by buildPath).
-//   import { saveOldStyle } from '../../animation/basicTransition'; -> note: animation/basicTransition.swift
-//       IS ported (saveOldStyle/updateProps available), but this static-render view applies the target
-//       shape directly, so the enter/update transition is intentionally not wired (see updateData).
+//   import { saveOldStyle } from '../../animation/basicTransition'; -> animation/basicTransition.swift
 //   import ChordSeriesModel, { ChordEdgeItemOption, ChordEdgeLineStyleOption, ChordNodeItemOption } from './ChordSeries';
-//       -> sibling `ChordSeriesModel` (assumed ported alongside — the ChordSeries.swift port).
+//       -> sibling `ChordSeriesModel`.
 //   import { setStatesStylesFromModel, toggleHoverEmphasis } from '../../util/states';
 //       -> util/states.swift (`states.setStatesStylesFromModel` / `states.toggleHoverEmphasis`), wired in updateData.
 //   import { getECData } from '../../util/innerStore';             -> `innerStore.getECData`.
@@ -73,9 +70,6 @@ public struct ChordPathShape: PathShape {
 
     // Keyed access for animateTo({shape: {...}}). Exposes the tweenable fields (the two endpoint pairs,
     //   the four arc angles, the center, and the radius). `clockwise` is a mode flag, not tweened.
-    // TODO: upstream animates the ribbon via these fields; the enter/update transition
-    //   is intentionally not wired in this static-render view, but the keyed seam is provided for parity
-    //   with sibling shapes (and for when the transition is wired via updateProps).
     public func animationGet(_ key: String) -> Any? {
         switch key {
         case "s1": return s1
@@ -213,9 +207,8 @@ public final class ChordEdge: Path {
         // const lineStyle = edgeModel.getModel('lineStyle');
         let lineStyle = edgeModel.getModel("lineStyle")
         // const emphasisModel = edgeModel.getModel('emphasis');
-        _ = edgeModel.getModel("emphasis")   // consumed by the DEFERRED emphasis wiring below.
+        let emphasisModel = edgeModel.getModel("emphasis")
         // const focus = emphasisModel.get('focus');
-        // (read below at the DEFERRED toggleHoverEmphasis site.)
 
         // const shape = extend(getSectorCornerRadius(itemModel.getModel('itemStyle'), layout, true), layout);
         //   The ChordPathShape carried by `layout`, with cornerRadius merged on. cornerRadius is NOT a
@@ -254,23 +247,20 @@ public final class ChordEdge: Path {
             //   MUST be the per-key bag, not the ChordPathShape value. Upstream hands `animateToShallow`
             //   a plain object and it recurses key by key; a Swift struct is not `util.isObject`, so it is
             //   taken as ONE discrete leaf, set instantly, and no animator is created at all (the rule is
-            //   spelled out on `PathShape.animationProps()`, ZRenderKit/Graphic/Path.swift). Passing the
-            //   struct here is why chord ribbons snapped to their new layout while the node arcs — which
-            //   pass a dict — tweened. `animationProps()` yields exactly the 11 fields
-            //   `animationGet`/`animationSet` above expose.
+            //   spelled out on `PathShape.animationProps()`, ZRenderKit/Graphic/Path.swift).
+            //   `animationProps()` yields exactly the 11 fields `animationGet`/`animationSet` above expose.
             updateProps(el, ["shape": shape.animationProps()], seriesModel, edgeIdx)
         }
 
-        // Phase 46: edge emphasis + `focus:'adjacency'` (upstream ChordEdge.updateData). The ribbon is a
+        // Edge emphasis + `focus:'adjacency'` (upstream ChordEdge.updateData). The ribbon is a
         //   highDown dispatcher; adjacency resolves to the edge's index set (bridged to the {node,edge}
         //   dict). `states` is qualified — inside a Path subclass the bare name resolves to `self.states`.
-        let emphasisModel = edgeModel.getModel("emphasis")
         let focusRaw: InnerFocus? = emphasisModel.get("focus")
         let focus: InnerFocus? = (focusRaw as? String) == "adjacency"
             ? chordFocusDict(edge.getAdjacentDataIndices())
             : focusRaw
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
         EChartsKit.states.toggleHoverEmphasis(el, focus, blurScope, isDisabled)
         EChartsKit.states.setStatesStylesFromModel(el, edgeModel, "lineStyle")
 
@@ -284,8 +274,7 @@ public final class ChordEdge: Path {
 // upstream: function applyEdgeFill(edgeShape, edge, nodeData, lineStyleModel)
 //   Applies the base lineStyle, then resolves the special `color` sentinel ('source' | 'target' |
 //   'gradient') against the two endpoint node fills.
-//   PORT DEVIATION: the states-aware `edgeStyle` mutation is applied directly to `edgeShape.pathStyle`
-//   (same approach as SankeyView.applyCurveStyle — states are DEFERRED).
+//   PORT DEVIATION: the states-aware `edgeStyle` mutation is applied directly to `edgeShape.pathStyle`.
 // ================================================================================================
 private func applyEdgeFill(
     _ edgeShape: ChordEdge,
@@ -298,9 +287,7 @@ private func applyEdgeFill(
     let node2 = edge.node2
 
     // edgeShape.setStyle(lineStyleModel.getLineStyle());
-    //   PORT DEVIATION: upstream `setStyle` MERGES; on the ribbon this is the first/only style call, so
-    //   `useStyle` (replace) is equivalent. Bridge the dynamic lineStyle bag → PathStyleProps.
-    edgeShape.useStyle(barStyleFromDict(lineStyleModel.getLineStyle()))
+    _ = edgeShape.setStyle(barStyleFromDict(lineStyleModel.getLineStyle()))
 
     // const color = lineStyleModel.get('color');
     let color = lineStyleModel.get("color") as? String
@@ -308,18 +295,16 @@ private func applyEdgeFill(
     case "source":
         // TODO: use visual and node1.getVisual('color');
         // edgeStyle.fill = nodeData.getItemVisual(node1.dataIndex, 'style').fill;
-        if let fill = chordColorString(chordStyleDict(nodeData.getItemVisual(node1.dataIndex, "style"))["fill"]) {
-            edgeShape.pathStyle.fill = .string(fill)
-        }
+        edgeShape.pathStyle.fill =
+            zrPaintFromStyleValue(chordStyleDict(nodeData.getItemVisual(node1.dataIndex, "style"))["fill"])
         // edgeStyle.decal = node1.getVisual('style').decal;
         //   The decalVisual stage bridges the node's decal onto its 'style' visual as a `Pattern`; carry
         //   it onto the ribbon fill (Path.update synthesizes the tiling pattern). Absent → nil (undefined).
         edgeShape.pathStyle.decal = chordStyleDict(node1.getVisual("style"))["decal"] as? ZRenderKit.Pattern
     case "target":
         // edgeStyle.fill = nodeData.getItemVisual(node2.dataIndex, 'style').fill;
-        if let fill = chordColorString(chordStyleDict(nodeData.getItemVisual(node2.dataIndex, "style"))["fill"]) {
-            edgeShape.pathStyle.fill = .string(fill)
-        }
+        edgeShape.pathStyle.fill =
+            zrPaintFromStyleValue(chordStyleDict(nodeData.getItemVisual(node2.dataIndex, "style"))["fill"])
         // edgeStyle.decal = node2.getVisual('style').decal;
         edgeShape.pathStyle.decal = chordStyleDict(node2.getVisual("style"))["decal"] as? ZRenderKit.Pattern
     case "gradient":
@@ -352,7 +337,7 @@ private func applyEdgeFill(
     }
 }
 
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
+// ---- helpers (not upstream functions) --------------------------------------------------
 
 // Coerce a `getItemVisual(idx, 'style')` value (a `[String: Any]` bag) to the dict (empty when absent).
 private func chordStyleDict(_ v: Any?) -> [String: Any] {
@@ -375,15 +360,15 @@ private func chordPathShapeFromLayout(_ layout: [String: Any]) -> ChordPathShape
     var shape = ChordPathShape()
     shape.s1 = chordPoint(layout["s1"])
     shape.s2 = chordPoint(layout["s2"])
-    shape.sStartAngle = chordNum(layout["sStartAngle"]) ?? Double.nan
-    shape.sEndAngle = chordNum(layout["sEndAngle"]) ?? Double.nan
+    shape.sStartAngle = number.optionNumber(layout["sStartAngle"]) ?? Double.nan
+    shape.sEndAngle = number.optionNumber(layout["sEndAngle"]) ?? Double.nan
     shape.t1 = chordPoint(layout["t1"])
     shape.t2 = chordPoint(layout["t2"])
-    shape.tStartAngle = chordNum(layout["tStartAngle"]) ?? Double.nan
-    shape.tEndAngle = chordNum(layout["tEndAngle"]) ?? Double.nan
-    shape.cx = chordNum(layout["cx"]) ?? 0
-    shape.cy = chordNum(layout["cy"]) ?? 0
-    shape.r = chordNum(layout["r"]) ?? 0
+    shape.tStartAngle = number.optionNumber(layout["tStartAngle"]) ?? Double.nan
+    shape.tEndAngle = number.optionNumber(layout["tEndAngle"]) ?? Double.nan
+    shape.cx = number.optionNumber(layout["cx"]) ?? 0
+    shape.cy = number.optionNumber(layout["cy"]) ?? 0
+    shape.r = number.optionNumber(layout["r"]) ?? 0
     shape.clockwise = (layout["clockwise"] as? Bool) ?? true
     return shape
 }
@@ -392,7 +377,7 @@ private func chordPathShapeFromLayout(_ layout: [String: Any]) -> ChordPathShape
 private func chordPoint(_ v: Any?) -> [Double] {
     if let arr = v as? [Double], arr.count >= 2 { return [arr[0], arr[1]] }
     if let arr = v as? [Any], arr.count >= 2 {
-        return [chordNum(arr[0]) ?? 0, chordNum(arr[1]) ?? 0]
+        return [number.optionNumber(arr[0]) ?? 0, number.optionNumber(arr[1]) ?? 0]
     }
     return [0, 0]
 }

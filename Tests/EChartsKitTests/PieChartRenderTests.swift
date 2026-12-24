@@ -8,7 +8,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class PieChartRenderTests: XCTestCase {
-    override func setUp() { super.setUp(); ComponentModel.registerClass(PieSeriesModel.self) }
 
     func testPieRendersDistinctlyColoredSectors() {
         let ec = ECharts(width: 400, height: 320)

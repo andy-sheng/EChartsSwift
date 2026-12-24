@@ -1,5 +1,4 @@
 import XCTest
-import AppKit
 import CoreGraphics
 import ImageIO
 import EChartsDemoCore

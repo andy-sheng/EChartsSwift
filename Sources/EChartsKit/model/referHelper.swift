@@ -33,48 +33,19 @@ import ZRenderKit  // upstream: createHashMap, retrieve, each, HashMap from 'zre
 // upstream imports (translated against the conventional public API of sibling files):
 //   import {createHashMap, retrieve, each, HashMap} from 'zrender/src/core/util';
 //       -> ZRenderKit.util.{retrieve, each}; HashMap/createHashMap are the EChartsKit shims
-//          in util/model.swift (until ZRenderKit ports them — see that note).
-//   import SeriesModel from './Series';                          -> SeriesModel (util/types.swift stub; real type lands this phase)
-//   import type PolarModel from '../coord/polar/PolarModel';     -> PolarModel  (real ported type — see note below)
+//          in util/modelUtil.swift.
+//   import SeriesModel from './Series';                          -> SeriesModel (model/Series.swift)
+//   import type PolarModel from '../coord/polar/PolarModel';     -> PolarModel (coord/polar/PolarModel.swift)
 //   import type { SeriesOption, SeriesOnCartesianOptionMixin } from '../util/types';  -> generics dropped
-//   import type { AxisBaseModel } from '../coord/AxisBaseModel'; -> AxisBaseModel (real ported type — see note below)
-//   import { SINGLE_REFERRING } from '../util/model';            -> model.SINGLE_REFERRING (util/model.swift)
+//   import type { AxisBaseModel } from '../coord/AxisBaseModel'; -> AxisBaseModel (coord/AxisBaseModel.swift)
+//   import { SINGLE_REFERRING } from '../util/model';            -> model.SINGLE_REFERRING (util/modelUtil.swift)
 //   import { ParallelSeriesOption } from '../chart/parallel/ParallelSeries';  -> generics dropped
-//   import ParallelModel from '../coord/parallel/ParallelModel'; -> ParallelModel (real ported type — see note below)
-//   import ParallelAxisModel from '../coord/parallel/AxisModel'; -> ParallelAxisModel (real ported type — see note below)
-//   import MatrixModel from '../coord/matrix/MatrixModel';       -> MatrixModel (real ported type — see note below)
-//   import type Model from './Model';                            -> Model (util/types.swift stub)
+//   import ParallelModel from '../coord/parallel/ParallelModel'; -> ParallelModel (coord/parallel/ParallelModel.swift)
+//   import ParallelAxisModel from '../coord/parallel/AxisModel'; -> ParallelAxisModel (coord/parallel/ParallelAxisModel.swift)
+//   import MatrixModel from '../coord/matrix/MatrixModel';       -> MatrixModel (coord/matrix/MatrixModel.swift)
+//   import type Model from './Model';                            -> Model (model/Model.swift)
 //   import { AxisBaseOptionCommon } from '../coord/axisCommonTypes';            -> coord/axisCommonTypes.swift
-//   import { AxisModelExtendedInCreator } from '../coord/axisModelCreator';     -> not yet ported (FetcherAxisModel)
-
-// ============================================================================
-// coordinate-system models (formerly forward-reference placeholders).
-// These types live under `echarts/src/coord/**` and are now all real, fully-ported
-// reference types; the former minimal placeholders declared here have been removed
-// (see the per-model notes below). They are deliberately *not* refined from
-// `ComponentModel` (which becomes a concrete reference type this phase — a Swift
-// protocol cannot inherit from a class), so the `as?` downcasts below stay valid.
-// ============================================================================
-
-// '../coord/AxisBaseModel' — AxisBaseModel is now the real, fully-ported reference type in
-//   coord/AxisBaseModel.swift (an `open class` extending ComponentModel). The former note
-//   placeholder protocol declared here has been removed per its own note; the `func get(...)` it
-//   exposed is provided by ComponentModel's Model.get. (FetcherAxisModel, which upstream Picks
-//   `getOrdinalMeta` from AxisModelExtendedInCreator, is still collapsed to AxisBaseModel below.)
-// '../coord/polar/PolarModel' — PolarModel is now the real, fully-ported reference type in
-//   coord/polar/PolarModel.swift (a `final class : ComponentModel, CoordinateSystemHostModel`).
-//   The former note placeholder protocol declared here has been removed per its own note;
-//   `findAxisModel` on the real class returns the concrete `PolarAxisModel?` (a subclass of
-//   AxisBaseModel), so the `axisMap.set`/`isCategory` uses below stay valid.
-// '../coord/parallel/ParallelModel' — ParallelModel is now the real, fully-ported reference type in
-//   coord/parallel/ParallelModel.swift (a `final class : ComponentModel, CoordinateSystemHostModel`).
-//   The former note placeholder protocol declared here has been removed per its own note.
-// '../coord/parallel/AxisModel' — ParallelAxisModel is now the real, fully-ported reference type in
-//   coord/parallel/ParallelAxisModel.swift (an `AxisBaseModel` subclass). The former note
-//   placeholder subclass declared here has been removed per its own note.
-// '../coord/matrix/MatrixModel' — MatrixModel is now the real, fully-ported reference type in
-//   coord/matrix/MatrixModel.swift (a `final class : ComponentModel, CoordinateSystemHostModel`).
-//   The former note placeholder protocol declared here has been removed per its own note.
+//   import { AxisModelExtendedInCreator } from '../coord/axisModelCreator';     -> coord/axisModelCreator.swift (see FetcherAxisModel)
 
 /**
  * @class
@@ -120,8 +91,7 @@ public typealias SupportedCoordSys = String                                // st
 // the structural `Model & {getOrdinalMeta}` is collapsed to the common base `Model` — both the
 //   generated axis models (AxisBaseModel, via AxisModelExtendedInCreator) AND `MatrixDimensionModel` are
 //   `Model`s and expose `getOrdinalMeta`; the consumer (createSeriesData) reaches it via a cast to whichever
-//   provides it. Was `AxisBaseModel`, which excluded the matrix dim models — so a custom series on a matrix
-//   coord collected no categories (empty grid). Now the matrix fetcher can populate axisMap too.
+//   provides it.
 public typealias FetcherAxisModel = Model
 // upstream: type Fetcher = (seriesModel, result, axisMap, categoryAxisMap) => void;
 public typealias Fetcher = (
@@ -143,6 +113,9 @@ public func getCoordSysInfoBySeries(_ seriesModel: SeriesModel) -> SeriesModelCo
     return nil
 }
 
+// upstream throws when a referenced axis or coordinate system does not exist and the page can go on.
+//   Nothing catches here, so the error is logged and the missing axis is left out of the maps; `ECharts.update`
+//   then leaves the series out, because it gets no coordinate system either.
 // TODO: refactor them to static member of each coord sys, rather than hard code here.
 private let fetchers: [SupportedCoordSys: Fetcher] = [
 
@@ -152,29 +125,24 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
 
         if __DEV__ {
             if xAxisModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
-                fatalError("xAxis \"\(util.retrieve(seriesModel.get("xAxisIndex"), seriesModel.get("xAxisId"), 0 as Any) ?? 0)\" not found")
+                log.error("xAxis \"\(util.retrieve(seriesModel.get("xAxisIndex"), seriesModel.get("xAxisId"), 0 as Any) ?? 0)\" not found")
             }
             if yAxisModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
                 // (Upstream uses `xAxisIndex` here too — preserved faithfully.)
-                fatalError("yAxis \"\(util.retrieve(seriesModel.get("xAxisIndex"), seriesModel.get("yAxisId"), 0 as Any) ?? 0)\" not found")
+                log.error("yAxis \"\(util.retrieve(seriesModel.get("xAxisIndex"), seriesModel.get("yAxisId"), 0 as Any) ?? 0)\" not found")
             }
         }
 
         result.coordSysDims = ["x", "y"]
-        // POTENTIAL-BUG: upstream HashMap<AxisBaseModel> may hold undefined; Swift maps are non-optional so
-        //   we force-unwrap post the __DEV__ guard. In a RELEASE build (__DEV__ false) a missing xAxis/yAxis
-        //   makes this force-unwrap SIGTRAP instead of surfacing the DEV error — mirrors upstream optimistic typing.
-        axisMap.set("x", xAxisModel!)
-        axisMap.set("y", yAxisModel!)
+        if let xAxisModel = xAxisModel { axisMap.set("x", xAxisModel) }
+        if let yAxisModel = yAxisModel { axisMap.set("y", yAxisModel) }
 
-        if isCategory(xAxisModel!) {
-            categoryAxisMap.set("x", xAxisModel!)
+        if let xAxisModel = xAxisModel, isCategory(xAxisModel) {
+            categoryAxisMap.set("x", xAxisModel)
             result.firstCategoryDimIndex = 0
         }
-        if isCategory(yAxisModel!) {
-            categoryAxisMap.set("y", yAxisModel!)
+        if let yAxisModel = yAxisModel, isCategory(yAxisModel) {
+            categoryAxisMap.set("y", yAxisModel)
             if result.firstCategoryDimIndex == nil { result.firstCategoryDimIndex = 1 }
         }
     },
@@ -186,16 +154,15 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
 
         if __DEV__ {
             if singleAxisModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
-                fatalError("singleAxis should be specified.")
+                log.error("singleAxis should be specified.")
             }
         }
 
         result.coordSysDims = ["single"]
-        axisMap.set("single", singleAxisModel!)
+        if let singleAxisModel = singleAxisModel { axisMap.set("single", singleAxisModel) }
 
-        if isCategory(singleAxisModel!) {
-            categoryAxisMap.set("single", singleAxisModel!)
+        if let singleAxisModel = singleAxisModel, isCategory(singleAxisModel) {
+            categoryAxisMap.set("single", singleAxisModel)
             result.firstCategoryDimIndex = 0
         }
     },
@@ -207,25 +174,23 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
 
         if __DEV__ {
             if angleAxisModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
-                fatalError("angleAxis option not found")
+                log.error("angleAxis option not found")
             }
             if radiusAxisModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
-                fatalError("radiusAxis option not found")
+                log.error("radiusAxis option not found")
             }
         }
 
         result.coordSysDims = ["radius", "angle"]
-        axisMap.set("radius", radiusAxisModel!)
-        axisMap.set("angle", angleAxisModel!)
+        if let radiusAxisModel = radiusAxisModel { axisMap.set("radius", radiusAxisModel) }
+        if let angleAxisModel = angleAxisModel { axisMap.set("angle", angleAxisModel) }
 
-        if isCategory(radiusAxisModel!) {
-            categoryAxisMap.set("radius", radiusAxisModel!)
+        if let radiusAxisModel = radiusAxisModel, isCategory(radiusAxisModel) {
+            categoryAxisMap.set("radius", radiusAxisModel)
             result.firstCategoryDimIndex = 0
         }
-        if isCategory(angleAxisModel!) {
-            categoryAxisMap.set("angle", angleAxisModel!)
+        if let angleAxisModel = angleAxisModel, isCategory(angleAxisModel) {
+            categoryAxisMap.set("angle", angleAxisModel)
             if result.firstCategoryDimIndex == nil { result.firstCategoryDimIndex = 1 }
         }
     },
@@ -235,8 +200,7 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
     },
 
     "parallel": { seriesModel, result, axisMap, categoryAxisMap in
-        // upstream `ComponentModel.ecModel` is non-null; `Model.ecModel` is `GlobalModel?` in the port
-        // (see the reconciliation note in util/types.swift, resolved now that model/Global landed).
+        // upstream `ComponentModel.ecModel` is non-null; `Model.ecModel` is `GlobalModel?` in the port.
         let ecModel = seriesModel.ecModel!
         let parallelModel = ecModel.getComponent(
             "parallel", seriesModel.get("parallelIndex") as? Double
@@ -245,12 +209,12 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
         result.coordSysDims = coordSysDims
 
         util.each(parallelModel?.parallelAxisIndex) { axisIndex, index in
-            let axisModel = ecModel.getComponent("parallelAxis", axisIndex) as? ParallelAxisModel
+            guard let axisModel = ecModel.getComponent("parallelAxis", axisIndex) as? ParallelAxisModel else { return }
             let axisDim = coordSysDims[index]
-            axisMap.set(axisDim, axisModel!)
+            axisMap.set(axisDim, axisModel)
 
-            if isCategory(axisModel!) {
-                categoryAxisMap.set(axisDim, axisModel!)
+            if isCategory(axisModel) {
+                categoryAxisMap.set(axisDim, axisModel)
                 if result.firstCategoryDimIndex == nil {
                     result.firstCategoryDimIndex = Double(index)
                 }
@@ -265,8 +229,7 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
 
         if __DEV__ {
             if matrixModel == nil {
-                // upstream `throw new Error(...)`; surfaced as fatalError (Fetcher has no throwing signature) — semantically equivalent.
-                fatalError("matrix coordinate system should be specified.")
+                log.error("matrix coordinate system should be specified.")
             }
         }
 
@@ -276,7 +239,7 @@ private let fetchers: [SupportedCoordSys: Fetcher] = [
         //   const yModel = matrixModel.getDimensionModel('y');
         //   axisMap.set('x', xModel); axisMap.set('y', yModel);
         //   categoryAxisMap.set('x', xModel); categoryAxisMap.set('y', yModel);
-        // Now wired (FetcherAxisModel is `Model`): a MatrixDimensionModel is a `Model` and exposes
+        // A MatrixDimensionModel is a `Model` and exposes
         //   `getOrdinalMeta()`, so a custom series on a matrix coord collects its two dims' categories.
         if let matrixModel = matrixModel {
             let xModel = matrixModel.getDimensionModel("x")

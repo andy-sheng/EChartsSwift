@@ -20,11 +20,6 @@ import ZRenderKit
 
 final class ZZLiveHoverTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     private func makeBarView() -> EChartsView {
         let view = EChartsView(width: 400, height: 300)
         view.setOption([
@@ -118,12 +113,6 @@ final class ZZLiveHoverTests: XCTestCase {
             weakScheduler = view.ec.testScheduler
             weakSourceManager = series?.getSourceManager()
             view.dispose()
-        }
-        // NSMapTable-backed WeakMaps compact zeroed weak keys lazily on subsequent access. Opening
-        // the next gallery item performs that access; reproduce the real switch lifecycle here.
-        autoreleasepool {
-            let nextView = makeBarView()
-            nextView.dispose()
         }
 
         XCTAssertNil(weakEC, "Scheduler must not retain a disposed ECharts instance")

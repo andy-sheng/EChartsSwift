@@ -51,15 +51,9 @@ public final class BrushView: ComponentView {
 
         // (this._brushController = new BrushController(api.getZr())).on('brush', bind(this._onBrush, this)).mount();
         //
-        // note (zr availability): upstream's `ECharts` OWNS the ZRender, so `api.getZr()` is live in
-        //   `init`. This port's `ECharts` driver is host-independent and owns none — the live host
-        //   (`EChartsView`) owns it and wires `ec.getRoot()` into it AFTER the first `setOption`
-        //   (`_syncRoot`), so `api.getZr()` (which resolves the zr through the root's `__zr` back-pointer)
-        //   is nil during the FIRST render's `init` and live from then on. The controller is therefore
-        //   created lazily here AND in `_updateController` (idempotent). USER-VISIBLE CONSEQUENCE: none —
-        //   covers only exist after a brush action/drag, both of which post-date the first frame. In a
-        //   pure headless `ECharts` (no host zr at all) no controller is created: the brush still SELECTS
-        //   (brushVisual runs on the data), but no cover is drawn and no drag is possible.
+        // Upstream's `ECharts` owns the ZRender. Here the host (`EChartsView`) does, and a headless `ECharts` has
+        //   none: it has no controller, so the brush selects but draws no cover and can not be dragged.
+        //   `_updateController` tries again for a zr that comes later.
         _ensureController()
     }
 
@@ -84,15 +78,17 @@ public final class BrushView: ComponentView {
     ) {
         guard let brushModel = model as? BrushModel else { return }
         self.model = brushModel
+        // note (stage order): upstream's visual stage has already rebuilt `brushTargetManager` for this update when
+        //   the view renders. Here the visual runs later, so without this call the panels would be made from
+        //   the coordinate systems of the previous update.
+        layoutCovers(ecModel)
         self._updateController(brushModel, ecModel, api, payload)
     }
 
     // updateTransform(brushModel, ecModel, api, payload)
     //   must OVERRIDE the base 4-param `ComponentView.updateTransform(_:_:_:_:) -> Bool?`
     //   that `ECharts.updateTransform()` dispatches through. A narrower `BrushModel` first param (or a
-    //   `Void` return) does NOT witness the hook, so the driver silently took the base `nil` → full
-    //   render path and this body — whose layout must be recomputed mandatorily on a transform-only
-    //   pass, see #11754 — never ran there.
+    //   `Void` return) does NOT witness the hook.
     public override func updateTransform(
         _ model: ComponentModel, _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload
     ) -> Bool? {

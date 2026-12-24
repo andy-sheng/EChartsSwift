@@ -24,11 +24,10 @@ import ZRenderKit
 // upstream imports:
 //   import Axis from '../Axis';                                        -> Axis (coord/Axis.swift).
 //   import Scale from '../../scale/Scale';                             -> Scale (scale/Scale.swift).
-//   import Polar from './Polar';                                       -> Polar (sibling, this phase).
-//   import { RadiusAxisModel } from './AxisModel';                     -> RadiusAxisModel.
-//       `RadiusAxisModel` is landed (coord/polar/PolarAxisModel.swift). The
-//       inherited `Axis.model: AxisBaseModel!` already provides the model slot (Swift can not narrow
-//       the generic option bag; options are read identically) — no re-declaration needed.
+//   import Polar from './Polar';                                       -> Polar.
+//   import { RadiusAxisModel } from './AxisModel';                     -> RadiusAxisModel
+//       (coord/polar/PolarAxisModel.swift). The inherited `Axis.model: AxisBaseModel!` already provides
+//       the model slot — no re-declaration needed.
 
 // upstream:
 //   interface RadiusAxis {
@@ -44,7 +43,8 @@ import ZRenderKit
 public final class RadiusAxis: Axis {
 
     // upstream: polar: Polar;  (injected by Polar's constructor: `this._radiusAxis.polar = ... = this`).
-    public var polar: Polar!
+    // note (ownership, PORTING §17): weak. The polar owns its axes.
+    public weak var polar: Polar!
 
     // upstream (property narrowing): model: RadiusAxisModel;  — see the import note above.
 

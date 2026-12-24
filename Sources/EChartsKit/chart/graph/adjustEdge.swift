@@ -118,6 +118,8 @@ public func adjustEdge(_ graph: Graph, _ scale: Double) {
     graph.eachEdge { edge, idx in
         // const linePoints = edge.getLayout();
         var linePoints = asPointsLayout(edge.getLayout())
+        // No layout stage takes care of the graph, e.g. for an unknown `layout`.
+        guard linePoints.count >= 2 else { return }
         let fromSymbol = edge.getVisual("fromSymbol") as? String
         let toSymbol = edge.getVisual("toSymbol") as? String
 

@@ -9,15 +9,15 @@ import Foundation
 // upstream: import * as vec2 from './vector';
 // upstream: import * as curve  from './curve';
 
-// const mathMin = Math.min;  -> NaN-propagating helper below (see PORT_STATUS §3 item 2)
+// const mathMin = Math.min;  -> NaN-propagating helper below
 // const mathMax = Math.max;  -> NaN-propagating helper below
 // const mathSin = Math.sin;  -> use Foundation sin
 // const mathCos = Math.cos;  -> use Foundation cos
 
 // JS `Math.min`/`Math.max` propagate NaN (any NaN operand => NaN); `Swift.min`/`Swift.max`
 // do not. These are the bbox accumulators, so a NaN coordinate must taint the box exactly
-// as upstream. Faithful NaN-propagating helpers (single layer-wide policy, PORT_STATUS §3
-// item 2). 2-arg and 3-arg arities mirror upstream `mathMin(a, b)` / `mathMin(a, b, c)`.
+// as upstream. Faithful NaN-propagating helpers (single layer-wide policy).
+// 2-arg and 3-arg arities mirror upstream `mathMin(a, b)` / `mathMin(a, b, c)`.
 @inline(__always) private func mathMin(_ a: Double, _ b: Double) -> Double {
     return (a.isNaN || b.isNaN) ? Double.nan : Swift.min(a, b)
 }

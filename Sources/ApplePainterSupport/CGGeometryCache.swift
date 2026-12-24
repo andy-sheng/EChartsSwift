@@ -103,16 +103,33 @@ public final class CGGeometryCache {
             chunkOrder.append(key)
         }
         // Drop lists whose path is gone, then the oldest beyond the bound.
-        chunkOrder.removeAll { key in
-            guard chunkLists[key]?.first == nil else { return false }
-            chunkLists.removeValue(forKey: key)
-            return true
-        }
+        removeDeadChunkLists()
         while chunkOrder.count > Self.maxChunkLists {
             chunkLists.removeValue(forKey: chunkOrder.removeFirst())
         }
         return paths
     }
+
+    /// Forget the paths that no longer exist, once per frame. A chart that once showed a large series would
+    /// otherwise keep its geometry until other paths push it out, which may never happen.
+    public func removeUnused() {
+        for (key, entry) in entries where entry.proxy == nil {
+            entries.removeValue(forKey: key)
+            commandCount -= entry.commands.count
+        }
+        removeDeadChunkLists()
+    }
+
+    private func removeDeadChunkLists() {
+        chunkOrder.removeAll { key in
+            guard chunkLists[key]?.first == nil else { return false }
+            chunkLists.removeValue(forKey: key)
+            return true
+        }
+    }
+
+    /// For tests.
+    var count: Int { return entries.count + chunkLists.count }
 
     public func removeAll() {
         chunkLists.removeAll()

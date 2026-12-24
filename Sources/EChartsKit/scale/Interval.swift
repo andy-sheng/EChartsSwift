@@ -45,8 +45,7 @@ import ZRenderKit
 //       from './scaleMapper';
 //       -> sibling scaleMapper.swift. DEVIATION: exposed as top-level *free functions*
 //          (`getScaleExtentForTickUnsafe(_:)`, `initBreakOrLinearMapper(_:_:_:)`), called bare here.
-//          `ScaleMapperGeneric` is the mapper mixin, attached to `Scale` via an extension in the
-//          sibling scaleMapper.swift.
+//          `ScaleMapperGeneric` is the `ScaleMapper` class, the base class of `Scale`.
 //   import { warn } from '../util/log';                      -> sibling log.swift (`log.warn`).
 
 // upstream: export type IntervalScaleConfig = { interval; intervalPrecision?; intervalCount?; niceExtent? }
@@ -434,7 +433,7 @@ public final class IntervalScale: Scale, ClassManageable {
         // (1) If `precision` is set, 12.005 should be display as '12.00500'.
         // (2) Use `round` (toFixed) to avoid scientific notation like '3.5e-7'.
         // upstream: round(tick.value, precision as number, true) — returnStr: true -> `roundStr`.
-        let dataNum = number.roundStr(tick.value, precision as! Double)
+        let dataNum = number.roundStr(tick.value, number.numberCoerce(precision))
 
         return format.addCommas(dataNum)
     }
@@ -442,16 +441,6 @@ public final class IntervalScale: Scale, ClassManageable {
 }
 
 // upstream: Scale.registerClass(IntervalScale);
-// upstream runs this side-effecting registration at module import time. Swift libraries
-//  have no import-time hook, and a lazy `let` global only initializes on first access (so it would
-//  never run). Exposed instead as an idempotent static bootstrap that the EChartsKit registration
-//  entry point must invoke once (mirroring how other "register at load" side effects are wired).
-extension IntervalScale {
-    @discardableResult
-    public static func registerScaleClass() -> Bool {
-        Scale.registerClass(IntervalScale.self)
-        return true
-    }
-}
+// Not registered: `axisHelper.createScaleByModel` makes the built-in scales without the registry.
 
 // upstream: export default IntervalScale;  -> `public final class IntervalScale` above.

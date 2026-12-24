@@ -31,20 +31,16 @@ public typealias GraphicElementEventCallback = @MainActor (Element, ElementEvent
 //   import Displayable from 'zrender/src/graphic/Displayable';       -> ZRenderKit `Displayable`.
 //   import Element from 'zrender/src/Element';                       -> ZRenderKit `Element`.
 //   import * as modelUtil from '../../util/model';                   -> `model.*` (util/modelUtil.swift).
-//   import * as graphicUtil from '../../util/graphic';               -> note: `util/graphic.ts` NOT
-//     ported as a namespace. `graphicUtil.Group`/`Image`/`Text` are the ZRenderKit `Group`/`ZRImage`/
-//     `ZRText`. `graphicUtil.setTooltipConfig` is the file-scope `setTooltipConfig` (util/graphic.swift);
-//     `graphicUtil.getShapeClass` (shape registry) is DEFERRED (see `newEl`).
+//   import * as graphicUtil from '../../util/graphic';               -> `graphicUtil.Group`/`Image`/`Text` are the
+//     ZRenderKit `Group`/`ZRImage`/`ZRText`; `setTooltipConfig` and `getShapeClass` are in util/graphic.swift.
 //   import * as layoutUtil from '../../util/layout';                 -> `layout.*` (util/layout.swift).
-//     `layout.positionElement` / `layout.LOCATION_PARAMS` are ported (util/layout.swift) and called
-//     here (see `_relocate` / `setEventData`).
 //   import { parsePercent } from '../../util/number';                -> `number.parsePercent`.
 //   import GlobalModel from '../../model/Global';                    -> `GlobalModel`.
 //   import ComponentView from '../../view/Component';                -> `ComponentView` (view/ComponentView.swift).
 //   import ExtensionAPI from '../../core/ExtensionAPI';              -> `ExtensionAPI`.
 //   import { getECData } from '../../util/innerStore';               -> `innerStore.getECData`.
 //   import { isEC4CompatibleStyle, convertFromEC4CompatibleStyle } from '../../util/styleCompat';
-//     -> DEFERRED: `util/styleCompat.ts` NOT ported (EC4 back-compat style conversion).
+//     -> util/styleCompat.swift (same module).
 //   import { ElementMap, GraphicComponentModel, GraphicComponentDisplayableOption,
 //     GraphicComponentZRPathOption, GraphicComponentGroupOption, GraphicComponentElementOption }
 //     from './GraphicModel';                                        -> sibling GraphicModel.swift.
@@ -162,25 +158,28 @@ open class GraphicComponentView: ComponentView {
                 // In top/bottom mode, textVerticalAlign should not be used, which cause
                 // inaccurately locating.
                 if let hv = elOption.hv, hv.count > 1, hv[1] {
-                    elOptionStyle["textVerticalAlign"] = nil
-                    elOptionStyle["textBaseline"] = nil
-                    elOptionStyle["verticalAlign"] = nil
-                    elOptionStyle["align"] = nil
+                    elOptionStyle["textVerticalAlign"] = NSNull()
+                    elOptionStyle["textBaseline"] = NSNull()
+                    elOptionStyle["verticalAlign"] = NSNull()
+                    elOptionStyle["align"] = NSNull()
                     elOption["style"] = elOptionStyle
                 }
             }
 
-            let textContentOption = elOption["textContent"] as? [String: Any]
-            let textConfig = elOption["textConfig"] as? [String: Any]
-            // upstream:
-            //   if (elOptionStyle && isEC4CompatibleStyle(elOptionStyle, elType, !!textConfig, !!textContentOption)) {
-            //       const convertResult = convertFromEC4CompatibleStyle(elOptionStyle, elType, true);
-            //       if (!textConfig && convertResult.textConfig) { textConfig = elOption.textConfig = convertResult.textConfig; }
-            //       if (!textContentOption && convertResult.textContent) { textContentOption = convertResult.textContent; }
-            //   }
-            // TODO: requires `util/styleCompat` (isEC4CompatibleStyle /
-            //   convertFromEC4CompatibleStyle), NOT ported (EC4 back-compat). Modern (EC5+) style options
-            //   do not hit this branch; `textConfig`/`textContentOption` keep their option values.
+            var textContentOption = elOption["textContent"] as? [String: Any]
+            var textConfig = elOption["textConfig"] as? [String: Any]
+            if var elOptionStyle = elOption["style"] as? [String: Any],
+                isEC4CompatibleStyle(elOptionStyle, elType, textConfig != nil, textContentOption != nil) {
+                let convertResult = convertFromEC4CompatibleStyle(&elOptionStyle, elType, true)
+                elOption["style"] = elOptionStyle
+                if textConfig == nil, let converted = convertResult.textConfig {
+                    textConfig = converted
+                    elOption["textConfig"] = converted
+                }
+                if textContentOption == nil, let converted = convertResult.textContent {
+                    textContentOption = converted
+                }
+            }
 
             // Remove unnecessary props to avoid potential problems.
             let elOptionCleaned = getCleanedElOption(elOption)
@@ -291,33 +290,15 @@ open class GraphicComponentView: ComponentView {
 
                 let elInner = inner(el)
 
-                // upstream: el.setTextConfig(textConfig)
-                //   `Element.setTextConfig` takes the typed `ElementTextConfig` struct (not the raw
-                //   `[String: Any]` bag). Bridge the common keys; nil bag → nil (faithful no-op).
-                el.setTextConfig(bridgeElementTextConfig(textConfig))
+                el.setTextConfig(textConfig.map(elementTextConfig))
 
                 elInner.option = elOption
                 setEventData(el, graphicModel, elOption)
 
                 // upstream: graphicUtil.setTooltipConfig({ el, componentModel: graphicModel,
                 //   itemName: el.name, itemTooltipOption: elOption.tooltip });
-                // `elOption["tooltip"]` is the raw `[String: Any]` option-bag form
-                //   (`tooltip: { formatter: ... }`) — or the `String` shorthand. The provider
-                //   (`setTooltipConfig`, util/graphic.swift) accepts BOTH: its `[String: Any]` arm
-                //   bridges the bag through `commonTooltipOptionFromOptionBag`, so `formatter`,
-                //   `backgroundColor`, `position`, ... reach `ecData.tooltipConfig.option.common` and
-                //   from there `TooltipView._showComponentItemTooltip`'s cascade. (This used to say the
-                //   bag was DROPPED wholesale — that stopped being true when the provider grew the bag arm.)
-                // TODO: the bridge is a WHITELIST, not a pass-through —
-                //   `commonTooltipOptionFromOptionBag` copies only the declared `CommonTooltipOption`
-                //   fields, so any other key in the user's bag is still dropped: `showContent` (read by
-                //   `TooltipView._showTooltipContent` — upstream would suppress the box entirely),
-                //   `order`, `renderMode`, `className`, `appendToBody`, `defaultBorderColor` (read by
-                //   `_getNearestPoint`). `valueFormatter` survives only when the bag already stores a
-                //   closure of that exact function type. This loss is REAL for graphic elements:
-                //   `elOption.tooltip` reaches the cascade only as layer 0 — unlike the legend case there
-                //   is no component-level `tooltip` fallback layer carrying the raw bag. The fix belongs
-                //   provider-side (pass unknown keys through verbatim, so the projection round-trips).
+                // TODO: `commonTooltipOptionFromOptionBag` copies only the fields of `CommonTooltipOption`, so
+                //   `showContent` and `defaultBorderColor` of `tooltip` are dropped.
                 setTooltipConfig(
                     el: el,
                     componentModel: graphicModel,
@@ -397,8 +378,7 @@ open class GraphicComponentView: ComponentView {
             //       el, elOption, containerInfo, null,
             //       { hv: elOption.hv, boundingMode: elOption.bounding }, layoutPos);
             //
-            // `layout.positionElement` (util/layout.swift) is ported and called below.
-            //   Per CONVENTIONS §3 the `out` param is dropped: it returns
+            // Per CONVENTIONS §3 the `out` param is dropped: `layout.positionElement` returns
             //   `(layouted: Bool, out: [String: Double])` (out carries the computed x/y).
             let posResult = layout.positionElement(
                 el, elOption.option, containerInfo, nil,
@@ -414,7 +394,7 @@ open class GraphicComponentView: ComponentView {
                     let key = xy[k]
                     let val = layoutPos[key] ?? 0
                     // upstream: if (transition && (isTransitionAll(transition) || zrUtil.indexOf(transition, key) >= 0))
-                    if jsTruthy(transition)
+                    if number.jsTruthy(transition)
                         && (isTransitionAll(transition) || transitionIndexOf(transition, key) >= 0) {
                         animatePos[key] = val
                     }
@@ -454,8 +434,10 @@ open class GraphicComponentView: ComponentView {
 
 // upstream: function newEl(graphicType: string)
 private func newEl(_ graphicType: String) -> Element? {
-    if __DEV__ {
-        util.assert(!graphicType.isEmpty, "graphic type MUST be set")
+    // Upstream throws for a missing type and for an unknown one.
+    if graphicType.isEmpty {
+        log.error("graphic type MUST be set")
+        return nil
     }
 
     // upstream:
@@ -479,12 +461,11 @@ private func newEl(_ graphicType: String) -> Element? {
         el = getShapeClass(graphicType).map { $0(nil) }
     }
 
-    if __DEV__ {
-        util.assert(el != nil, "graphic type \(graphicType) can not be found")
-    }
-
     if let el = el {
         inner(el).type = graphicType
+    }
+    else {
+        log.error("graphic type \(graphicType) can not be found")
     }
     return el
 }
@@ -543,8 +524,6 @@ private func removeEl(
             _ = p.remove(elExisting!)
         }
         // elMap.removeKey(inner(elExisting).id);
-        // `HashMap.removeKey` is present on the ported HashMap shim (util/modelUtil.swift)
-        //   and called below.
         elMap.removeKey(inner(elExisting!).id)
     }
 }
@@ -570,23 +549,20 @@ private func updateCommonAttrs(
         ]
         for item in items {
             let prop = item.0
-            if elOption.option[prop] != nil {   // zrUtil.hasOwn(elOption, prop)
-                // zrUtil.retrieve2(elOption[prop], item[1]) ≡ elOption[prop] ?? item[1] (value present).
-                _ = el.attr(prop, elOption.option[prop] ?? item.1)
+            if let value = elOption.option[prop] {   // zrUtil.hasOwn(elOption, prop)
+                // zrUtil.retrieve2(elOption[prop], item[1])
+                _ = el.attr(prop, util.isNull(value) ? item.1 : value)
             }
-            else {
-                // else if ((el as any)[prop] == null) { (el as any)[prop] = item[1]; }
-                // Swift cannot read arbitrary `el[prop]` back generically; set the default
-                //   unconditionally when the option does not specify it (matches the common case where
-                //   a freshly created element has no explicit z/z2/cursor).
-                _ = el.attr(prop, item.1)
-            }
+            // else if ((el as any)[prop] == null) { (el as any)[prop] = item[1]; }
+            //   Never the case, as upstream: `Displayable` has a default for each of them. So what an
+            //   earlier option has set stays, and `z`/`zlevel` of the component have no effect.
         }
     }
 
     // Assign event handlers. Upstream writes `el[onEvent] = handler`; Eventful listeners are the native
     // equivalent. Clear the prior option-owned listener first so a graphic merge replaces rather than
     // accumulates callbacks.
+    // TODO: `onmousewheel`, `oncontextmenu`, `ondragenter`, `ondragover`, `ondragleave` and `ondrop` are ignored.
     for eventName in ["click", "dblclick", "mousedown", "mouseup", "mousemove", "mouseout",
                       "mouseover", "drag", "dragstart", "dragend"] {
         let optionName = "on\(eventName)"
@@ -626,7 +602,6 @@ private func getCleanedElOption(_ elOption: GraphicComponentElementOption) -> Gr
     let cleaned = GraphicComponentElementOption(bag)
     // zrUtil.each(['id', 'parentId', '$action', 'hv', 'bounding', 'textContent', 'clipPath']
     //     .concat(layoutUtil.LOCATION_PARAMS), function (name) { delete elOption[name]; });
-    // `layout.LOCATION_PARAMS` (util/layout.swift) is ported and used below.
     let names = ["id", "parentId", "$action", "hv", "bounding", "textContent", "clipPath"]
         + layout.LOCATION_PARAMS
     util.each(names) { name, _ in
@@ -668,19 +643,6 @@ private func jsOr0(_ v: Double) -> Double {
     return (v.isNaN || v == 0) ? 0 : v
 }
 
-// JS truthiness for the `transition` option value (string | string[] | undefined).
-private func jsTruthy(_ v: Any?) -> Bool {
-    switch v {
-    case nil: return false
-    case is NSNull: return false
-    case let b as Bool: return b
-    case let s as String: return !s.isEmpty
-    case let arr as [Any]: return !arr.isEmpty
-    case let d as Double: return d != 0 && !d.isNaN
-    default: return true
-    }
-}
-
 // zrUtil.indexOf(transition, key) >= 0 — `transition` is a string or string[].
 private func transitionIndexOf(_ transition: Any?, _ key: String) -> Double {
     if let arr = transition as? [String] {
@@ -695,25 +657,4 @@ private func transitionIndexOf(_ transition: Any?, _ key: String) -> Double {
         return Double(s.distance(from: s.startIndex, to: r.lowerBound))
     }
     return -1
-}
-
-// Bridge a raw `textConfig` option bag into the typed `ElementTextConfig` struct. Minimal faithful
-// mapping of the common keys; note: `rich`/union-typed fields not fully bridged.
-private func bridgeElementTextConfig(_ bag: [String: Any]?) -> ElementTextConfig? {
-    guard let bag = bag else {
-        return nil
-    }
-    var cfg = ElementTextConfig()
-    cfg.position = bag["position"]
-    cfg.rotation = bag["rotation"] as? Double
-    cfg.offset = bag["offset"] as? [Double]
-    cfg.origin = bag["origin"]
-    cfg.distance = bag["distance"] as? Double
-    cfg.local = bag["local"] as? Bool
-    cfg.insideFill = bag["insideFill"] as? String
-    cfg.insideStroke = bag["insideStroke"] as? String
-    cfg.outsideFill = bag["outsideFill"] as? String
-    cfg.outsideStroke = bag["outsideStroke"] as? String
-    cfg.inside = bag["inside"] as? Bool
-    return cfg
 }

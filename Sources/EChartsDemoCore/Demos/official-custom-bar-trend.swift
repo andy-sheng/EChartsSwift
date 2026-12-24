@@ -121,8 +121,7 @@ private let barTrendCustomDataJSON = barTrendJSON(barTrendCustomData)
 private let barTrendDataListJSON = barTrendJSON(barTrendDataList)
 private let barTrendLegendDataJSON = barTrendJSON(barTrendLegendData)
 
-/// `encodeY` — dim 1…7 of a customData row, one per year series. Doubles: `api.value` /
-/// `SeriesData.getDimensionIndex` force-cast a numeric DimensionLoose `as! Double`.
+/// `encodeY` — dim 1…7 of a customData row, one per year series.
 private let barTrendEncodeY: [Double] = (0..<barTrendYearCount).map { 1.0 + Double($0) }
 
 // MARK: - the upstream renderItem, ported

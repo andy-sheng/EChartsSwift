@@ -33,16 +33,14 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                      -> GlobalModel (model/Global.swift).
 //   import SeriesData from '../../data/SeriesData';                    -> SeriesData (data/SeriesData.swift).
 //   import createGraphFromNodeEdge from '../helper/createGraphFromNodeEdge';
-//       -> the sibling free function `createGraphFromNodeEdge` (chart/helper/createGraphFromNodeEdge.swift) —
-//          ALREADY PORTED; reused exactly like SankeySeries/GraphSeries.getInitialData does.
-//   import Graph from '../../data/Graph';                              -> data/Graph.swift (sibling port).
+//       -> the sibling free function `createGraphFromNodeEdge` (chart/helper/createGraphFromNodeEdge.swift).
+//   import Graph from '../../data/Graph';                              -> data/Graph.swift.
 //   import { LineDataVisual } from '../../visual/commonVisualTypes';   -> type-only.
 //   import { createTooltipMarkup } from '../../component/tooltip/tooltipMarkup';
-//       -> component/tooltip/tooltipMarkup.swift (`createTooltipMarkup`, ported and wired below).
+//       -> component/tooltip/tooltipMarkup.swift (`createTooltipMarkup`).
 //   import LegendVisualProvider from '../../visual/LegendVisualProvider';
-//       -> visual/LegendVisualProvider.swift (ported and wired below).
-//   import * as zrUtil from 'zrender/src/core/util';                   -> ZRenderKit.util (bind — deferred with
-//       LegendVisualProvider below).
+//       -> visual/LegendVisualProvider.swift.
+//   import * as zrUtil from 'zrender/src/core/util';                   -> ZRenderKit.util
 
 // export const SERIES_TYPE_CHORD = 'chord';
 public let SERIES_TYPE_CHORD = "chord"
@@ -118,13 +116,13 @@ open class ChordSeriesModel: SeriesModel {
         super.`init`(option, parentModel, ecModel)
 
         // this.fillDataTextStyle(option.edges || option.links);
-        let opt = option as? [String: Any]
-        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"])
+        let opt = self.option as? [String: Any]
+        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"], opt?["edges"] != nil ? "edges" : "links")
 
         // Enable legend selection for each DATA ITEM (chord legend entries are node names).
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getData() },
-            { [unowned self] in self.getRawData() }
+            { [weak self] in self?.getData() },
+            { [weak self] in self?.getRawData() }
         )
     }
 
@@ -133,8 +131,8 @@ open class ChordSeriesModel: SeriesModel {
         super.mergeOption(newSeriesOption, ecModel)
 
         // this.fillDataTextStyle(option.edges || option.links);
-        let opt = newSeriesOption as? [String: Any]
-        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"])
+        let opt = self.option as? [String: Any]
+        self.fillDataTextStyle(opt?["edges"] ?? opt?["links"], opt?["edges"] != nil ? "edges" : "links")
     }
 
     // getInitialData(option: ChordSeriesOption, ecModel: GlobalModel): SeriesData { ... }
@@ -153,7 +151,7 @@ open class ChordSeriesModel: SeriesModel {
         // const graph = createGraphFromNodeEdge(nodes, edges, this, true, beforeLink);
         let graph = createGraphFromNodeEdge(nodes, edges, self, true, self.beforeLink)
         // return graph.data;
-        return graph.data
+        return graph.takeData()
     }
 
     // function beforeLink(nodeData: SeriesData, edgeData: SeriesData) { ... }
@@ -213,9 +211,9 @@ open class ChordSeriesModel: SeriesModel {
         return self.getGraph().edgeData
     }
 
-    // Phase 46: route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`), so the
-    //   states engine's object-focus branch resolves edge dispatchers against the EDGE data (see [[getdata
-    //   -datatype-ignored-trap]] — the base ignores dataType). Matches Graph/SankeySeriesModel.
+    // Route `getData(.edge)` to the edge data (upstream `data.getLinkedData(dataType)`): the base ignores
+    //   dataType, and the states engine's object-focus branch must resolve edge dispatchers against the
+    //   EDGE data. Matches Graph/SankeySeriesModel.
     open override func getData(_ dataType: SeriesDataType? = nil) -> SeriesData {
         if dataType == .edge { return getEdgeData() }
         return super.getData(dataType)

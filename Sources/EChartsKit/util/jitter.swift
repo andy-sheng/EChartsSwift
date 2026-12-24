@@ -97,7 +97,7 @@ public func fixJitter(
     if !(jitter > 0) {
         return floatCoord
     }
-    let jitterOverlap = (axisModel?.get("jitterOverlap") as? Bool) ?? true
+    let jitterOverlap = number.jsTruthy(axisModel?.get("jitterOverlap"))
     let jitterMargin = jitterAsDouble(axisModel?.get("jitterMargin"))
     // Get band width to limit jitter range.
     let bandWidth: Double? = helper.isOrdinalScale(fixedAxis.scale)
@@ -229,8 +229,5 @@ public func resetJitterRandom() {
 
 // `axisModel.get('jitter' | 'jitterMargin')` box as Int OR Double (the Int-vs-Double option-read trap).
 private func jitterAsDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return 0
+    return number.optionNumber(v) ?? 0
 }

@@ -65,10 +65,8 @@ public func themeRiverLayout(
         let data = seriesModel.getData()
 
         // const single = seriesModel.coordinateSystem;
-        //   coord/single/Single.swift is ported; `coordinateSystem` is the inherited `Any?`
-        //   slot, downcast to `Single` here. `Single` exposes getRect() -> BoundingRect,
-        //   getAxis() -> SingleAxis (with `.orient`), dataToPoint(_ value) -> [Double].
-        let single = seriesModel.coordinateSystem as! Single
+        //   `coordinateSystem` is the inherited `Any?` slot, downcast to `Single` (coord/single/Single.swift).
+        guard let single = seriesModel.coordinateSystem as? Single else { return }
 
         // const layoutInfo = {} as ThemeRiverLayoutInfo;
         var layoutInfo: [String: Any] = [:]
@@ -82,7 +80,9 @@ public func themeRiverLayout(
 
         // const boundaryGap = seriesModel.get('boundaryGap');
         //   `(string | number)[]`, e.g. ['10%', '10%']. Read as `[Any]` (option bag).
-        var boundaryGap: [Any] = (seriesModel.get("boundaryGap") as? [Any]) ?? []
+        //   A side that is not given is no gap.
+        let boundaryGapOption = (seriesModel.get("boundaryGap") as? [Any]) ?? []
+        var boundaryGap = [0, 1].map { $0 < boundaryGapOption.count ? boundaryGapOption[$0] : 0.0 }
 
         // const axis = single.getAxis();
         let axis = single.getAxis()
@@ -163,7 +163,7 @@ private func doThemeRiverLayout(
         let indices = (singleLayer["indices"] as? [Int]) ?? []
         return indices.map { idx -> [Double] in
             var pt = coordSys.dataToPoint(data.get(timeDim, idx) as Any)
-            pt[1] = trNum(data.get(valueDim, idx))
+            pt[1] = number.numberCoerce(data.get(valueDim, idx))
             return pt
         }
     }
@@ -267,15 +267,3 @@ private func computeBaseline(_ data: [[[Double]]]) -> (y0: [Double], max: Double
 }
 
 // ─── JS coercion shims (not upstream symbols) ─────────────────────────────────────────────────────
-
-// `data.get(valueDim, idx) as number`: coerce a ParsedValue (`Any?`) to Double. The value store may hold
-//   Int / Double / NSNumber; a bare `as? Double` drops an Int (INT-vs-DOUBLE trap).
-private func trNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
-}

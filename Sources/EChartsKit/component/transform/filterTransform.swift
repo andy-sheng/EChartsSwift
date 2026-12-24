@@ -21,13 +21,13 @@
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import { DataTransformOption, ExternalDataTransform, DataTransformDataItem,
 //       ExternalDataTransformResultItem } from '../../data/helper/transform';
-//     -> data/helper/transform.swift (Phase 27): `DataTransformOption`, `ExternalDataTransform`,
+//     -> data/helper/transform.swift: `DataTransformOption`, `ExternalDataTransform`,
 //        `DataTransformDataItem` (= Any?), `ExternalDataTransformResultItem` (has `.data`).
 //   import { DimensionIndex } from '../../util/types';   -> util/types.swift (`DimensionIndex` = Double).
 //   import { parseConditionalExpression, ConditionalExpressionOption }
 //       from '../../util/conditionalExpression';
 //     -> util/conditionalExpression.swift: `parseConditionalExpression` / `ConditionalExpressionOption`
-//        / `ConditionalGetters` (REUSED, not reimplemented).
+//        / `ConditionalGetters`.
 //   import { hasOwn, createHashMap } from 'zrender/src/core/util';
 //     -> `hasOwn(o, k)` -> `dict.keys.contains(k)`; `createHashMap` -> the `HashMap<Bool>` shim
 //        (util/modelUtil.swift) built then populated (the shim ctor takes no seed object).
@@ -78,10 +78,7 @@ public let filterTransform: ExternalDataTransform = ExternalDataTransform(
         _ = valueGetterAttrMap.set("dimension", true)
 
         // upstream: const condition = parseConditionalExpression<{ dimIdx: DimensionIndex }>(params.config, {...})
-        // PORT: the `transform` closure type is non-throwing; upstream `throwError` throws an uncaught
-        //   Error that halts the pipeline. `try!` reproduces that fatal-on-invalid-config behavior — it
-        //   is only reached on user misconfiguration (missing/unknown dimension, illegal operator, etc.).
-        let condition = try! parseConditionalExpression(
+        let condition = try parseConditionalExpression(
             params.config,
             ConditionalGetters<FilterValueGetterParam>(
                 prepareGetValue: { exprOption in
@@ -103,7 +100,7 @@ public let filterTransform: ExternalDataTransform = ExternalDataTransform(
                     if dimInfo == nil {   // upstream: if (!dimInfo)
                         if __DEV__ {
                             errMsg = log.makePrintable(
-                                "Can not find dimension info via: " + jsToDisplayString(dimLoose) + ".\n",
+                                "Can not find dimension info via: " + number.jsToString(dimLoose) + ".\n",
                                 "Existing dimensions: ", upstream.cloneAllDimensionInfo(), ".\n",
                                 "Illegal condition:", exprOption, ".\n"
                             )
@@ -134,10 +131,8 @@ public let filterTransform: ExternalDataTransform = ExternalDataTransform(
         let len = Int(upstream.count())
         var i = 0
         while i < len {
-            // PORT: `getRawDataItem` is a `throws` stored closure, but for a BUILT-IN transform it is
-            //   overridden with the (non-throwing) raw-source getter, so `try!` never actually traps.
-            //   A nil item is normalized to `NSNull` (JS `null`) so `result.data` stays a `[Any]`.
-            rawItem = try! upstream.getRawDataItem(Double(i))
+            // A nil item is normalized to `NSNull` (JS `null`) so `result.data` stays a `[Any]`.
+            rawItem = try upstream.getRawDataItem(Double(i))
             if condition.evaluate() {
                 resultData.append(rawItem ?? NSNull())
             }
@@ -148,23 +143,3 @@ public let filterTransform: ExternalDataTransform = ExternalDataTransform(
         return ExternalDataTransformResultItem(data: resultData)
     }
 )
-
-
-// ============================================================================
-// Local helpers (not part of upstream): JS value coercion for the dev-only error message.
-// ============================================================================
-
-// Best-effort JS `'' + value` for the dev-only "Can not find dimension" message
-// (a dimension reference is a string or a number).
-private func jsToDisplayString(_ v: Any?) -> String {
-    switch v {
-    case nil: return "undefined"
-    case is NSNull: return "null"
-    case let s as String: return s
-    case let d as Double:
-        if d == d.rounded() && Swift.abs(d) < 1e15 { return String(Int(d)) }
-        return String(d)
-    case let i as Int: return String(i)
-    default: return String(describing: v!)
-    }
-}

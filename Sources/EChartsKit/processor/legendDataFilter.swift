@@ -49,7 +49,7 @@ public func legendDataFilter(_ seriesType: String) -> StageHandler {
         //   The port's `FilterCb` receives an args array; with no dims the trailing (only) element is the
         //   dataIndex `i` (DataStore.filter: `cb([Double(i)])`).
         _ = data.filterSelf { args in
-            let idx = Int(legendDataFilterIndexOf(args.last) ?? 0)
+            let idx = Int(number.optionNumber(args.last) ?? 0)
             let name = data.getName(idx)
             // If in any legend component the status is not selected.
             for lm in legendModels {
@@ -62,12 +62,4 @@ public func legendDataFilter(_ seriesType: String) -> StageHandler {
         return nil
     }
     return handler
-}
-
-private func legendDataFilterIndexOf(_ v: Any?) -> Double? {
-    guard let v = v else { return nil }
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return nil
 }

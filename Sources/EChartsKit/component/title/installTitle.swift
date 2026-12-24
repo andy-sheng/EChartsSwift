@@ -24,13 +24,11 @@ import ZRenderKit
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import * as zrUtil from 'zrender/src/core/util';                 -> `util.*` (ZRenderKit; `util.retrieve2`).
 //   import * as graphic from '../../util/graphic';
-//     -> `util/graphic` is NOT ported as a namespace. `graphic.Text` / `graphic.Rect` are the
-//        ZRenderKit scene-graph types `ZRText` / `Rect` (used directly).
+//     -> `graphic.Text` / `graphic.Rect` are the ZRenderKit scene-graph types `ZRText` / `Rect`.
 //   import {getECData} from '../../util/innerStore';                 -> `innerStore.getECData`
-//        (event wiring — the `eventData` assignment is wired in `render`).
 //   import {createTextStyle} from '../../label/labelStyle';
-//     -> `labelStyle.createTextStyle` (label/labelStyle.swift:417). Wired directly at the two call sites
-//        in `render`: the `{text, fill[, y, verticalAlign]}` object-literal maps to a `TextStyleProps`
+//     -> `labelStyle.createTextStyle` (label/labelStyle.swift). At the two call sites
+//        in `render`, the `{text, fill[, y, verticalAlign]}` object-literal maps to a `TextStyleProps`
 //        `specifiedTextStyle`, and `{disableBox: true}` maps to a `TextCommonParams` opt.
 //   import {createBoxLayoutReference, getLayoutRect} from '../../util/layout';
 //     -> `layout.createBoxLayoutReference` / `layout.getLayoutRect` (util/layout.swift).
@@ -42,14 +40,12 @@ import ZRenderKit
 //   import GlobalModel from '../../model/Global';                    -> `GlobalModel` (model/Global.swift).
 //   import ExtensionAPI from '../../core/ExtensionAPI';              -> `ExtensionAPI` (core/ExtensionAPI.swift).
 //   import {windowOpen} from '../../util/format';
-//     -> `format.windowOpen` (format.swift:442), used by the `link`/`sublink` click handlers in `render`.
+//     -> `format.windowOpen` (util/format.swift), used by the `link`/`sublink` click handlers in `render`.
 //   import { EChartsExtensionInstallRegisters } from '../../extension';
-//     -> TODO: registration boilerplate belongs to the Orchestrate driver (see `install`
-//        note at the bottom).
+//     -> the registration is done in core/ECharts.swift (see `install` at the bottom).
 //   import tokens from '../../visual/tokens';
-//     -> note: `visual/tokens.ts` is ported (visual/tokens.swift). The `tokens.*` values consumed in
-//        `defaultOption` are still inlined verbatim as their resolved constants (same deviation as
-//        GridModel/axisDefault); could be re-wired to the real `tokens` namespace.
+//     -> visual/tokens.swift. The `tokens.*` values consumed in `defaultOption` are inlined as their
+//        resolved constants:
 //          tokens.size.m            = 15                       (size.m)
 //          tokens.color.transparent = 'rgba(0,0,0,0)'
 //          tokens.color.primary     = color.neutral80 = '#3c3c41'
@@ -156,7 +152,7 @@ public final class TitleView: ComponentView {
         _ = self.group.removeAll()
 
         // if (!titleModel.get('show')) { return; }
-        if !jsTruthy(titleModel.get("show")) {
+        if !number.jsTruthy(titleModel.get("show")) {
             return
         }
 
@@ -203,21 +199,21 @@ public final class TitleView: ComponentView {
         let triggerEvent = titleModel.get("triggerEvent", true)
 
         // textEl.silent = !link && !triggerEvent;
-        textEl.silent = !jsTruthy(link) && !jsTruthy(triggerEvent)
+        textEl.silent = !number.jsTruthy(link) && !number.jsTruthy(triggerEvent)
         // subTextEl.silent = !sublink && !triggerEvent;
-        subTextEl.silent = !jsTruthy(sublink) && !jsTruthy(triggerEvent)
+        subTextEl.silent = !number.jsTruthy(sublink) && !number.jsTruthy(triggerEvent)
 
         // if (link) { textEl.on('click', () => windowOpen(link, '_' + titleModel.get('target'))); }
-        if let link = link, jsTruthy(link) {
-            _ = textEl.on("click", { _, _ in
-                format.windowOpen(link, "_" + ((titleModel.get("target") as? String) ?? ""))
+        if let link = link, number.jsTruthy(link) {
+            _ = textEl.on("click", { [weak titleModel] _, _ in
+                format.windowOpen(link, "_" + ((titleModel?.get("target") as? String) ?? ""))
                 return nil
             })
         }
         // if (sublink) { subTextEl.on('click', () => windowOpen(sublink, '_' + titleModel.get('subtarget'))); }
-        if let sublink = sublink, jsTruthy(sublink) {
-            _ = subTextEl.on("click", { _, _ in
-                format.windowOpen(sublink, "_" + ((titleModel.get("subtarget") as? String) ?? ""))
+        if let sublink = sublink, number.jsTruthy(sublink) {
+            _ = subTextEl.on("click", { [weak titleModel] _, _ in
+                format.windowOpen(sublink, "_" + ((titleModel?.get("subtarget") as? String) ?? ""))
                 return nil
             })
         }
@@ -225,7 +221,7 @@ public final class TitleView: ComponentView {
         // getECData(textEl).eventData = getECData(subTextEl).eventData = triggerEvent
         //     ? { componentType: 'title', componentIndex: titleModel.componentIndex }
         //     : null;
-        let eventData: ECEventData? = jsTruthy(triggerEvent)
+        let eventData: ECEventData? = number.jsTruthy(triggerEvent)
             ? ([
                 "componentType": "title",
                 "componentIndex": titleModel.componentIndex as Any
@@ -237,7 +233,7 @@ public final class TitleView: ComponentView {
         _ = group.add(textEl)
         // subText && group.add(subTextEl);
         // If no subText, but add subTextEl, there will be an empty line.
-        if jsTruthy(subText) {
+        if number.jsTruthy(subText) {
             _ = group.add(subTextEl)
         }
 
@@ -251,10 +247,10 @@ public final class TitleView: ComponentView {
             layoutOption, layoutRef.refContainer, titleModel.get("padding")
         )
         // Adjust text align based on position
-        if !jsTruthy(textAlign) {
+        if !number.jsTruthy(textAlign) {
             // Align left if title is on the left. center and right is same
             // textAlign = (titleModel.get('left') || titleModel.get('right')) as ZRTextAlign;
-            let leftOrRight = jsTruthy(titleModel.get("left"))
+            let leftOrRight = number.jsTruthy(titleModel.get("left"))
                 ? titleModel.get("left")
                 : titleModel.get("right")
             textAlign = leftOrRight as? String
@@ -270,14 +266,14 @@ public final class TitleView: ComponentView {
                 layoutRect.x += layoutRect.width / 2
             }
         }
-        if !jsTruthy(textVerticalAlign) {
+        if !number.jsTruthy(textVerticalAlign) {
             // textVerticalAlign = (titleModel.get('top') || titleModel.get('bottom')) as ZRTextVerticalAlign;
             // upstream assigns the raw `top`/`bottom` option here; when it is a NUMBER (e.g.
             //   the default `top: 15`) `textVerticalAlign` stays that number, none of the string
             //   comparisons below match, and the final `|| 'top'` keeps the (truthy) number — which
             //   zrender then renders as the default 'top'. We coerce non-string values to nil, so the
             //   `?? 'top'` below yields 'top' directly, matching the rendered result.
-            let topOrBottom = jsTruthy(titleModel.get("top"))
+            let topOrBottom = number.jsTruthy(titleModel.get("top"))
                 ? titleModel.get("top")
                 : titleModel.get("bottom")
             textVerticalAlign = topOrBottom as? String
@@ -313,9 +309,8 @@ public final class TitleView: ComponentView {
         // Get groupRect again because textAlign has been changed
         groupRect = group.getBoundingRect(nil)
         // const padding = layoutRect.margin;
-        // upstream reads the normalized css padding array off `layoutRect.margin`, but the
-        //   partial util/layout.swift `LayoutRect` (== BoundingRect) has no `.margin` slot yet (the
-        //   deferred `.margin` field noted in layout.swift). Recompute it directly from the option — this is exactly the
+        // upstream reads the normalized css padding array off `layoutRect.margin`, but `LayoutRect`
+        //   (== BoundingRect) has no `.margin` here. Recompute it from the option — this is exactly the
         //   value `getLayoutRect` would have stored (`normalizeCssArray(titleModel.get('padding'))`).
         let padding = normalizeCssArrayAny(titleModel.get("padding"))
         // const style = titleModel.getItemStyle(['color', 'opacity']);
@@ -352,27 +347,12 @@ public final class TitleView: ComponentView {
 //     registers.registerComponentModel(TitleModel);
 //     registers.registerComponentView(TitleView);
 // }
-// TODO: registration boilerplate belongs to the Orchestrate driver (Integrate stage), not
-//   this render-layer file (same convention as grid/installSimple.swift). Preserved as commented
-//   source for the diffable surface.
+// -> the registration is done in core/ECharts.swift.
 
 
 // ============================================================================
-// note helpers — NOT part of title/install.ts upstream. These reproduce the
-// out-of-phase sibling APIs referenced above so the static title render compiles.
-// Delete each when its real sibling lands and call the sibling directly.
+// Helpers — NOT part of title/install.ts upstream.
 // ============================================================================
-
-/// JS truthiness for the dynamic option bag (`if (x)` / `!x` on `get(...)` results).
-/// (CONVENTIONS §6: replicate JS truthiness explicitly for numbers/strings.)
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
-}
 
 /// The `{align, verticalAlign}` slice of `setStyle` for a `ZRText` (see note at the call site).
 private func setAlignStyle(_ el: ZRText, _ align: TextAlign?, _ verticalAlign: TextVerticalAlign?) {
@@ -406,4 +386,3 @@ private func borderRadiusToRectRadius(_ v: Any?) -> RectRadius? {
     if let arr = v as? [Any] { return .array(arr.map { ($0 as? Double) ?? 0 }) }
     return nil
 }
-

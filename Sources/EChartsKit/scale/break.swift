@@ -20,16 +20,15 @@
 
 import ZRenderKit
 
-// upstream imports (types resolved from Tier1 `util/types.swift`, sibling scale modules, and the
-// forward-declared placeholder at the bottom of this file — see CONVENTIONS §2 / §6):
-// import { AxisLabelFormatterExtraParams } from '../coord/axisCommonTypes';
+// upstream imports:
+// import { AxisLabelFormatterExtraParams } from '../coord/axisCommonTypes';   -> at the bottom of this file
 // import type {
 //     NullUndefined, ParsedAxisBreak, ParsedAxisBreakList, AxisBreakOption,
 //     AxisBreakOptionIdentifierInAxis, ScaleTick, VisualAxisBreak,
 // } from '../util/types';
-// import { ValueTransformLookupOpt } from './helper';     -> sibling scale/helper.swift (ValueTransformLookupOpt.Lookup)
-// import type Scale from './Scale';                       -> sibling scale/Scale.swift (Scale)
-// import { ScaleMapper } from './scaleMapper';            -> sibling scale/scaleMapper.swift (class ScaleMapper)
+// import { ValueTransformLookupOpt } from './helper';     -> scale/helper.swift (ValueTransformLookupOpt.Lookup)
+// import type Scale from './Scale';                       -> scale/Scale.swift (Scale)
+// import { ScaleMapper } from './scaleMapper';            -> scale/scaleMapper.swift (class ScaleMapper)
 
 /**
  * @file The facade of scale break.
@@ -42,11 +41,11 @@ import ZRenderKit
 
 
 // upstream: `export interface BreakScaleMapper extends ScaleMapper { ... }`.
-//   The sibling `scaleMapper.swift` models `ScaleMapper` as a base `class` (per-instance closure
+//   `scaleMapper.swift` models `ScaleMapper` as a base `class` (per-instance closure
 //   method-slots), so `BreakScaleMapper` is a subclass (not a protocol) so its slots are reusable and
 //   `createBreakScaleMapper` can return it polymorphically. The concrete behavior lives in
 //   `scale/breakImpl.swift` (BreakScaleMapperImpl) — the bodies here are unreachable base placeholders.
-// NOTE: `public` (not `open`) — the sibling base `ScaleMapper` is `public class` (not `open`), and a
+// NOTE: `public` (not `open`) — the base `ScaleMapper` is `public class` (not `open`), and a
 //   within-module subclass (scale/breakImpl.swift) can override `public` members without `open`.
 public class BreakScaleMapper: ScaleMapper {
 
@@ -121,8 +120,8 @@ public struct ParseAxisBreakOptionInwardTransformOut {
 public typealias ParamPruneByBreak = String
 
 // upstream: type BreakScaleHelper = { ...methods }; modeled as a protocol contract (CONVENTIONS §2).
-//   The concrete impl is `scale/breakImpl.ts` (deferred) and is registered via
-//   `registerScaleBreakHelperImpl`; until then `break.getScaleBreakHelper()` returns `nil`.
+//   The concrete impl is in `scale/breakImpl.swift` and is registered via
+//   `registerScaleBreakHelperImpl`.
 public protocol BreakScaleHelper {
     func createBreakScaleMapper(
         _ breakParsed: AxisBreakParsingResult?,
@@ -214,7 +213,7 @@ public struct SimplyParseBreakOptionOpt {
 // so the faithful, byte-identical form is **top-level** functions (CONVENTIONS §2). These are the
 // canonical declarations.
 //
-// NOTE: some sibling consumers (e.g. `minorTicks.swift`) instead spell call sites through a caseless
+// NOTE: some consumers (e.g. `TimeScale.swift`) instead spell call sites through a caseless
 //   enum namespace `` `break` `` (CONVENTIONS §2's `import * as` form). To support both spellings the
 //   enum below forwards to these top-level functions; `break` is a Swift keyword, hence backticks.
 
@@ -278,23 +277,9 @@ public enum `break` {
 }
 
 
-// ============================================================================
-// Forward-declaration placeholder (note).
-//
-// Declared here only so `break.swift` compiles where the real owner has not yet landed (mirrors the
-// precedent in `Element.swift`). When the real file lands, DELETE this placeholder:
-//   - AxisLabelFormatterExtraParams → coord/axisCommonTypes.ts (later phase)
-//
-// NOTE: `ScaleMapper` (scale/scaleMapper.swift, a base `class`), `Scale` (scale/Scale.swift), and
-//   `ValueTransformLookupOpt` (scale/helper.swift) have already landed as sibling files this phase, so
-//   this facade references the real types directly (their placeholders were removed from
-//   scaleMapper.swift in favor of the canonical declarations above).
-// ============================================================================
-
 // upstream: coord/axisCommonTypes.ts
 //   `AxisLabelFormatterExtraParams = {/* others if any */} & AxisLabelFormatterExtraBreakPart`.
-//   The break part (`AxisLabelFormatterExtraBreakPartBreak`) is already in Tier1 `util/types.swift`.
-// forward-declared placeholder; replace with the real type in coord/axisCommonTypes.swift.
+//   The break part (`AxisLabelFormatterExtraBreakPartBreak`) is in `util/types.swift`.
 public struct AxisLabelFormatterExtraParams {
     public var `break`: AxisLabelFormatterExtraBreakPartBreak?
     public init(`break`: AxisLabelFormatterExtraBreakPartBreak? = nil) {

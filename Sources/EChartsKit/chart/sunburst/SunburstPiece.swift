@@ -24,8 +24,7 @@ import ZRenderKit
 // upstream imports:
 //   import * as zrUtil from 'zrender/src/core/util';               -> `util.*` (ZRenderKit).
 //   import * as graphic from '../../util/graphic';                 -> ZRenderKit `Sector` / `ZRText`;
-//       `graphic.initProps`/`updateProps` are the animation helpers — ported (animation/basicTransition.swift)
-//       and wired below (sector entrance sweep / shape morph).
+//       `graphic.initProps`/`updateProps`: animation/basicTransition.swift.
 //   import { toggleHoverEmphasis, SPECIAL_STATES, DISPLAY_STATES } from '../../util/states';
 //       -> states.toggleHoverEmphasis / states.SPECIAL_STATES / states.DISPLAY_STATES (util/states.swift).
 //   import { createTextStyle } from '../../label/labelStyle';       -> `labelStyle` (label/labelStyle.swift).
@@ -39,12 +38,11 @@ import ZRenderKit
 //   import Model from '../../model/Model';                          -> `Model`.
 //   import { getECData } from '../../util/innerStore';              -> `innerStore.getECData`.
 //   import { getSectorCornerRadius } from '../helper/sectorHelper'; -> `getSectorCornerRadius` (chart/helper/sectorHelper.swift).
-//   import { createOrUpdatePatternFromDecal } from '../../util/decal';  -> `createOrUpdatePatternFromDecal` (util/decal.swift, ported).
+//   import { createOrUpdatePatternFromDecal } from '../../util/decal';  -> `createOrUpdatePatternFromDecal` (util/decal.swift).
 //   import ExtensionAPI from '../../core/ExtensionAPI';             -> `ExtensionAPI`.
-//   import { saveOldStyle } from '../../animation/basicTransition'; -> `saveOldStyle` (animation/basicTransition.swift;
-//       real since universalTransition landed — the makeInner-backed saved style).
-//   import { normalizeRadian } from 'zrender/src/contain/util';     -> `contain_util.normalizeRadian` (ZRenderKit) — used by the deferred label-rotation math.
-//   import { isRadianAroundZero } from '../../util/number';         -> `number.isRadianAroundZero` — used by the deferred label-rotation math.
+//   import { saveOldStyle } from '../../animation/basicTransition'; -> `saveOldStyle` (animation/basicTransition.swift).
+//   import { normalizeRadian } from 'zrender/src/contain/util';     -> `contain_util.normalizeRadian` (ZRenderKit).
+//   import { isRadianAroundZero } from '../../util/number';         -> `number.isRadianAroundZero`.
 
 // upstream: const DEFAULT_SECTOR_Z = 2;
 private let DEFAULT_SECTOR_Z: Double = 2
@@ -52,11 +50,7 @@ private let DEFAULT_SECTOR_Z: Double = 2
 private let DEFAULT_TEXT_Z: Double = 4
 
 // upstream: interface DrawTreeNode extends TreeNode { piece: SunburstPiece }
-// Swift `TreeNode` (sibling) is a `final class` that can not be externally augmented with a
-//   stored `piece` property. Upstream's `(node as DrawTreeNode).piece = this` write-back is used by
-//   the SunburstView DataDiffer (add/update/remove). The static SunburstView.render() rebuilds every
-//   render, so it does not consult `node.piece`; the write-back is therefore dropped here (marked at
-//   its call site in `updateData`). Wire once `TreeNode` carries a `piece`/attached-state slot.
+// `TreeNode` has no `piece` property. SunburstView keeps the pieces in `_pieceMap`, by the id of the node.
 
 /**
  * Sunburstce of Sunburst including Sector, Label, LabelLine
@@ -65,12 +59,14 @@ private let DEFAULT_TEXT_Z: Double = 4
 open class SunburstPiece: Sector {
 
     // upstream: node: TreeNode;
-    public var node: TreeNode!
+    // note (ownership, PORTING §17): weak, like the two models below. The series data owns both the tree and
+    //   this piece (as the item's graphic element).
+    public weak var node: TreeNode!
 
     // upstream: private _seriesModel: SunburstSeriesModel;
-    private var _seriesModel: SunburstSeriesModel!
+    private weak var _seriesModel: SunburstSeriesModel!
     // upstream: private _ecModel: GlobalModel;
-    private var _ecModel: GlobalModel!
+    private weak var _ecModel: GlobalModel!
 
     // upstream: constructor(node, seriesModel, ecModel, api)
     public init(_ node: TreeNode, _ seriesModel: SunburstSeriesModel, _ ecModel: GlobalModel, _ api: ExtensionAPI) {
@@ -90,7 +86,7 @@ open class SunburstPiece: Sector {
         //   node.getModel() is `Model?` (nil when dataIndex < 0, e.g. the roll-up virtualRoot).
         let text = ZRText([
             "z2": DEFAULT_TEXT_Z,
-            "silent": (node.getModel()?.get(["label", "silent"]) as? Bool) ?? false
+            "silent": number.jsTruthy(node.getModel()?.get(["label", "silent"]))
         ])
         // this.setTextContent(text);
         self.setTextContent(text)
@@ -110,8 +106,7 @@ open class SunburstPiece: Sector {
         // this.node = node;
         self.node = node
         // (node as DrawTreeNode).piece = this;
-        // `node.piece` write-back dropped — TreeNode carries no `piece` slot (see the
-        //   DrawTreeNode note above). Not needed by the static SunburstView.render().
+        // see `SunburstView._pieceMap`.
 
         // seriesModel = seriesModel || this._seriesModel;
         let seriesModel: SunburstSeriesModel = seriesModelIn ?? self._seriesModel
@@ -160,23 +155,13 @@ open class SunburstPiece: Sector {
         }
 
         // zrUtil.each(SPECIAL_STATES, function (stateName) { ... ensureState ... getSectorCornerRadius ... });
-        //   The per-state itemStyle half of this upstream loop (`state.style =
-        //   itemModel.getModel([stateName, 'itemStyle']).getItemStyle()` over emphasis/blur/select) IS
-        //   wired via `states.setStatesStylesFromModel` further down (search for that call — it iterates
-        //   the same SPECIAL_STATES and stores each state's itemStyle onto `ensureState(name).style`;
-        //   it is kept at its ported position because it also has to run after `useStyle`).
-        //   The corner-radius half of the same loop is ported HERE, at upstream's position (it is the
-        //   part `setStatesStylesFromModel` does NOT cover — that writes `.style`, never `.shape`):
+        //   The `state.style` half of this loop is `states.setStatesStylesFromModel` further down, which has to run
+        //   after `useStyle`.
         //       const cornerRadius = getSectorCornerRadius(itemStyleModel, sectorShape);
         //       if (cornerRadius) { state.shape = cornerRadius; }
         //   `state.shape` is the dynamic prop bag, and upstream ASSIGNS the whole `{cornerRadius}`
         //   object returned by `getSectorCornerRadius`, so the ported form assigns a fresh one-key bag
         //   (not a merge) — same idiom as PieView's select/blur states.
-        //   `SectorShape.animationGet`/`animationSet` both expose `cornerRadius` (Sector.swift), which is
-        //   what carries it through the state machinery: `animationSet` applies the per-state value on
-        //   ENTER and `animationGet` is what `Element._innerSaveToNormal` records so state EXIT restores
-        //   the normal radius. It is not numerically tweened (a discrete jump), matching upstream, which
-        //   only extends/assigns the shape.
         for stateName in EChartsKit.states.SPECIAL_STATES {
             let state = sector.ensureState(stateName)
             let itemStyleModel = itemModel.getModel([stateName, "itemStyle"])
@@ -205,19 +190,10 @@ open class SunburstPiece: Sector {
             // MORPH: a merge-mode value change (or a same-count drill re-root) recomputes this node's
             //   angular span; animate the numeric Sector shape keys (SectorShape.animationSet tweens
             //   cx/cy/r0/r/startAngle/endAngle) so the wedge SWEEPS to its new geometry rather than
-            //   snapping. `clockwise` (Bool) has no keyed accessor on SectorShape, so it is stamped onto
+            //   snapping. `clockwise` (Bool) is not in the bag below, so it is stamped onto
             //   the CURRENT shape first (angles preserved); `cornerRadius` goes through the prop bag,
             //   like upstream's whole-`shape` object.
             //   Instant (duration 0) when the series' animation is disabled — same as `attr`.
-            // TODO: upstream tweens cornerRadius numerically (`number | number[]` is typed
-            //   VALUE_TYPE_NUMBER / VALUE_TYPE_1D_ARRAY by zrender's Track and interpolated across the
-            //   morph). Here `CornerRadius` is a tagged enum, opaque to the Animator, so its Track is
-            //   VALUE_TYPE_UNKOWN/discrete and — because `animateToShallow` builds the animator with
-            //   allowDiscrete = false — `Animator.start()` direct-sets the FINAL value and finishes the
-            //   track immediately (updateProps' `setToFinal: true` already stamps it via `copyValue`
-            //   beforehand). The radius therefore snaps at the START of the tween while the numeric span
-            //   keys sweep; the end state matches. Wire by exposing cornerRadius to the animator as
-            //   [Double] (4 corners) in SectorShape.animationGet/animationSet.
             if var cur = sector.shape as? SectorShape {
                 cur.clockwise = sectorShape.clockwise
                 _ = sector.setShape(cur)
@@ -238,6 +214,13 @@ open class SunburstPiece: Sector {
         // sector.useStyle(normalStyle);
         sector.useStyle(normalStyle)
 
+        // state.style = itemModel.getModel([stateName, 'itemStyle']).getItemStyle();
+        //   The style half of the `SPECIAL_STATES` loop above. `_updateLabel` reads the fill of the states.
+        // NOTE: `states` (the ported util/states enum) is qualified with the module name because a
+        //   `Sector` (this class's superclass) already has an inherited `states` element-state dictionary
+        //   that would otherwise shadow the enum inside instance methods.
+        EChartsKit.states.setStatesStylesFromModel(sector, itemModel)
+
         // this._updateLabel(seriesModel);
         self._updateLabel(seriesModel)
 
@@ -253,19 +236,6 @@ open class SunburstPiece: Sector {
         self._seriesModel = seriesModel
         // this._ecModel = ecModel || this._ecModel;
         self._ecModel = ecModel ?? self._ecModel
-
-        // ── Per-state (emphasis/blur/select) itemStyle on the sector body ──
-        //   upstream sets these inside the `SPECIAL_STATES` loop (ensureState(name).style =
-        //   itemModel.getModel([name,'itemStyle']).getItemStyle()); `setStatesStylesFromModel` is the
-        //   ported form of that loop's STYLE half; the corner-radius half of the same upstream loop is
-        //   ported at its upstream position — see the `SPECIAL_STATES` loop above (which writes
-        //   `ensureState(name).shape`). The label's per-state text styles are already installed by
-        //   `setLabelStyle` in `_updateLabel` (getLabelStatesModels), so the sector body is all that
-        //   remains here. Mirrors PieView / GraphView.
-        // NOTE: `states` (the ported util/states enum) is qualified with the module name because a
-        //   `Sector` (this class's superclass) already has an inherited `states` element-state dictionary
-        //   that would otherwise shadow the enum inside instance methods.
-        EChartsKit.states.setStatesStylesFromModel(sector, itemModel)
 
         // const focus = emphasisModel.get('focus');
         // const focusOrIndices = focus === 'relative'
@@ -291,7 +261,7 @@ open class SunburstPiece: Sector {
 
         // toggleHoverEmphasis(this, focusOrIndices, emphasisModel.get('blurScope'), emphasisModel.get('disabled'));
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let isDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let isDisabled = number.jsTruthy(emphasisModel.get("disabled"))
         EChartsKit.states.toggleHoverEmphasis(sector, focusOrIndices, blurScope, isDisabled)
     }
 
@@ -329,16 +299,15 @@ open class SunburstPiece: Sector {
         // const labelMinAngle = normalLabelModel.get('minAngle') / 180 * Math.PI;
         let labelMinAngle = ((normalLabelModel.get("minAngle") as? Double) ?? 0) / 180 * Double.pi
         // const isNormalShown = normalLabelModel.get('show') && !(labelMinAngle != null && Math.abs(angle) < labelMinAngle);
-        let showFlag = (normalLabelModel.get("show") as? Bool) ?? false
+        let showFlag = number.jsTruthy(normalLabelModel.get("show"))
         let isNormalShown = showFlag && !(Swift.abs(angle) < labelMinAngle)
 
         // ── Route text + per-state (normal/emphasis/blur/select) label STYLE through the shared label
-        //    core (`labelStyle.setLabelStyle`), replacing the former hand-rolled normal-only text style.
+        //    core (`labelStyle.setLabelStyle`).
         //
         // upstream sunburst still hand-builds styles via `createTextStyle` inside its
-        //   `DISPLAY_STATES` loop (with a standing `// TODO use setLabelStyle`). We take the migrated
-        //   form, following the sibling **ChordPiece** (its radial-sector analog, which DID land on
-        //   `setLabelStyle`): call `setLabelStyle` with the LABEL (the `ZRText` textContent) as the
+        //   `DISPLAY_STATES` loop (with a standing `// TODO use setLabelStyle`). As in **ChordPiece**,
+        //   `setLabelStyle` is called with the LABEL (the `ZRText` textContent) as the
         //   target element — NOT the sector — so the core writes the text/style straight onto the label
         //   and does NOT stamp a `textConfig.position` (which would otherwise force `updateInnerText` to
         //   re-place the label at the sector's bounding-box centre and clobber the RADIAL x/y/rotation
@@ -349,19 +318,13 @@ open class SunburstPiece: Sector {
         // upstream text: `text = seriesModel.getFormattedLabel(dataIndex, stateName); text = text || node.name`.
         //   → labelFetcher = seriesModel (SeriesModel : DataFormatMixin), defaultText = node.name.
         let labelStateModels = labelStyle.getLabelStatesModels(itemModel)
-        let inheritColor = _fillColorString(self.node.getVisual("style"))
+        let inheritColor = labelStyle.textColorOf((self.node.getVisual("style") as? [String: Any])?["fill"])
         var opt = SetLabelStyleOpt()
         opt.labelFetcher = seriesModel
         opt.labelDataIndex = Double(dataIndex)
         opt.defaultText = self.node.name
-        // Upstream creates sunburst label text with `isAttached: true` and no inherited default
-        // fill. Therefore an unspecified label color uses the normal global text color; only an
-        // explicit `color: 'inherit'` should resolve to the sector fill. Passing `inheritColor`
-        // unconditionally through the shared label helper made every default label blend into its
-        // blue/green sector.
-        if (normalLabelModel.get("color") as? String) == "inherit" {
-            opt.inheritColor = inheritColor
-        }
+        // Upstream passes no `inheritColor` to `createTextStyle`, only `outsideFill` (below) has the color of the
+        //   sector. A label without a color, or with 'inherit', gets the automatic one.
         labelStyle.setLabelStyle(label, labelStateModels, opt)
 
         // label.ignore = !isNormalShown;  (after setLabelStyle, which sets its own `ignore` from `show`;
@@ -450,7 +413,7 @@ open class SunburstPiece: Sector {
 
         // sectorState.textConfig = { outsideFill: color==='inherit' ? fill : null, inside: position !== 'outside' };
         //   Owns the host transform anchor for the attached text (fill-color side of updateInnerText).
-        var textConfig = self.textConfig ?? ElementTextConfig()
+        var textConfig = ElementTextConfig()
         textConfig.inside = (labelPosition != "outside")
         textConfig.outsideFill = ((normalLabelModel.get("color") as? String) == "inherit") ? inheritColor : nil
         self.textConfig = textConfig
@@ -458,9 +421,9 @@ open class SunburstPiece: Sector {
         // ── Per-state (emphasis/blur/select) placement — the non-normal iterations of upstream's
         //    DISPLAY_STATES loop. Each state recomputes the SAME position/align/rotate math (with a
         //    per-state-model-with-normal-fallback read, upstream's nested `getLabelAttr`) and writes
-        //    x/y/rotation onto `label.ensureState(name)` (applied generically by `Element._stateApply`
+        //    x/y/rotation onto `label.ensureState(name)` (applied generically by `Element._applyStateObj`
         //    on state entry) plus align/verticalAlign merged onto the per-state `textStyle` that
-        //    setLabelStyle installed (applied by `ZRText._applyStateTextStyle`), and outsideFill/inside
+        //    setLabelStyle installed (applied through `ZRText._mergeStateStyle`), and outsideFill/inside
         //    onto the sector's per-state `textConfig`. The label text/style itself is already installed
         //    per-state by `setLabelStyle` above (the migrated form of upstream's inline `createTextStyle`).
         //   upstream nested: `getLabelAttr(model, name)` == `model.get(name) ?? normalLabelModel.get(name)`.
@@ -474,8 +437,9 @@ open class SunburstPiece: Sector {
             let sLabelState = label.ensureState(stateName)
 
             // const isShown = labelStateModel.get('show'); if (isShown != null && !isNormal) state.ignore = !isShown;
-            if let isShown = labelStateModel.get("show") as? Bool {
-                sLabelState.ignore = !isShown
+            let isShown = labelStateModel.get("show")
+            if !util.isNull(isShown) {
+                sLabelState.ignore = !number.jsTruthy(isShown)
             }
 
             // const labelPosition = getLabelAttr(labelStateModel, 'position');
@@ -525,6 +489,10 @@ open class SunburstPiece: Sector {
 
             // state.style.align / verticalAlign — merge onto the per-state textStyle setLabelStyle installed.
             var sStyle = sLabelState.textStyle ?? TextStyleProps()
+            // let text = seriesModel.getFormattedLabel(dataIndex, stateName); if (text) { state.style.text = text; }
+            //   Only the normal state falls back to the name.
+            let sText = seriesModel.getFormattedLabel(Double(dataIndex), DisplayState(rawValue: stateName))
+            sStyle.text = sText?.isEmpty == false ? sText : nil
             if let a = sAlign, let ta = TextAlign(rawValue: a) { sStyle.align = ta }
             let sVAlign = (getLabelAttr(labelStateModel, "verticalAlign") as? String) ?? "middle"
             if let va = TextVerticalAlign(rawValue: sVAlign) { sStyle.verticalAlign = va }
@@ -553,29 +521,20 @@ open class SunburstPiece: Sector {
 
             // sectorState.textConfig = { outsideFill: labelStateModel.get('color') === 'inherit' ? labelColor : null,
             //                            inside: labelPosition !== 'outside' };
-            //   labelColor = sectorState.style.fill (the per-state itemStyle fill installed by
-            //   setStatesStylesFromModel onto sector.ensureState(name).style).
+            //   labelColor = sectorState.style.fill
             let sectorState = sector.ensureState(stateName)
-            var sTextConfig = sectorState.textConfig ?? ElementTextConfig()
+            var sTextConfig = ElementTextConfig()
             sTextConfig.inside = (sPosition != "outside")
-            let sLabelColor = _fillColorString(sectorState.style)
+            let sLabelColor = labelStyle.textColorOf(sectorState.style?["fill"])
             sTextConfig.outsideFill = ((labelStateModel.get("color") as? String) == "inherit") ? sLabelColor : nil
+            // `null` overwrites the value of the normal state upstream, and then means 'auto'.
+            sTextConfig.outsideFill = sTextConfig.outsideFill ?? "auto"
             sectorState.textConfig = sTextConfig
         }
 
         // label.dirtyStyle();
         label.dirtyStyle()
     }
-}
-
-// Extract a solid fill color string from a node's visual `style` dict (fill stored either as a raw
-//   `String` or an EChartsKit `ZRColor.color(...)` by the visual stage). Mirrors BarView's
-//   `barStyleFromDict` color bridging; used as `inheritColor` for the shared label core.
-private func _fillColorString(_ style: Any?) -> ColorString? {
-    guard let d = style as? [String: Any], let f = d["fill"] else { return nil }
-    if let str = f as? String { return str }
-    if let zr = f as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
 }
 
 // upstream nested `getLabelAttr(model, name)`: for the NORMAL state this is just a direct read

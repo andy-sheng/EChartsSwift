@@ -84,10 +84,10 @@ private func chordLayout(_ seriesModel: ChordSeriesModel, _ api: ExtensionAPI) {
     var padAngle = Swift.max(chordNumOr0(seriesModel.get("padAngle")) * RADIAN, 0)
     var minAngle = Swift.max(chordNumOr0(seriesModel.get("minAngle")) * RADIAN, 0)
     // const startAngle = -seriesModel.get('startAngle') * RADIAN;
-    let startAngle = -clNum(seriesModel.get("startAngle")) * RADIAN
+    let startAngle = -number.numberCoerce(seriesModel.get("startAngle")) * RADIAN
     let endAngle = startAngle + Double.pi * 2
     // const clockwise = seriesModel.get('clockwise');
-    let clockwise = jsBool(seriesModel.get("clockwise"))
+    let clockwise = number.jsTruthy(seriesModel.get("clockwise"))
     let dir: Double = clockwise ? 1 : -1
 
     // Normalize angles
@@ -106,7 +106,7 @@ private func chordLayout(_ seriesModel: ChordSeriesModel, _ api: ExtensionAPI) {
     var renderedNodeCount = 0.0
     nodeGraph.eachEdge { edge, _ in
         // All links use the same value 1 when allZero is true
-        let value = allZero ? 1 : clNum(edge.getValue("value"))
+        let value = allZero ? 1 : number.numberCoerce(edge.getValue("value"))
         if allZero && (value > 0 || minAngle != 0) {
             // When allZero is true, angle is in direct proportion to number
             // of links both in and out of the node.
@@ -121,7 +121,7 @@ private func chordLayout(_ seriesModel: ChordSeriesModel, _ api: ExtensionAPI) {
     // Update nodeValues with data.value if exists
     var nodeValueSum = 0.0
     nodeGraph.eachNode { node, _ in
-        let dataValue = clNum(node.getValue("value"))
+        let dataValue = number.numberCoerce(node.getValue("value"))
         if !dataValue.isNaN {
             nodeValues[node.dataIndex] = Swift.max(dataValue, orZero(nodeValues[node.dataIndex]))
         }
@@ -257,7 +257,7 @@ private func chordLayout(_ seriesModel: ChordSeriesModel, _ api: ExtensionAPI) {
     }
 
     nodeGraph.eachEdge { edge, _ in
-        let value = allZero ? 1 : clNum(edge.getValue("value"))
+        let value = allZero ? 1 : number.numberCoerce(edge.getValue("value"))
         let spanAngle = unitAngle * (nodeValueSum != 0 ? value : 1) * dir
 
         let node1Index = edge.node1.dataIndex
@@ -319,17 +319,9 @@ private func orZero(_ v: Double?) -> Double {
     return v
 }
 
-private func clNum(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String { return Double(s) ?? Double.nan }
-    return Double.nan
-}
-
 // Models the JS `(seriesModel.get(...) || 0)` falsy fallback: 0 / NaN / null / undefined -> 0.
 private func chordNumOr0(_ v: Any?) -> Double {
-    let d = clNum(v)
+    let d = number.numberCoerce(v)
     return (d != 0 && !d.isNaN) ? d : 0
 }
 
@@ -337,23 +329,11 @@ private func chordNumOr0(_ v: Any?) -> Double {
 //   participating in arithmetic yields NaN, so a missing key returns NaN to match.
 private func lget(_ layout: Any?, _ key: String) -> Double {
     guard let dict = layout as? [String: Any] else { return Double.nan }
-    return clNum(dict[key])
+    return number.numberCoerce(dict[key])
 }
 
 // Reads a numeric layout field with the JS `x || fallback` falsy fallback (used for `getLayout().ratio || 1`).
 private func lnumOr(_ layout: Any?, _ key: String, _ fallback: Double) -> Double {
     let d = lget(layout, key)
     return (d != 0 && !d.isNaN) ? d : fallback
-}
-
-// Mirrors JS truthiness for `const clockwise = seriesModel.get('clockwise')` used as `clockwise ? 1 : -1`
-//   (nil / NSNull / false / 0 / NaN / "" -> falsy).
-private func jsBool(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

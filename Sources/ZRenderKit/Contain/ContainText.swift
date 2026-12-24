@@ -86,6 +86,18 @@ extension NumberOrString: ExpressibleByFloatLiteral {
 public enum BuiltinTextPositionOrArray {
     case position(BuiltinTextPosition)
     case array([NumberOrString])
+    /// Any other name. The text sits at the top left of the rect then.
+    case unknown(String)
+
+    /// The position of a `textConfig`, which is the value of an option.
+    public init?(_ value: Any?) {
+        if let position = value as? BuiltinTextPosition { self = .position(position) }
+        else if let name = value as? String, !name.isEmpty {
+            self = BuiltinTextPosition(rawValue: name).map { .position($0) } ?? .unknown(name)
+        }
+        else if let array = value as? [Any] { self = .array(array.map(numberOrString)) }
+        else { return nil }
+    }
 }
 
 /// Upstream inline opts type `{ position?, distance?, global? }` passed to
@@ -144,6 +156,13 @@ public enum text {
         return measureInfo!
     }
     private static var _fontMeasureInfoCache: LRU<FontMeasureInfo>?
+
+    // no upstream counterpart, see `platformApi`. Every cached width comes from
+    //   `platformApi.measureText`, and so does the verdict that it is too slow for an ASCII map.
+    static func clearMeasureCache() {
+        _fontMeasureInfoCache = nil
+        _getASCIIWidthMapLongCount = 0
+    }
 
     /**
      * For getting more precise result in truncate.
@@ -330,8 +349,9 @@ public enum text {
         var textVerticalAlign: TextVerticalAlign? = .top
 
         if case let .array(textPosition) = textPosition {
-            x += parsePercent(textPosition[0], rect.width)
-            y += parsePercent(textPosition[1], rect.height)
+            // an entry that is not there gives NaN upstream, and the text is not painted.
+            x += textPosition.count > 0 ? parsePercent(textPosition[0], rect.width) : Double.nan
+            y += textPosition.count > 1 ? parsePercent(textPosition[1], rect.height) : Double.nan
             // Not use textAlign / textVerticalAlign
             textAlign = nil
             textVerticalAlign = nil

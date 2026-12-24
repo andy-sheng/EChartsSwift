@@ -27,10 +27,9 @@ import ZRenderKit
 //   import {makeInner} from '../../util/model';                        -> `model.makeInner` (util/modelUtil.swift).
 //   import Scale from '../../scale/Scale';                             -> Scale (scale/Scale.swift).
 //   import OrdinalScale from '../../scale/Ordinal';                    -> OrdinalScale (scale/Ordinal.swift).
-//   import Polar from './Polar';                                       -> Polar (sibling, this phase).
-//   import { AngleAxisModel } from './AxisModel';                      -> AngleAxisModel.
-//       AngleAxisModel is ported (coord/polar/PolarAxisModel.swift). The inherited
-//       `Axis.model: AxisBaseModel!` already provides the model slot — no re-declaration needed.
+//   import Polar from './Polar';                                       -> Polar (sibling Polar.swift).
+//   import { AngleAxisModel } from './AxisModel';                      -> AngleAxisModel (PolarAxisModel.swift).
+//       The inherited `Axis.model: AxisBaseModel!` already provides the model slot — no re-declaration needed.
 
 // upstream:
 //   const inner = makeInner<{
@@ -58,7 +57,8 @@ private let angleAxisInner: (AxisBaseModel) -> AngleAxisInnerCache = model.makeI
 public final class AngleAxis: Axis {
 
     // upstream: polar: Polar;  (injected by Polar's constructor).
-    public var polar: Polar!
+    // note (ownership, PORTING §17): weak. The polar owns its axes.
+    public weak var polar: Polar!
 
     // upstream (property narrowing): model: AngleAxisModel;  — see the import note above.
 

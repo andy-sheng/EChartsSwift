@@ -39,24 +39,21 @@ import ZRenderKit
 //            DisplayState, StageHandlerProgressParams, ECElementEvent } from '../util/types';  -> util/types.swift.
 //   import { SeriesTaskContext, SeriesTask } from '../core/Scheduler';   -> sibling core/Scheduler.swift.
 //   import SeriesData from '../data/SeriesData';                -> `SeriesData` (data/SeriesData.swift).
-//   import { traverseElements } from '../util/graphic';         -> note: util/graphic.ts not yet ported; see `eachRendered`.
+//   import { traverseElements } from '../util/graphic';         -> util/graphic.swift.
 //   import { error } from '../util/log';                        -> `log.error` (util/log.swift).
 
 // upstream:
 //   const inner = modelUtil.makeInner<{ updateMethod: keyof ChartView }, Payload>();
-// `makeInner` requires an `AnyObject` host, but `Payload` is a value type (struct) in this
-//   port, so per-payload attached state can not be stored/read back through object identity. The
-//   `inner(payload).updateMethod` mechanism is therefore inert: `markUpdateMethod` is a documented
-//   no-op and `renderTaskReset` treats `updateMethod` as always nil (routing falls through to
-//   'render'/'incrementalPrepareRender'). Wire once `Payload` becomes a reference type or an
-//   external `[Payload-identity: UpdateMethod]` side-table lands.
+// `Payload` is a struct in this port, so `makeInner` can not attach `updateMethod` to it:
+//   `markUpdateMethod` is a no-op, and `renderTaskReset` takes `updateMethod` as nil. ECharts.swift
+//   calls `updateView` / `updateVisual` / `updateTransform` of the view directly.
 private let renderPlanner = createRenderPlanner()
 
 // upstream: interface ChartView { incrementalPrepareRender?; incrementalRender?; updateTransform?;
 //   containPoint?; filterForExposedEvent? } — a declaration-merged interface whose members are
 //   "implement it if needed" (their *existence* is feature-detected elsewhere, e.g.
 //   `!view.incrementalPrepareRender` in Scheduler). Swift can not feature-detect method existence,
-//   so these are folded into the class below as `open` methods with note default bodies.
+//   so these are folded into the class below as `open` methods with default bodies.
 open class ChartView {
 
     // [Caution]: Because this class or desecendants can be used as `XXX.extend(subProto)`,
@@ -77,9 +74,8 @@ open class ChartView {
     open var type: String = "chart"
 
     // upstream: readonly group: ViewRootGroup
-    // `ViewRootGroup` (Group augmented with `__ecComponentInfo`) is a protocol stub in
-    //   util/types.swift; the concrete `new Group()` is a ZRenderKit `Group`, so `group` is typed as
-    //   `Group` here. Revisit once `ViewRootGroup` is a real Group subclass/augmentation.
+    // `ViewRootGroup` is a protocol in util/types.swift for the `__ecComponentInfo` slot; a ZRenderKit
+    //   `Group` does not conform to it, so `group` is typed as `Group` here.
     public let group: Group
 
     public let uid: String
@@ -119,8 +115,7 @@ open class ChartView {
     }
 
     open func init_(_ ecModel: GlobalModel, _ api: ExtensionAPI) {}
-    // NOTE: upstream method name is `init`; renamed `init_` to avoid clashing with Swift's `init`
-    //   (the constructor). note: keep call sites in sync (they call `view.init(ecModel, api)`).
+    // NOTE: upstream method name is `init`; renamed `init_` to avoid clashing with Swift's `init`.
 
     open func render(_ seriesModel: SeriesModel, _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload) {
         if __DEV__ {
@@ -251,28 +246,12 @@ open class ChartView {
      * And traverse all in normal rendering.
      */
     open func eachRendered(_ cb: (_ el: Element) -> Bool) {
-        // upstream: traverseElements(this.group, cb);
-        //   which reduces (single, non-array root) to `traverseElement(this.group, cb)`:
-        //     let stopped;
-        //     if (el.isGroup) { stopped = cb(el); }
-        //     if (!stopped) { el.traverse(cb); }
-        // util/graphic.traverseElement is `private`, so the polyfill is inlined here to
-        //   preserve upstream behavior — `cb` is invoked on the root group element itself first (which
-        //   `Group.traverse` alone skips, since it visits children only). The `boolean | void`
-        //   callback return maps to the `Bool` "stopped" flag consumed by `Group.traverse`.
-        var stopped = false
-        if self.group.isGroup {
-            stopped = cb(self.group)
-        }
-        if !stopped {
-            self.group.traverse(cb)
-        }
+        traverseElements([self.group], cb)
     }
 
     static func markUpdateMethod(_ payload: Payload, _ methodName: String) {
         // upstream: inner(payload).updateMethod = methodName;  (methodName: keyof ChartView)
-        // no-op — see the `inner` note at the top of this file (value-type Payload
-        //   can not carry `makeInner` state). Kept for call-site compatibility.
+        // no-op, see the `inner` note at the top of this file.
         _ = (payload, methodName)
     }
 
@@ -291,7 +270,7 @@ open class ChartView {
     /// upstream: `payload && payload.dataType` — `payload` is non-Optional here, so this reduces to
     /// reading the dynamic `dataType` key from the payload bag (`Payload` has no static `dataType`).
     private func payloadDataType(_ payload: Payload) -> SeriesDataType? {
-        return payload.other["dataType"] as? SeriesDataType
+        return SeriesDataType(value: payload.other["dataType"])
     }
 }
 
@@ -377,8 +356,7 @@ func renderTaskReset(_ context: SeriesTaskContext) -> TaskResetCallbackReturn<Se
     //       : (updateMethod && view[updateMethod]) ? updateMethod
     //       // `appendData` is also supported when data amount is less than progressive threshold.
     //       : 'render';
-    // `updateMethod` is always nil here (value-type Payload can not carry `makeInner`
-    //   state — see top-of-file note), so the dynamic `view[updateMethod]` branch is dropped and
+    // `updateMethod` is always nil here (see the `inner` note at the top of this file), so
     //   `methodName` is either 'incrementalPrepareRender' (progressive) or 'render'.
     let updateMethod: String? = nil
     let methodName: String = progressiveRender

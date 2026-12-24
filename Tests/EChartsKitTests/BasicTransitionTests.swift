@@ -10,6 +10,9 @@ import NativePainter
 
 final class BasicTransitionTests: XCTestCase {
 
+    // Keeps the charts of a test alive: a chart owns its models, they do not keep it alive.
+    private var charts: [ECharts] = []
+
     // A minimal SeriesModel carrying just the animation options through a real GlobalModel.
     private func seriesModel(_ extra: [String: Any] = [:]) -> SeriesModel {
         var opt: [String: Any] = ["type": "bar", "data": [1.0]]
@@ -24,6 +27,7 @@ final class BasicTransitionTests: XCTestCase {
         ]
         let ec = ECharts(width: 200, height: 200)
         ec.setOption(full)
+        charts.append(ec)
         return ec.getModel()!.getSeriesByType("bar").first!
     }
 

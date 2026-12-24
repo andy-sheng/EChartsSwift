@@ -25,7 +25,7 @@ import ZRenderKit
 //   import * as zrUtil from 'zrender/src/core/util';               -> `util.*` (ZRenderKit).
 //   import * as graphic from '../../util/graphic';                 -> `Group` / `BezierCurve` plus
 //       animation/basicTransition's updateProps/removeElement.
-//   import {getECData} from '../../util/innerStore';               -> `innerStore.getECData` (ported).
+//   import {getECData} from '../../util/innerStore';               -> `innerStore.getECData`.
 //   import SymbolClz from '../helper/Symbol';                      -> `Symbol` (chart/helper/SymbolElement.swift).
 //       the node symbols are routed through the shared `SymbolDraw` (chart/helper/SymbolDraw),
 //       mirroring the port's GraphView — each node becomes a `Symbol` (Group) carrying colour, the
@@ -36,11 +36,9 @@ import ZRenderKit
 //   import * as bbox from 'zrender/src/core/bbox';                 -> `bbox.fromPoints` (ZRenderKit), used by
 //       _updateViewCoordSys.
 //   import { applyViewCoordSysTransToElement, calcCompensationScaleToPreserveNodeSize,
-//            VIEW_COORD_SYS_TRANS_OVERALL } from '../../coord/View';  -> coord/View IS ported (coord/View.swift);
-//       `applyViewCoordSysTransToElement` + `VIEW_COORD_SYS_TRANS_OVERALL` are wired in _updateViewCoordSys.
-//       TODO: calcCompensationScaleToPreserveNodeSize (node/link roam scale) stays deferred.
-//   import RoamController from '../../component/helper/RoamController';   -> RoamController IS ported
-//       (component/helper/RoamController.swift); TODO: roam is not wired into this view.
+//            VIEW_COORD_SYS_TRANS_OVERALL } from '../../coord/View';  -> coord/View.swift.
+//   import RoamController from '../../component/helper/RoamController';   -> RoamController
+//       (component/helper/RoamController.swift).
 //   import {parsePercent} from '../../util/number';                -> `number.parsePercent`.
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
 //   import TreeSeriesModel, { TreeSeriesOption, TreeSeriesNodeItemOption, SERIES_TYPE_TREE } from './TreeSeries';
@@ -51,30 +49,22 @@ import ZRenderKit
 //   import { TreeNode } from '../../data/Tree';                    -> TreeNode (data/Tree.swift, sibling track).
 //   import SeriesData from '../../data/SeriesData';                -> SeriesData.
 //   import { setStatesStylesFromModel, setStatesFlag, setDefaultStateProxy, HOVER_STATE_BLUR }
-//       from '../../util/states';                                  -> `states.*` (util/states.swift, ported).
-//       decorateNode/drawEdge use states.setStatesStylesFromModel, states.getHighDownInner,
-//       states.leaveBlur and states.HOVER_STATE_BLUR for the node/edge emphasis + blur wiring.
+//       from '../../util/states';                                  -> `states.*` (util/states.swift).
 //   import { AnimationOption, ECElement, RoamPayload } from '../../util/types';  -> util/types.swift (type-only).
 //   import tokens from '../../visual/tokens';
-//       -> visual/tokens.ts IS ported (visual/tokens.swift). `tokens.color.neutral99` (='#000') and
-//          `tokens.color.neutral00` (='#fff') are still inlined as their upstream literals below.
+//       -> visual/tokens.swift; the two colors used here are inlined below.
 //   import { createIsInSelfByPointerCheckerEl, createViewCoordSysSimply, isRoamPayloadHasZoom,
 //            updateRoamControllerSimply } from '../../component/helper/roamHelper';
-//       -> note: the VIEW-GROUP slice of roamHelper is ported (component/helper/roamHelperViewGroup.swift),
-//          including `createViewCoordSysSimply` (called verbatim by _updateViewCoordSys),
-//          `createIsInSelfByPointerCheckerEl` → `viewGroupRoamPointerRect` and
-//          `updateRoamControllerSimply` → `updateViewGroupRoamControllerSimply`.
+//       -> component/helper/roamHelper.swift.
 
-// `tokens.color.*` (visual/tokens.ts, ported) — inlined here as the upstream literal values
-//   (neutral99='#000', neutral00='#fff'), semantically equivalent to the token lookup.
+// The literal values of `tokens.color.neutral99` and `tokens.color.neutral00` (visual/tokens.ts).
 private let tokens_color_neutral99 = "#000"
 private let tokens_color_neutral00 = "#fff"
 
 // upstream:
 //   type TreeSymbol = SymbolClz & { __edge; __radialOldRawX; __radialOldRawY; __radialRawX; __radialRawY;
 //     __oldX; __oldY };
-// SymbolClz (upstream chart/helper/Symbol) IS ported as `Symbol`, including the TreeSymbol
-//   extension fields used here.
+// `Symbol` has the TreeSymbol extension fields.
 
 // upstream: class TreeEdgeShape { parentPoint; childPoints; orient; forkPosition; }
 //   Conforms to `PathShape`; parent/child point arrays are exposed to keyed animation.
@@ -193,7 +183,7 @@ final class TreePath: Path {
 }
 
 // upstream: class TreeView extends ChartView
-open class TreeView: ChartView {
+open class TreeView: ChartView, RoamHostView {
 
     // upstream: static readonly type = SERIES_TYPE_TREE;  /  readonly type = SERIES_TYPE_TREE;
     public static let treeType = SERIES_TYPE_TREE
@@ -205,8 +195,9 @@ open class TreeView: ChartView {
     // upstream: private _mainGroup = new graphic.Group();
     private let _mainGroup = Group()
 
-    // private _controller: RoamController;  — RoamController IS ported
-    //   (component/helper/RoamController.swift) but roam is not wired in this view (deferred).
+    // upstream: private _controller: RoamController;
+    // nil without a zr, that is, for a chart that is rendered without a view.
+    private var _controller: RoamController?
 
     // upstream: private _data: SeriesData<TreeSeriesModel>;
     private var _data: SeriesData?
@@ -214,8 +205,8 @@ open class TreeView: ChartView {
     // PORT: upstream routes the node symbols through `SymbolClz` instances managed directly by
     //   `data.diff(oldData)`. The port delegates that to the shared `SymbolDraw` (chart/helper/SymbolDraw) —
     //   like GraphView/ScatterView — which owns its OWN internal `_data` diff. It must therefore be RETAINED
-    //   across renders (a fresh SymbolDraw per render would see `oldData == nil` every time and treat every
-    //   node as an `.add`, replaying the enter scale-in — the reset-on-update bug). Reused like ScatterView.
+    //   across renders: a fresh SymbolDraw per render would see `oldData == nil` every time and treat every
+    //   node as an `.add`, replaying the enter scale-in.
     private var _symbolDraw: SymbolDraw?
 
     // upstream: private _min: number[];  /  private _max: number[];
@@ -233,7 +224,7 @@ open class TreeView: ChartView {
     // upstream: init(ecModel, api) { this._controller = new RoamController(api.getZr());
     //   this.group.add(this._mainGroup); this._firstRender = true; }
     open override func init_(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // TODO: RoamController deferred (see the `_controller` note above).
+        self._controller = api.getZr().map { RoamController($0) }
         _ = self.group.add(self._mainGroup)
         self._firstRender = true
     }
@@ -259,64 +250,45 @@ open class TreeView: ChartView {
         // const layout = seriesModel.get('layout');
         let layout = (seriesModel.get("layout", false) as? String) ?? "orthogonal"
 
-        // L3 Roam: capture the base (roam-free) placement; the roam transform is applied on top of it at
-        //   the END of render (viewGroupRoamApplyStateToGroup). Identity roam state → group.x = baseX etc.
-        let baseX: Double
-        let baseY: Double
         if layout == "radial" {
-            baseX = layoutInfo.x + layoutInfo.width / 2
-            baseY = layoutInfo.y + layoutInfo.height / 2
+            group.x = layoutInfo.x + layoutInfo.width / 2
+            group.y = layoutInfo.y + layoutInfo.height / 2
         }
         else {
-            baseX = layoutInfo.x
-            baseY = layoutInfo.y
+            group.x = layoutInfo.x
+            group.y = layoutInfo.y
         }
-        group.x = baseX
-        group.y = baseY
 
-        // this._updateViewCoordSys(seriesModel, api);
-        //   The upstream `View` VIEW_COORD_SYS placement: builds the own coord sys over the node bounding box
-        //   (`seriesModel.coordinateSystem`, which `TreeSeries.__ownRoamView()` hands to the roam modules) and
-        //   applies its OVERALL trans to `this.group` via `applyViewCoordSysTransToElement`.
-        //   the ROAM pan/zoom itself is NOT driven through this coord sys in the port — the
-        //   authorized view-group deviation (roamHelperViewGroup.swift) transforms `_mainGroup` directly at
-        //   the END of render (see viewGroupRoamApplyStateToGroup below). To keep the two frames of reference
-        //   from composing, `_updateViewCoordSys` explicitly resets the coord sys' roam option to neutral
-        //   (see the note there) — dataRect == viewRect, zoom 1 — so the trans applied to `self.group`
-        //   is the identity unconditionally, i.e. placement-neutral; the call exists so the coord sys (and
-        //   its sync-back element) is present and correct for `TreeSeries.__ownRoamView()` / `treeRoam`.
         self._updateViewCoordSys(seriesModel, api)
 
-        // updateRoamControllerSimply(seriesModel, api, this._controller, ...);  — the controller is wired
-        //   live by EChartsView._setupTreeRoam (the TreeView is zr-less); the roam STATE it accumulates
-        //   is re-applied to the group below.
+        if let controller = self._controller {
+            updateRoamControllerSimply(
+                seriesModel,
+                api,
+                controller,
+                createIsInSelfByPointerCheckerEl(self.group),
+                nil
+            )
+        }
 
         // ------------------------------------------------------------------------------------------
         // NODE SYMBOLS routed through the shared SymbolDraw (chart/helper/SymbolDraw), mirroring the
         //   port's GraphView. Upstream TreeView manages `SymbolClz` instances directly through
         //   `data.diff(oldData)`; the port delegates the node-symbol lifecycle to SymbolDraw (colour,
         //   node label, emphasis hover-scale, symbolRotate/offset, entrance scale-in) — the same helper
-        //   scatter/line/graph use — and keeps the tree EDGES (links) drawn inline (LineDraw not ported).
+        //   scatter/line/graph use — and keeps the tree EDGES (links) drawn inline.
         //
         // The SymbolDraw and each Symbol-owned edge are RETAINED across renders (see `_symbolDraw`
         //   fields): SymbolDraw's own `data.diff(oldData)` then routes a merge-mode refresh through its
         //   UPDATE path (reuse the node Symbol + `updateProps` its x/y) instead of rebuilding every node and
-        //   replaying the entrance scale-in. This is the reset-on-update fix (cf. ScatterView's retained
-        //   `_symbolDraw` and the GaugeView reset fix). The group is NOT wiped each render.
-        //   TODO: node/link roam-scale + radial label rotation remain DEFERRED.
+        //   replaying the entrance scale-in. The group is NOT wiped each render.
         // ------------------------------------------------------------------------------------------
-
-        // Symbol-visual stages populate the symbol / symbolSize / symbolRotate / symbolOffset /
-        //   symbolKeepAspect data + item visuals SymbolDraw reads (TreeSeries.hasSymbolVisual = true).
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel)
 
         // upstream `symbolEl = new SymbolClz(data, dataIndex, null, { symbolInnerColor, useNameLabel: true })`:
         //   route the node symbols through SymbolDraw with a ctor that sets `useNameLabel: true` so each
         //   node label's default text is the node NAME (not the value-derived getDefaultLabel).
-        //   `symbolInnerColor` (the hollow inner fill for collapsed nodes) IS modelled by the shared
-        //   Symbol (SymbolOpts.symbolInnerColor → ec.setColor), but SymbolDraw builds its own opts without
-        //   it; it is re-applied per node in decorateNode (see the setColor block there).
+        //   `symbolInnerColor` (the hollow inner fill for collapsed nodes) differs per node and is applied
+        //   in decorateNode (see the setColor block there).
         let treeSymbolCtor: SymbolLikeCtor = { data, idx, scope, opts in
             var o = opts ?? SymbolOpts()
             o.useNameLabel = true
@@ -324,7 +296,7 @@ open class TreeView: ChartView {
         }
         // Retain ONE SymbolDraw across renders; add its group to `_mainGroup` exactly once. On the first
         //   render its internal `_data` is nil → all-`.add` (entrance); on refresh it diffs → `.update`
-        //   (reuse + tween) / `.remove` (collapse). This is the crux of the reset fix.
+        //   (reuse + tween) / `.remove` (collapse).
         let symbolDraw = self._symbolDraw ?? SymbolDraw(treeSymbolCtor)
         if self._symbolDraw == nil {
             self._symbolDraw = symbolDraw
@@ -403,9 +375,9 @@ open class TreeView: ChartView {
         var opt = SymbolDrawUpdateOpt()
         // Same bag the ctor closure applies, so `useNameLabel` survives the `.update()` diff branch too —
         //   upstream hands the identical opts to `new SymbolClz(...)` (TreeView.ts:357) and to
-        //   `symbolEl.updateData(...)` (:365). Without it a re-render (e.g. a legend toggle) silently
-        //   relabelled every node with its value, and internal nodes — which have none — lost their label.
+        //   `symbolEl.updateData(...)` (:365).
         opt.symbolOpts = SymbolOpts(useNameLabel: true)
+        opt.keepsNodeOfAnySymbol = true
         // The node layout is a `{ x, y, rawX, rawY }` bag (treeLayout → setItemLayout); feed SymbolDraw
         //   the group-local `[x, y]` pixel point (nil skips the node — SymbolDraw's symbolNeedsDraw gate).
         opt.getSymbolPoint = { i in
@@ -457,8 +429,7 @@ open class TreeView: ChartView {
             }
         }
 
-        // this._updateNodeAndLinkScale(seriesModel);
-        //   TODO: setSymbolScale / calcCompensationScaleToPreserveNodeSize (roam) not ported.
+        self._updateNodeAndLinkScale(seriesModel)
 
         // if (seriesModel.get('expandAndCollapse') === true) {
         //     data.eachItemGraphicEl(function (el, dataIndex) {
@@ -476,9 +447,7 @@ open class TreeView: ChartView {
         if (seriesModel.get("expandAndCollapse", true) as? Bool) == true {
             let seriesId = seriesModel.id
             data.eachItemGraphicEl { el, dataIndex in
-                // upstream `el.off('click').on('click', ...)` — node Symbols are now REUSED across renders,
-                //   so clear any handler bound on a previous render before re-binding (otherwise the click
-                //   would dispatch `treeExpandAndCollapse` once per accumulated render).
+                // node Symbols are REUSED across renders, so clear the handler of the previous render first.
                 _ = el.off("click")
                 _ = el.on("click", { _, _ in
                     var p = Payload(type: "treeExpandAndCollapse")
@@ -492,11 +461,6 @@ open class TreeView: ChartView {
 
         self._data = data
 
-        // L3 Roam: re-apply the accumulated roam transform to the main group (upstream applies center/zoom
-        //   through the View coord sys; the port transforms the group directly — see roamHelperViewGroup).
-        //   On first render / roam off, the state is identity → the placement above is left exactly as-is.
-        viewGroupRoamApplyStateToGroup(seriesModel, group, baseX, baseY)
-
         // this._firstRender = false;
         //   the two early `guard` bail-outs above (no `data.tree` / no `layoutInfo` — both
         //   non-null upstream) skip this on purpose: nothing was placed, so the NEXT render is still the
@@ -504,14 +468,23 @@ open class TreeView: ChartView {
         self._firstRender = false
     }
 
-    // L3 Roam: the pointer-check element (upstream `createIsInSelfByPointerCheckerEl(this.group)`).
-    func roamPointerCheckerGroup() -> Group { return self.group }
+    // upstream: __updateOnOwnRoam(payload: RoamPayload, seriesModel: TreeSeriesModel, api: ExtensionAPI): void
+    public func __updateOnOwnRoam(
+        _ payload: RoamPayload, _ componentOrSeries: ComponentModel, _ api: ExtensionAPI
+    ) {
+        guard let seriesModel = componentOrSeries as? TreeSeriesModel,
+              let ownCoordSys = seriesModel.__ownRoamView() else { return }
+        applyViewCoordSysTransToElement(
+            self.group,
+            VIEW_COORD_SYS_TRANS_OVERALL,
+            ownCoordSys,
+            nil
+        )
 
-    // L3 Roam (test hook): the main group carrying the roam transform (position + scale).
-    var _mainGroupForTest: Group { return self._mainGroup }
-
-    // upstream: __updateOnOwnRoam(payload, seriesModel, api)  — the port re-renders via the full update()
-    //   the `treeRoam` action triggers (see roamHelperViewGroup.swift DEVIATION note); no partial path.
+        if isRoamPayloadHasZoom(payload) {
+            self._updateNodeAndLinkScale(seriesModel)
+        }
+    }
 
     // upstream: private _updateViewCoordSys(seriesModel: TreeSeriesModel, api: ExtensionAPI) {
     //     const data = seriesModel.getData();
@@ -579,17 +552,6 @@ open class TreeView: ChartView {
             seriesModel, api,
             min[0], min[1], max[0] - min[0], max[1] - min[1]
         )
-        // note (deviation): the roam pan/zoom of this view lives OUTSIDE the coord sys — it is applied
-        //   to `_mainGroup` by viewGroupRoamApplyStateToGroup (roamHelperViewGroup.swift) in zr SCREEN-pixel
-        //   units. `createViewCoordSysSimply` faithfully seeds the coord sys from the series' `center` /
-        //   `zoom` / `scaleLimit` options, which would compose a SECOND (differently-anchored) transform onto
-        //   `self.group` — the parent of `_mainGroup` — making the RoamController's screen-space dx/dy and
-        //   originX/originY disagree with the space they are applied in. So the roam option is reset to
-        //   neutral here (center nil, zoom 1, no limit), which makes the OVERALL trans applied below the
-        //   identity unconditionally and keeps this call placement-neutral.
-        //   TODO: honour `series.center` / `series.zoom` by seeding ViewGroupRoamState from them once
-        //   (as roamHelperGeo does) rather than through the coord sys.
-        viewCoordSysSetRoamOption(ownCoordSys, nil, 1, nil)
         seriesModel.coordinateSystem = ownCoordSys
 
         applyViewCoordSysTransToElement(
@@ -603,7 +565,16 @@ open class TreeView: ChartView {
         self._max = max
     }
 
-    // upstream: _updateNodeAndLinkScale(seriesModel)  — note: setSymbolScale (roam) DEFERRED.
+    // upstream: _updateNodeAndLinkScale(seriesModel: TreeSeriesModel)
+    private func _updateNodeAndLinkScale(_ seriesModel: TreeSeriesModel) {
+        guard let ownCoordSys = seriesModel.__ownRoamView() else { return }
+        let data = seriesModel.getData()
+        let nodeScale = calcCompensationScaleToPreserveNodeSize(ownCoordSys, seriesModel)
+
+        data.eachItemGraphicEl { el, _ in
+            (el as? Symbol)?.setSymbolScale(nodeScale)
+        }
+    }
 
     private func removeTreeNode(
         _ data: SeriesData,
@@ -621,6 +592,13 @@ open class TreeView: ChartView {
         if let easing = seriesModel.get("animationEasingUpdate", false) as? String {
             removeAnimation.easing = .named(easing)
         }
+
+        // upstream removes the edges after the symbol. Without animation the symbol is gone at once, the edges
+        // are then not found, and stay on the canvas.
+        for child in node.children {
+            removeTreeNodeEdge(child, data, edgeGroup, seriesModel, removeAnimation)
+        }
+        removeTreeNodeEdge(node, data, edgeGroup, seriesModel, removeAnimation)
 
         removeElement(
             symbolEl,
@@ -640,11 +618,6 @@ open class TreeView: ChartView {
             data.hostModel as? TreeSeriesModel,
             SymbolFadeOutOpt(fadeLabel: true, animation: removeAnimation)
         )
-
-        for child in node.children {
-            removeTreeNodeEdge(child, data, edgeGroup, seriesModel, removeAnimation)
-        }
-        removeTreeNodeEdge(node, data, edgeGroup, seriesModel, removeAnimation)
     }
 
     private func removeTreeNodeEdge(
@@ -665,6 +638,10 @@ open class TreeView: ChartView {
         guard let edge else { return }
 
         let edgeShape = (seriesModel.get("edgeShape", false) as? String) ?? "curve"
+        guard isEdge(edge, ofShape: edgeShape) else {
+            _ = group.remove(edge)
+            return
+        }
         let layout = (seriesModel.get("layout", false) as? String) ?? "orthogonal"
         let orient = seriesModel.getOrient()
         let curvature = treeToDouble(seriesModel.get(["lineStyle", "curveness"], false))
@@ -700,11 +677,13 @@ open class TreeView: ChartView {
 
     // upstream: dispose() { this._controller && this._controller.dispose(); }
     open override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // TODO: RoamController.dispose DEFERRED (roam not wired into this view).
+        self._controller?.dispose()
     }
 
     // upstream: remove() { this._mainGroup.removeAll(); this._data = null; }
     open override func remove(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
+        // not in upstream, where a series that the legend hides still takes the gestures.
+        self._controller?.disable()
         _ = self._mainGroup.removeAll()
         self._data = nil
         // The retained node-symbol draw and Symbol-owned edges were just detached by removeAll — drop it so the
@@ -790,23 +769,22 @@ private func decorateNode(
     //   `symbolInnerColor` is the inner fill of an empty-brush (hollow) symbol — the node's OWN colour when
     //   it is a COLLAPSED internal node (isExpand === false && children.length !== 0), else neutral00 (the
     //   hollow white centre). Upstream passes it to the SymbolClz ctor/updateData opts, which run
-    //   `ec.setColor(visualColor, symbolInnerColor)`. The shared SymbolDraw creates its own opts without the
+    //   `ec.setColor(visualColor, symbolInnerColor)`. SymbolDraw gives all nodes the same opts, without the
     //   inner colour, so re-apply it here (runs on both the add and update passes, so an expand/collapse
     //   toggle repaints the marker). Mirror Symbol's guard: only when the node has a visual fill.
     if let symbolPath = symbolPath, let ec = symbolPath as? ECSymbol,
-       let visualColor = treeVisualFill(node.getVisual("style")) {
+       let visualColor = zrPaintFromStyleValue((node.getVisual("style") as? [String: Any])?["fill"]) {
         let symbolInnerColor: ZRenderKit.ZRColor = (node.isExpand == false && !node.children.isEmpty)
-            ? .string(visualColor)
+            ? visualColor
             : .string(tokens_color_neutral00)
-        ec.setColor(.string(visualColor), symbolInnerColor)
+        ec.setColor(visualColor, symbolInnerColor)
     }
 
-    // Tree's outward label side + (radial) label rotation. For the ORTHOGONAL port the side is chosen per
-    //   orientation — internal nodes label on the inner side, leaves on the outer. For the RADIAL layout,
-    //   upstream (TreeView.ts:389-444) computes a per-node angle `rad`/`isLeft` and rotates the label to
-    //   point radially outward (position left/right + rotation -rad + origin 'center' + verticalAlign
-    //   'middle'). The shared Symbol already built the label (stamping `outsideFill`), so mutate the existing
-    //   textConfig in place (upstream `setTextConfig` field-merges) rather than replacing it wholesale.
+    // For the RADIAL layout, upstream (TreeView.ts:389-444) computes a per-node angle `rad`/`isLeft` and
+    //   rotates the label to point radially outward (position left/right + rotation -rad + origin 'center' +
+    //   verticalAlign 'middle'). The shared Symbol already built the label (stamping `outsideFill`), so mutate
+    //   the existing textConfig in place (upstream `setTextConfig` field-merges) rather than replacing it
+    //   wholesale. The orthogonal layout leaves the label where the symbol puts it.
     if let symbolPath = symbolPath {
         let treeLayout = (seriesModel.get("layout", false) as? String) ?? "orthogonal"
         if treeLayout == "radial" {
@@ -849,7 +827,7 @@ private func decorateNode(
                 if let textContent = symbolPath.getTextContent() {
                     let pinned = normalLabelModel.get("position")
                     if symbolPath.textConfig == nil { symbolPath.textConfig = ElementTextConfig() }
-                    symbolPath.textConfig?.position = pinned ?? textPosition
+                    symbolPath.textConfig?.position = number.jsTruthy(pinned) ? pinned : textPosition
                     // rotation: rotate == null ? -rad : rotate * (PI/180)
                     if let rotateRaw = rotateRaw, !(rotateRaw is NSNull) {
                         symbolPath.textConfig?.rotation = treeToDouble(rotateRaw) * (Double.pi / 180)
@@ -863,22 +841,9 @@ private func decorateNode(
                 }
             }
         }
-        else {
-            // Orthogonal tree label side (port deviation): internal nodes inner, leaves outer. Only touch it
-            //   when a label was actually created (normal `show != false`); respect a model-pinned position.
-            let treeOrient = seriesModel.getOrient()
-            let textPosition = treeLabelPosition(treeOrient, isLeaf: node.children.isEmpty)
-            let labelModels = labelStyle.getLabelStatesModels(itemModel)
-            if let normalModel = labelModels[.normal],
-               (normalModel.getShallow("show") as? Bool) != false {
-                let pinned = normalModel.get("position")
-                if symbolPath.textConfig == nil { symbolPath.textConfig = ElementTextConfig() }
-                symbolPath.textConfig?.position = pinned ?? textPosition
-            }
-        }
     }
 
-    // Phase 45: `emphasis.focus:'relative'|'ancestor'|'descendant'` (upstream TreeView.ts:447-456).
+    // `emphasis.focus:'relative'|'ancestor'|'descendant'` (upstream TreeView.ts:447-456).
     //   Overwrite the node symbol's `ecData.focus` (Symbol.toggleHoverEmphasis stored the RAW focus on the
     //   Symbol group) with the topology index SET (ancestors and/or descendants — all node dataIndices), so
     //   hovering the node keeps that lineage bright and blurs the rest. The value is a plain `[Int]` (the
@@ -897,26 +862,29 @@ private func decorateNode(
         sourceLayout, targetLayout, group
     )
 
-    // Phase 48: `symbolEl.__edge` blur propagation (upstream TreeView.ts:464-477). Tree edges are anonymous
+    // `symbolEl.__edge` blur propagation (upstream TreeView.ts:464-477). Tree edges are anonymous
     //   children (not in edge-data), so they are blurred by the blurSeries group-traverse but never
     //   un-blurred by the focus index set. Mirror upstream: when the node symbol's hover state changes to a
     //   NON-blur state (emphasis/normal), forward it to the edge — UNLESS the parent node is itself blurred
     //   (so an edge into a blurred subtree stays dim). This makes an in-lineage edge brighten with its node
-    //   under `focus:'ancestor'|'descendant'|'relative'`. The hook is placed on the Symbol's `item` Path (so
-    //   it fires when `leaveBlur`/`singleEnterBlur` traverses the Symbol group down onto that child).
-    if let edgeEl = edgeEl, let symbolPath = symbolPath {
-        states.getHighDownInner(symbolPath).onHoverStateChange = { [weak edgeEl] toState in
-            guard let edgeEl = edgeEl, toState != .blur else { return }
+    //   under `focus:'ancestor'|'descendant'|'relative'`.
+    if let edgeEl = edgeEl {
+        // note (ownership, PORTING §17): weak. `data` owns the symbol (as the item's graphic element) and the node.
+        states.getHighDownInner(symbolEl).onHoverStateChange = { [weak edgeEl, weak node, weak data] toState in
+            guard let edgeEl = edgeEl, let node = node, let data = data, toState != .blur else { return }
             let parentEl = node.parentNode.flatMap { data.getItemGraphicEl($0.dataIndex) }
             let parentBlurred = parentEl.map { states.getHighDownInner($0).hoverState == states.HOVER_STATE_BLUR } ?? false
             if !parentBlurred {
-                // toState is emphasis or normal → clear the edge's blur so it follows its node.
-                states.leaveBlur(edgeEl)
+                states.setStatesFlag(edgeEl, toState)
             }
         }
     }
 
     return edgeEl
+}
+
+private func isEdge(_ edge: Path, ofShape edgeShape: String) -> Bool {
+    return edgeShape == "polyline" ? edge is TreePath : edge is BezierCurve
 }
 
 // upstream: function drawEdge(seriesModel, node, virtualRoot, symbolEl, sourceOldLayout,
@@ -947,6 +915,12 @@ private func drawEdge(
     let lineStyle = (itemModel?.getModel("lineStyle").getLineStyle()) ?? [:]
 
     var edge = symbolEl.__edge
+    // not in upstream, which goes on with the old element after `edgeShape` has changed.
+    if let old = edge, !isEdge(old, ofShape: edgeShape) {
+        _ = group.remove(old)
+        symbolEl.__edge = nil
+        edge = nil
+    }
     // curve edge from node -> parent
     // polyline edge from node -> children
     if edgeShape == "curve" {
@@ -1031,10 +1005,10 @@ private func drawEdge(
         edge.useStyle(treeEdgeStyle(lineStyle))
         // `useStyle` runs createStyle, which lays the style over DEFAULT_PATH_STYLE (fill '#000') and
         // SKIPS the nil `fill` — so the intended `fill: null` is dropped and the edge curve/fork fills
-        // solid black (visual-parity trap class 1). Clear it directly to keep edges as thin strokes.
+        // solid black. Clear it directly to keep edges as thin strokes.
         edge.pathStyle.fill = nil
 
-        // Phase 45: attach the emphasis-state lineStyle (upstream TreeView.ts drawEdge
+        // Attach the emphasis-state lineStyle (upstream TreeView.ts drawEdge
         //   setStatesStylesFromModel(edge, itemModel, 'lineStyle')). The edge is not itself a highDown
         //   dispatcher (tree edges are anonymous children, not in edge-data), so this state takes effect
         //   via the node symbol's blur-propagation hook (see decorateNode's onHoverStateChange forwarder).
@@ -1128,7 +1102,7 @@ func getEdgeShape(
 
 // export default TreeView;  -> `open class TreeView` above.
 
-// ---- STATIC-port helpers (not upstream functions) --------------------------------------------------
+// ---- helpers (not upstream functions) --------------------------------------------------------------
 
 // `graphic.updateProps(edge, { shape: getEdgeShape(...) })` passes an object literal as the shape target;
 //   the port's Animator interpolates a `["shape": [scalarKey: Double]]` bag (each key routed through
@@ -1148,9 +1122,7 @@ private func treeEdgeShapeDict(_ shape: TreeEdgeShape) -> [String: Any] {
     ["parentPoint": shape.parentPoint, "childPoints": shape.childPoints]
 }
 
-// Reads the `{ x, y, rawX, rawY }` layout bag stored by treeLayout (setItemLayout) into a
-//   TreeNodeLayout. Returns nil when there is no layout (upstream `getLayout() == null`).
-// Phase 45: resolve a tree node `emphasis.focus` string to its lineage index set (upstream
+// Resolve a tree node `emphasis.focus` string to its lineage index set (upstream
 //   TreeView.ts:447-456). 'relative' = ancestors ∪ descendants, 'ancestor' / 'descendant' = one side.
 //   Non-topology focus ('self'/'series'/indices/nil) passes through unchanged.
 private func treeResolveFocus(_ focus: InnerFocus?, _ node: TreeNode) -> InnerFocus? {
@@ -1162,6 +1134,8 @@ private func treeResolveFocus(_ focus: InnerFocus?, _ node: TreeNode) -> InnerFo
     }
 }
 
+// Reads the `{ x, y, rawX, rawY }` layout bag stored by treeLayout (setItemLayout) into a
+//   TreeNodeLayout. Returns nil when there is no layout (upstream `getLayout() == null`).
 private func treeNodeLayout(_ v: Any?) -> TreeNodeLayout? {
     guard let d = v as? [String: Any] else { return nil }
     return TreeNodeLayout(
@@ -1170,15 +1144,6 @@ private func treeNodeLayout(_ v: Any?) -> TreeNodeLayout? {
         rawX: (d["rawX"] as? Double) ?? Double.nan,
         rawY: (d["rawY"] as? Double) ?? Double.nan
     )
-}
-
-// `const visualColor = (node.getVisual('style') as PathStyleProps).fill`. The item visual 'style'
-//   bag stores paint as an EChartsKit `ZRColor.color` or a raw String (same bridge as FunnelView).
-private func treeVisualFill(_ style: Any?) -> String? {
-    guard let d = style as? [String: Any] else { return nil }
-    if let str = d["fill"] as? String { return str }
-    if let zr = d["fill"] as? EChartsKit.ZRColor, case let .color(str) = zr { return str }
-    return nil
 }
 
 // `zrUtil.defaults({ strokeNoScale: true, fill: null }, lineStyle)` → a PathStyleProps built from the
@@ -1191,20 +1156,6 @@ private func treeEdgeStyle(_ lineStyle: [String: Any]) -> PathStyleProps {
     return s
 }
 
-// The tree label's outward side, per series orientation (upstream chooses 'left'/'right' for the
-//   horizontal orthogonal tree; TreeView.ts:429). Internal nodes (with children) label on the inner
-//   side pointing back toward the root; leaves label on the outer side. Vertical orients map onto
-//   top/bottom analogously.
-private func treeLabelPosition(_ orient: String?, isLeaf: Bool) -> String {
-    switch orient {
-    case "RL": return isLeaf ? "left" : "right"
-    case "TB", "vertical": return isLeaf ? "bottom" : "top"
-    case "BT": return isLeaf ? "top" : "bottom"
-    // "LR" / "horizontal" / nil (default) → the common horizontal tree.
-    default: return isLeaf ? "right" : "left"
-    }
-}
-
 // JS `x || 0` for a Double (0 / NaN are falsy → fall back to `d`).
 private func treeNumOr(_ v: Double, _ d: Double) -> Double {
     return (v != 0 && !v.isNaN) ? v : d
@@ -1212,8 +1163,5 @@ private func treeNumOr(_ v: Double, _ d: Double) -> Double {
 
 // `store.get(...)`-style numeric coercion for a dynamic option value (curveness).
 private func treeToDouble(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return 0
+    return number.optionNumber(v) ?? 0
 }

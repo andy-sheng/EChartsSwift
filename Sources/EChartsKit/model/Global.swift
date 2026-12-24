@@ -40,25 +40,20 @@ import ZRenderKit
 //     each, filter, isArray, isObject, isString,
 //     createHashMap, assert, clone, merge, extend, mixin, HashMap, isFunction
 // } from 'zrender/src/core/util';                       -> ZRenderKit `util` (createHashMap/HashMap are the
-//                                                          EChartsKit shim in util/model.swift; see note)
-// import * as modelUtil from '../util/model';           -> EChartsKit `model` namespace (util/model.swift)
+//                                                          EChartsKit shim in util/modelUtil.swift)
+// import * as modelUtil from '../util/model';           -> EChartsKit `model` namespace (util/modelUtil.swift)
 // import Model from './Model';                           -> Model (sibling model/Model.swift)
 // import ComponentModel, {ComponentModelConstructor} from './Component'; -> ComponentModel (sibling model/Component.swift)
 // import globalDefault from './globalDefault';           -> globalDefault (sibling model/globalDefault.swift; `globalDefault.option`)
 // import {resetSourceDefaulter} from '../data/helper/sourceHelper';       -> sourceHelper.resetSourceDefaulter
 // import SeriesModel from './Series';                     -> SeriesModel (sibling model/Series.swift)
 // import { ... } from '../util/types';                    -> EChartsKit util/types.swift (same module)
-// import OptionManager from './OptionManager';            -> `OptionManager` (ported, model/OptionManager.swift)
-// import Scheduler from '../core/Scheduler';              -> `Scheduler` (ported, core/Scheduler.swift)
+// import OptionManager from './OptionManager';            -> `OptionManager` (model/OptionManager.swift)
+// import Scheduler from '../core/Scheduler';              -> `Scheduler` (core/Scheduler.swift)
 // import { concatInternalOptions } from './internalComponentCreator';     -> concatInternalOptions (free func, model/internalComponentCreator.swift)
-// import { LocaleOption } from '../core/locale';          -> core/locale.swift (ported); `Model<LocaleOption>` modeled as `Model`
+// import { LocaleOption } from '../core/locale';          -> core/locale.swift; `Model<LocaleOption>` modeled as `Model`
 // import {PaletteMixin} from './mixin/palette';           -> PaletteMixin (protocol + extension, model/mixin/palette.swift)
 // import { error, warn } from '../util/log';              -> log.error / log.warn (util/log.swift)
-
-// OptionManager: the real `final class OptionManager` is ported in the sibling model/OptionManager.swift.
-
-// core/Scheduler.ts — the real `final class Scheduler` is ported in core/Scheduler.swift (same
-//   module). `GlobalModelSetOptionOpts.scheduler` references it directly.
 
 public struct GlobalModelSetOptionOpts {
     // upstream: replaceMerge: ComponentMainType | ComponentMainType[]
@@ -160,8 +155,7 @@ private func checkMissingComponents(_ option: ECUnitOption) {
 // PORT (CONVENTIONS §2): the generic `Opt = ECUnitOption` is dropped (the dynamic option tree is the
 //   `[String: Any]` bag; keyed access casts). `GlobalModel` is the real parsed/merged option tree —
 //   an `open class` (reference type). It conforms to `PaletteMixin` (upstream `mixin(GlobalModel,
-//   PaletteMixin)`; see the bottom of the file). It replaces the forward-reference placeholder
-//   `protocol GlobalModel` that previously lived in util/types.swift.
+//   PaletteMixin)`; see the bottom of the file).
 open class GlobalModel: Model, PaletteMixin {
     // @readonly
     // upstream re-declares `option: ECUnitOption`. Swift can not re-type an inherited stored property;
@@ -338,6 +332,9 @@ open class GlobalModel: Model, PaletteMixin {
         _ newOption: ECUnitOption,
         _ opt: InnerSetOptionOpts?
     ) {
+        // upstream works on the shared `this.option` object, so what is merged first is visible to
+        //   the components created later (they read `animation`, `color`, ... in `init`). The option is a
+        //   value here: this copy is written back to `self.option` before any component model runs.
         var option = (self.option as? [String: Any]) ?? [:]
         let componentsMap = self._componentsMap!
         let componentsCount = self._componentsCount!
@@ -352,25 +349,37 @@ open class GlobalModel: Model, PaletteMixin {
         // JS object key order is not preserved by Swift dictionaries; `newCmptTypes` order
         //   may differ (topologicalTravel re-sorts by dependency, so the final order is unaffected).
         for (mainType, componentOption) in newOption {
-            if isNullish(componentOption) {
+            if util.isNull(componentOption) {
                 continue
             }
 
             if !ComponentModel.hasClass(mainType) {
                 // globalSettingTask.dirty();
                 // option[mainType] = option[mainType] == null ? clone(componentOption) : merge(option[mainType], componentOption, true);
-                if isNullish(option[mainType]) {
+                if util.isNull(option[mainType]) {
                     option[mainType] = util.clone(componentOption) as Any
                 }
                 else if var tgt = option[mainType] as? [String: Any], let src = componentOption as? [String: Any] {
                     util.merge(&tgt, src, true)
                     option[mainType] = tgt
                 }
+                else if var tgt = option[mainType] as? [Any?], let src = componentOption as? [Any?] {
+                    // upstream `merge` treats an array at this level as an object with the keys 0, 1, ...
+                    for (i, item) in src.enumerated() {
+                        if i >= tgt.count {
+                            tgt.append(util.clone(item))
+                        }
+                        else if var tgtItem = tgt[i] as? [String: Any], let srcItem = item as? [String: Any] {
+                            util.merge(&tgtItem, srcItem, true)
+                            tgt[i] = tgtItem
+                        }
+                        else {
+                            tgt[i] = util.clone(item)
+                        }
+                    }
+                    option[mainType] = tgt
+                }
                 else {
-                    // upstream `merge(option[mainType], componentOption, true)` also merges
-                    //   arrays/primitives; the ported `util.merge` handles only dicts. For the non-dict
-                    //   case with overwrite == true the merge result IS the (cloned) source, so this is
-                    //   semantically equivalent.
                     option[mainType] = util.clone(componentOption) as Any
                 }
             }
@@ -378,6 +387,15 @@ open class GlobalModel: Model, PaletteMixin {
                 newCmptTypes.append(mainType)
                 newCmptTypeMap.set(mainType, true)
             }
+        }
+
+        self.option = option
+
+        // Sets `option[mainType]` of the live option.
+        func setOptionInMainType(_ mainType: ComponentMainType, _ value: Any) {
+            var option = (self.option as? [String: Any]) ?? [:]
+            option[mainType] = value
+            self.option = option
         }
 
         if let replaceMergeMainTypeMap = replaceMergeMainTypeMap {
@@ -394,15 +412,14 @@ open class GlobalModel: Model, PaletteMixin {
         }
 
         // upstream: function visitComponent(this: GlobalModel, mainType: ComponentMainType): void
-        //   Ported as a nested func capturing `option`/`componentsMap`/`componentsCount`/`newOption`/self.
+        //   Ported as a nested func capturing `componentsMap`/`componentsCount`/`newOption`/self.
         func visitComponent(_ mainType: ComponentMainType, _ dependencies: [ComponentMainType]) {
             // const newCmptOptionList = concatInternalOptions(this, mainType, modelUtil.normalizeToArray(newOption[mainType]));
             // PORT: `newOption[mainType]` is a dynamic option bag (`[String: Any]` / array of bags),
             //   NOT a typed `[ComponentOption]`. Upstream's `ComponentOption` IS that dynamic object;
             //   the Swift struct is a lossy typed subset, so each bag is projected into a
             //   `ComponentOption` that also carries the full bag in `.rawOption` (used below when the
-            //   option is handed to the created/merged component model). This replaces the previous
-            //   inert `normalizeToArray<ComponentOption>` (which yielded `[]` on dynamic bags).
+            //   option is handed to the created/merged component model).
             let newCmptOptionList: [ComponentOption] = concatInternalOptions(
                 self, mainType, normalizeToComponentOptionList(newOption[mainType])
             )
@@ -432,7 +449,7 @@ open class GlobalModel: Model, PaletteMixin {
             // Empty it before the travel, in order to prevent `this._componentsMap`
             // from being used in the `init`/`mergeOption`/`optionUpdated` of some
             // components, which is probably incorrect logic.
-            option[mainType] = NSNull() // option[mainType] = null
+            setOptionInMainType(mainType, NSNull()) // option[mainType] = null
             // upstream sets componentsMap[mainType] = null; the shim value type is
             //   non-optional so we clear to [] (transient — overwritten below in this func).
             componentsMap.set(mainType, [])
@@ -483,6 +500,10 @@ open class GlobalModel: Model, PaletteMixin {
                                 }
                             }
                         }
+                        // upstream leaves no hole here. Every component after the unknown one then sits
+                        //   before its `componentIndex` and `eachSeries` reads past the end of the list.
+                        optionsByMainType.append(nil)
+                        cmptsByMainType.append(nil)
                         return
                     }
 
@@ -506,7 +527,8 @@ open class GlobalModel: Model, PaletteMixin {
                     //   object directly.
                     let newCmptOptionBag = newCmptOption!.rawOption
 
-                    if componentModel != nil && sameConstructor(componentModel!, ComponentModelClass!) {
+                    if componentModel != nil && sameConstructor(componentModel!, ComponentModelClass!)
+                        && !changesAxisType(componentModel!, resultItem.keyInfo) {
                         componentModel!.name = resultItem.keyInfo!.name
                         // componentModel.settingTask && componentModel.settingTask.dirty();
                         componentModel!.mergeOption(newCmptOptionBag, self)
@@ -573,7 +595,7 @@ open class GlobalModel: Model, PaletteMixin {
                 }
             }
 
-            option[mainType] = optionsByMainType
+            setOptionInMainType(mainType, optionsByMainType)
             componentsMap.set(mainType, cmptsByMainType)
             componentsCount.set(mainType, cmptsCountByMainType)
 
@@ -594,8 +616,6 @@ open class GlobalModel: Model, PaletteMixin {
             self
         )
 
-        self.option = option
-
         // If no series declared, ensure `_seriesIndices` initialized.
         if self._seriesIndices == nil {
             reCreateSeriesIndices(self)
@@ -606,13 +626,20 @@ open class GlobalModel: Model, PaletteMixin {
      * Get option for output (cloned option and inner info removed)
      */
     open func getOption() -> ECUnitOption {
-        var option = util.clone((self.option as? [String: Any]) ?? [:])
+        var option = (self.option as? [String: Any]) ?? [:]
+        // upstream `this.option[mainType]` holds the `option` objects of the component models, so
+        //   it always has what dataZoom, legend etc. changed since the last merge. The entries are value
+        //   copies here, so the components are read from their models instead.
+        for mainType in Array(option.keys) where ComponentModel.hasClass(mainType) {
+            option[mainType] = (self._componentsMap.get(mainType) ?? []).map { $0?.option }
+        }
+        option = util.clone(option)
 
         // each(option, function (optInMainType, mainType) { ... })
         for mainType in Array(option.keys) {
             let optInMainType = option[mainType]
             if ComponentModel.hasClass(mainType) {
-                var opts: [Any?] = (model.normalizeToArray(optInMainType) as [Any]).map { $0 as Any? }
+                var opts: [Any?] = (optInMainType as? [Any?]) ?? []
                 // Inner cmpts need to be removed.
                 // Inner cmpts might not be at last since ec5.0, but still
                 // compatible for users: if inner cmpt at last, splice the returned array.
@@ -668,7 +695,7 @@ open class GlobalModel: Model, PaletteMixin {
     open func getComponent(_ mainType: ComponentMainType, _ idx: Double? = nil) -> ComponentModel? {
         let list = self._componentsMap.get(mainType)
         if let list = list {
-            let i = Int(idx ?? 0) // list[idx || 0]
+            let i = number.optionInt(idx ?? 0) ?? -1 // list[idx || 0]
             if i >= 0 && i < list.count, let cmpt = list[i] {
                 return cmpt
             }
@@ -711,7 +738,7 @@ open class GlobalModel: Model, PaletteMixin {
             // Coerce each element (Int/Double/NSNumber) to Double, honoring both scalar and array forms.
             let idxArr: [Double] = queryComponentsIndexToDoubles(index)
             util.each(idxArr) { idx, _ in
-                let i = Int(idx)
+                let i = number.optionInt(idx) ?? -1
                 if i >= 0 && i < cmpts.count, let c = cmpts[i] {
                     res.append(c)
                 }
@@ -735,19 +762,11 @@ open class GlobalModel: Model, PaletteMixin {
     // Coerce a query `index` (JS `number | number[]`) to `[Double]`, tolerating Int/NSNumber boxing.
     // Mirrors `model.normalizeToArray` but with numeric coercion so Int-literal option indices survive.
     private func queryComponentsIndexToDoubles(_ value: Any?) -> [Double] {
-        func toDouble(_ v: Any?) -> Double? {
-            switch v {
-            case let d as Double: return d
-            case let i as Int: return Double(i)
-            case let n as NSNumber: return n.doubleValue
-            default: return nil
-            }
-        }
         if value == nil { return [] }
         if let arr = value as? [Any] {
-            return arr.compactMap { toDouble($0) }
+            return arr.compactMap { number.optionNumber($0) }
         }
-        if let d = toDouble(value) {
+        if let d = number.optionNumber(value) {
             return [d]
         }
         return []
@@ -867,7 +886,7 @@ open class GlobalModel: Model, PaletteMixin {
     // upstream returns `SeriesModel` (may be undefined at runtime) -> `SeriesModel?`.
     open func getSeriesByIndex(_ seriesIndex: Double) -> SeriesModel? {
         let arr = self._componentsMap.get("series") ?? []
-        let i = Int(seriesIndex)
+        let i = number.optionInt(seriesIndex) ?? -1
         guard i >= 0 && i < arr.count else { return nil }
         return arr[i] as? SeriesModel
     }
@@ -899,11 +918,9 @@ open class GlobalModel: Model, PaletteMixin {
     }
 
     // upstream inlines `this._componentsMap.get('series')[rawSeriesIndex] as SeriesModel` in each
-    //   series iterator. Extracted here to a helper. POTENTIAL-BUG: force-cast/force-unwrap mirror the
-    //   upstream unchecked `as SeriesModel` (indices in `_seriesIndices` are always valid series);
-    //   SIGTRAPs if an index is stale/out-of-range or the component is not a SeriesModel.
-    private func rawSeries(_ rawIndex: Double) -> SeriesModel {
-        return self._componentsMap.get("series")![Int(rawIndex)]! as! SeriesModel
+    //   series iterator. Extracted here to a helper. nil for an index that is out of date.
+    private func rawSeries(_ rawIndex: Double) -> SeriesModel? {
+        return self.getSeriesByIndex(rawIndex)
     }
 
     /**
@@ -913,7 +930,7 @@ open class GlobalModel: Model, PaletteMixin {
     open func eachSeries(_ cb: (SeriesModel, Double) -> Void, _ context: Any? = nil) {
         assertSeriesInitialized(self)
         util.each(self._seriesIndices) { rawSeriesIndex, _ in
-            let series = rawSeries(rawSeriesIndex)
+            guard let series = rawSeries(rawSeriesIndex) else { return }
             cb(series, rawSeriesIndex)
         }
     }
@@ -936,7 +953,7 @@ open class GlobalModel: Model, PaletteMixin {
     open func eachSeriesByType(_ subType: ComponentSubType, _ cb: (SeriesModel, Double) -> Void, _ context: Any? = nil) {
         assertSeriesInitialized(self)
         util.each(self._seriesIndices) { rawSeriesIndex, _ in
-            let series = rawSeries(rawSeriesIndex)
+            guard let series = rawSeries(rawSeriesIndex) else { return }
             if series.subType == subType {
                 cb(series, rawSeriesIndex)
             }
@@ -969,7 +986,7 @@ open class GlobalModel: Model, PaletteMixin {
 
         var newSeriesIndices: [Double] = []
         util.each(self._seriesIndices) { seriesRawIdx, _ in
-            let series = rawSeries(seriesRawIdx)
+            guard let series = rawSeries(seriesRawIdx) else { return }
             if cb(series, seriesRawIdx) {
                 newSeriesIndices.append(seriesRawIdx)
             }
@@ -1128,11 +1145,11 @@ private func isNotTargetSeries(_ seriesModel: SeriesModel, _ payload: Payload?) 
 private func mergeTheme(_ option: inout ECUnitOption, _ theme: ThemeOption) {
     // PENDING
     // NOT use `colorLayer` in theme if option has `color`
-    let notMergeColorLayer = !isNullish(option["color"]) && isNullish(option["colorLayer"])
+    let notMergeColorLayer = !util.isNull(option["color"]) && util.isNull(option["colorLayer"])
 
     for (name, themeItem) in theme {
         if (name == "colorLayer" && notMergeColorLayer)
-            || (name == "color" && !isNullish(option["color"])) {
+            || (name == "color" && !util.isNull(option["color"])) {
             continue
         }
 
@@ -1141,7 +1158,7 @@ private func mergeTheme(_ option: inout ECUnitOption, _ theme: ThemeOption) {
         if !ComponentModel.hasClass(name) {
             if util.isObject(themeItem) { // typeof themeItem === 'object'
                 // option[name] = !option[name] ? clone(themeItem) : merge(option[name], themeItem, false);
-                if isNullish(option[name]) {
+                if util.isNull(option[name]) {
                     option[name] = util.clone(themeItem) as Any
                 }
                 else if var tgt = option[name] as? [String: Any], let src = themeItem as? [String: Any] {
@@ -1155,7 +1172,7 @@ private func mergeTheme(_ option: inout ECUnitOption, _ theme: ThemeOption) {
                 }
             }
             else {
-                if isNullish(option[name]) {
+                if util.isNull(option[name]) {
                     option[name] = themeItem
                 }
             }
@@ -1174,7 +1191,7 @@ private func queryByIdOrName(_ attr: IdOrNameAttr, _ idOrName: Any?, _ cmpts: [C
     if util.isArray(idOrName) {
         let keyMap: HashMap<Bool> = createHashMap()
         util.each(idOrName as? [Any]) { idOrNameItem, _ in
-            if !isNullish(idOrNameItem) {
+            if !util.isNull(idOrNameItem) {
                 let idName = model.convertOptionIdName(idOrNameItem, nil)
                 if idName != nil { keyMap.set(idOrNameItem, true) }
             }
@@ -1242,12 +1259,6 @@ private func normalizeSetOptionInput(_ opts: GlobalModelSetOptionOpts?) -> Inner
 // PORT-only helpers (not upstream symbols).
 // ============================================================================
 
-// `x == null` (JS null/undefined). NSNull is used to retain explicit-null values in the [String: Any]
-// option bag (see globalDefault.swift), so it counts as nullish here.
-private func isNullish(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
-}
-
 // Reads id/name off a dynamic option bag so it can be passed to `model.isComponentIdInternal`
 // (which consumes a `MappingComparable`). Not an upstream symbol.
 private func optionBagToComparable(_ any: Any?) -> ComponentOption {
@@ -1300,6 +1311,12 @@ private func optionBagToComponentOption(_ any: Any?) -> ComponentOption? {
     return co
 }
 
+// Upstream registers one class for every type of an axis ('xAxis.category', 'xAxis.value', ...), so an axis whose
+// type changes gets a new model. The port has one class for all of them.
+private func changesAxisType(_ componentModel: ComponentModel, _ keyInfo: MappingResultKeyInfo?) -> Bool {
+    return componentModel is AxisBaseModel && componentModel.subType != keyInfo?.subType
+}
+
 // `componentModel.constructor === ComponentModelClass` — metatype identity between the existing model
 // and the registered class. Not an upstream symbol (JS `===` on constructors).
 private func sameConstructor(_ model: ComponentModel, _ ctor: Constructor) -> Bool {
@@ -1326,6 +1343,11 @@ private final class ExistingComponentItem: MappingExistingItem, HasSubType {
 // directly. This tiny adapter forwards to it (empty string when the registry returns nil).
 private final class GlobalComponentModelConstructor: ComponentModelConstructor {
     static func determineSubType(_ mainType: ComponentMainType, _ option: ComponentOption) -> ComponentSubType {
+        // Upstream axisModelCreator.ts registers `getAxisType` for this, but a defaulter is only asked for a main
+        // type that has a class per sub type.
+        if ComponentModel.getClass(mainType) is AxisBaseModel.Type {
+            return getAxisType(option.rawOption ?? [:])
+        }
         return ComponentModel.determineSubType(mainType, option) ?? ""
     }
 }

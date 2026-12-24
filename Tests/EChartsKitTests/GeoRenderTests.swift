@@ -108,4 +108,63 @@ final class GeoRenderTests: XCTestCase {
             XCTAssertLessThanOrEqual(p[1], vr.y + vr.height + eps)
         }
     }
+
+    /// `projection.stream` replaces `project` for the drawing of the regions. This one cuts every line at the
+    /// longitude 10, as d3-geo does at the antimeridian. The points are those of echarts.js.
+    func testProjectionStream() {
+        final class Cut: ProjectionStream {
+            let out: ProjectionStream
+            var last: Bool?
+            init(_ out: ProjectionStream) { self.out = out }
+            func point(_ x: Double, _ y: Double) {
+                let side = x > 10
+                if let last = last, last != side {
+                    out.lineEnd()
+                    out.lineStart()
+                }
+                last = side
+                out.point(x, -y)
+            }
+            func lineStart() { last = nil; out.lineStart() }
+            func lineEnd() { out.lineEnd() }
+            func polygonStart() { out.polygonStart() }
+            func polygonEnd() { out.polygonEnd() }
+            func sphere() {}
+        }
+        class Flip: GeoProjection {
+            func project(_ point: [Double]) -> [Double]? { [point[0], -point[1]] }
+            func unproject(_ point: [Double]) -> [Double]? { [point[0], -point[1]] }
+            var stream: ((ProjectionStream) -> ProjectionStream)? { nil }
+        }
+        final class FlipAndCut: Flip {
+            override var stream: ((ProjectionStream) -> ProjectionStream)? { { Cut($0) } }
+        }
+        typealias O = [String: Any]
+        ECharts.registerMap("streamToy", ["type": "FeatureCollection", "features": [
+            ["type": "Feature", "properties": ["name": "p"], "geometry": [
+                "type": "Polygon", "coordinates": [[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]] as O] as O,
+            ["type": "Feature", "properties": ["name": "l"], "geometry": [
+                "type": "LineString", "coordinates": [[0.0, 0.0], [20.0, 10.0]]] as O] as O
+        ]])
+        func points(_ projection: GeoProjection) -> [[[[Double]]]] {
+            let ec = ECharts(width: 600, height: 400)
+            ec.setOption(["animation": false, "geo": [
+                "map": "streamToy", "projection": projection, "left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0
+            ] as O])
+            return ec.getStorage().getDisplayList(true).compactMap { $0 as? CompoundPath }.map { region in
+                (region.shape as? CompoundPathShape)?.paths.compactMap { path in
+                    ((path.shape as? PolygonShape)?.points ?? (path.shape as? PolylineShape)?.points)?
+                        .map { [$0[0].rounded(), $0[1].rounded()] }
+                } ?? []
+            }
+        }
+        XCTAssertEqual(points(FlipAndCut()), [
+            [[[0, 400]], [[600, 400], [600, 0]], [[0, 0], [0, 400]]],
+            [[[0, 400]], [[600, 0]]]
+        ])
+        XCTAssertEqual(points(Flip()), [
+            [[[0, 400], [600, 400], [600, 0], [0, 0], [0, 400]]],
+            [[[0, 400], [600, 0]]]
+        ])
+    }
 }

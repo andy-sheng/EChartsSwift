@@ -119,8 +119,6 @@ private func errorBarNum(_ v: Any?) -> Double {
 /// `api.size([1, 0])[0]` measures.
 private let errorBarRenderItem: CustomSeriesRenderItem = { _, api in
     let xValue = errorBarNum(api.value(0.0, nil))
-    // `api.value` takes a DimensionLoose (Any); a NUMERIC dim must be a Double — SeriesData
-    //   .getDimensionIndex force-casts it `as! Double`, so an Int literal would crash.
     let highPoint = api.coord([xValue, errorBarNum(api.value(1.0, nil))], nil)
     let lowPoint = api.coord([xValue, errorBarNum(api.value(2.0, nil))], nil)
     guard highPoint.count >= 2, lowPoint.count >= 2 else { return nil }

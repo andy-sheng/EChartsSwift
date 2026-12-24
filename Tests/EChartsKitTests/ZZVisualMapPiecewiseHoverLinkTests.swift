@@ -19,13 +19,6 @@ import ZRenderKit
 
 final class ZZVisualMapPiecewiseHoverLinkTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(EChartsXAxisModel.self)
-        ComponentModel.registerClass(EChartsYAxisModel.self)
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
-
     /// A category-bar chart coloured by a piecewise (splitNumber) visualMap over the bar values.
     private func makeView(hoverLink: Any? = nil) -> EChartsView {
         let view = EChartsView(width: 480, height: 320)

@@ -32,7 +32,8 @@ import ZRenderKit
 // export type DataZoomStoreSnapshot = Dictionary<DataZoomPayloadBatchItem>;
 //   `DataZoomPayloadBatchItem` = { dataZoomId; start?; end?; startValue?; endValue? } — the port keeps
 //   it a dynamic `[String: Any]` bag (the `dataZoom` action reads start/end/startValue/endValue off it).
-public typealias DataZoomStoreSnapshot = [String: [String: Any]]
+//   `HashMap`, because the order of the batch that is dispatched follows from it.
+public typealias DataZoomStoreSnapshot = HashMap<[String: Any]>
 
 // type Store = { snapshots: DataZoomStoreSnapshot[] };
 final class DataZoomHistoryStore {
@@ -52,25 +53,19 @@ public func dataZoomHistoryPush(_ ecModel: GlobalModel, _ newSnapshot: DataZoomS
     for (dataZoomId, _) in newSnapshot {
         var i = storedSnapshots.count - 1
         while i >= 0 {
-            if storedSnapshots[i][dataZoomId] != nil { break }
+            if storedSnapshots[i].get(dataZoomId) != nil { break }
             i -= 1
         }
         if i < 0 {
-            // upstream: `ecModel.queryComponents({mainType:'dataZoom', subType:'select', id})[0]`.
-            // DEVIATION: the port has no toolbox-internal 'select' dataZoom creator (the box-select
-            //   drives whatever cartesian dataZoom the user configured), so match ANY dataZoom by id.
-            var dataZoomModel: DataZoomModel?
-            ecModel.eachComponent("dataZoom") { modelItem, _ in
-                if dataZoomModel == nil, let dz = modelItem as? DataZoomModel, dz.id == dataZoomId {
-                    dataZoomModel = dz
-                }
-            }
+            let dataZoomModel = ecModel.queryComponents(
+                QueryConditionKindB(mainType: "dataZoom", subType: "select", id: dataZoomId)
+            ).first as? DataZoomModel
             if let dz = dataZoomModel, let percentRange = dz.getPercentRange(), percentRange.count == 2 {
-                storedSnapshots[0][dataZoomId] = [
+                storedSnapshots[0].set(dataZoomId, [
                     "dataZoomId": dataZoomId,
                     "start": percentRange[0],
                     "end": percentRange[1]
-                ]
+                ])
             }
         }
     }
@@ -88,12 +83,12 @@ public func dataZoomHistoryPop(_ ecModel: GlobalModel) -> DataZoomStoreSnapshot 
     if storedSnapshots.count > 1 { storedSnapshots.removeLast() }
 
     // Find top for all dataZoom.
-    var snapshot: DataZoomStoreSnapshot = [:]
+    let snapshot = DataZoomStoreSnapshot()
     for (dataZoomId, _) in head {
         var i = storedSnapshots.count - 1
         while i >= 0 {
-            if let batchItem = storedSnapshots[i][dataZoomId] {
-                snapshot[dataZoomId] = batchItem
+            if let batchItem = storedSnapshots[i].get(dataZoomId) {
+                snapshot.set(dataZoomId, batchItem)
                 break
             }
             i -= 1
@@ -120,7 +115,7 @@ public func dataZoomHistoryCount(_ ecModel: GlobalModel) -> Int {
 /// getStoreSnapshots — this._history[0] is used to store the origin range.
 private func dataZoomGetStoreSnapshots(_ store: DataZoomHistoryStore) -> [DataZoomStoreSnapshot] {
     if store.snapshots == nil {
-        store.snapshots = [[:]]
+        store.snapshots = [DataZoomStoreSnapshot()]
     }
     return store.snapshots!
 }

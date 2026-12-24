@@ -11,22 +11,13 @@
 //   any ancestor has tooltipDisabled .......... nothing at all                (3), (4)
 //   nothing matched ........................... `_hide`                       (5)
 //
-// Before this port the host (`EChartsView._showTooltipForHover`) re-rolled a slimmed copy of the det
-// and pre-resolved the series/dataIndex itself, which silently dropped the `tooltipDisabled` bail-out
-// AND the `ssrType === 'legend'` early-out, and made an OUTER `tooltipDisabled` ancestor unable to
-// cancel an inner dispatcher (the walk stopped at the first match). Each test below asserts on the
-// STRING in the live `ZRText` box, so it fails if the routing regresses — not merely if it compiles.
+// Each test below asserts on the STRING in the live `ZRText` box, so it fails if the routing regresses —
+// not merely if it compiles.
 import XCTest
 import ZRenderKit
 @testable import EChartsKit
 
 final class ZZTooltipTryShowDispatcherTests: XCTestCase {
-
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(TooltipModel.self)
-        ComponentModel.registerClass(AxisPointerModel.self)
-    }
 
     // ------------------------------------------------------------------------
     // Fixture — one bar series + a legend, so BOTH dispatcher kinds exist in the same scene:
@@ -74,8 +65,13 @@ final class ZZTooltipTryShowDispatcherTests: XCTestCase {
         return nil
     }
 
-    /// Drive the REAL pointer stack (zr Handler → mouseover → `_showTooltipForHover` → `_tryShow`)
-    /// onto the centre of `el`.
+    private func tryShow(_ view: EChartsView, _ target: Element?, _ x: Double, _ y: Double) {
+        view.tooltipView?._tryShow(TryShowParams(target: target, offsetX: x, offsetY: y)) { payload in
+            view.ec.dispatchAction(payload)
+        }
+    }
+
+    /// Drive the REAL pointer stack (zr Handler → `globalListener` → `_tryShow`) onto the centre of `el`.
     private func hover(_ view: EChartsView, _ el: Element) {
         guard let rect = el.getBoundingRect() else {
             XCTFail("the element must have a bounding rect to hover")
@@ -118,14 +114,10 @@ final class ZZTooltipTryShowDispatcherTests: XCTestCase {
         // Create the view the same way the host does, then call the dispatcher directly with ONLY the
         //   element + pointer — no seriesModel, no dataIndex.
         hover(view, bar2)
-        guard let tv = view.tooltipView else {
-            XCTFail("hovering must have created the TooltipView")
-            return
-        }
-        tv.hide()
+        view.ec.dispatchAction(Payload(type: "hideTip"))
         XCTAssertNil(tooltipText(view))
 
-        tv._tryShow(TryShowParams(target: bar2, offsetX: 100, offsetY: 100))
+        tryShow(view, bar2, 100, 100)
         XCTAssertEqual(tooltipText(view), "SERIES:Alpha",
                        "_tryShow must resolve seriesIndex/dataIndex from the dispatcher's ECData itself")
     }
@@ -233,35 +225,47 @@ final class ZZTooltipTryShowDispatcherTests: XCTestCase {
         }
         hover(view, bar)
         XCTAssertEqual(tooltipText(view), "SERIES:Alpha")
-        guard let tv = view.tooltipView else {
-            XCTFail("hovering must have created the TooltipView")
-            return
-        }
 
         // A bare element with no ECData at all — upstream's `else { this._hide(dispatchAction) }`.
         let plain = Rect()
-        tv._tryShow(TryShowParams(target: plain, offsetX: 10, offsetY: 10))
+        tryShow(view, plain, 10, 10)
         XCTAssertNil(tooltipText(view),
                      "_tryShow must hide when neither a seriesDispatcher nor a cmptDispatcher is found")
 
         // …and the same for `e.target == nil` (upstream's outermost `else`).
         //   (Re-shown through `_tryShow` rather than `hover`: zr only fires `mouseover` when the hovered
         //    element CHANGES, so re-hovering the same bar would be a no-op.)
-        tv._tryShow(TryShowParams(target: bar, offsetX: 100, offsetY: 100))
+        tryShow(view, bar, 100, 100)
         XCTAssertEqual(tooltipText(view), "SERIES:Alpha")
-        tv._tryShow(TryShowParams(target: nil, offsetX: 10, offsetY: 10))
+        tryShow(view, nil, 10, 10)
         XCTAssertNil(tooltipText(view), "_tryShow with no target must hide too")
+    }
+
+    // ========================================================================
+    // Under `trigger:'axis'` the item part of the tooltip finds nothing on most mousemoves and wants to hide
+    // the box. The showTip of the axis pointer, dispatched in the same pass of `globalListener`, wins.
+    // ========================================================================
+    func testItemLegHideLosesAgainstTheShowTipOfTheAxisPointer() {
+        let view = makeView(trigger: "axis")
+        // Inside the grid (50, 60, 300 x 200), above the first bar.
+        view._injectPointerForTest(type: "mousemove", zrX: 100, zrY: 70)
+        XCTAssertEqual(tooltipText(view), "SERIES:Alpha")
+        view._injectPointerForTest(type: "mousemove", zrX: 102, zrY: 70)
+        XCTAssertEqual(tooltipText(view), "SERIES:Alpha")
+        // Outside of the grid both want to hide it.
+        view._injectPointerForTest(type: "mousemove", zrX: 20, zrY: 290)
+        XCTAssertNil(tooltipText(view))
     }
 
     func testTryShowEmitsUpstreamPendingActions() {
         let view = makeView(trigger: "axis")
-        let tv = TooltipView(zr: view.zr, ecModel: view.ec.getModel()!)
+        guard let tv = view.tooltipView else {
+            XCTFail("the chart has a tooltip component")
+            return
+        }
         var actions: [Payload] = []
         let plain = Rect()
-        tv._tryShow(
-            TryShowParams(target: plain, offsetX: 100, offsetY: 100),
-            dispatchAction: { actions.append($0) }
-        )
+        tv._tryShow(TryShowParams(target: plain, offsetX: 100, offsetY: 100)) { actions.append($0) }
         XCTAssertEqual(actions.last?.type, "hideTip")
         XCTAssertEqual(actions.last?.other["from"] as? String, tv.uid)
 
@@ -269,10 +273,7 @@ final class ZZTooltipTryShowDispatcherTests: XCTestCase {
             XCTFail("LegendView must stamp an ecData.tooltipConfig on the 'Alpha' item")
             return
         }
-        tv._tryShow(
-            TryShowParams(target: hitRect, offsetX: 100, offsetY: 100),
-            dispatchAction: { actions.append($0) }
-        )
+        tv._tryShow(TryShowParams(target: hitRect, offsetX: 100, offsetY: 100)) { actions.append($0) }
         XCTAssertTrue(tv.isShown(), "the component-item branch ignores `trigger` (upstream comment)")
         XCTAssertEqual(actions.last?.type, "showTip")
         XCTAssertEqual(actions.last?.other["from"] as? String, tv.uid)

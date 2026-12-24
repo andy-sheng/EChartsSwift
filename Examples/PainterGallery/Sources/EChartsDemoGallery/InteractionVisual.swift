@@ -1623,55 +1623,19 @@ private func writeOfficialInteractionScenarios(
 }
 
 @MainActor
-func writeLineInteractionScenarios(outputDirectory: String) -> Bool {
-    writeOfficialInteractionScenarios(
-        category: "line", seriesSubtypes: ["line"], outputDirectory: outputDirectory
-    )
-}
-
-@MainActor
-func writeBarInteractionScenarios(outputDirectory: String) -> Bool {
-    writeOfficialInteractionScenarios(
-        category: "bar", seriesSubtypes: ["bar"], outputDirectory: outputDirectory
-    )
-}
-
-@MainActor
-func writePieInteractionScenarios(outputDirectory: String) -> Bool {
-    writeOfficialInteractionScenarios(
-        category: "pie", seriesSubtypes: ["pie"], outputDirectory: outputDirectory
-    )
-}
-
-@MainActor
-func writeScatterInteractionScenarios(outputDirectory: String) -> Bool {
-    writeOfficialInteractionScenarios(
-        category: "scatter", seriesSubtypes: ["scatter", "effectScatter"],
-        outputDirectory: outputDirectory
-    )
-}
-
-@MainActor
-func writeMapInteractionScenarios(outputDirectory: String) -> Bool {
-    // Map demos deliberately mix map/geo with pie, scatter, lines, graph, bar, and custom
-    // series. An empty subtype filter exercises every non-silent interactive series instead
-    // of silently dropping the overlays that make these demos useful interaction fixtures.
-    writeOfficialInteractionScenarios(
-        category: "map", seriesSubtypes: [], outputDirectory: outputDirectory
-    )
-}
-
-@MainActor
 func writeCategoryInteractionScenarios(category: String, outputDirectory: String) -> Bool {
     guard EChartsDemoRegistry.officialCategoryOrder.contains(category) else {
         FileHandle.standardError.write(Data("unknown official category: \(category)\n".utf8))
         return false
     }
-    // The remaining official sections are not type-pure: a category may include overlays from
-    // lines, scatter, custom, graph, pie, or another series family. Exercise every non-silent
-    // rendered series so the generic sweep cannot miss a user-reachable overlay interaction.
+    // The other official sections are not type-pure: a category may include overlays from
+    // lines, scatter, custom, graph, pie, or another series family. An empty filter exercises every
+    // non-silent rendered series so the generic sweep cannot miss a user-reachable overlay interaction.
+    let seriesSubtypes: [String: Set<String>] = [
+        "line": ["line"], "bar": ["bar"], "pie": ["pie"], "scatter": ["scatter", "effectScatter"]
+    ]
     return writeOfficialInteractionScenarios(
-        category: category, seriesSubtypes: [], outputDirectory: outputDirectory
+        category: category, seriesSubtypes: seriesSubtypes[category] ?? [], outputDirectory: outputDirectory
     )
 }
 

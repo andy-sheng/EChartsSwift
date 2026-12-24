@@ -13,7 +13,7 @@
 //     dictionary-order nondeterminism is normalized away. See the port-status report.
 //   * `removeDuplicates_no_resolve_has_value` distinguishes JS `undefined` from `null` (both are
 //     kept because `undefined + '' === 'undefined'` and `null + '' === 'null'` are distinct
-//     keys). Swift collapses both to `nil` (CONVENTIONS §6), so the case is XCTSkip-ed.
+//     keys). An explicit JS `null` is `NSNull()` here (CONVENTIONS §6).
 
 import XCTest
 @testable import EChartsKit
@@ -168,12 +168,16 @@ final class UtilModelUnitTests: XCTestCase {
         XCTAssertEqual(arr.map { $0!.name2 }, ["y", "b", "y0", "t", "y1", "z", "t0"])
     }
 
-    func test_removeDuplicates_no_resolve_has_value() throws {
-        throw XCTSkip("""
-        Upstream keeps BOTH `undefined` and `null` because `undefined + '' === 'undefined'` and \
-        `null + '' === 'null'` are distinct keys. Swift collapses both to `nil` (CONVENTIONS §6), \
-        so the two entries would dedupe to one — the case cannot be ported faithfully.
-        """)
+    func test_removeDuplicates_no_resolve_has_value() {
+        var arr: [Any?] = ["y", "b", "y", nil, "y", NSNull(), "y", "t", "b"]
+        // upstream: item => item + ''
+        func getKey(_ item: Any?) -> String {
+            guard let item = item else { return "undefined" }
+            return item is NSNull ? "null" : item as! String
+        }
+        model.removeDuplicates(&arr, getKey, nil)
+        XCTAssertEqual(arr.count, 5)
+        XCTAssertEqual(arr.map(getKey), ["y", "b", "undefined", "null", "t"])
     }
 
     func test_removeDuplicates_priority() {

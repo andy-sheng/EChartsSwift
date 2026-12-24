@@ -31,11 +31,35 @@ final class TextUnitTests: XCTestCase {
 
     // upstream: it('Text#useState should merge rich style property.')
     func test_Text_useState_should_merge_rich_style_property() throws {
-        throw XCTSkip("States machinery is a Phase-2 stub: Element.useState() returns nil and does "
-            + "not apply the state object, so useState('emphasis') does not merge emphasisState.style "
-            + "into text.textStyle (Element.useState / ZRText._mergeStyle path). Additionally, "
-            + "ensureState returns a typed ElementState whose `.style` cannot hold a TextStyleProps "
-            + "rich bag. The whole assertion (text.style.rich.foo == {fill, stroke}) is "
-            + "unreachable until the states machinery lands. (Element.swift / Text.swift note)")
+        var foo = TextStylePropsPart()
+        foo.fill = "red"
+        var style = TextStyleProps()
+        style.rich = ["foo": foo]
+        let text = ZRText(["style": style])
+
+        var emphasisFoo = TextStylePropsPart()
+        emphasisFoo.stroke = "blue"
+        var emphasisStyle = TextStyleProps()
+        emphasisStyle.rich = ["foo": emphasisFoo]
+
+        // a state carries the style of a text either as the typed `textStyle` (this is what
+        // the labels of ECharts use) or in the untyped `style` bag, like every other element.
+        let typed = text.ensureState("emphasis")
+        typed.textStyle = emphasisStyle
+        let untyped = text.ensureState("select")
+        untyped.style = ["rich": ["foo": ["stroke": "blue"]]]
+
+        for state in ["emphasis", "select"] {
+            text.useState(state)
+
+            let merged = try XCTUnwrap(text.textStyle?.rich?["foo"])
+            XCTAssertEqual(merged.fill, "red", state)
+            XCTAssertEqual(merged.stroke, "blue", state)
+
+            text.clearStates()
+            let normal = try XCTUnwrap(text.textStyle?.rich?["foo"])
+            XCTAssertEqual(normal.fill, "red", state)
+            XCTAssertNil(normal.stroke, state)
+        }
     }
 }

@@ -187,16 +187,20 @@ public enum color {
     }
 
     public static func parseCssInt(_ val: CssParam) -> Double {  // int or percentage.
-        let str = stringOf(val)  // upstream: `let str = val as string` (no-op TS cast)
-        if str.count != 0 && charAt(str, str.count - 1) == "%" {
+        return parseCssInt(Array(stringOf(val).utf8)[...])
+    }
+    static func parseCssInt(_ str: ArraySlice<UInt8>) -> Double {
+        if str.last == ascii("%") {
             return clampCssByte(parseFloat(str) / 100 * 255)
         }
         return clampCssByte(parseInt(str, 10))
     }
 
     public static func parseCssFloat(_ val: CssParam) -> Double {  // float or percentage.
-        let str = stringOf(val)  // upstream: `let str = val as string` (no-op TS cast)
-        if str.count != 0 && charAt(str, str.count - 1) == "%" {
+        return parseCssFloat(Array(stringOf(val).utf8)[...])
+    }
+    static func parseCssFloat(_ str: ArraySlice<UInt8>) -> Double {
+        if str.last == ascii("%") {
             return clampCssFloat(parseFloat(str) / 100)
         }
         return clampCssFloat(parseFloat(str))
@@ -231,17 +235,16 @@ public enum color {
     // (The original mutates `out` in place and returns it; we return a fresh 4-array.
     //  Every caller reassigns the result.)
     static func setRgba(_ out: [Double], _ r: Double, _ g: Double, _ b: Double, _ a: Double) -> [Double] {
-        var out = out
-        out = [r, g, b, a]
-        return out
+        return [r, g, b, a]
     }
     static func copyRgba(_ out: [Double], _ a: [Double]) -> [Double] {
-        var out = out
-        out = [a[0], a[1], a[2], a[3]]
-        return out
+        return a
     }
 
-    static let colorCache = LRU<[Double]>(20)
+    // upstream keeps 20 entries, which is enough where only code that computes colours parses
+    //   them. Here a painter parses every fill and stroke on every paint, and a heatmap or a continuous
+    //   visualMap has hundreds of colours.
+    static let colorCache = LRU<[Double]>(1024)
     static var lastRemovedArr: [Double]? = nil
 
     static func putToCache(_ colorStr: String, _ rgbaArr: [Double]) {
@@ -272,10 +275,15 @@ public enum color {
         // colorStr may be not string
         // (TS: `colorStr = colorStr + ''`; a no-op for our String parameter.)
         // Remove all whitespace, not compliant, but should just be more accepting.
-        let str = colorStr.replacingOccurrences(of: " ", with: "").lowercased()
+        // the string is read as UTF-8 bytes from here on. Everything a colour can hold is
+        //   ASCII, and a Swift String has no cheap access by index.
+        let str: [UInt8] = colorStr.utf8.compactMap {
+            $0 == ascii(" ") ? nil : (ascii("A")...ascii("Z")).contains($0) ? $0 + 32 : $0
+        }
 
         // Color keywords (and transparent) lookup.
-        if let entry = kCSSColorTable[str] {  // if (str in kCSSColorTable)
+        if str.first != ascii("#"),
+           let entry = kCSSColorTable[String(decoding: str, as: UTF8.self)] {  // if (str in kCSSColorTable)
             rgbaArr = copyRgba(rgbaArr, entry)
             putToCache(colorStr, rgbaArr)
             return rgbaArr
@@ -285,9 +293,9 @@ public enum color {
         // #rrggbbaa(use the last pair of digits as alpha)
         // see https://drafts.csswg.org/css-color/#hex-notation
         let strLen = str.count
-        if charAt(str, 0) == "#" {
+        if str.first == ascii("#") {
             if strLen == 4 || strLen == 5 {
-                let iv = parseInt(slice(str, 1, 4), 16)  // TODO(deanm): Stricter parsing.
+                let iv = parseInt(str[1..<4], 16)  // TODO(deanm): Stricter parsing.
                 if !(iv >= 0 && iv <= Double(0xfff)) {
                     rgbaArr = setRgba(rgbaArr, 0, 0, 0, 1)
                     return nil  // Covers NaN.
@@ -298,13 +306,13 @@ public enum color {
                     Double(((ivI & 0xf00) >> 4) | ((ivI & 0xf00) >> 8)),
                     Double((ivI & 0xf0) | ((ivI & 0xf0) >> 4)),
                     Double((ivI & 0xf) | ((ivI & 0xf) << 4)),
-                    strLen == 5 ? parseInt(slice(str, 4), 16) / Double(0xf) : 1
+                    strLen == 5 ? parseInt(str[4...], 16) / Double(0xf) : 1
                 )
                 putToCache(colorStr, rgbaArr)
                 return rgbaArr
             }
             else if strLen == 7 || strLen == 9 {
-                let iv = parseInt(slice(str, 1, 7), 16)  // TODO(deanm): Stricter parsing.
+                let iv = parseInt(str[1..<7], 16)  // TODO(deanm): Stricter parsing.
                 if !(iv >= 0 && iv <= Double(0xffffff)) {
                     rgbaArr = setRgba(rgbaArr, 0, 0, 0, 1)
                     return nil  // Covers NaN.
@@ -314,7 +322,7 @@ public enum color {
                     Double((ivI & 0xff0000) >> 16),
                     Double((ivI & 0xff00) >> 8),
                     Double(ivI & 0xff),
-                    strLen == 9 ? parseInt(slice(str, 7), 16) / Double(0xff) : 1
+                    strLen == 9 ? parseInt(str[7...], 16) / Double(0xff) : 1
                 )
                 putToCache(colorStr, rgbaArr)
                 return rgbaArr
@@ -322,18 +330,18 @@ public enum color {
 
             return nil
         }
-        let op = indexOf(str, "(")
-        let ep = indexOf(str, ")")
-        if op != -1 && ep + 1 == strLen {
-            let fname = substr(str, 0, op)
-            var params: [CssParam] = substr(str, op + 1, ep - (op + 1)).split(separator: ",", omittingEmptySubsequences: false).map { .string(String($0)) }
+        let op = str.firstIndex(of: ascii("("))
+        let ep = str.firstIndex(of: ascii(")"))
+        if let op = op, let ep = ep, op < ep && ep + 1 == strLen {
+            let fname = String(decoding: str[..<op], as: UTF8.self)
+            var params = str[(op + 1)..<ep].split(separator: ascii(","), omittingEmptySubsequences: false)
             var alpha = 1.0  // To allow case fallthrough.
             switch fname {
                 case "rgba":
                     if params.count != 4 {
                         return params.count == 3
                             // to be compatible with rgb
-                            ? setRgba(rgbaArr, cssPlus(params[0]), cssPlus(params[1]), cssPlus(params[2]), 1)
+                            ? setRgba(rgbaArr, cssPlus(cssParam(params[0])), cssPlus(cssParam(params[1])), cssPlus(cssParam(params[2])), 1)
                             : setRgba(rgbaArr, 0, 0, 0, 1)
                     }
                     alpha = parseCssFloat(params.removeLast())  // jshint ignore:line  (params.pop())
@@ -359,8 +367,8 @@ public enum color {
                         rgbaArr = setRgba(rgbaArr, 0, 0, 0, 1)
                         return nil
                     }
-                    params[3] = .number(parseCssFloat(params[3]))
-                    rgbaArr = hsla2rgba(params, rgbaArr)
+                    let alpha = parseCssFloat(params.removeLast())
+                    rgbaArr = hsla2rgba(params.map(cssParam) + [.number(alpha)], rgbaArr)
                     putToCache(colorStr, rgbaArr)
                     return rgbaArr
                 case "hsl":
@@ -368,7 +376,7 @@ public enum color {
                         rgbaArr = setRgba(rgbaArr, 0, 0, 0, 1)
                         return nil
                     }
-                    rgbaArr = hsla2rgba(params, rgbaArr)
+                    rgbaArr = hsla2rgba(params.map(cssParam), rgbaArr)
                     putToCache(colorStr, rgbaArr)
                     return rgbaArr
                 default:
@@ -475,10 +483,10 @@ public enum color {
         if colorArr != nil {
             for i in 0..<3 {
                 if level < 0 {
-                    colorArr![i] = Double(Int(colorArr![i] * (1 - level)))  // | 0  (truncate toward zero)
+                    colorArr![i] = Double(util.toInt32(colorArr![i] * (1 - level)))  // | 0
                 }
                 else {
-                    colorArr![i] = Double(Int((255 - colorArr![i]) * level + colorArr![i]))  // | 0
+                    colorArr![i] = Double(util.toInt32((255 - colorArr![i]) * level + colorArr![i]))  // | 0
                 }
                 if colorArr![i] > 255 {
                     colorArr![i] = 255
@@ -496,8 +504,10 @@ public enum color {
         let colorArr = parse(color)
         if let colorArr = colorArr {
             // ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)
-            let v = (1 << 24) + (Int(colorArr[0]) << 16) + (Int(colorArr[1]) << 8) + Int(colorArr[2])
-            return slice(String(v, radix: 16), 1)
+            // a component that is not a number counts as 0. Upstream prints "aN" for it.
+            func byte(_ i: Int) -> Int { return Int(util.toInt32(colorArr[i])) & 0xff }
+            let v = (1 << 24) + (byte(0) << 16) + (byte(1) << 8) + byte(2)
+            return String(String(v, radix: 16).dropFirst())
         }
         return nil
     }
@@ -574,18 +584,19 @@ public enum color {
         let value = normalizedValue * Double(colors.count - 1)
         let leftIndex = Int(floor(value))
         let rightIndex = Int(ceil(value))
-        // upstream does not guard parse(); accessing leftColor[0] on undefined would throw.
-        // Force-unwrap mirrors that (crashes on unparseable input rather than silently degrading).
-        let leftColor = parse(colors[leftIndex])
-        let rightColor = parse(colors[rightIndex])
+        // upstream does not guard parse(), so a color that is not one throws there. A Swift
+        //   caller cannot catch a trap; it gets nil, as for any other illegal input.
+        guard let leftColor = parse(colors[leftIndex]), let rightColor = parse(colors[rightIndex]) else {
+            return nil
+        }
         let dv = value - Double(leftIndex)
 
         let color = stringify(
             [
-                clampCssByte(lerpNumber(leftColor![0], rightColor![0], dv)),
-                clampCssByte(lerpNumber(leftColor![1], rightColor![1], dv)),
-                clampCssByte(lerpNumber(leftColor![2], rightColor![2], dv)),
-                clampCssFloat(lerpNumber(leftColor![3], rightColor![3], dv))
+                clampCssByte(lerpNumber(leftColor[0], rightColor[0], dv)),
+                clampCssByte(lerpNumber(leftColor[1], rightColor[1], dv)),
+                clampCssByte(lerpNumber(leftColor[2], rightColor[2], dv)),
+                clampCssFloat(lerpNumber(leftColor[3], rightColor[3], dv))
             ],
             "rgba"
         )
@@ -628,10 +639,10 @@ public enum color {
     ) -> String? {
         let colorArr = parse(color)
 
-        if !color.isEmpty {  // if (color)
-            // upstream reassigns `colorArr = rgba2hsla(colorArr)`. Force-unwrap mirrors upstream
-            // proceeding unconditionally (it would throw if rgba2hsla returned undefined).
-            var hsl = rgba2hsla(colorArr)!
+        // if (color)
+        // upstream reassigns `colorArr = rgba2hsla(colorArr)` and throws when the color could
+        //   not be parsed. See `lerp`.
+        if var hsl = rgba2hsla(colorArr) {
             // upstream: `h != null && (colorArr[0] = clampCssAngle(isFunction(h) ? h(colorArr[0]) : h))`
             // The `.function` case replaces the `isFunction(...)` runtime guard.
             if let h = h {
@@ -692,10 +703,12 @@ public enum color {
         if arrColor.isEmpty {  // if (!arrColor || !arrColor.length)
             return nil
         }
-        // JS concatenates numbers without trailing ".0" (255, not 255.0) — replicate via numToStr.
-        var colorStr = numToStr(arrColor[0]) + "," + numToStr(arrColor[1]) + "," + numToStr(arrColor[2])
+        func numToStr(_ i: Int) -> String {
+            return i < arrColor.count ? util.numberToString(arrColor[i]) : "undefined"
+        }
+        var colorStr = numToStr(0) + "," + numToStr(1) + "," + numToStr(2)
         if type == "rgba" || type == "hsva" || type == "hsla" {
-            colorStr += "," + numToStr(arrColor[3])
+            colorStr += "," + numToStr(3)
         }
         return type + "(" + colorStr + ")"
     }
@@ -732,8 +745,7 @@ public enum color {
             if liftedColor == nil {
                 // upstream `lift` is typed `string` but returns `undefined` when `parse` fails
                 // (e.g. the sankey/chord edge sentinel "source"/"target"/"gradient" surviving on a
-                // stroke). A failed lift must round-trip the input unchanged — a force-unwrap here
-                // SIGTRAPped the demo app on hover (createEmphasisDefaultState → liftZRColor).
+                // stroke). A failed lift must round-trip the input unchanged.
                 guard let lifted = lift(s, -0.1) else { return color }
                 liftedColor = lifted
                 liftedColorCache.put(.string(s), lifted)
@@ -741,18 +753,20 @@ public enum color {
             return .string(liftedColor!)
         case .gradient(let g):  // else if (isGradientObject(color))
             // upstream: `const ret = extend({}, color); ret.colorStops = map(...)`.
-            // POTENTIAL-BUG: `extend({}, color)` shallow-clones into a NEW plain object; GradientObject
-            // has no generic clone, and for a class-backed existential `var ret = g` shares the
-            // reference, so the lifted stops are written onto the same instance (and subclass
-            // geometry — LinearGradient x/y/x2/y2, RadialGradient x/y/r — is not deep-copied).
-            // Wire up a proper Gradient clone when the graphic layer's copy seam lands.
+            // the copy is a copy only for a conforming struct. The gradient classes of a style
+            //   do not conform to GradientObject; EChartsKit's `states.liftZRColor` copies those.
             var ret = g
-            ret.colorStops = util.map(g.colorStops) { stop, _ in
-                // A stop whose color fails to parse keeps its original value (upstream would write
-                // `undefined`; round-tripping is the crash-safe Swift analogue).
-                GradientColorStop(offset: stop.offset, color: lift(stop.color, -0.1) ?? stop.color)
-            }
+            ret.colorStops = liftColorStops(g.colorStops)
             return .gradient(ret)
+        }
+    }
+
+    // The `colorStops` part of `liftColor` for a gradient.
+    public static func liftColorStops(_ colorStops: [GradientColorStop]) -> [GradientColorStop] {
+        return util.map(colorStops) { stop, _ in
+            // A stop whose color fails to parse keeps its original value (upstream would write
+            // `undefined`; round-tripping is the crash-safe Swift analogue).
+            GradientColorStop(offset: stop.offset, color: lift(stop.color, -0.1) ?? stop.color)
         }
     }
 
@@ -770,8 +784,7 @@ public enum color {
     static func stringOf(_ p: CssParam) -> String {
         switch p {
         case .string(let s): return s
-        // full JS Number→String fidelity (exponential form, etc.) not replicated.
-        case .number(let n): return numToStr(n)
+        case .number(let n): return util.numberToString(n)
         }
     }
 
@@ -794,53 +807,55 @@ public enum color {
         }
     }
 
-    /// JS Number→String for the integral/short-fraction values color produces.
-    /// not full ECMAScript Number::toString (exponential notation, etc.).
-    static func numToStr(_ n: Double) -> String {
-        if n.isNaN { return "NaN" }
-        if n.isInfinite { return n > 0 ? "Infinity" : "-Infinity" }
-        if n == n.rounded(.towardZero) && Swift.abs(n) < 1e16 {
-            return String(Int(n))
-        }
-        return String(n)  // Swift's shortest round-trippable form matches JS for typical fractions.
+    static func cssParam(_ str: ArraySlice<UInt8>) -> CssParam {
+        return .string(String(decoding: str, as: UTF8.self))
+    }
+
+    @inline(__always)
+    static func ascii(_ c: Unicode.Scalar) -> UInt8 {
+        return UInt8(truncatingIfNeeded: c.value)
     }
 
     /// JS `parseFloat`: parse a leading float, ignore trailing junk, NaN if none.
     /// narrow subset (no exponent edge cases beyond the common forms).
     static func parseFloat(_ s: String) -> Double {
-        let chars = Array(s)
-        let n = chars.count
-        var i = 0
+        return parseFloat(Array(s.utf8)[...])
+    }
+    static func parseFloat(_ chars: ArraySlice<UInt8>) -> Double {
+        let n = chars.endIndex
+        var i = chars.startIndex
         while i < n && isWhitespace(chars[i]) { i += 1 }
         var end = i
-        if end < n && (chars[end] == "+" || chars[end] == "-") { end += 1 }
+        if end < n && (chars[end] == ascii("+") || chars[end] == ascii("-")) { end += 1 }
         var sawDigit = false
         while end < n && isDigit(chars[end]) { end += 1; sawDigit = true }
-        if end < n && chars[end] == "." {
+        if end < n && chars[end] == ascii(".") {
             end += 1
             while end < n && isDigit(chars[end]) { end += 1; sawDigit = true }
         }
-        if sawDigit && end < n && (chars[end] == "e" || chars[end] == "E") {
+        if sawDigit && end < n && (chars[end] == ascii("e") || chars[end] == ascii("E")) {
             var e2 = end + 1
-            if e2 < n && (chars[e2] == "+" || chars[e2] == "-") { e2 += 1 }
+            if e2 < n && (chars[e2] == ascii("+") || chars[e2] == ascii("-")) { e2 += 1 }
             var sawExp = false
             while e2 < n && isDigit(chars[e2]) { e2 += 1; sawExp = true }
             if sawExp { end = e2 }
         }
         if !sawDigit { return Double.nan }
-        return Double(String(chars[i..<end])) ?? Double.nan
+        return Double(String(decoding: chars[i..<end], as: UTF8.self)) ?? Double.nan
     }
 
     /// JS `parseInt(str, radix)` for radix 10 / 16: parse a leading integer, ignore trailing
     /// junk, NaN if none. Accumulates in Double (matches JS, where the result is a Number).
     static func parseInt(_ s: String, _ radix: Int) -> Double {
-        let chars = Array(s)
-        let n = chars.count
-        var i = 0
+        return parseInt(Array(s.utf8)[...], radix)
+    }
+    static func parseInt(_ chars: ArraySlice<UInt8>, _ radix: Int) -> Double {
+        let n = chars.endIndex
+        var i = chars.startIndex
         while i < n && isWhitespace(chars[i]) { i += 1 }
         var sign = 1.0
-        if i < n && (chars[i] == "+" || chars[i] == "-") {
-            if chars[i] == "-" { sign = -1 }
+        if i < n && (chars[i] == ascii("+") || chars[i] == ascii("-")) {
+            if chars[i] == ascii("-") { sign = -1 }
             i += 1
         }
         var value = 0.0
@@ -856,56 +871,16 @@ public enum color {
         return sign * value
     }
 
-    static func isWhitespace(_ c: Character) -> Bool {
-        return c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\u{0B}" || c == "\u{0C}"
+    static func isWhitespace(_ c: UInt8) -> Bool {
+        return c == 0x20 || (c >= 0x09 && c <= 0x0D)
     }
-    static func isDigit(_ c: Character) -> Bool {
-        return c >= "0" && c <= "9"
+    static func isDigit(_ c: UInt8) -> Bool {
+        return c >= ascii("0") && c <= ascii("9")
     }
-    static func digitValue(_ c: Character) -> Int {
-        if c >= "0" && c <= "9" { return Int(c.asciiValue! - 48) }
-        if c >= "a" && c <= "z" { return Int(c.asciiValue! - 97) + 10 }
-        if c >= "A" && c <= "Z" { return Int(c.asciiValue! - 65) + 10 }
+    static func digitValue(_ c: UInt8) -> Int {
+        if isDigit(c) { return Int(c - ascii("0")) }
+        if c >= ascii("a") && c <= ascii("z") { return Int(c - ascii("a")) + 10 }
+        if c >= ascii("A") && c <= ascii("Z") { return Int(c - ascii("A")) + 10 }
         return -1
-    }
-
-    /// JS `String.charAt(index)` (returns the empty string out of range → here `nil`).
-    static func charAt(_ s: String, _ index: Int) -> Character? {
-        if index < 0 || index >= s.count { return nil }
-        return Array(s)[index]
-    }
-
-    /// JS `String.indexOf(char)` → first character offset or -1.
-    static func indexOf(_ s: String, _ c: Character) -> Int {
-        let chars = Array(s)
-        for (i, ch) in chars.enumerated() where ch == c {
-            return i
-        }
-        return -1
-    }
-
-    /// JS `String.slice(start, end?)` over character offsets (supports negative indices).
-    static func slice(_ s: String, _ start: Int, _ end: Int? = nil) -> String {
-        let chars = Array(s)
-        let n = chars.count
-        var a = start
-        var b = end ?? n
-        if a < 0 { a = Swift.max(n + a, 0) }
-        if b < 0 { b = Swift.max(n + b, 0) }
-        a = Swift.min(a, n); b = Swift.min(b, n)
-        if a >= b { return "" }
-        return String(chars[a..<b])
-    }
-
-    /// JS `String.substr(start, length)` over character offsets.
-    static func substr(_ s: String, _ start: Int, _ length: Int) -> String {
-        let chars = Array(s)
-        let n = chars.count
-        var a = start
-        if a < 0 { a = Swift.max(n + a, 0) }
-        a = Swift.min(a, n)
-        let b = Swift.min(a + Swift.max(length, 0), n)
-        if a >= b { return "" }
-        return String(chars[a..<b])
     }
 }

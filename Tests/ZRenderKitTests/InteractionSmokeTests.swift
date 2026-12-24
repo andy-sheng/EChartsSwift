@@ -39,9 +39,8 @@ final class InteractionSmokeTests: XCTestCase {
         }
 
         rect.clearStates(true)
-        guard case .some(.string("none")) = rect.pathStyle.stroke else {
-            return XCTFail("a color introduced only by emphasis must be removed on pointer leave")
-        }
+        XCTAssertNil(rect.pathStyle.stroke,
+                     "a color introduced only by emphasis must be removed on pointer leave")
     }
 
 #if canImport(AppKit)

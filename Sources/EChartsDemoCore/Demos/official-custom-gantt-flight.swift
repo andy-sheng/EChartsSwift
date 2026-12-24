@@ -13,23 +13,7 @@
 //    renderAxisLabelItem, below) statement for statement, riding on the series option under the "renderItem"
 //    key exactly as official-custom-bar-trend.swift's does (CustomView resolves `customSeries.getRenderItem()`;
 //    safe here because WebPage.swift only JSON-serializes `option` when `webOptionJS` is nil, and we set it).
-//    Four framework gaps had to be worked around, none requiring a framework change:
-//      (a) `echarts.graphic.clipRectByRect` is NOT ported to Swift at all — INLINED as `ganttClipRect` below
-//          (x=max, x2=min, y=max, y2=min; nil unless x2>=x && y2>=y), byte-for-byte the upstream algorithm.
-//      (b) `api.style()` is a DEFERRED best-effort stub (raw item-visual `style` bag + userProps merged, no
-//          label/styleCompat) — for the plain bars this is exactly what upstream's `api.style()` normally
-//          returns here too (there's no itemStyle/label on this series), so behavior matches.
-//      (c) the ec4 legacy "text"/`textFill`/`textAlign`/`textVerticalAlign` embedded-in-shape-style compat is
-//          DEFERRED (CustomView's `processTxInfo` is not ported), so `api.style({ text, textFill })` on the
-//          flight-number RECT would not draw a label. Translated to an explicit `type: "text"` sibling child,
-//          centered on the (clipped) label rect — the same centered-white-label upstream's ec4 compat produces.
-//          The apron tag's two texts likewise use the ported style bridge's modern key names (`align` /
-//          `verticalAlign`; `bridgeTextStyle` already understands `textFill` as an ec4-compat synonym of `fill`).
-//      (d) `renderAxisLabelItem` places its group with the LEGACY transform prop `position: [10, y]`; the ported
-//          static transform-apply (`applyUpdateTransitionStatic`) only reads the modern "x"/"y" keys (upstream's
-//          own `LEGACY_TRANSFORM_PROPS_MAP` in customGraphicTransition.ts remaps `position` -> `[x, y]`), so the
-//          group is returned with "x"/"y" directly instead — the same semantics, spelled the way the static
-//          substitute understands.
+//    `echarts.graphic.clipRectByRect` is inlined as `ganttClipRectByRect` below, the same algorithm.
 //    STILL NOT reproduced natively (nothing to do with the renderItems): the drag-and-drop layer (below) and
 //    `toolbox.feature.myDrag.onclick` — both are pure pointer-driven interaction, not part of a single rendered
 //    frame; see the DRAG LAYER deviation below.
@@ -144,13 +128,6 @@ private func ganttClipRectByRect(
 // upstream: function renderGanttItem(params, api) { ... } — one clipped bar per flight, statement for
 //   statement. Typed EXACTLY `CustomSeriesRenderItem` so CustomView's `get("renderItem") as?
 //   CustomSeriesRenderItem` cast holds (see header).
-//
-// DEVIATION (header gap (c)): the third rect's `api.style({ fill: 'transparent', stroke: 'transparent',
-//   text: text, textFill: '#fff' })` relies on the ec4 legacy "text on shape" compat (CustomView's
-//   `processTxInfo`), which is DEFERRED — a rect never grows an attached label from its style bag in this
-//   port. The rect is still returned (transparent, so invisible either way), and an explicit `type: "text"`
-//   sibling — centered on the same clipped rect, matching upstream's default centered/inside label
-//   placement — carries the flight number instead.
 private let renderGanttItem: CustomSeriesRenderItem = { params, api in
     let categoryIndex = gtNum(api.value(ganttDimCategoryIndex, nil))
     let timeArrival = api.coord([gtNum(api.value(ganttDimTimeArrival, nil)), categoryIndex], nil)
@@ -209,43 +186,14 @@ private let renderGanttItem: CustomSeriesRenderItem = { params, api in
     ]
     if let rectText = rectText { rectTextChild["shape"] = rectText }
 
-    // See the DEVIATION note above: the explicit text sibling standing in for the ec4 text-on-rect compat.
-    var labelChild: [String: Any] = [
-        "type": "text",
-        "ignore": rectText == nil || text.isEmpty,
-        "style": ["fill": "#fff", "align": "center", "verticalAlign": "middle"] as [String: Any]
-    ]
-    if let rectText = rectText {
-        let rx = (rectText["x"] as? Double) ?? 0
-        let ry = (rectText["y"] as? Double) ?? 0
-        let rw = (rectText["width"] as? Double) ?? 0
-        let rh = (rectText["height"] as? Double) ?? 0
-        labelChild["style"] = [
-            "text": text,
-            "fill": "#fff",
-            "align": "center",
-            "verticalAlign": "middle",
-            "x": rx + rw / 2,
-            "y": ry + rh / 2
-        ] as [String: Any]
-    }
-
     return [
         "type": "group",
-        "children": [normalChild, vipChild, rectTextChild, labelChild]
+        "children": [normalChild, vipChild, rectTextChild]
     ] as [String: Any]
 }
 
 // upstream: function renderAxisLabelItem(params, api) { ... } — the fake y-axis apron tag, statement for
 //   statement. Typed EXACTLY `CustomSeriesRenderItem`.
-//
-// DEVIATION (header gap (d)): upstream returns the group at the LEGACY `position: [10, y]`; the ported
-//   static transform-apply only reads the modern "x"/"y" transform keys (upstream's own
-//   `LEGACY_TRANSFORM_PROPS_MAP` remaps `position` -> `[x, y]` inside the DEFERRED `applyUpdateTransition`),
-//   so "x"/"y" are written directly instead — the identical semantics.
-// DEVIATION (header gap (c)): the two texts' ec4 `textAlign`/`textVerticalAlign` keys are translated to the
-//   ported style bridge's modern `align`/`verticalAlign` keys; `textFill` itself IS already honored by
-//   `bridgeTextStyle` as an ec4-compat synonym of `fill` and is kept as-is.
 private let renderAxisLabelItem: CustomSeriesRenderItem = { params, api in
     let apronIndex = gtNum(api.value(0.0, nil))
     let yCoord = api.coord([0.0, apronIndex], nil)
@@ -282,9 +230,9 @@ private let renderAxisLabelItem: CustomSeriesRenderItem = { params, api in
             "x": 24.0,
             "y": -3.0,
             "text": apronName,
-            "verticalAlign": "bottom",     // ec4: textVerticalAlign
-            "align": "center",             // ec4: textAlign
-            "fill": "#fff"                 // ec4: textFill (already honored as-is too)
+            "textVerticalAlign": "bottom",
+            "textAlign": "center",
+            "textFill": "#fff"
         ] as [String: Any]
     ]
     let typeTextChild: [String: Any] = [
@@ -292,17 +240,16 @@ private let renderAxisLabelItem: CustomSeriesRenderItem = { params, api in
         "style": [
             "x": 75.0,
             "y": -2.0,
-            "verticalAlign": "bottom",
-            "align": "center",
+            "textVerticalAlign": "bottom",
+            "textAlign": "center",
             "text": apronType,
-            "fill": "#000"
+            "textFill": "#000"
         ] as [String: Any]
     ]
 
     return [
         "type": "group",
-        "x": 10.0,   // JS: position: [10, y] — see the DEVIATION note above.
-        "y": y,
+        "position": [10.0, y],
         "children": [pathChild, nameTextChild, typeTextChild]
     ] as [String: Any]
 }

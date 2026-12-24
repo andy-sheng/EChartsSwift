@@ -9,10 +9,6 @@ import ZRenderKit
 
 final class AxisMinMaxLabelShowTests: XCTestCase {
 
-    // Other suites register empty-data `series.bar` doubles into the GLOBAL registry; re-register the
-    // real model so this suite (which needs the real category-axis data pipeline) is order-independent.
-    override func setUp() { super.setUp(); ComponentModel.registerClass(BarSeriesModel.self) }
-
     private func option(_ cats: [String], axisLabel: [String: Any]?) -> [String: Any] {
         var xAxis: [String: Any] = ["type": "category", "data": cats]
         if let al = axisLabel { xAxis["axisLabel"] = al }

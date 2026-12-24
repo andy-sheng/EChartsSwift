@@ -22,21 +22,15 @@ import Foundation
 import ZRenderKit
 
 // upstream imports:
-//   import { EChartsExtensionInstallRegisters } from '../../extension';   -> the registration surface is owned
-//       by the Orchestrate/Integrate driver (core/ECharts.swift), not this render-layer file
-//       (same convention as chart/effectScatter/effectScatterInstall.swift, chart/boxplot/boxplotInstall.swift).
-//   import CustomSeriesModel from './CustomSeries';                       -> sibling CustomSeries.swift (ported).
-//   import CustomChartView from './CustomView';                          -> sibling CustomView.swift
-//       (STATIC render layer — DEFERRED per the CUSTOM port brief; enter/update/leave transition +
-//        animation + morphing + group-DIFF + emphasis/blur/select states + clipPath animation +
-//        legacy-echarts compat are all DEFERRED).
+//   import { EChartsExtensionInstallRegisters } from '../../extension';   -> the registration is in core/ECharts.swift.
+//   import CustomSeriesModel from './CustomSeries';                       -> sibling CustomSeries.swift.
+//   import CustomChartView from './CustomView';                          -> sibling CustomView.swift.
 
 // export function install(registers: EChartsExtensionInstallRegisters) {
 //     registers.registerChartView(CustomChartView);
 //     registers.registerSeriesModel(CustomSeriesModel);
 // }
-// registration boilerplate belongs to the Orchestrate/Integrate driver
-//   (core/ECharts.swift), not this render-layer file. The integration points are:
+// The registration is in core/ECharts.swift:
 //     - ComponentModel.registerClass(CustomSeriesModel.self)      // registerSeriesModel(CustomSeriesModel)
 //     - _chartViewFactories["custom"] = { CustomView() }          // registerChartView(CustomChartView)
 //   Preserved as commented source for the diffable surface:

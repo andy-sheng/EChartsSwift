@@ -14,12 +14,6 @@ import ImageIO
 
 final class ZZToolboxCompletionTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        ComponentModel.registerClass(BarSeriesModel.self)
-        ComponentModel.registerClass(LineSeriesModel.self)
-    }
-
     private func toolboxView(_ view: EChartsView) -> ToolboxView? {
         return view.ec._componentsViews.compactMap { $0 as? ToolboxView }.first
     }

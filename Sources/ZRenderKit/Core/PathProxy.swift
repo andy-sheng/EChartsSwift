@@ -443,31 +443,32 @@ public final class PathProxy {
             return
         }
 
-        // upstream uses the `arguments` object; reconstruct it as cmd + variadic (CONVENTIONS §7)
-        var arguments = [cmd]
-        arguments.append(contentsOf: args)
-        let argumentsLength = arguments.count
+        // upstream uses the `arguments` object; here it is cmd + variadic (CONVENTIONS §7)
+        // this runs for every command of every path, so the two are written one after the
+        //   other instead of being joined in a new array first.
+        let argumentsLength = args.count + 1
+        let len = Int(self._len)
 
         // upstream: let data = this.data;
-        if self._len + Double(argumentsLength) > Double(self.data.count) {
+        if len + argumentsLength > self.data.count {
             // 因为之前的数组已经转换成静态的 Float32Array
             // 所以不够用时需要扩展一个新的动态数组
             self._expandData()
             // data = this.data;
-        }
-        for i in 0..<argumentsLength {
             // upstream: data[this._len++] = arguments[i];
             // ContiguousArray cannot index-assign past `count`; grow by append, matching the
             // implicit auto-grow of a dynamic JS array.
-            let idx = Int(self._len)
-            if idx < self.data.count {
-                self.data[idx] = arguments[i]
-            }
-            else {
-                self.data.append(arguments[i])
-            }
-            self._len += 1
+            self.data.removeSubrange(len..<self.data.count)
+            self.data.append(cmd)
+            self.data.append(contentsOf: args)
         }
+        else {
+            self.data[len] = cmd
+            for i in 0..<args.count {
+                self.data[len + 1 + i] = args[i]
+            }
+        }
+        self._len = Double(len + argumentsLength)
     }
 
     private func _drawPendingPt() {
@@ -530,8 +531,9 @@ public final class PathProxy {
                 // 如果第一个命令是 L, C, Q
                 // 则 previous point 同绘制命令的第一个 point
                 // 第一个命令为 Arc 的情况下会在后面特殊处理
-                xi = data[i]
-                yi = data[i + 1]
+                // a path that is only a `Z` has no such point. upstream reads `undefined` there.
+                xi = i < data.count ? data[i] : 0
+                yi = i + 1 < data.count ? data[i + 1] : 0
 
                 x0 = xi
                 y0 = yi
@@ -614,7 +616,9 @@ public final class PathProxy {
         }
 
         // No data
-        if i == 0 {
+        // a path that is only a `Z` has no point either. upstream returns a rect with infinite
+        //   numbers for it, which cannot be converted to pixels here.
+        if i == 0 || min[0] > max[0] {
             min[0] = 0; min[1] = 0; max[0] = 0; max[1] = 0
         }
 
@@ -650,8 +654,9 @@ public final class PathProxy {
                 // 如果第一个命令是 L, C, Q
                 // 则 previous point 同绘制命令的第一个 point
                 // 第一个命令为 Arc 的情况下会在后面特殊处理
-                xi = data[i]
-                yi = data[i + 1]
+                // a path that is only a `Z` has no such point. upstream reads `undefined` there.
+                xi = i < data.count ? data[i] : 0
+                yi = i + 1 < data.count ? data[i + 1] : 0
 
                 x0 = xi
                 y0 = yi
@@ -814,8 +819,9 @@ public final class PathProxy {
                 // 如果第一个命令是 L, C, Q
                 // 则 previous point 同绘制命令的第一个 point
                 // 第一个命令为 Arc 的情况下会在后面特殊处理
-                xi = d[i]
-                yi = d[i + 1]
+                // a path that is only a `Z` has no such point. upstream reads `undefined` there.
+                xi = i < d.count ? d[i] : 0
+                yi = i + 1 < d.count ? d[i + 1] : 0
 
                 x0 = xi
                 y0 = yi

@@ -8,7 +8,7 @@
 //     Swift dictionary, so an explicit-undefined value cannot be stored. (`null` → `NSNull()`.)
 //   - reference identity (`result.a === b`): Swift dictionaries/arrays are value types, so there
 //     is no shared-reference identity to assert (clone always yields a separate value).
-//   - JS built-in / TypedArray / user-class clone-by-reference: see the relevant skips.
+//   - JS built-in / TypedArray / user-class clone-by-reference: see the notes in those tests.
 // `toEqual` deep equality is implemented via NSDictionary/NSArray `isEqual(to:)`.
 
 import XCTest
@@ -95,12 +95,10 @@ final class UtilUnitTests: XCTestCase {
 
     // upstream: it('null_undefined')
     func test_merge_null_undefined() throws {
-        throw XCTSkip("util.merge does not accept null/undefined target or source: the Swift "
-            + "signature is non-optional `merge(_ target: inout [String: Any], _ source: "
-            + "[String: Any], _ overwrite)`, so upstream's `if (!isObject(source)||!isObject(target))"
-            + " return overwrite ? clone(source) : target` guard (which makes merge(null,x)→null, "
-            + "merge(undefined,x)→undefined, merge(x,null)→x, merge(x,undefined)→x) is NOT modeled. "
-            + "FAITHFULNESS GAP — see report. (util.swift)")
+        // upstream: merge(null, {a: 123}) and its variants, which test the guard
+        //   `if (!isObject(source) || !isObject(target)) return overwrite ? clone(source) : target`.
+        throw XCTSkip("Not expressible: `target` and `source` are non-optional dictionaries, the "
+            + "compiler rejects what upstream guards against at run time.")
     }
 
     // ----- describe('clone') -----
@@ -147,24 +145,66 @@ final class UtilUnitTests: XCTestCase {
 
     // upstream: it('built-in')
     func test_clone_built_in() throws {
-        throw XCTSkip("util.clone built-in passthrough is not faithfully testable: upstream returns "
-            + "Date/function/RegExp/Error BY REFERENCE (BUILTIN_OBJECT branch). In Swift, Date is a "
-            + "value type (no `===`), functions are not representable, so the reference-equality "
-            + "assertions `clone(d) === d` cannot be expressed. (util.swift note: BUILTIN_OBJECT)")
+        // OMITTED — `new Date()` and `function () {}` have no reference identity in Swift.
+        let source: [AnyObject] = [
+            try NSRegularExpression(pattern: "asdf"),
+            NSError(domain: "test", code: 1)
+        ]
+        for d in source {
+            XCTAssertTrue(util.clone(d) === d)
+            XCTAssertTrue((util.clone(["a": d] as [String: Any])["a"] as AnyObject) === d)
+            let inArray = util.clone(["a": [1.0, d] as [Any]] as [String: Any])["a"] as! [Any]
+            XCTAssertTrue((inArray[1] as AnyObject) === d)
+        }
     }
 
     // upstream: it('TypedArray')
     func test_clone_TypedArray() throws {
-        throw XCTSkip("util.clone TypedArray branch is not ported: upstream allocates a NEW typed "
-            + "array (distinct reference, equal contents). Swift ContiguousArray is a value type, so "
-            + "the `cloned !== original` reference test is moot and clone() passes the value through. "
-            + "(util.swift note: TYPED_ARRAY branch)")
+        // a typed array is a `ContiguousArray`, a value type. "Another reference with the same
+        //   content" means that a write to the original does not reach the clone.
+        func check<T: Numeric>(_: T.Type) {
+            var d = ContiguousArray<T>(repeating: 0, count: 3)
+            d[0] = 1
+            d[2] = 2
+            let clones: [ContiguousArray<T>?] = [
+                util.clone(d),
+                util.clone(["a": d] as [String: Any])["a"] as? ContiguousArray<T>,
+                (util.clone(["a": [1.0, d] as [Any]] as [String: Any])["a"] as? [Any])?[1] as? ContiguousArray<T>
+            ]
+            d[1] = 3
+            for cloned in clones {
+                XCTAssertEqual(cloned, [1, 0, 2], "\(T.self)")
+            }
+        }
+        check(Int8.self)
+        check(UInt8.self)
+        check(Int16.self)
+        check(UInt16.self)
+        check(Int32.self)
+        check(UInt32.self)
+        check(Float.self)
+        check(Double.self)
     }
 
     // upstream: it('user_defined_class')
     func test_clone_user_defined_class() throws {
-        throw XCTSkip("util.clone of a user-defined class instance → plain object (dropping "
-            + "prototype props) is not modeled: Swift `clone` returns class instances by reference, "
-            + "not a `{bb: 2}` plain object. (util.swift)")
+        // note(deviates): upstream clones an instance to a plain object, `{bb: 2}`. Swift can not
+        //   enumerate the properties of a class like that, an instance is passed by reference.
+        final class Clz { var bb = 2.0 }
+        let d = Clz()
+        XCTAssertTrue(util.clone(d) === d)
+        XCTAssertTrue((util.clone(["a": d] as [String: Any])["a"] as? Clz) === d)
+        XCTAssertTrue((util.clone(["a": [1.0, d] as [Any]] as [String: Any])["a"] as? [Any])?[1] as? Clz === d)
     }
+
+    // MARK: - assert
+
+    // A debug build stops at a failed assertion, which a test can not survive.
+    #if !DEBUG
+    /// Upstream throws, and the error ends one event handler. A chart in a released app has to go on as well.
+    func test_assert_does_not_stop_a_release_build() {
+        util.assert(false)
+        util.assert(false, "a message")
+    }
+    #endif
 }

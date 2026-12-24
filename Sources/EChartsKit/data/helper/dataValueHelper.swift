@@ -75,13 +75,13 @@ extension dataValueHelper {
         var value = value
         if dimType == .time
             // spead up when using timestamp
-            && !util.isNumber(value)
+            && number.optionNumber(value) == nil
             && value != nil
             && (value as? String) != "-"
         {
             // upstream: value = +parseDate(value);
             //   `+parseDate(value)` -> the `Date`'s ms-since-epoch timestamp (NaN if invalid).
-            value = number.parseDate(value).timeIntervalSince1970 * 1000
+            value = number.timestamp(number.parseDate(value))
         }
 
         // dimType defaults 'number'.
@@ -113,7 +113,7 @@ extension dataValueHelper {
         },
         "time": { val in
             // return timestamp.
-            return number.parseDate(val).timeIntervalSince1970 * 1000
+            return number.timestamp(number.parseDate(val))
         },
         "trim": { val in
             return util.isString(val) ? (val as! String).trimmingCharacters(in: .whitespacesAndNewlines) : val
@@ -152,7 +152,7 @@ private final class FilterOrderComparator: FilterComparator {
     private var _rvalFloat: Double
     private var _opFn: (Double, Double) -> Bool
     init(_ op: OrderRelationOperator, _ rval: Any?) throws {
-        if !util.isNumber(rval) {
+        if number.optionNumber(rval) == nil {
             var errMsg = ""
             if __DEV__ {
                 errMsg = "rvalue of \"<\", \">\", \"<=\", \">=\" can only be number in filter."
@@ -165,9 +165,8 @@ private final class FilterOrderComparator: FilterComparator {
     // Performance sensitive.
     func evaluate(_ lval: Any?) -> Bool {
         // Most cases is 'number', and typeof maybe 10 times faseter than parseFloat.
-        return util.isNumber(lval)
-            ? self._opFn(lval as! Double, self._rvalFloat)
-            : self._opFn(number.numericToNumber(lval), self._rvalFloat)
+        // the `isNumber` check is the first step of the ported `numericToNumber`.
+        return self._opFn(number.numericToNumber(lval), self._rvalFloat)
     }
 }
 
@@ -196,8 +195,9 @@ public final class SortOrderComparator {
         // `lvalFloat`/`rvalFloat` start as `Double` but may be re-bound to the raw string
         // value (upstream `lval as unknown as number`), so they are modeled as `Any` and
         // compared with `jsLess`/`jsGreater` below.
-        var lvalFloat: Any = util.isNumber(lval) ? (lval as! Double) : number.numericToNumber(lval)
-        var rvalFloat: Any = util.isNumber(rval) ? (rval as! Double) : number.numericToNumber(rval)
+        // the `isNumber` check is the first step of the ported `numericToNumber`.
+        var lvalFloat: Any = number.numericToNumber(lval)
+        var rvalFloat: Any = number.numericToNumber(rval)
         let lvalNotNumeric = (lvalFloat as! Double).isNaN
         let rvalNotNumeric = (rvalFloat as! Double).isNaN
 
@@ -232,14 +232,14 @@ private final class FilterEqualityComparator: FilterComparator {
     init(_ isEq: Bool, _ rval: Any?) {
         self._rval = rval
         self._isEQ = isEq
-        self._rvalTypeof = jsTypeof(rval)
+        self._rvalTypeof = number.jsTypeof(rval)
         self._rvalFloat = number.numericToNumber(rval)
     }
     // Performance sensitive.
     func evaluate(_ lval: Any?) -> Bool {
         var eqResult = jsStrictEquals(lval, self._rval)
         if !eqResult {
-            let lvalTypeof = jsTypeof(lval)
+            let lvalTypeof = number.jsTypeof(lval)
             if lvalTypeof != self._rvalTypeof && (lvalTypeof == "number" || self._rvalTypeof == "number") {
                 eqResult = number.numericToNumber(lval) == self._rvalFloat
             }
@@ -400,33 +400,17 @@ extension dataValueHelper {
 
 // ============================================================================
 // JS dynamic-operator helpers.
-// Upstream relies on JS's runtime-polymorphic `typeof`, `===`, `<` and `>` over `unknown`
+// Upstream relies on JS's runtime-polymorphic `===`, `<` and `>` over `unknown`
 // values. Swift has no such polymorphism, so these reproduce the exact value kinds that
 // can actually reach the comparators here (number / string / boolean / null).
 // ============================================================================
 
-/// JS `typeof x`.
-private func jsTypeof(_ val: Any?) -> String {
-    switch val {
-    // JS distinguishes `typeof undefined === 'undefined'` from
-    //            `typeof null === 'object'`; null/undefined collapse to `nil` (CONVENTIONS §6).
-    case nil: return "undefined"
-    case is Bool: return "boolean"
-    case is Double: return "number"
-    case is String: return "string"
-    default: return "object"
-    }
-}
-
-/// JS strict equality `===` for the value kinds reachable in the equality comparator.
-private func jsStrictEquals(_ a: Any?, _ b: Any?) -> Bool {
-    switch (a, b) {
-    case (nil, nil): return true
-    case let (x as Bool, y as Bool): return x == y
-    case let (x as Double, y as Double): return x == y
-    case let (x as String, y as String): return x == y
-    default: return false
-    }
+/// JS strict equality `===` of strings, numbers, booleans and `null`.
+func jsStrictEquals(_ a: Any?, _ b: Any?) -> Bool {
+    if let x = a as? String, let y = b as? String { return x == y }
+    if let x = number.optionNumber(a), let y = number.optionNumber(b) { return x == y }
+    if number.isJSBoolean(a) && number.isJSBoolean(b) { return (a as? Bool) == (b as? Bool) }
+    return (a == nil && b == nil) || (a is NSNull && b is NSNull)
 }
 
 /// JS `<` for the value kinds reachable in `SortOrderComparator` (both Double or both String).

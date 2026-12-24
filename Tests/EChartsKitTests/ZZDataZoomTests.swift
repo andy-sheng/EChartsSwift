@@ -7,11 +7,6 @@ import ZRenderKit
 @testable import EChartsKit
 
 final class ZZDataZoomTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        // The dataZoom classes are registered by ECharts.installOnce(); the series class is not.
-        ComponentModel.registerClass(BarSeriesModel.self)
-    }
 
     /// 10 categories c0..c9, series data [0..9], grid + category xAxis + value yAxis.
     /// `intLiterals` selects Int vs Double `start`/`end` to exercise numeric coercion.

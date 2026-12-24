@@ -17,7 +17,7 @@
 //     tooltip on mousemove, `emphasis.focus: 'descendant'` on hover), which both LIVE panes already
 //     serve without any help from the demo: the web pane is real echarts in a WKWebView, and the
 //     native gallery pane runs an AnimationLoop over `zr.animation` and forwards mouseMoved/mouseDown
-//     into the chart (Sources/EChartsDemoGallery/EChartsHostView.swift). `animationDuration` (550ms
+//     into the chart (the gallery's EChartsHostView.swift). `animationDuration` (550ms
 //     initial draw) and `animationDurationUpdate` (750ms re-layout after an expand/collapse) therefore
 //     DO play on the live panes. Only the HEADLESS still-frame paths freeze them — `--render` forces
 //     `animation = false` (Entry.swift `renderNativeGroup`), and `--web-snapshot` / `--compare` do the

@@ -11,7 +11,7 @@ import ZRenderKit
 // import SymbolClz from '../helper/Symbol';                               -> `Symbol` (chart/helper/SymbolElement.swift)
 // import lineAnimationDiff from './lineAnimationDiff';                    -> `lineAnimationDiff` (chart/line/lineAnimationDiff.swift)
 // import * as graphic from '../../util/graphic';                          -> ZRenderKit shapes / `initProps` / `updateProps`
-// import * as modelUtil from '../../util/model';                         -> `modelUtil`
+// import * as modelUtil from '../../util/model';                         -> `model` (util/modelUtil.swift)
 // import { ECPolyline, ECPolygon } from './poly';                        -> chart/line/poly.swift
 // import ChartView from '../../view/Chart';                              -> `ChartView`
 // import { prepareDataCoordInfo, getStackedOnPoint, isPointIllegal } from './helper';  -> chart/line/lineHelper.swift
@@ -96,7 +96,7 @@ private func getSmooth(_ smooth: Any?) -> Double {
     // coercion must be checked AFTER the Bool branch — otherwise `smooth: true` yields 1.0 (control
     // points twice as far out → the smoothed curve overshoots). A genuine Double never casts to Bool.
     if let b = smooth as? Bool { return b ? 0.5 : 0 }
-    if let n = lineHelperToNumberOpt(smooth) { return n }
+    if let n = number.optionNumber(smooth) { return n }
     return 0
 }
 
@@ -386,7 +386,7 @@ private func getIsIgnoreFunc(
     let showAllSymbol = seriesModel.get("showAllSymbol")
     let isAuto = (showAllSymbol as? String) == "auto"
 
-    if lineTruthyOpt(showAllSymbol) && !isAuto {
+    if number.jsTruthy(showAllSymbol) && !isAuto {
         return nil
     }
 
@@ -412,7 +412,7 @@ private func getIsIgnoreFunc(
     }
 
     return { dataIndex in
-        return !labelMap.contains(lineHelperToNumber(data.get(categoryDataDim, dataIndex)))
+        return !labelMap.contains(number.numberOrNaN(data.get(categoryDataDim, dataIndex)))
     }
 }
 
@@ -502,11 +502,11 @@ private func getIndexRange(_ points: [Double], _ xOrY: Double, _ dim: String) ->
 
 // upstream: function anyStateShowEndLabel(seriesModel): boolean
 private func anyStateShowEndLabel(_ seriesModel: SeriesModel) -> Bool {
-    if lineTruthyOpt(seriesModel.get(["endLabel", "show"])) {
+    if number.jsTruthy(seriesModel.get(["endLabel", "show"])) {
         return true
     }
     for i in 0..<states.SPECIAL_STATES.count {
-        if lineTruthyOpt(seriesModel.get([states.SPECIAL_STATES[i], "endLabel", "show"])) {
+        if number.jsTruthy(seriesModel.get([states.SPECIAL_STATES[i], "endLabel", "show"])) {
             return true
         }
     }
@@ -529,14 +529,17 @@ private func createLineClipPath(
 ) -> Path {
     if case let .cartesian2d(cartesian) = coordSys {
         let endLabelModel = seriesModel.getModel("endLabel")
-        let valueAnimation = (endLabelModel.get("valueAnimation") as? Bool) ?? false
+        let valueAnimation = number.jsTruthy(endLabelModel.get("valueAnimation"))
         let data = seriesModel.getData()
 
         let labelAnimationRecord = EndLabelAnimationRecord()
 
+        // note (ownership, PORTING §17): `lineView` owns the clip path whose animator stores the two
+        //   callbacks below. An animator that was cut short keeps them.
         let during: ((Double, Rect) -> Void)? = anyStateShowEndLabel(seriesModel)
-            ? { percent, clipRect in
-                lineView._endLabelOnDuring(
+            ? { [weak lineView, weak data, weak cartesian] percent, clipRect in
+                guard let data = data, let cartesian = cartesian else { return }
+                lineView?._endLabelOnDuring(
                     percent,
                     clipRect,
                     data,
@@ -549,8 +552,8 @@ private func createLineClipPath(
             : nil
 
         let isHorizontal = coordSys.getBaseAxis().isHorizontal_()
-        let clipPath = createGridClipPath(cartesian, hasAnimation, seriesModel, {
-            let endLabel = lineView._endLabel
+        let clipPath = createGridClipPath(cartesian, hasAnimation, seriesModel, { [weak lineView] in
+            let endLabel = lineView?._endLabel
             if let endLabel = endLabel, hasAnimation {
                 if labelAnimationRecord.originalX != nil {
                     _ = endLabel.attr(["x": labelAnimationRecord.originalX as Any,
@@ -559,7 +562,7 @@ private func createLineClipPath(
             }
         }, during)
         // Expand clip shape to avoid clipping when line value exceeds axis
-        if !((seriesModel.get("clip", true) as? Bool) ?? true) {
+        if !number.jsTruthy(seriesModel.get("clip", true)) {
             var rectShape = clipPath.shape as! RectShape
             let expandSize = Swift.max(rectShape.width, rectShape.height)
             if isHorizontal {
@@ -581,7 +584,7 @@ private func createLineClipPath(
     }
     else {
         if __DEV__ {
-            if lineTruthyOpt(seriesModel.get(["endLabel", "show"])) {
+            if number.jsTruthy(seriesModel.get(["endLabel", "show"])) {
                 log.warn("endLabel is not supported for lines in polar systems.")
             }
         }
@@ -660,19 +663,10 @@ open class LineView: ChartView {
     ) {
         self.ensureInit()
 
-        // TODO: only cartesian2d + polar are handled here; geo/single/calendar line
-        //   coordinate systems are not yet wired into this view's render path.
+        // upstream LineSeries supports cartesian2d and polar only.
         guard let coordSys = LineCoordSys.from(seriesModel.coordinateSystem) else { return }
         let group = self.group
         let data = seriesModel.getData()
-
-        // PORT-LOCAL: upstream runs the symbol visual (visual/symbol.ts) as a GLOBAL visual stage keyed
-        //   on `hasSymbolVisual` series; this port invokes it from the view (same as ScatterView /
-        //   EffectScatterView). It populates the per-item symbol / symbolSize / symbolRotate /
-        //   symbolOffset / symbolKeepAspect visuals SymbolDraw/Symbol read — WITHOUT it a per-series
-        //   `symbolSize` is dropped and symbols render at the default size.
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel)
 
         let lineStyleModel = seriesModel.getModel("lineStyle")
         let areaStyleModel = seriesModel.getModel("areaStyle")
@@ -694,7 +688,7 @@ open class LineView: ChartView {
         //   `as? Bool` cast returns nil for `'auto'` → symbols/labels never got their enter animation
         //   even though the line's clip reveal (hard-coded animation) ran — the "points appear instantly,
         //   line animates" bug. Apply JS truthiness so `'auto'`/`true` enable it and `false` disables it.
-        let hasAnimation = !ecModel.ssr && lineTruthyOpt(seriesModel.get("animation"))
+        let hasAnimation = !ecModel.ssr && number.jsTruthy(seriesModel.get("animation"))
 
         let isAreaChart = !areaStyleModel.isEmpty()
 
@@ -703,9 +697,9 @@ open class LineView: ChartView {
 
         var stackedOnPoints: [Double]? = isAreaChart ? getStackedOnPoints(coordSys, data, dataCoordInfo) : nil
 
-        let showSymbol = lineTruthyOpt(seriesModel.get("showSymbol"))
+        let showSymbol = number.jsTruthy(seriesModel.get("showSymbol"))
 
-        let connectNulls = (seriesModel.get("connectNulls") as? Bool) ?? false
+        let connectNulls = number.jsTruthy(seriesModel.get("connectNulls"))
 
         let isIgnoreFunc: ((Int) -> Bool)? = (showSymbol && !isCoordSysPolar)
             ? getIsIgnoreFunc(seriesModel, data, coordSys.asCartesian2D!)
@@ -730,7 +724,7 @@ open class LineView: ChartView {
         // FIXME step not support polar
         let step: Any? = !isCoordSysPolar ? seriesModel.get("step") : false
         var clipShapeForSymbol: CoordinateSystemClipArea?
-        if (seriesModel.get("clip", true) as? Bool) ?? true {
+        if number.jsTruthy(seriesModel.get("clip", true)) {
             let area = coordSys.getArea()
             // Avoid float number rounding error for symbol on the edge of axis extent.
             // See #7913 and `test/dataZoom-clip.html`.
@@ -760,7 +754,7 @@ open class LineView: ChartView {
             ?? lineStyleDrawTypeColor(data)
         // Initialization animation or coordinate system changed
         if
-            !(polyline != nil && prevCoordSys?.type == coordSys.type && lineStepEqual(step, self._step))
+            !(polyline != nil && prevCoordSys?.type == coordSys.type && jsStrictEquals(step, self._step))
         {
             if showSymbol {
                 var opt = SymbolDrawUpdateOpt()
@@ -777,7 +771,7 @@ open class LineView: ChartView {
                 self._initSymbolLabelAnimation(data, coordSys, clipShapeForSymbol)
             }
 
-            if lineStepTruthy(step) {
+            if number.jsTruthy(step) {
                 let stepStr = lineStepString(step)
                 if var sop = stackedOnPoints {
                     sop = turnPointsIntoStep(sop, points, coordSys, stepStr, connectNulls)
@@ -860,7 +854,7 @@ open class LineView: ChartView {
                 }
                 else {
                     // Not do it in update with animation
-                    if lineStepTruthy(step) {
+                    if number.jsTruthy(step) {
                         let stepStr = lineStepString(step)
                         if var sop = stackedOnPoints {
                             sop = turnPointsIntoStep(sop, points, coordSys, stepStr, connectNulls)
@@ -882,7 +876,7 @@ open class LineView: ChartView {
         let emphasisModel = seriesModel.getModel("emphasis")
         let focus: InnerFocus? = emphasisModel.get("focus")
         let blurScope = (emphasisModel.get("blurScope") as? String).flatMap { BlurScope(rawValue: $0) }
-        let emphasisDisabled = (emphasisModel.get("disabled") as? Bool) ?? false
+        let emphasisDisabled = number.jsTruthy(emphasisModel.get("disabled"))
 
         // polyline.useStyle(defaults(lineStyleModel.getLineStyle(), {fill:'none', stroke: visualColor, lineJoin:'bevel'}))
         if let polyline = polyline {
@@ -970,9 +964,11 @@ open class LineView: ChartView {
         let triggerEvent = seriesModel.get("triggerEvent")
         let triggerLineEvent = seriesModel.get("triggerLineEvent")
 
-        // upstream warns via `warnDeprecated('triggerLineEvent', ...)` in __DEV__; the
-        //   `warnDeprecated` helper is not ported, so the deprecation warning is omitted (behaviorally
-        //   inert — the option is still honored below).
+        if __DEV__ {
+            if number.jsTruthy(triggerLineEvent) {
+                warnDeprecated("triggerLineEvent", "Use the `triggerEvent` option instead.")
+            }
+        }
 
         let shouldTriggerLineEvent = (triggerLineEvent as? Bool) == true || (triggerEvent as? Bool) == true || (triggerEvent as? String) == "line"
         let shouldTriggerAreaEvent = (triggerLineEvent as? Bool) == true || (triggerEvent as? Bool) == true || (triggerEvent as? String) == "area"
@@ -1007,7 +1003,7 @@ open class LineView: ChartView {
 
         self._changePolyState(.emphasis)
 
-        if !(dataIndex is [Any]), let dataIndexNum = lineHelperToNumberOpt(dataIndex), dataIndexNum >= 0 {
+        if !(dataIndex is [Any]), let dataIndexNum = number.optionNumber(dataIndex), dataIndexNum >= 0 {
             let idx = Int(dataIndexNum)
             let points = data.getLayout("points") as? [Double] ?? []
             var symbolEl = data.getItemGraphicEl(idx) as? Symbol
@@ -1062,7 +1058,7 @@ open class LineView: ChartView {
 
         self._changePolyState(.normal)
 
-        if let dataIndexNum = lineHelperToNumberOpt(dataIndex), dataIndexNum >= 0 {
+        if let dataIndexNum = number.optionNumber(dataIndex), dataIndexNum >= 0 {
             let idx = Int(dataIndexNum)
             if let symbolEl = data.getItemGraphicEl(idx) as? Symbol {
                 if symbolEl.__temp {
@@ -1087,13 +1083,9 @@ open class LineView: ChartView {
         let polygon = self._polygon
         if let polyline = self._polyline {
             states.setStatesFlag(polyline, toState)
-            // upstream is flag-only (applyChangedStates runs next frame); this port applies states
-            //   eagerly (see the states.swift doChangeHoverState deviation), so apply here too.
-            states.applyElementStates(polyline)
         }
         if let polygon = polygon {
             states.setStatesFlag(polygon, toState)
-            states.applyElementStates(polygon)
         }
     }
 
@@ -1174,7 +1166,7 @@ open class LineView: ChartView {
         if let f = seriesDurationRaw as? AnimationDurationCallback {
             seriesDurationVal = f(Double.nan)   // seriesDuration(null)
         } else {
-            seriesDurationVal = lineHelperToNumberOpt(seriesDurationRaw) ?? 0
+            seriesDurationVal = number.optionNumber(seriesDurationRaw) ?? 0
         }
         // upstream:
         //   const seriesDelay = seriesModel.get('animationDelay') || 0;
@@ -1183,7 +1175,7 @@ open class LineView: ChartView {
         let seriesDelayCallback = seriesDelayRaw as? AnimationDelayCallback
         let seriesDelayValue: Double = seriesDelayCallback != nil
             ? seriesDelayCallback!(Double.nan, nil)   // seriesDelay(null)
-            : (lineHelperToNumberOpt(seriesDelayRaw) ?? 0)
+            : (number.optionNumber(seriesDelayRaw) ?? 0)
 
         data.eachItemGraphicEl { el, idx in
             guard let symbol = el as? Symbol else { return }
@@ -1220,7 +1212,7 @@ open class LineView: ChartView {
                     }
                 }
             }
-            var ratio = end == start ? 0 : (current - start) / (end - start)
+            var ratio = clipShape == nil || end == start ? 0 : (current - start) / (end - start)
             if isAxisInverse {
                 ratio = 1 - ratio
             }
@@ -1297,7 +1289,9 @@ open class LineView: ChartView {
                 opt.inheritColor = inheritColor
                 opt.labelFetcher = seriesModel
                 opt.labelDataIndex = Double(dataIndex)
-                opt.defaultText = ({ (dIdx: Double?, _ opt: SetLabelStyleOpt, interpolatedValue: InterpolatableValue?) -> String in
+                // note (ownership, PORTING §17): the end label stores this closure.
+                opt.defaultText = ({ [weak data] (dIdx: Double?, _ opt: SetLabelStyleOpt, interpolatedValue: InterpolatableValue?) -> String in
+                    guard let data = data else { return "" }
                     if let interpolatedValue = interpolatedValue {
                         return labelHelper.getDefaultInterpolatedLabel(data, interpolatedValue)
                     }
@@ -1347,7 +1341,7 @@ open class LineView: ChartView {
             // upstream: `data.hostModel as LineSeriesModel` — narrow so `getRawValue` (a SeriesModel
             //   member via the DataFormatMixin) resolves.
             let seriesModel = data.hostModel as? SeriesModel
-            let connectNulls = (seriesModel?.get("connectNulls") as? Bool) ?? false
+            let connectNulls = number.jsTruthy(seriesModel?.get("connectNulls"))
             let precision = endLabelModel.get("precision")
             let distance = (endLabelModel.get("distance") as? Double) ?? 0
 
@@ -1437,7 +1431,7 @@ open class LineView: ChartView {
         var stackedOnCurrent = diffResult.stackedOnCurrent
         var next = diffResult.next
         var stackedOnNext = diffResult.stackedOnNext
-        if lineStepTruthy(step) {
+        if number.jsTruthy(step) {
             let stepStr = lineStepString(step)
             // TODO If stacked series is not step
             stackedOnCurrent = turnPointsIntoStep(diffResult.stackedOnCurrent, diffResult.current, coordSys, stepStr, connectNulls)
@@ -1574,33 +1568,6 @@ private func pointsAt(_ points: [Double], _ i: Int) -> Double {
     return (i >= 0 && i < points.count) ? points[i] : Double.nan
 }
 
-// JS truthiness for option values: a non-empty string / true / non-nil object. `false`/nil/''/0 falsy.
-private func lineTruthyOpt(_ v: Any?) -> Bool {
-    if v == nil || v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let s = v as? String { return !s.isEmpty }
-    if let d = lineHelperToNumberOpt(v) { return d != 0 && !d.isNaN }
-    return true
-}
-
-// `step === this._step` — compare the raw step option value (String | Bool | nil) faithfully.
-private func lineStepEqual(_ a: Any?, _ b: Any?) -> Bool {
-    let an = (a == nil || a is NSNull)
-    let bn = (b == nil || b is NSNull)
-    if an || bn { return an && bn }
-    if let sa = a as? String, let sb = b as? String { return sa == sb }
-    if let ba = a as? Bool, let bb = b as? Bool { return ba == bb }
-    // Mixed String vs Bool (e.g. 'start' vs false) — not equal.
-    return false
-}
-
-// `if (step)` truthiness — a non-empty string or `true`.
-private func lineStepTruthy(_ step: Any?) -> Bool {
-    if let s = step as? String { return !s.isEmpty }
-    if let b = step as? Bool { return b }
-    return false
-}
-
 // The `stepTurnAt` string handed to turnPointsIntoStep: a String step passes through; `true` → "start".
 private func lineStepString(_ step: Any?) -> String {
     if let s = step as? String { return s }
@@ -1634,13 +1601,6 @@ private func lineClipShapeDict(_ clipPath: Path) -> [String: Any] {
                 "startAngle": s.startAngle, "endAngle": s.endAngle]
     }
     return [:]
-}
-
-// upstream `diff.current !== current` reference-identity test. Our buffers are value types; the pair is
-//   only distinct when `turnPointsIntoStep` produced a new array — a length change is the reliable
-//   distinguisher (step insertion adds points), matching the upstream intent (was the array re-shaped?).
-private func lineArraySameLength(_ a: [Double], _ b: [Double]) -> Bool {
-    return a.count == b.count
 }
 
 // `baseAxis.isHorizontal()` — the base `Axis` has no `isHorizontal`; only `Axis2D` (cartesian) does.

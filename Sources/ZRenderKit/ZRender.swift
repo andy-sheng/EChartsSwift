@@ -1,5 +1,4 @@
 // Ported from zrender/src/zrender.ts — keep in sync with upstream
-//
 /*!
 * ZRender, a high performance 2d drawing library.
 *
@@ -9,49 +8,20 @@
 * LICENSE
 * https://github.com/ecomfe/zrender/blob/master/LICENSE
 */
-//
-// PHASE-2 (host facade) PORT. This is the `ZRender` host facade that ties `Storage` + `Painter`
-// + the `Element` tree together. The build/render lifecycle (add / remove / refresh / resize /
-// dispose) and the still-frame / flush bookkeeping are translated faithfully. The pieces that
-// belong to deferred seams are STUBBED with `// note` (faithful signatures):
-//
-// TRANSLATED (host lifecycle):
-//   - class ZRender; constructor wiring of storage + painter (+ the real Animation clock:
-//     ZRender owns an `Animation`, its `stage.update` hook drives `_flush`, `refresh`/`wakeUp`
-//     start the loop, `_refresh` calls `animation.update`, and `dispose` stops it)
-//   - add / remove / clear / dispose; refresh / refreshImmediately / _refresh / flush / _flush
-//   - setBackgroundColor / getBackgroundColor / setDarkMode / isDarkMode / isDarkMode() helper
-//   - resize / getWidth / getHeight; wakeUp / setSleepAfterStill; refreshHover(Immediately)
-//   - on / off / trigger (routed through a local Eventful until Handler lands — see below)
-//   - module-level: instances registry, init / dispose / disposeAll / getInstance,
-//     registerPainter / painterCtors, SSR-data getter hooks, version
-//
-// PARTIALLY-STUBBED seams (note — some have since landed; see the per-line notes below):
-//   - Handler / HandlerProxy (the input / hit-dispatch seam, CONVENTIONS §9) — not ported.
-//     `handler.*` calls (resize / setCursorStyle / findHover / on / off / trigger / dispose) are
-//     stubbed; ZRender events are routed through a local `Eventful` (Handler extends Eventful
-//     upstream) so on/off/trigger keep a real surface.
-//   - Animation (animation/Animation.ts) — ported (Phase 3) at Animation/Animation.swift, along
-//     with `getTime()`. The frame tick (requestAnimationFrame) is host-supplied (CADisplayLink).
-//   - Painter construction uses the upstream registry, with ZRenderHost replacing the DOM seam.
-//     Existing explicit painter injection remains a compatibility overload.
-//   - configLayer (forwarded to painter), useCoarsePointer / pointerSize (honored) are wired;
-//     useDirtyRect is stored on opts but the dirty-rect render optimization itself is a
-//     canvas-layer feature — TODO: requires the CanvasLayer dirty-rect painter.
 
 import Foundation
 
-// upstream imports (resolved to the ported modules):
+// upstream imports:
 // import env from './core/env';                                  → env
 // import * as zrUtil from './core/util';                         → util.*
-// import Handler from './Handler';                               → Handler.swift (`Handler`, ported)
+// import Handler from './Handler';                               → Handler
 // import Storage from './Storage';                               → Storage
 // import {PainterBase} from './PainterBase';                     → PainterBase protocol (below)
 // import Animation, {getTime} from './animation/Animation';      → Animation/Animation.swift
-// import HandlerProxy from './dom/HandlerProxy';                 → note: DOM seam, not ported
+// import HandlerProxy from './dom/HandlerProxy';                 → `ZRenderHost.handlerProxy` (NativeHandlerProxy)
 // import Element, { ElementEventCallback } from './Element';     → Element
 // import { Dictionary, ElementEventName, RenderedEvent, WithThisType } from './core/types';
-// import { LayerConfig } from './canvas/Layer';                  → `LayerConfig` (ported below in this file)
+// import { LayerConfig } from './canvas/Layer';                  → `LayerConfig` (below)
 // import { GradientObject } from './graphic/Gradient';           → Gradient
 // import { PatternObject } from './graphic/Pattern';             → Pattern
 // import { EventCallback } from './core/Eventful';               → EventCallback
@@ -138,11 +108,8 @@ public final class ZRender {
     //   allowing the dispose-time clear (CONVENTIONS §6).
     public var storage: Storage!
     public var painter: PainterBase!
-    // upstream: handler: Handler. PHASE-4 (interaction): the real `Handler` is now constructed and
-    //   owned here. `on`/`off`/`trigger`/`findHover`/`setCursorStyle` route through it (Handler
-    //   `extends Eventful`, so the event surface stays real). Its `HandlerProxyInterface` is the
-    //   native UIKit bridge (`NativeHandlerProxy` in Sources/NativePainter), injected through `init`,
-    //   or `EmptyProxy` when headless (CONVENTIONS §9).
+    // upstream: handler: Handler. Its `HandlerProxyInterface` is the native bridge (`NativeHandlerProxy`
+    //   in Sources/NativePainter), injected through `init`, or `EmptyProxy` when headless (CONVENTIONS §9).
     public var handler: Handler!
     public var animation: Animation!
 
@@ -198,12 +165,14 @@ public final class ZRender {
         let storage = Storage()
         let painter = ctor(dom, storage, opts, id)
         self.init(id, dom, opts, storage: storage, painter: painter,
-                  proxy: proxy ?? host?.handlerProxy)
+                  proxy: proxy)
         if !(opts.ssr ?? false) && !painter.ssrOnly {
             do {
                 if let host {
                     try host.attach(self)
                     self._hostAttached = true
+                    // Not before: a host that refuses this instance still sends its input to another one.
+                    if proxy == nil, let proxy = host.handlerProxy { self.handler.setHandlerProxy(proxy) }
                 }
             } catch {
                 host?.detach(self)
@@ -346,6 +315,10 @@ public final class ZRender {
             // Update animation if refreshImmediately is invoked from outside.
             // Not trigger stage update to call flush again. Which may refresh twice
             self.animation.update(true)
+            // A callback of an animation may dispose the instance.
+            if self._disposed {
+                return
+            }
         }
 
         // Clear needsRefresh ahead to avoid something wrong happens in refresh
@@ -353,8 +326,7 @@ public final class ZRender {
         self._needsRefresh = false
         self._needsRefreshHover = false
         // upstream: this.painter.refresh({refresh, refreshHover}). The CanvasPainter pulls the
-        //   display list from storage internally; natively the painter does not own storage, so
-        //   ZRender builds the Storage display list and hands it to the painter (documented seam).
+        //   display list from storage internally, as a registered painter does; an injected one gets it.
         // DIVERGENCE from upstream: upstream's CanvasPainter.refresh({refresh:false, refreshHover:true})
         //   paints ONLY the promoted hover list (`_paintHoverList(getDisplayList(false))`) and returns
         //   WITHOUT re-flushing the normal layers — a hover-layer / hoverLayerThreshold repaint
@@ -363,11 +335,8 @@ public final class ZRender {
         //   repaint that full list for the directly-applied state to become visible. We therefore
         //   intentionally do NOT reproduce upstream's hover-layer optimization (native repaints the
         //   whole list on a hover-only frame).
-        // DORMANT: `refreshHover` only reaches here when `_needsRefreshHover` is set, which today
-        //   happens only via the deprecated public refreshHoverImmediately(). The Element#markRedraw
-        //   hover path is gated on `__inHover != 0`, and `__inHover` is never assigned non-zero while
-        //   `shouldUseHoverLayer` remains a KIND_NO stub — so this branch fixes no live bug yet; it is
-        //   defensive wiring for refreshHoverImmediately() until that machinery is un-stubbed.
+        // `_needsRefreshHover` is set only by `refreshHover()`: the Element#markRedraw hover path is gated on
+        //   `__inHover != 0`, and `shouldUseHoverLayer` always returns IN_HOVER_LAYER_KIND_NO.
         if refresh || refreshHover {
             if self.painter.storage != nil {
                 self.painter.refresh()
@@ -402,6 +371,12 @@ public final class ZRender {
     }
 
     private func _flush(_ animationUpdate: Bool) {
+        // `Animation.update` calls this after the animations, and one of their callbacks may have disposed
+        // the instance.
+        if self._disposed {
+            return
+        }
+
         var triggerRendered = false
 
         let start = getTime()
@@ -411,6 +386,9 @@ public final class ZRender {
         if needsRefresh || needsRefreshHover {
             triggerRendered = true
             self._refresh(animUpdate: animationUpdate, refresh: needsRefresh, refreshHover: needsRefreshHover)
+            if self._disposed {
+                return
+            }
         }
         let end = getTime()
 
@@ -510,9 +488,8 @@ public final class ZRender {
         if self._disposed {
             return nil
         }
-        // upstream: return this.handler.findHover(x, y). Handler walks the z-sorted display list
-        //   top-down via the ported contain/* hit-testing. HoveredResult.target/topTarget are
-        //   widened to `Element?`; every real hover target is a `Displayable` (see Handler.swift).
+        // HoveredResult.target/topTarget are widened to `Element?`; every real hover target is a
+        //   `Displayable` (see Handler.swift).
         let res = self.handler.findHover(x, y, nil)
         return (res.target as? Displayable, res.topTarget as? Displayable)
     }
@@ -596,6 +573,11 @@ public final class ZRender {
 
         self.animation.stop()
 
+        // note (ownership): see `Element.__releaseAnimators`.
+        for root in self.storage.getRoots() {
+            releaseAnimatorsInTree(root)
+        }
+
         self.clear()
         if self._hostAttached {
             (self.dom as? ZRenderHost)?.detach(self)
@@ -624,6 +606,7 @@ public struct ZRenderInitOpt {
     public var devicePixelRatio: Double?
     public var width: Double?       // upstream: number | string (10, 10px, 'auto') — note string
     public var height: Double?      // upstream: number | string
+    // TODO: `useDirtyRect` has no effect, dirty-rect painting is not ported.
     public var useDirtyRect: Bool?
     public var useCoarsePointer: Bool?  // upstream: 'auto' | boolean — note 'auto'
     public var pointerSize: Double?
@@ -665,6 +648,17 @@ public func dispose(_ zr: ZRender) {
     zr.dispose()
 }
 
+/// Release the animators of `el` and of all its descendants. note: native-only (ARC), no upstream
+/// counterpart; also used by ECharts before it empties its root group.
+public func releaseAnimatorsInTree(_ el: Element) {
+    el.__releaseAnimators()
+    if let children = el.activeChildrenRef() {
+        for child in children {
+            releaseAnimatorsInTree(child)
+        }
+    }
+}
+
 /// Dispose all zrender instances
 public func disposeAll() {
     for (_, zr) in instances {
@@ -684,8 +678,8 @@ public func registerPainter(_ name: String, _ ctor: @escaping PainterBaseCtor) {
     painterCtors[name] = ctor
 }
 
-// ElementSSRData / ElementSSRDataGetter — `zrUtil.HashMap<unknown>` SSR-data hooks.
-//   HashMap is not ported; modeled with `[String: Any]`.
+// ElementSSRData / ElementSSRDataGetter — `zrUtil.HashMap<unknown>` SSR-data hooks, modeled with
+//   `[String: Any]`.
 public typealias ElementSSRData = [String: Any]
 public typealias ElementSSRDataGetter = (_ el: Element) -> [String: Any]
 
@@ -707,7 +701,6 @@ public let version = "6.1.0"
 
 // upstream: export interface ZRenderType extends ZRender {};
 //   `interface X extends ZRender` is structurally identical to `ZRender`; modeled as a typealias.
-//   This REPLACES the forward-declared `ZRenderType` protocol that previously lived in Element.swift.
 public typealias ZRenderType = ZRender
 
 
@@ -747,7 +740,10 @@ public protocol PainterBase: AnyObject {
     /// upstream: ssrOnly?: boolean — server-side-render-only painters skip the input/animation loop.
     var ssrOnly: Bool { get }
 
-    /// Repaint the (already flattened + z-sorted) display list. See the DEVIATION note above.
+    /// upstream: `dpr` of the canvas painter: how many device pixels the surface has per unit.
+    var dpr: Double { get }
+
+    /// Repaint the (already flattened + z-sorted) display list.
     func refresh(_ displayList: [Displayable])
 
     /// Resize the drawing surface. upstream width/height are `number | string` (note string).
@@ -782,17 +778,15 @@ extension PainterBase {
     }
     public var type: String { return "native" }
     public var ssrOnly: Bool { return false }
+    public var dpr: Double { return 1 }
     public func getViewportRoot() -> Any? { return nil }
     public func configLayer(_ zLevel: Double, _ config: Any?) {}
     public func setBackgroundColor(_ backgroundColor: Any?) {}
 }
 
 
-// upstream: `getTime()` and the `Animation` class now live in Animation/Animation.swift (Phase 3
-//   port). The former type-surface stub here has been deleted.
-
 // upstream: export type CanvasPainterRefreshOpt (refresh / refreshHover booleans). Kept for
-//   provenance; the native PainterBase.refresh takes the display list directly (see DEVIATION).
+//   provenance; the native PainterBase.refresh takes the display list directly.
 public struct CanvasPainterRefreshOpt {
     public var refresh: Bool?
     public var refreshHover: Bool?

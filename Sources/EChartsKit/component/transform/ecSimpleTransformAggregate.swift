@@ -10,6 +10,7 @@
 // JS: a "collection" pass gathers the raw values that quantile/average need (sorted per group), then a "final"
 // pass produces one output row per group.
 import Foundation
+import ZRenderKit
 
 // upstream: quantile(ascArr, p) — linear-interpolation quantile over an ascending numeric array.
 private func aggQuantile(_ ascArr: [Double], _ p: Double) -> Double {
@@ -20,30 +21,14 @@ private func aggQuantile(_ ascArr: [Double], _ p: Double) -> Double {
     return e != 0 ? v + e * (ascArr[Int(h)] - v) : v
 }
 
-// upstream JS unary `+value` numeric coercion (retrieveValue yields NSNumber/Double/Int/String).
+// upstream JS unary `+value` numeric coercion. `+null` is 0.
 private func aggToNum(_ v: Any?) -> Double {
-    switch v {
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    case let s as String: return Double(s) ?? Double.nan
-    default: return Double.nan
-    }
+    return util.isNull(v) ? 0 : number.numberCoerce(v)
 }
 
 // upstream `groupByVal + ''` — the string key a group value maps to.
 private func aggGroupStr(_ v: Any?) -> String {
-    switch v {
-    case let s as String: return s
-    case let n as NSNumber: return n.stringValue
-    case let d as Double: return d == d.rounded() ? String(Int(d)) : String(d)
-    case let i as Int: return String(i)
-    default: return "\(v ?? "")"
-    }
-}
-
-private func aggIsNull(_ v: Any?) -> Bool {
-    return v == nil || v is NSNull
+    return number.jsString(v)
 }
 
 // upstream: METHOD_INTERNAL / METHOD_NEEDS_COLLECT / METHOD_NEEDS_GATHER_VALUES / METHOD_ALIAS.
@@ -56,7 +41,7 @@ private let AGG_METHOD_ALIAS: [String: String] = ["MEDIAN": "Q2"]
 private func aggNormalizeMethod(_ method: Any?) throws -> String {
     guard let m = method as? String else {
         // upstream: `if (method == null) return 'FIRST';`
-        if aggIsNull(method) { return "FIRST" }
+        if util.isNull(method) { return "FIRST" }
         throw EChartsError(message: "Illegal method \(String(describing: method)).")
     }
     var methodInternal = m.uppercased()
@@ -103,7 +88,7 @@ private final class AggResultDimInfo {
     func gatherValue(_ groupByDimInfo: ExternalDimensionDefinition?, _ groupVal: Any?, _ value: Any?) {
         let value = aggToNum(value)
         if groupByDimInfo != nil {
-            if !aggIsNull(groupVal) {
+            if !util.isNull(groupVal) {
                 let groupValStr = aggGroupStr(groupVal)
                 gatheredValuesByGroup[groupValStr, default: []].append(value)
             }
@@ -211,7 +196,7 @@ private func aggTravel(
         var map: [String: AggLine] = [:]
         for dataIndex in 0..<len {
             let groupByVal = upstream.retrieveValue(Double(dataIndex), g.index)
-            if aggIsNull(groupByVal) { continue }
+            if util.isNull(groupByVal) { continue }
             let groupByValStr = aggGroupStr(groupByVal)
             if let targetLine = map[groupByValStr] {
                 doUpdate(dataIndex, targetLine, groupByVal)
@@ -236,7 +221,7 @@ private func aggTravel(
 
 // upstream: prepareGroupByDimInfo(config, upstream).
 private func aggPrepareGroupByDimInfo(_ config: [String: Any], _ upstream: ExternalSource) throws -> ExternalDimensionDefinition? {
-    guard let groupByConfig = config["groupBy"], !aggIsNull(groupByConfig) else { return nil }
+    guard let groupByConfig = config["groupBy"], !util.isNull(groupByConfig) else { return nil }
     guard let groupByDimInfo = upstream.getDimensionInfo(groupByConfig) else {
         throw EChartsError(message: "Can not find dimension by `groupBy`: \(groupByConfig)")
     }
@@ -257,7 +242,7 @@ private func aggPrepareDimensions(
         }
         let rawMethod = resultDimInfoConfig["method"]
         // upstream assert: a result dim ON the groupBy dimension must not carry a method.
-        if let g = groupByDimInfo, Int(g.index) == Int(dimInfoInUpstream.index), !aggIsNull(rawMethod) {
+        if let g = groupByDimInfo, Int(g.index) == Int(dimInfoInUpstream.index), !util.isNull(rawMethod) {
             throw EChartsError(message: "Dimension \(dimInfoInUpstream.name ?? "") is the \"groupBy\" dimension, must not have any \"method\".")
         }
         let method = try aggNormalizeMethod(rawMethod)
@@ -295,9 +280,8 @@ let ecSimpleTransformAggregate = ExternalDataTransform(
         let upstream = params.upstream
         let config = (params.config as? [String: Any]) ?? [:]
 
-        // NOTE: aggregate throws on malformed config upstream; the ExternalDataTransform closure is
-        //   non-throwing, so a failure degrades to an empty result (the page then renders blank rather
-        //   than crashing) — matches how the other ported transforms guard.
+        // NOTE: aggregate throws on malformed config upstream; here a failure is logged and gives an
+        //   empty result, like in the other ported transforms.
         do {
             let groupByDimInfo = try aggPrepareGroupByDimInfo(config, upstream)
             let prepared = try aggPrepareDimensions(config, upstream, groupByDimInfo)

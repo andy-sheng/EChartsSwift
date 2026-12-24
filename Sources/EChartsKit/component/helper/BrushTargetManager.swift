@@ -60,7 +60,7 @@ public enum BrushableCoordinateSystem {
     case cartesian2D(Cartesian2D)
     case geo(Geo)
 
-    func dataToPoint(_ data: [Double], _ clamp: Bool? = nil) -> [Double] {
+    func dataToPoint(_ data: [ScaleDataValue], _ clamp: Bool? = nil) -> [Double] {
         switch self {
         case .cartesian2D(let cartesian):
             return cartesian.dataToPoint(data as CoordinateSystemDataCoord, clamp)
@@ -577,14 +577,14 @@ let coordConvert: [BrushType: ConvertCoord] = [
     },
 
     "rect": { to, coordSys, rangeOrCoordRange, clamp in
-        guard let r = brushDimensionMinMaxList(rangeOrCoordRange), r.count >= 2 else {
+        guard let r = brushCoordRangeList(rangeOrCoordRange), r.count >= 2 else {
             return (values: [[Double]](), xyMinMax: [])
         }
         let xminymin = to != 0
-            ? coordSys.pointToData([r[0][0], r[1][0]], clamp)
+            ? coordSys.pointToData([number.numberOrNaN(r[0][0]), number.numberOrNaN(r[1][0])], clamp)
             : coordSys.dataToPoint([r[0][0], r[1][0]], clamp)
         let xmaxymax = to != 0
-            ? coordSys.pointToData([r[0][1], r[1][1]], clamp)
+            ? coordSys.pointToData([number.numberOrNaN(r[0][1]), number.numberOrNaN(r[1][1])], clamp)
             : coordSys.dataToPoint([r[0][1], r[1][1]], clamp)
         let values: [BrushDimensionMinMax] = [
             formatMinMax([xminymin[0], xmaxymax[0]]),
@@ -594,12 +594,14 @@ let coordConvert: [BrushType: ConvertCoord] = [
     },
 
     "polygon": { to, coordSys, rangeOrCoordRange, clamp in
-        guard let r = brushDimensionMinMaxList(rangeOrCoordRange) else {
+        guard let r = brushCoordRangeList(rangeOrCoordRange) else {
             return (values: [[Double]](), xyMinMax: [])
         }
         var xyMinMax: [BrushDimensionMinMax] = [model.initExtentForUnion(), model.initExtentForUnion()]
         let values: [BrushDimensionMinMax] = util.map(r) { item, _ in
-            let p = to != 0 ? coordSys.pointToData(item, clamp) : coordSys.dataToPoint(item, clamp)
+            let p = to != 0
+                ? coordSys.pointToData(item.map { number.numberOrNaN($0) }, clamp)
+                : coordSys.dataToPoint(item, clamp)
             xyMinMax[0][0] = Swift.min(xyMinMax[0][0], p[0])
             xyMinMax[1][0] = Swift.min(xyMinMax[1][0], p[1])
             xyMinMax[0][1] = Swift.max(xyMinMax[0][1], p[0])
@@ -609,6 +611,18 @@ let coordConvert: [BrushType: ConvertCoord] = [
         return (values: values, xyMinMax: xyMinMax)
     }
 ]
+
+/// `rangeOrCoordRange as BrushDimensionMinMax[]`. The values stay as they are, because a `coordRange` may consist
+///   of category names or dates, which the scale of the axis has to parse.
+private func brushCoordRangeList(_ range: BrushAreaRange) -> [[Any]]? {
+    guard let arr = range as? [Any] else { return nil }
+    var out: [[Any]] = []
+    for row in arr {
+        guard let r = row as? [Any], r.count >= 2 else { return nil }
+        out.append(r)
+    }
+    return out.isEmpty ? nil : out
+}
 
 // function axisConvert(axisNameIndex: 0 | 1, to, coordSys: Cartesian2D, rangeOrCoordRange: BrushDimensionMinMax)
 private func axisConvert(
@@ -621,14 +635,14 @@ private func axisConvert(
     //   the DEV assert becomes a hard guard — a lineX/lineY area on a non-cartesian coord
     //   system yields an empty conversion (and so selects nothing) instead of crashing.
     guard let cartesian = coordSys.asCartesian2D,
-          let rangeIn = brushDimensionMinMax(rangeOrCoordRange),
+          let rangeIn = rangeOrCoordRange as? [Any], rangeIn.count >= 2,
           let axis = cartesian.getAxis(["x", "y"][axisNameIndex]) else {
         return (values: [Double](), xyMinMax: [[Double.nan, Double.nan], [Double.nan, Double.nan]])
     }
 
     let values = formatMinMax(util.map([0, 1]) { i, _ in
         return to != 0
-            ? axis.coordToData(axis.toLocalCoord(rangeIn[i]), true)
+            ? axis.coordToData(axis.toLocalCoord(number.numberOrNaN(rangeIn[i])), true)
             : axis.toGlobalCoord(axis.dataToCoord(rangeIn[i]))
     })
     var xyMinMax: [BrushDimensionMinMax] = [[], []]

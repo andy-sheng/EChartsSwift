@@ -3,7 +3,7 @@
 import Foundation
 import ZRenderKit
 // import * as graphicUtil from '../../util/graphic';                   -> graphicUtil.BoundingRect == ZRenderKit.BoundingRect
-// import {getFont} from '../../label/labelStyle';                      -> labelStyle.getFont (ported, label/labelStyle.swift; reproduced inline here — see note below)
+// import {getFont} from '../../label/labelStyle';                      -> `labelStyle.getFont` (label/labelStyle.swift)
 // import Model from '../Model';                                        -> Model            (sibling model/Model.swift: ref type with `getShallow`/`get`/`getModel`/`ecModel`)
 // import { LabelOption, ColorString } from '../../util/types';         -> LabelOption / ColorString (EChartsKit util/types.swift)
 // import ZRText, {TextStyleProps} from 'zrender/src/graphic/Text';     -> ZRenderKit.ZRText / TextStyleProps
@@ -67,23 +67,12 @@ extension TextStyleMixin where Self: Model {
      * @return {string}
      */
     public func getFont() -> String {
-        // upstream:
-        //   return getFont({
-        //       fontStyle: this.getShallow('fontStyle'),
-        //       fontWeight: this.getShallow('fontWeight'),
-        //       fontSize: this.getShallow('fontSize'),
-        //       fontFamily: this.getShallow('fontFamily')
-        //   }, this.ecModel);
-        // `getFont` is now ported in label/labelStyle.swift (labelStyle.getFont). Its body
-        //   is also reproduced inline in `_labelStyleGetFont` below (kept from when this file predated
-        //   label/labelStyle.swift); this could call `labelStyle.getFont(opt, self.ecModel)` directly.
-        return _labelStyleGetFont(
+        return labelStyle.getFont(labelStyle.GetFontOpt(
             fontStyle: self.getShallow("fontStyle"),
             fontWeight: self.getShallow("fontWeight"),
             fontSize: self.getShallow("fontSize"),
-            fontFamily: self.getShallow("fontFamily"),
-            self.ecModel
-        )
+            fontFamily: self.getShallow("fontFamily")
+        ), self.ecModel)
     }
 
     public func getTextRect(_ text: String) -> BoundingRect {
@@ -110,92 +99,18 @@ extension TextStyleMixin where Self: Model {
         style.fontFamily = self.getShallow("fontFamily") as? String
         style.padding = _coerceNumberOrNumberArray(self.getShallow("padding"))
         style.lineHeight = self.getShallow("lineHeight") as? Double
-        // `rich` is a nested option object (`{ [name]: TextStylePropsPart }`); coercing the
-        //   dynamic [String: Any] bag into typed `[String: TextStylePropsPart]` is non-mechanical, so it
-        //   is passed through only if already typed.
-        style.rich = self.getShallow("rich") as? [String: TextStylePropsPart]
+        // `rich` is a nested option object (`{ [name]: TextStylePropsPart }`); animationSet converts it.
+        style.animationSet("rich", self.getShallow("rich"))
         style.width = self.getShallow("width") as? Double
         style.height = self.getShallow("height") as? Double
         style.overflow = self.getShallow("overflow") as? String
         tmpText.useStyle(style)
         tmpText.update()
-        // POTENTIAL-BUG: ZRText.getBoundingRect() returns BoundingRect? in the Swift port; after update()
-        //   it is EXPECTED to be populated, so force-unwrap to match upstream's non-optional return.
-        //   Force-unwrap mirroring upstream optimistic typing is a latent SIGTRAP if update() ever
-        //   leaves the bounding rect nil.
-        return tmpText.getBoundingRect()!
+        return tmpText.getBoundingRect() ?? BoundingRect(0, 0, 0, 0)
     }
 }
 
 // export default TextStyleMixin;
-
-// ============================================================================
-// inline reproduction of `getFont` from '../../label/labelStyle'.
-//   Mirrors labelStyle.getFont faithfully; label/labelStyle.swift is now ported, so this could be
-//   deleted in favor of calling it directly.
-//
-//   upstream:
-//     export function getFont(opt, ecModel) {
-//         const gTextStyleModel = ecModel && ecModel.getModel('textStyle');
-//         return trim([
-//             opt.fontStyle || gTextStyleModel && gTextStyleModel.getShallow('fontStyle') || '',
-//             opt.fontWeight || gTextStyleModel && gTextStyleModel.getShallow('fontWeight') || '',
-//             (opt.fontSize || gTextStyleModel && gTextStyleModel.getShallow('fontSize') || 12) + 'px',
-//             opt.fontFamily || gTextStyleModel && gTextStyleModel.getShallow('fontFamily') || 'sans-serif'
-//         ].join(' '));
-//     }
-// ============================================================================
-private func _labelStyleGetFont(
-    fontStyle: Any?,
-    fontWeight: Any?,
-    fontSize: Any?,
-    fontFamily: Any?,
-    _ ecModel: GlobalModel?
-) -> String {
-    // GlobalModel.getModel(path) conventional signature, returns a Model (or nil when ecModel nil).
-    let gTextStyleModel: Model? = ecModel?.getModel("textStyle")
-    // FIXME in node-canvas fontWeight is before fontStyle
-    let parts = [
-        _jsTruthyString(fontStyle, gTextStyleModel?.getShallow("fontStyle"), ""),
-        _jsTruthyString(fontWeight, gTextStyleModel?.getShallow("fontWeight"), ""),
-        _jsNumberToString(_jsTruthyNumber(fontSize, gTextStyleModel?.getShallow("fontSize"), 12)) + "px",
-        _jsTruthyString(fontFamily, gTextStyleModel?.getShallow("fontFamily"), "sans-serif")
-    ]
-    // trim([...].join(' '))
-    return parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-// JS `a || b || fallback` over string-ish slots: nil/undefined/'' are falsy. A number coerces to its
-// JS string form (upstream fontWeight may be a number).
-private func _jsTruthyString(_ a: Any?, _ b: Any?, _ fallback: String) -> String {
-    if let s = _jsStringOrNil(a) { return s }
-    if let s = _jsStringOrNil(b) { return s }
-    return fallback
-}
-
-private func _jsStringOrNil(_ v: Any?) -> String? {
-    if let s = v as? String { return s.isEmpty ? nil : s }
-    if let n = v as? Double { return n == 0 || n.isNaN ? nil : _jsNumberToString(n) }
-    return nil
-}
-
-// JS `a || b || fallback` over the numeric fontSize slot: 0/NaN/nil are falsy.
-private func _jsTruthyNumber(_ a: Any?, _ b: Any?, _ fallback: Double) -> Double {
-    if let n = _jsNumberOrNil(a) { return n }
-    if let n = _jsNumberOrNil(b) { return n }
-    return fallback
-}
-
-private func _jsNumberOrNil(_ v: Any?) -> Double? {
-    if let n = v as? Double { return n == 0 || n.isNaN ? nil : n }
-    return nil
-}
-
-// JS `Number -> string`: integral values print without a decimal point (12 -> "12"), else as-is.
-private func _jsNumberToString(_ n: Double) -> String {
-    if n == n.rounded() && abs(n) < 1e15 { return String(Int(n)) }
-    return String(n)
-}
 
 // ============================================================================
 // dynamic-option (`getShallow` -> Any?) → typed-TextStyleProps-field coercions.

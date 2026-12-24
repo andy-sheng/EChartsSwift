@@ -90,8 +90,8 @@ public class CartesianAxisModel: AxisBaseModel {
     //   `AxisModelCommonMixin.getCoordSysModel()` protocol requirement returns `Any?` (Swift protocol
     //   witnesses can't narrow the return), so `models[0]` (a `ComponentModel`) is returned as-is and
     //   callers cast to `GridModel` at the use site (e.g. CartesianAxisView).
-    public func getCoordSysModel() -> Any? {
-        return self.getReferringComponents("grid", model.SINGLE_REFERRING).models[0]
+    public override func getCoordSysModel() -> Any? {
+        return self.getReferringComponents("grid", model.SINGLE_REFERRING).models.first
     }
 
 }

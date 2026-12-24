@@ -6,25 +6,18 @@
 // scale / brushType / number, shown on 'render' or 'emphasis'). It also runs the `pointsLayout` stage and a
 // `createCoordSysClipAreaSimply` clip shape.
 //
-// PORT SCOPE (L2): now routed through the shared SymbolDraw with the ported `EffectSymbol` ctor
-//   (chart/helper/EffectSymbolElement.swift) — the base symbol goes through Symbol (colour / label /
-//   emphasis hover-scale / symbolRotate / offset / entrance scale-in) and the ripple rings are the
-//   faithful EffectSymbol.startEffectAnimation. DEVIATION (identical to ScatterView): the `pointsLayout`
+// DEVIATION (identical to ScatterView): the `pointsLayout`
 //   DRAWING placement is inlined per coord system as `getSymbolPoint` (the stage itself is still run by the
-//   driver and by updateTransform, for the item layout the brush selector reads). Ported: clipShape
-//   (createCoordSysClipAreaSimply, bridged
-//   to SymbolClipShape) / updateTransform (roam re-layout) / _updateGroupTransform (roam group matrix) /
-//   remove. DEFERRED: matrix coord system (not ported) hits the else-branch early return.
+//   driver and by updateTransform, for the item layout the brush selector reads).
 
 import Foundation
 import ZRenderKit
 
-// upstream imports (all ported except the matrix coord system, which only the unused
-//   `_updateGroupTransform` would read — dead upstream too):
+// upstream imports:
 //   import SymbolDraw from '../helper/SymbolDraw';                 -> SymbolDraw (chart/helper/SymbolDraw.swift).
 //   import EffectSymbol from '../helper/EffectSymbol';             -> EffectSymbol (chart/helper/EffectSymbolElement.swift).
 //   import * as matrix from 'zrender/src/core/matrix';            -> zrender matrix (used by _updateGroupTransform).
-//   import pointsLayout from '../../layout/points';                -> `pointsLayout` (layout/points.swift, ported). The stage is
+//   import pointsLayout from '../../layout/points';                -> `pointsLayout` (layout/points.swift). The stage is
 //       run by the driver (its setItemLayout feeds the brush selector) and re-run by updateTransform below; this view's
 //       per-datum DRAWING placement is inlined as getSymbolPoint (same dims, incl. the stackResultDimension substitution).
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
@@ -32,8 +25,8 @@ import ZRenderKit
 //   import ExtensionAPI from '../../core/ExtensionAPI';            -> ExtensionAPI (core/ExtensionAPI.swift).
 //   import { StageHandlerProgressExecutor } from '../../util/types';  -> type-only.
 //   import { createCoordSysClipAreaSimply } from '../helper/createClipPathFromCoordSys';
-//       -> createCoordSysClipAreaSimply IS ported (chart/helper/createClipPathFromCoordSys.swift) and IS
-//          used: `createSymbolDrawOpt` below bridges its area into SymbolClipShape via EffectScatterClipShape.
+//       -> chart/helper/createClipPathFromCoordSys.swift; `createSymbolDrawOpt` below bridges its area into
+//          SymbolClipShape via EffectScatterClipShape.
 //   import { SymbolDrawUpdateOpt } from '../helper/baseDraw';      -> SymbolDrawUpdateOpt (chart/helper/SymbolDraw.swift).
 
 // upstream: class EffectScatterView extends ChartView { static readonly type = 'effectScatter'; type = ...; ... }
@@ -68,37 +61,25 @@ open class EffectScatterView: ChartView {
         let data = seriesModel.getData()
         let store = data.getStore()
 
-        // Symbol-visual stages (visual/symbol.ts): populate the data + per-item symbol / symbolSize /
-        //   symbolRotate / symbolOffset / symbolKeepAspect visuals from the series option, which
-        //   SymbolDraw/Symbol (and EffectSymbol's ripple) read. Run inline here (the port invokes visual
-        //   stages from the view). EffectScatterSeriesModel sets hasSymbolVisual = true.
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel)
-
         // Per-datum point placement. Upstream `pointsLayout` (layout/points.ts) is generic over the coord
         //   system: it maps `coordSys.dimensions` to data dims and calls `coordSys.dataToPoint(point)`.
-        //   The render below inlines that for every coord system wired here — cartesian2d, polar, geo,
-        //   calendar and singleAxis (the upstream `dimLen === 1` branch). Each branch returns a
+        //   The render below inlines that for cartesian2d, polar, geo,
+        //   calendar, singleAxis (the upstream `dimLen === 1` branch) and matrix. Each branch returns a
         //   `(Int) -> [Double]` that yields the [x, y] pixel for datum i.
-        //   TODO: matrix coord system only (not ported) — it falls to the else early-return.
         let pointAt: (Int) -> [Double]
         if let coord = seriesModel.coordinateSystem as? Cartesian2D {
             let baseAxis = coord.getBaseAxis()
             let valueAxis = coord.getOtherAxis(baseAxis)
-            // `mapDimension` is force-unwrapped — a series' base/value dims are always present.
-            //   Same unmarked idiom as LineView/ScatterView (their identical `mapDimension(...)!` derivation).
             //   Stacked series: `pointsLayout` substitutes a stacked dim with the `stackResultDimension`
             //   (layout/points.swift, the two `isDimensionStacked` guards) BEFORE `dataToPoint`. The
-            //   inlined placement does the same via `effectScatterResolveStackedDim`, so the drawn ripple
+            //   inlined placement does the same via `pointDimensionIndex`, so the drawn ripple
             //   and the stage's `setItemLayout` (the brush hit region) land on the same pixel.
-            let baseDim = effectScatterResolveStackedDim(data, data.mapDimension(baseAxis.dim)!)
-            let valueDim = effectScatterResolveStackedDim(data, data.mapDimension(valueAxis.dim)!)
-            let baseDimIdx = data.getDimensionIndex(baseDim)
-            let valueDimIdx = data.getDimensionIndex(valueDim)
+            let baseDimIdx = pointDimensionIndex(data, baseAxis.dim)
+            let valueDimIdx = pointDimensionIndex(data, valueAxis.dim)
             let isValueAxisH = valueAxis.isHorizontal()
             pointAt = { i in
-                let baseVal = effectScatterToNumber(store.get(baseDimIdx, i))
-                let value = effectScatterToNumber(store.get(valueDimIdx, i))
+                let baseVal = number.numberOrNaN(store.get(baseDimIdx, i))
+                let value = number.numberOrNaN(store.get(valueDimIdx, i))
                 return isValueAxisH ? coord.dataToPoint([value, baseVal]) : coord.dataToPoint([baseVal, value])
             }
         }
@@ -106,25 +87,22 @@ open class EffectScatterView: ChartView {
             // Polar dims are ["radius", "angle"] (polarDimensions); `dataToPoint([radiusVal, angleVal])`
             //   dispatches radius→dataToRadius and angle→dataToAngle in that order. Map the data dims by
             //   the coord dim name (mirrors pointsLayout's `map(coordSys.dimensions, data.mapDimension)`).
-            let radiusDimIdx = data.getDimensionIndex(
-                effectScatterResolveStackedDim(data, data.mapDimension("radius")!))
-            let angleDimIdx = data.getDimensionIndex(
-                effectScatterResolveStackedDim(data, data.mapDimension("angle")!))
+            let radiusDimIdx = pointDimensionIndex(data, "radius")
+            let angleDimIdx = pointDimensionIndex(data, "angle")
             pointAt = { i in
-                let radiusVal = effectScatterToNumber(store.get(radiusDimIdx, i))
-                let angleVal = effectScatterToNumber(store.get(angleDimIdx, i))
+                let radiusVal = number.numberOrNaN(store.get(radiusDimIdx, i))
+                let angleVal = number.numberOrNaN(store.get(angleDimIdx, i))
                 return coord.dataToPoint([radiusVal, angleVal])
             }
         }
         else if let geo = seriesModel.coordinateSystem as? Geo {
             // Geo effectScatter (mirrors ScatterView): each datum is [lng, lat]; project via
-            //   geo.dataToPoint (projection + view transform). The geo coord dims are ["lng", "lat"];
-            //   fall back to the first two store dims.
-            let lngIdx = data.mapDimension("lng").map { data.getDimensionIndex($0) } ?? 0
-            let latIdx = data.mapDimension("lat").map { data.getDimensionIndex($0) } ?? 1
+            //   geo.dataToPoint (projection + view transform). The geo coord dims are ["lng", "lat"].
+            let lngIdx = pointDimensionIndex(data, "lng")
+            let latIdx = pointDimensionIndex(data, "lat")
             pointAt = { i in
-                let lng = effectScatterToNumber(store.get(lngIdx, i))
-                let lat = effectScatterToNumber(store.get(latIdx, i))
+                let lng = number.numberOrNaN(store.get(lngIdx, i))
+                let lat = number.numberOrNaN(store.get(latIdx, i))
                 return geo.dataToPoint([lng, lat], false) ?? [Double.nan, Double.nan]
             }
         }
@@ -132,7 +110,7 @@ open class EffectScatterView: ChartView {
             // Calendar effectScatter (mirrors ScatterView): the 'time' dim locates the day cell, and
             //   `dataToPoint(date)` returns its center (NaN for dates outside this calendar's range, so
             //   a `calendarIndex`-routed series only ripples the days in its own panel).
-            let timeIdx = data.mapDimension("time").map { data.getDimensionIndex($0) } ?? 0
+            let timeIdx = pointDimensionIndex(data, "time")
             pointAt = { i in cal.dataToPoint(store.get(timeIdx, i)) }
         }
         else if let single = seriesModel.coordinateSystem as? Single {
@@ -140,15 +118,20 @@ open class EffectScatterView: ChartView {
             //   `coordSys.dimensions` is ["single"], so exactly ONE store dim (the value on the single axis)
             //   is mapped and `coordSys.dataToPoint(x)` places it on the axis, centering the cross span.
             let singleDim = single.dimensions.first ?? "single"
-            let dimIdx = data.mapDimension(singleDim)
-                .map { data.getDimensionIndex(effectScatterResolveStackedDim(data, $0)) } ?? 0
+            let dimIdx = pointDimensionIndex(data, singleDim)
             pointAt = { i in
-                let x = effectScatterToNumber(store.get(dimIdx, i))
+                let x = number.numberOrNaN(store.get(dimIdx, i))
                 return single.dataToPoint(x)
             }
         }
+        else if let matrix = seriesModel.coordinateSystem as? Matrix {
+            // Matrix effectScatter (mirrors ScatterView): the x/y locators address a cell, and
+            //   `dataToPoint` returns its center.
+            guard let dataDimX = data.mapDimension("x"), let dataDimY = data.mapDimension("y") else { return }
+            pointAt = { i in matrix.dataToPoint([data.get(dataDimX, i) as Any, data.get(dataDimY, i) as Any]) }
+        }
         else {
-            // TODO: matrix coord system not ported.
+            // Not a coord system that can place a point.
             return
         }
 
@@ -172,10 +155,8 @@ open class EffectScatterView: ChartView {
         opt.getSymbolPoint = { i in pointAt(i) }
         symbolDraw.updateData(data, opt)
 
-        // note (deviation, not a gap): the pointsLayout stage (layout/points.swift) IS registered and run
-        //   by the driver (its `setItemLayout` feeds the brush selector); this view inlines the equivalent
-        //   `dataToPoint` math as getSymbolPoint above — same mapped dims AND the same stackResultDimension
-        //   substitution — instead of reading it back (same as ScatterView).
+        // note (deviation): the pointsLayout stage is run by the driver (its `setItemLayout` feeds the brush
+        //   selector); this view does not read it back (same as ScatterView).
         self._data = data
     }
 
@@ -239,7 +220,7 @@ open class EffectScatterView: ChartView {
 }
 
 // upstream helper (not exported): createSymbolDrawOpt(seriesModel) -> { clipShape: createCoordSysClipAreaSimply(seriesModel) }.
-//   createCoordSysClipAreaSimply IS ported (chart/helper/createClipPathFromCoordSys.swift) and returns a
+//   createCoordSysClipAreaSimply returns a
 //   `CoordinateSystemClipArea?`; SymbolDraw's opt wants a `SymbolClipShape?`. The two protocols share the
 //   `contain(x, y)` contract, so bridge via EffectScatterClipShape below (matches the `clip: true` default).
 private func createSymbolDrawOpt(_ seriesModel: SeriesModel) -> SymbolDrawUpdateOpt {
@@ -258,25 +239,3 @@ private struct EffectScatterClipShape: SymbolClipShape {
 }
 
 // export default EffectScatterView;  -> `open class EffectScatterView` above.
-
-// Mirrors the stacked-dimension substitution `pointsLayout` performs before `dataToPoint`
-//   (layout/points.swift: `if (isDimensionStacked(data, dims[n])) { dims[n] = stackResultDim; }`).
-//   The inlined per-datum placement in `render` must apply it too, otherwise a STACKED effectScatter
-//   would draw its ripples at the raw (unstacked) value while the `pointsLayout("effectScatter")` stage
-//   writes the stacked pixel into `setItemLayout` — i.e. the brush hit region would miss the symbol.
-private func effectScatterResolveStackedDim(_ data: SeriesData, _ dim: String) -> String {
-    if isDimensionStacked(data, dim),
-       let stackResultDim = data.getCalculationInfo("stackResultDimension") as? String {
-        return stackResultDim
-    }
-    return dim
-}
-
-// `store.get(...)` returns `ParsedValue` (Any); numeric series data is stored as `Double`. Mirrors the
-//   `scatterToNumber` coercion in chart/scatter/ScatterView.swift.
-private func effectScatterToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}

@@ -3,8 +3,8 @@
 // crashing, so they need explicit assertions.
 //   (a) an empty graph must fall through the `isNaN(aspect)` branch to the VIEW RECT, not to the
 //       (-1, -1, 2, 2) box a zero-seeded bbox would produce;
-//   (b) a JS-`null` coordinate must coerce to 0 (`+null === 0`), not NaN — a single NaN taints the
-//       whole `bbox.fromPoints` accumulation and flips the entire series onto the fallback.
+//   (b) a null coordinate is NaN as in echarts.js (the model looks for `x` in the parents and finds
+//       none), so the series falls back to the view rect; the number 0 stays 0.
 import XCTest
 @testable import EChartsKit
 @testable import ZRenderKit
@@ -44,8 +44,9 @@ final class GraphCreateViewTests: XCTestCase {
                        "empty graph must not collapse to the (-1, -1, 2, 2) padded-zero box")
     }
 
-    // (b) `x: null` is `+null === 0`, so the node lands at 0 and the bbox stays finite.
-    func test_null_coordinate_coerces_to_zero_not_nan() {
+    // (b) `itemModel.get('x')` of `x: null` is undefined, `+undefined` is NaN and so is the aspect.
+    //     echarts.js 6.0 gives the bounding rect (40, 30, 320, 240) for this option.
+    func test_null_coordinate_falls_back_to_view_rect() {
         let ec = ECharts(width: 400, height: 300)
         ec.setOption([
             "animation": false,
@@ -62,11 +63,9 @@ final class GraphCreateViewTests: XCTestCase {
         guard let cs = graphCoordSys(ec), let box = cs.getBoundingRect() else {
             return XCTFail("graph series must carry a view coord sys")
         }
-        XCTAssertTrue(box.x.isFinite && box.y.isFinite && box.width.isFinite && box.height.isFinite,
-                      "a null coordinate must not poison the bbox with NaN, got \(box)")
-        // y spans 0...10 (both nodes real); x is degenerate (both 0) so it gets the ±1 padding.
-        XCTAssertEqual(box.y, 0.0, accuracy: 1e-9)
-        XCTAssertEqual(box.height, 10.0, accuracy: 1e-9)
-        XCTAssertEqual(box.width, 2.0, accuracy: 1e-9)
+        XCTAssertEqual(box.x, 40, accuracy: 1e-9)
+        XCTAssertEqual(box.y, 30, accuracy: 1e-9)
+        XCTAssertEqual(box.width, 320, accuracy: 1e-9)
+        XCTAssertEqual(box.height, 240, accuracy: 1e-9)
     }
 }

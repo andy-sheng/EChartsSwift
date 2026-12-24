@@ -80,7 +80,8 @@ public func sunburstVisual(_ ecModel: GlobalModel) {
                 color = .color(lifted)
             }
         }
-        return color
+        // `undefined` (more items than colors) draws nothing.
+        return color ?? .color("none")
     }
 
     ecModel.eachSeriesByType(SERIES_TYPE_SUNBURST) { seriesModelBase, _ in

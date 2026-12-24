@@ -21,17 +21,7 @@
 import Foundation
 import ZRenderKit
 
-// PORT SCOPE (L1c): the subset the pie label layout consumes —
-//   - `computeLabelGeometry` / `computeLabelGlobalRect`: the label's GLOBAL bounding rect
-//     (localRect + marginDefault expansion, then the label's computed transform).
-//   - `shiftLayoutOnXY`: the along-axis overlap resolver (pie's `avoidOverlap` shifts labels on Y).
-//
-//   Most of the OBB / axis-label machinery (`ensureOBB`, `labelIntersect`, `hideOverlap`,
-//   `restoreIgnore`, `newLabelLayoutWithGeometry`) has since landed in this file and is wired into
-//   AxisBuilder's overlap-resolution pass; `labelLayoutApplyTranslation` (and `LabelGeometry`
-//   dirty-bit caching) remain deferred. This L1c pass landed only what the pie leader-line layout needs.
-
-/// Namespace for the ported labelLayoutHelper functions (caseless enum, mirrors `labelStyle`).
+/// Namespace for the labelLayoutHelper functions (caseless enum, mirrors `labelStyle`).
 public enum labelLayoutHelper {
 
     // XY / WH dimension name tables (upstream `const XY = ['x', 'y']; const WH = ['width', 'height'];`).
@@ -48,7 +38,7 @@ public enum labelLayoutHelper {
     /// the label carries no `__marginType` (i.e. neither `textMargin` nor `minMargin` was set).
     ///
     /// upstream reuses a module-level `_tmpLabelGeometry: Partial<LabelGeometry>` scratch;
-    ///   the ported `LabelLayoutData` takes its `label` as a `let` at init, so the scratch cannot be
+    ///   `LabelLayoutData` takes its `label` as a `let` at init, so the scratch cannot be
     ///   reused across labels and a fresh one is built per call.
     public static func computeLabelGlobalRect(_ out: BoundingRect, _ label: ZRText) {
         let _tmpLabelGeometry = LabelLayoutData(label: label)
@@ -261,13 +251,7 @@ public enum labelLayoutHelper {
         return adjusted
     }
 
-    // ─────────────────────────── LabelGeometry / hideOverlap (L2c) ───────────────────────────
-    //
-    // Ported the rotated-rect OBB overlap machinery that was DEFERRED in the L1c pass above:
-    //   `LabelLayoutData` (the `LabelLayoutBase & LabelGeometry` union), `computeLabelGeometry`,
-    //   the dirty-bit cache (`setLabelLayoutDirty` / `ensureLabelLayoutWithGeometry`), `ensureOBB`,
-    //   `labelIntersect`, `hideOverlap` and `restoreIgnore`. These drive the global label-overlap
-    //   stage (upstream `LabelManager.layout` → `hideOverlap`).
+    // ─────────────────────────── LabelGeometry / hideOverlap ───────────────────────────
     //
     // MARGIN: `computeLabelGeometry` resolves `style.margin` vs `style.__marginType` (textMargin
     //   expands the LOCAL rect, minMargin the GLOBAL rect) — `TextStyleProps.__marginType` is stamped
@@ -651,6 +635,9 @@ public final class LabelLayoutData: labelLayoutHelper.ShiftLayoutItem {
     public var dataIndex: Double?
     public var dataType: SeriesDataType?
     public var seriesIndex: Double
+    /// upstream `LabelDesc['seriesModel']` and `LabelDesc['hostRect']`.
+    weak var seriesModel: SeriesModel?
+    var hostRect: BoundingRect?
     public var priority: Double
     public var defaultAttr: SavedLabelAttr
     /// upstream `LabelLayoutBase['marginForce']`: to replace user specified `textMargin` / `minMargin`.
@@ -724,24 +711,40 @@ public final class LabelLayoutData: labelLayoutHelper.ShiftLayoutItem {
     }
 }
 
-/// upstream: `interface SavedLabelAttr` (LabelManager.ts). Only the fields the ported stage reads are
-/// carried. TODO: the drag / attached-text-config fields require the deferred
-/// `draggable` / `labelLinePoints` support in `LabelManager.swift`.
+/**
+ * Save the original value determined in a pass of echarts main process. That refers to the values
+ * rendered by `SeriesView`, before `series:layoutlabels` is triggered in `renderSeries`.
+ *
+ * 'series:layoutlabels' may be triggered during some EC_PARTIAL_UPDATE passes, such as zooming in series.graph/geo
+ * (`updateLabelLayout`), where the modified `Element` props should be restorable by the original value here.
+ *
+ * Regarding `Element` state, simply consider the values here as the normal state values.
+ */
+// upstream: `interface SavedLabelAttr` (LabelManager.ts), with the fields of its `style` in the same struct.
 public struct SavedLabelAttr {
     public var ignore: Bool
     public var labelGuideIgnore: Bool
+
     public var x: Double
     public var y: Double
     public var scaleX: Double
     public var scaleY: Double
     public var rotation: Double
+
     public var styleX: Double?
     public var styleY: Double?
+
     public var align: ZRTextAlign?
     public var verticalAlign: ZRTextVerticalAlign?
     public var width: Double?
     public var height: Double?
-    public var fontSize: Any?
+    public var fontSize: NumberOrString?
+
+    public var cursor: String
+
+    // Configuration in attached element
+    public var attachedPos: Any?
+    public var attachedRot: Double?
 
     public init(
         ignore: Bool = false,
@@ -757,7 +760,10 @@ public struct SavedLabelAttr {
         verticalAlign: ZRTextVerticalAlign? = nil,
         width: Double? = nil,
         height: Double? = nil,
-        fontSize: Any? = nil
+        fontSize: NumberOrString? = nil,
+        cursor: String = "pointer",
+        attachedPos: Any? = nil,
+        attachedRot: Double? = nil
     ) {
         self.ignore = ignore
         self.labelGuideIgnore = labelGuideIgnore
@@ -773,5 +779,8 @@ public struct SavedLabelAttr {
         self.width = width
         self.height = height
         self.fontSize = fontSize
+        self.cursor = cursor
+        self.attachedPos = attachedPos
+        self.attachedRot = attachedRot
     }
 }

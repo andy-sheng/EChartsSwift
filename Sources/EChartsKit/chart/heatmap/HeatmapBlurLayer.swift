@@ -18,9 +18,7 @@
 * under the License.
 */
 
-// FILE BASENAME NOTE: upstream is `HeatmapLayer.ts`; the sibling ported class is named
-//   `HeatmapLayer` below but the FILE is `HeatmapBlurLayer.swift` to stay distinctive under the
-//   SwiftPM object-file-by-basename / APFS case-insensitive collision rule (CLAUDE.md trap #1).
+// Upstream's file is `HeatmapLayer.ts`; the class is named `HeatmapLayer` here too.
 //
 // upstream imports:
 //   import { platformApi } from 'zrender/src/core/platform';  -> the offscreen `HTMLCanvasElement`
@@ -31,8 +29,7 @@
 //   import tokens from '../../visual/tokens';                  -> `neutral99` shadow color inlined; the
 //     brush blob is reproduced analytically (see `_getBrush`) rather than via canvas `shadowBlur`.
 //
-// PORT DEVIATION (noted per the milestone allowance — "render per-point radial-gradient circles as an
-//   approximation and note the deviation"): upstream stamps a black disk of radius `pointSize` with a
+// PORT DEVIATION: upstream stamps a black disk of radius `pointSize` with a
 //   canvas Gaussian `shadowBlur` of `blurSize`, then reads back the accumulated ALPHA channel. Canvas
 //   `shadowBlur` (a true Gaussian) is not reproduced; instead `_getBrush` builds the same `2r × 2r`
 //   ALPHA blob analytically — flat alpha 1 inside `pointSize`, a smootherstep falloff to 0 across
@@ -74,7 +71,7 @@ public final class HeatmapLayer {
 
     // upstream: private _brushCanvas: HTMLCanvasElement;  -> cached alpha blob + the radius it was
     //   built for (rebuilt when pointSize/blurSize change).
-    private var _brush: (alpha: [Double], d: Int, r: Double)?
+    private var _brush: (alpha: [Double], d: Int, r: Double, pointSize: Double)?
 
     // upstream: private _gradientPixels: Record<ColorState, Uint8ClampedArray> = { inRange, outOfRange };
     private var _gradientPixels: [String: [UInt8]] = [:]
@@ -95,14 +92,20 @@ public final class HeatmapLayer {
         _ colorFunc: [String: ColorMapper],
         _ isInRange: (Double) -> Bool
     ) -> CGImage? {
-        // const brush = this._getBrush();
-        let brush = self._getBrush()
         // const gradientInRange = this._getGradient(colorFunc, 'inRange');
         let gradientInRange = self._getGradient(colorFunc, "inRange")
         // const gradientOutOfRange = this._getGradient(colorFunc, 'outOfRange');
         let gradientOutOfRange = self._getGradient(colorFunc, "outOfRange")
         // const r = this.pointSize + this.blurSize;
         let r = self.pointSize + self.blurSize
+
+        // A brush without an area draws nothing, and a browser does not create a canvas of such a size.
+        guard r > 0, r < 8192 else {
+            self.width = 0
+            self.height = 0
+            self.pixels = []
+            return nil
+        }
 
         // canvas.width = width; canvas.height = height;
         self.width = max(0, width)
@@ -114,6 +117,8 @@ public final class HeatmapLayer {
             return nil
         }
 
+        // const brush = this._getBrush();
+        let brush = self._getBrush()
         let w = self.width
         let h = self.height
         let d = brush.d
@@ -131,7 +136,8 @@ public final class HeatmapLayer {
 
             // calculate alpha using value  ->  ctx.globalAlpha = normalize(value)
             let ga = normalize(value)
-            if ga <= 0 { continue }
+            // `drawImage` draws nothing at a NaN position; a point far outside must not overflow `Int`.
+            guard ga > 0, x > -r, y > -r, x < Double(w) + r, y < Double(h) + r else { continue }
 
             // draw with the circle brush with alpha  ->  ctx.drawImage(brush, x - r, y - r)
             let ox = Int((x - r).rounded(.down))
@@ -204,10 +210,10 @@ public final class HeatmapLayer {
      * DEVIATION (see the file header): the canvas `shadowBlur` Gaussian is reproduced analytically as a
      *   `2r × 2r` alpha field — flat 1 inside `pointSize`, smootherstep falloff to 0 across `blurSize`.
      */
-    private func _getBrush() -> (alpha: [Double], d: Int, r: Double) {
+    private func _getBrush() -> (alpha: [Double], d: Int, r: Double, pointSize: Double) {
         // const r = this.pointSize + this.blurSize; const d = r * 2;
         let r = self.pointSize + self.blurSize
-        if let cached = self._brush, cached.r == r {
+        if let cached = self._brush, cached.r == r, cached.pointSize == self.pointSize {
             return cached
         }
         let d = max(1, Int((r * 2).rounded(.up)))
@@ -236,7 +242,7 @@ public final class HeatmapLayer {
                 alpha[by * d + bx] = a
             }
         }
-        let brush = (alpha: alpha, d: d, r: r)
+        let brush = (alpha: alpha, d: d, r: r, pointSize: pointSize)
         self._brush = brush
         return brush
     }

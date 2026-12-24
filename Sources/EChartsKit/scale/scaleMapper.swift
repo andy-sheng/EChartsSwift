@@ -32,8 +32,7 @@ import ZRenderKit
 // upstream: import { AxisBreakParsingResult, BreakScaleMapper, getScaleBreakHelper } from './break'  -> scale/break.swift
 // upstream: import type { ValueTransformLookupOpt } from './helper'  -> scale/helper.swift
 // upstream: import { DataSanitizationFilter } from '../data/helper/dataValueHelper'
-//   `DataSanitizationFilter` is now defined in data/helper/dataValueHelper.swift; the
-//   former minimal forward-declared shim at the bottom of this file has been removed.
+//   -> data/helper/dataValueHelper.swift.
 //
 // note (the central deviation of this file): upstream models `ScaleMapper`/`LinearScaleMapper`/
 //   `BreakScaleMapper` as TS *interfaces* whose method set is **dynamically mounted at runtime** onto
@@ -44,7 +43,7 @@ import ZRenderKit
 //   `each(SCALE_MAPPER_METHOD_NAMES)` loops are kept, with a per-name `switch` standing in for the
 //   `obj[methodName]` dynamic indexing.
 // CONVENTIONS §2 prefers a `enum scaleMapper` namespace for the free functions, but every
-//   sibling scale (Interval/Time/Ordinal/Log) calls these unqualified, so they are bare top-level funcs.
+//   scale (Interval/Time/Ordinal/Log) calls these unqualified, so they are bare top-level funcs.
 
 
 // ------ START: Scale Mapper Core ------
@@ -174,7 +173,7 @@ public typealias ScaleMapperTransformInOpt = ScaleMapperDepthOpt
 //   file-level note. The `<This>` self-type collapses (closures capture their owner). Required slots are
 //   IUO (assigned at construction by `initLinearScaleMapper` / `decorateScaleMapper` / break decoration);
 //   invoking one before it is mounted traps, mirroring "calling an undefined method" in JS.
-// declared `open` (not just `public`) because the sibling `open class Scale` subclasses it,
+// declared `open` (not just `public`) because `open class Scale` subclasses it,
 //   and an `open` class requires an `open` superclass.
 open class ScaleMapper {
 
@@ -257,6 +256,10 @@ open class ScaleMapper {
     internal var _extents: [[Double]?] = [nil, nil]
     internal var _frozen: Bool = false
 
+    // note (ownership, PORTING §17): owner of the break mapper whose methods are mounted on this
+    //   instance. Its closures refer to it unowned, so the instance that calls them has to keep it alive.
+    internal var _mountedBrkMapper: BreakScaleMapper?
+
     public init() {}
 }
 
@@ -279,9 +282,11 @@ public func initBreakOrLinearMapper(
             // when no breaks, so mount break methods only when breaks really exist.
             util.each(SCALE_MAPPER_METHOD_NAMES) { methodName, _ in
                 // upstream: if (brkMapper[methodName]) mapper[methodName] = bind(brkMapper[methodName], brkMapper);
-                //   `bind(.., brkMapper)` is unnecessary — brkMapper's slot closures already capture brkMapper.
+                //   `bind(.., brkMapper)` is unnecessary — brkMapper's slot closures already capture brkMapper
+                //   (unowned; `_mountedBrkMapper` keeps it alive).
                 mountBreakMapperMethod(methodName, brkMapper, mapper)
             }
+            mapper._mountedBrkMapper = brkMapper
             brk = brkMapper
         }
     }
@@ -294,7 +299,7 @@ public func initBreakOrLinearMapper(
 }
 
 // upstream: type DecoratedScaleMapperMethods<THost extends ScaleMapper> = Omit<ScaleMapperGeneric<THost>, 'freeze'>;
-// the `<THost>` self-type collapses — the sibling scales build this via a per-host factory
+// the `<THost>` self-type collapses — the scales build this via a per-host factory
 //   (e.g. `OrdinalScale.decoratedMethods(this)`) whose closures capture `this`, so the slots here take
 //   only the value args (no explicit host). Member/init order mirrors upstream `ScaleMapperGeneric`
 //   (minus `freeze`); the trailing optional three default to nil.
@@ -560,6 +565,3 @@ private func writeExtent(
 }
 
 // ------ END: Linear Scale Mapper ------
-
-// NOTE: the former `DataSanitizationFilter` forward-declaration placeholder was removed;
-//   the real type is now defined in data/helper/dataValueHelper.swift.

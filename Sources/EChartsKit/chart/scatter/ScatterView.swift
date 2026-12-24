@@ -1,28 +1,17 @@
-// Ported (STATIC SUBSET) from echarts/src/chart/scatter/ScatterView.ts — keep in sync with upstream.
-//
-// Upstream ScatterView delegates ENTIRELY to `SymbolDraw`/`LargeSymbolDraw` (helper/SymbolDraw +
-// helper/LargeSymbolDraw), driven by the `pointsLayout` stage and a `createCoordSysClipAreaSimply`
-// clip shape. NONE of those are ported yet (SymbolDraw enter/update/leave diff, LargeSymbolDraw,
-// layout/points, helper/createClipPathFromCoordSys, incremental pipeline — all documented notes).
-//
-// This is a DELIBERATE DEVIATION: a STATIC faithful render inlines the per-point symbol placement the
-// same way `LineView` inlines `dataToPoint` per datum — guard the cartesian coord system, derive the
-// base/value dims, then for each datum compute the point via `coord.dataToPoint`, build the symbol with
-// `symbol.createSymbol`, color it from the item visual style, and add it to the group. Enough for a
-// scatter series to render end-to-end (matching the echarts.js reference in EChartsDemoGallery).
+// Ported from echarts/src/chart/scatter/ScatterView.ts — keep in sync with upstream.
 
 import Foundation
 import ZRenderKit
 
-// upstream imports (all deferred except createSymbol / ChartView / SeriesData / Cartesian2D):
-//   import SymbolDraw from '../helper/SymbolDraw';                 -> SymbolDraw is ported (chart/helper/SymbolDraw.swift); this static view does not use it.
-//   import LargeSymbolDraw from '../helper/LargeSymbolDraw';       -> LargeSymbolDraw is ported (chart/helper/LargeSymbolDraw.swift); this static view does not use it.
-//   import pointsLayout from '../../layout/points';                -> `pointsLayout` (layout/points.swift, ported; the stage is run by the driver — its setItemLayout feeds the brush selector — while this view inlines the per-datum placement below).
+// upstream imports:
+//   import SymbolDraw from '../helper/SymbolDraw';                 -> SymbolDraw (chart/helper/SymbolDraw.swift).
+//   import LargeSymbolDraw from '../helper/LargeSymbolDraw';       -> LargeSymbolDraw (chart/helper/LargeSymbolDraw.swift).
+//   import pointsLayout from '../../layout/points';                -> `pointsLayout` (layout/points.swift) is run by the driver for the brush selector; this view places its points itself.
 //   import ChartView from '../../view/Chart';                      -> ChartView (view/Chart.swift).
-//   import { getIncrementalId } from '../../util/model';           -> TODO: incremental/progressive render pipeline not wired for this static view.
+//   import { getIncrementalId } from '../../util/model';           -> unused, see the TODO about incrementalRender below.
 //   import { createCoordSysClipAreaSimply } from '../helper/createClipPathFromCoordSys';
-//       -> createCoordSysClipAreaSimply IS ported (chart/helper/createClipPathFromCoordSys.swift) and is now wired as `opt.clipShape` (createSymbolDrawOpt).
-//   import { ISymbolDraw, SymbolDrawUpdateOpt } from '../helper/baseDraw';  -> SymbolDrawUpdateOpt is ported (chart/helper/SymbolDraw.swift); ISymbolDraw modeled implicitly (no separate baseDraw file).
+//       -> createCoordSysClipAreaSimply (chart/helper/createClipPathFromCoordSys.swift).
+//   import { ISymbolDraw, SymbolDrawUpdateOpt } from '../helper/baseDraw';  -> SymbolDrawUpdateOpt (chart/helper/SymbolDraw.swift).
 
 // upstream: class ScatterView extends ChartView { static readonly type = 'scatter'; type = ScatterView.type; ... }
 open class ScatterView: ChartView {
@@ -38,10 +27,10 @@ open class ScatterView: ChartView {
         self.type = ScatterView.type
     }
 
-    // L2: the shared `SymbolDraw` (chart/helper) drives per-point symbols (enter/update/leave diff,
+    // The shared `SymbolDraw` (chart/helper) drives per-point symbols (enter/update/leave diff,
     //   emphasis hover-scale, symbolRotate/offset/keepAspect, symbol labels). The large-mode fast path
     //   (`large: true` past `largeThreshold`) instead routes to `LargeSymbolDraw` (a SINGLE path that
-    //   paints every point). TODO: the incremental/progressive pipeline is single-pass here.
+    //   paints every point).
     private var _data: SeriesData?
     private var _symbolDraw: SymbolDraw?
     // upstream: private _largeSymbolDraw: LargeSymbolDraw; private _isLargeDraw: boolean;
@@ -54,30 +43,20 @@ open class ScatterView: ChartView {
     //     symbolDraw.updateData(data, createSymbolDrawOpt(seriesModel));
     //     this._finished = true;
     // }
-    //   DEVIATION: SymbolDraw.updateData (enter/update/leave diff) is inlined as an eager placement loop.
     open override func render(
         _ seriesModel: SeriesModel, _ ecModel: GlobalModel, _ api: ExtensionAPI, _ payload: Payload
     ) {
         let data = seriesModel.getData()
         let store = data.getStore()
 
-        // Symbol-visual stages (visual/symbol.ts): populate the data + per-item symbol / symbolSize /
-        //   symbolRotate / symbolOffset / symbolKeepAspect visuals from the series option, which
-        //   SymbolDraw/Symbol read. Run inline here (the port invokes visual stages from the view).
-        symbolVisual.seriesSymbolTask(seriesModel, ecModel)
-        symbolVisual.dataSymbolTask(seriesModel)
-
         // Per-datum point placement. Upstream `pointsLayout` (layout/points.ts) is generic over the coord
         //   system: it maps `coordSys.dimensions` to data dims and calls `coordSys.dataToPoint(point)`.
-        //   The static render below inlines that for the two coord systems wired so far — cartesian2d and
-        //   polar. Each branch returns a `(Int) -> [Double]` that yields the [x, y] pixel for datum i.
-        //   The static render wires cartesian2d, polar, geo, calendar, singleAxis and matrix below.
+        //   Here each branch returns a `(Int) -> [Double]` that yields the [x, y] pixel for datum i.
         // upstream/echarts/src/layout/points.ts:50-56: a STACKED scatter series substitutes the stacked
         //   base/value (or radius/angle, or single) dim with `stackResultDimension` before dataToPoint:
-        //   `if (isDimensionStacked(data, dims[i])) dims[i] = stackResultDim;`. Ported here via
-        //   `getStackedDimension` (data/helper/dataStackHelper.swift), which returns stackResultDimension
-        //   when the mapped dim is stacked and the raw dim otherwise. Wired per coord-dim below so a
-        //   stacked scatter plots at its stacked positions.
+        //   `if (isDimensionStacked(data, dims[i])) dims[i] = stackResultDim;`. Done here via
+        //   `pointDimensionIndex` (layout/points.swift), per coord-dim below, so a stacked scatter plots at
+        //   its stacked positions.
         let basePointAt: (Int) -> [Double]
         // The jitter base axis (cartesian2d ordinal / singleAxis), captured so the `jitterLayout`
         //   post-pass below can spread overlapping points (upstream chart/scatter/jitterLayout.ts).
@@ -85,16 +64,13 @@ open class ScatterView: ChartView {
         if let coord = seriesModel.coordinateSystem as? Cartesian2D {
             let baseAxis = coord.getBaseAxis()
             let valueAxis = coord.getOtherAxis(baseAxis)
-            // POTENTIAL-BUG: `mapDimension` is force-unwrapped — a scatter's base/value dims are always present
-            //   (same derivation as LineView), but a malformed dataset with no mapped dim would SIGTRAP.
-            //   getStackedDimension applies the stacked-scatter substitution (points.ts:50-56).
-            let baseDimIdx = data.getDimensionIndex(getStackedDimension(data, data.mapDimension(baseAxis.dim)!))
-            let valueDimIdx = data.getDimensionIndex(getStackedDimension(data, data.mapDimension(valueAxis.dim)!))
+            let baseDimIdx = pointDimensionIndex(data, baseAxis.dim)
+            let valueDimIdx = pointDimensionIndex(data, valueAxis.dim)
             let isValueAxisH = valueAxis.isHorizontal()
             jitterBaseAxis = baseAxis
             basePointAt = { i in
-                let baseVal = scatterToNumber(store.get(baseDimIdx, i))
-                let value = scatterToNumber(store.get(valueDimIdx, i))
+                let baseVal = number.numberOrNaN(store.get(baseDimIdx, i))
+                let value = number.numberOrNaN(store.get(valueDimIdx, i))
                 return isValueAxisH ? coord.dataToPoint([value, baseVal]) : coord.dataToPoint([baseVal, value])
             }
         }
@@ -102,22 +78,22 @@ open class ScatterView: ChartView {
             // Polar dims are ["radius", "angle"] (polarDimensions); `dataToPoint([radiusVal, angleVal])`
             //   dispatches radius→dataToRadius and angle→dataToAngle in that order. Map the data dims by
             //   the coord dim name (mirrors pointsLayout's `map(coordSys.dimensions, data.mapDimension)`).
-            let radiusDimIdx = data.getDimensionIndex(getStackedDimension(data, data.mapDimension("radius")!))
-            let angleDimIdx = data.getDimensionIndex(getStackedDimension(data, data.mapDimension("angle")!))
+            let radiusDimIdx = pointDimensionIndex(data, "radius")
+            let angleDimIdx = pointDimensionIndex(data, "angle")
             basePointAt = { i in
-                let radiusVal = scatterToNumber(store.get(radiusDimIdx, i))
-                let angleVal = scatterToNumber(store.get(angleDimIdx, i))
+                let radiusVal = number.numberOrNaN(store.get(radiusDimIdx, i))
+                let angleVal = number.numberOrNaN(store.get(angleDimIdx, i))
                 return coord.dataToPoint([radiusVal, angleVal])
             }
         }
         else if let geo = seriesModel.coordinateSystem as? Geo {
             // Geo scatter: each datum is [lng, lat]; project via geo.dataToPoint (projection + view
-            //   transform). The geo coord dims are ["lng", "lat"]; fall back to the first two store dims.
-            let lngIdx = data.mapDimension("lng").map { data.getDimensionIndex($0) } ?? 0
-            let latIdx = data.mapDimension("lat").map { data.getDimensionIndex($0) } ?? 1
+            //   transform). The geo coord dims are ["lng", "lat"].
+            let lngIdx = pointDimensionIndex(data, "lng")
+            let latIdx = pointDimensionIndex(data, "lat")
             basePointAt = { i in
-                let lng = scatterToNumber(store.get(lngIdx, i))
-                let lat = scatterToNumber(store.get(latIdx, i))
+                let lng = number.numberOrNaN(store.get(lngIdx, i))
+                let lat = number.numberOrNaN(store.get(latIdx, i))
                 return geo.dataToPoint([lng, lat], false) ?? [Double.nan, Double.nan]
             }
         }
@@ -127,7 +103,7 @@ open class ScatterView: ChartView {
             //   with the default clamp it returns NaN for dates outside this calendar's `range`, so a
             //   `calendarIndex`-routed series only draws the days that fall in its own panel. Calendar
             //   scatter never jitters (jitterBaseAxis stays nil), so basePointAt passes straight through.
-            let timeIdx = data.mapDimension("time").map { data.getDimensionIndex($0) } ?? 0
+            let timeIdx = pointDimensionIndex(data, "time")
             basePointAt = { i in cal.dataToPoint(store.get(timeIdx, i)) }
         }
         else if let single = seriesModel.coordinateSystem as? Single {
@@ -136,10 +112,10 @@ open class ScatterView: ChartView {
             //   is mapped and `coordSys.dataToPoint(x)` places it on the axis, centering the cross span.
             //   The 2nd data dim (e.g. the punch-card count) drives symbolSize only, not position.
             let singleDim = single.dimensions.first ?? "single"
-            let dimIdx = data.mapDimension(singleDim).map { data.getDimensionIndex(getStackedDimension(data, $0)) } ?? 0
+            let dimIdx = pointDimensionIndex(data, singleDim)
             jitterBaseAxis = single.getBaseAxis()
             basePointAt = { i in
-                let x = scatterToNumber(store.get(dimIdx, i))
+                let x = number.numberOrNaN(store.get(dimIdx, i))
                 return single.dataToPoint(x)
             }
         }
@@ -152,8 +128,7 @@ open class ScatterView: ChartView {
             //   matrix branch (raw `data.get` locators — NOT parsed store ordinals — so
             //   parseCoordRangeOption resolves category names). Matrix scatter never jitters
             //   (jitterBaseAxis stays nil), so basePointAt passes straight through.
-            let dataDimX = data.mapDimension("x")!
-            let dataDimY = data.mapDimension("y")!
+            guard let dataDimX = data.mapDimension("x"), let dataDimY = data.mapDimension("y") else { return }
             basePointAt = { i in
                 let xVal = data.get(dataDimX, i)
                 let yVal = data.get(dataDimY, i)
@@ -161,7 +136,7 @@ open class ScatterView: ChartView {
             }
         }
         else {
-            // TODO: coord systems other than the branches above not wired for scatter.
+            // TODO: other coordinate systems (one that the app registers) are not supported.
             return
         }
 
@@ -173,20 +148,8 @@ open class ScatterView: ChartView {
         //   serve it (the offset is random per point, so it must be frozen, not recomputed per lookup).
         let pointAt = jitterScatterPoints(seriesModel, data, store, jitterBaseAxis, basePointAt)
 
-        // upstream `_updateSymbolDraw`: `isLargeDraw = pipelineContext.large` — for a scatter series
-        //   that is `large: true` and past its `largeThreshold`.
-        // note (deviation, not a deferral): `seriesModel.pipelineContext` IS populated in this port —
-        //   `ECharts.prepareView` seeds it (ECharts.swift:2192) and the `updateStreamModes` pass
-        //   (ECharts.swift:1891) recomputes the real one via `SeriesModel.__preparePipelineContext` ->
-        //   `modelUtil.preparePipelineContext` before render, exactly as upstream. The predicate is still
-        //   derived inline here only as a pre-existing carry-over; it is kept EQUIVALENT to
-        //   `preparePipelineContext`: `get('large') && count >= largeThreshold`, with the same upstream
-        //   default (`largeThreshold: 2000`, ScatterSeries defaultOption). FOLLOW-UP: collapse to
-        //   `seriesModel.pipelineContext.large` (as CandlestickView.swift:140 already does) so there is one
-        //   predicate; until then any change here must be mirrored in `modelUtil.preparePipelineContext`.
-        let large = (seriesModel.get("large") as? Bool) ?? false
-        let largeThreshold = scatterAsInt(seriesModel.get("largeThreshold")) ?? 2000
-        let isLargeDraw = large && store.count() >= largeThreshold
+        // upstream `_updateSymbolDraw`: `isLargeDraw = pipelineContext.large`
+        let isLargeDraw = seriesModel.pipelineContext?.large ?? false
 
         if isLargeDraw {
             // upstream: symbolDraw = this._largeSymbolDraw = new LargeSymbolDraw(); (swap views on toggle)
@@ -239,6 +202,7 @@ open class ScatterView: ChartView {
         let symbolDraw = self._symbolDraw ?? SymbolDraw()
         if self._symbolDraw == nil {
             self._symbolDraw = symbolDraw
+            _ = self.group.removeAll()
             _ = self.group.add(symbolDraw.group)
         }
 
@@ -251,8 +215,8 @@ open class ScatterView: ChartView {
         opt.getSymbolPoint = { i in pointAt(i) }
         symbolDraw.updateData(data, opt)
 
-        // TODO: incrementalPrepareRender/incrementalRender/updateTransform — deferred with
-        //   the incremental/progressive pipeline (Scheduler C2) and coord-sys roam re-layout.
+        // TODO: incrementalPrepareRender/incrementalRender (`progressive`) and updateTransform are not ported:
+        //   the points are always drawn in one pass, and a roam renders the series again.
         self._data = data
     }
 
@@ -329,21 +293,4 @@ private func jitterScatterPoints(
     return { i in (i >= 0 && i < jittered.count) ? jittered[i] : basePointAt(i) }
 }
 
-// `largeThreshold` (and friends) box as Int OR Double (the Int-vs-Double option-read trap); coerce.
-private func scatterAsInt(_ v: Any?) -> Int? {
-    if let i = v as? Int { return i }
-    if let d = v as? Double { return Int(d) }
-    if let n = v as? NSNumber { return n.intValue }
-    return nil
-}
-
 // export default ScatterView;  -> `open class ScatterView` above.
-
-// `store.get(...)` returns `ParsedValue` (Any); numeric series data is stored as `Double`. Mirrors the
-//   `lineToNumber` coercion in chart/line/LineView.swift.
-private func scatterToNumber(_ v: Any?) -> Double {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber { return n.doubleValue }
-    return Double.nan
-}

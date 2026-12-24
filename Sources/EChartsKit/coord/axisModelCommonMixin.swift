@@ -22,17 +22,15 @@ import Foundation
 import ZRenderKit
 // import Model from '../model/Model';                                  -> Model (EChartsKit model/Model.swift)
 // import Axis from './Axis';                                           -> Axis  (coord/Axis.swift)
-// import { AxisBaseOption, ValueAxisBaseOption } from './axisCommonTypes'; -> AxisBaseOption / ValueAxisBaseOption
-//     (coord/axisCommonTypes.swift; note: option interfaces not yet ported — dynamic bag used)
-// import { CoordinateSystemHostModel } from './CoordinateSystem';      -> CoordinateSystemHostModel
-//     (coord/CoordinateSystem.swift, T2; note: ported — still typed as `Any?` here)
+// import { AxisBaseOption, ValueAxisBaseOption } from './axisCommonTypes'; -> the dynamic option bag
+// import { CoordinateSystemHostModel } from './CoordinateSystem';      -> typed as `Any?` here
+//     (protocol in coord/CoordinateSystem.swift)
 
 // upstream is a mixin (`interface` + `class` declaration-merged, grafted onto axis
 //   models via `applyMixin` / `util.inherits`). Per CONVENTIONS §2 mixins are ported as a
 //   protocol + protocol-extension that preserves the upstream method set. The
 //   `Pick<Model<Opt>, 'option'>` and `axis: Axis` members of the interface become protocol
-//   requirements; conforming axis models (AxisBaseModel + AxisModel, later phases) satisfy
-//   `option` through their `Model` inheritance and declare `axis` themselves.
+//   requirements; conforming axis models satisfy `option` through `Model` and declare `axis` themselves.
 
 // upstream:
 // interface AxisModelCommonMixin<Opt extends AxisBaseOption> extends Pick<Model<Opt>, 'option'> {
@@ -43,7 +41,7 @@ public protocol AxisModelCommonMixin: AnyObject {
     // From Pick<Model<Opt>, 'option'>
     var option: ModelOption? { get }
 
-    // coord/Axis.swift is ported; `axis` is still typed as `Any` here.
+    // `Axis` (coord/Axis.swift), typed as `Any` here.
     var axis: Any { get }
 }
 
@@ -53,9 +51,9 @@ public extension AxisModelCommonMixin {
 
     func needIncludeZero() -> Bool {
         // return !(this.option as ValueAxisBaseOption).scale;
-        // ValueAxisBaseOption not ported — read `scale` from the dynamic option bag.
+        // `scale` is read from the dynamic option bag.
         //   JS truthiness: a missing/false `scale` yields `true` here.
-        let scale = (self.option as? [String: Any])?["scale"] as? Bool ?? false
+        let scale = number.jsTruthy((self.option as? [String: Any])?["scale"])
         return !scale
     }
 
@@ -64,8 +62,7 @@ public extension AxisModelCommonMixin {
      * @return coordinate system model
      */
     // upstream: getCoordSysModel(): CoordinateSystemHostModel
-    // CoordinateSystemHostModel (coord/CoordinateSystem.swift, T2) is ported —
-    //   still typed as `Any?` here. Upstream returns `undefined` here; overridden by each axis model.
+    // Upstream returns `undefined` here; overridden by each axis model.
     func getCoordSysModel() -> Any? {
         return nil
     }

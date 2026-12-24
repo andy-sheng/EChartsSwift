@@ -23,68 +23,20 @@ import ZRenderKit
 
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import * as graphic from '../../util/graphic';
-//     → `Circle` is a ZRenderKit shape; `util/graphic` (initProps/updateProps) is ported.
+//     → `Circle` is a ZRenderKit shape.
 //   import MapDraw from '../../component/helper/MapDraw';
-//     → `MapDraw` (component/helper/MapDraw.swift) — roam controller + `_transformGroup`, GeoJSON +
-//       geoSVG builds, the visualMap-encoded region fill + decal, the emphasis/select/blur states, and
-//       the event/tooltip/state triggers — with TWO documented gaps: the `GeoProjection.stream`
-//       clip/resample path (`projectionStream` is nil, `projectPolys` dormant) and the name-keyed geo
-//       `labelFetcher` (replaced by an eager `getFormattedLabel`); see the TODOs in MapDraw.swift.
-//     → SWITCHOVER DONE: `MapView.render` now owns a persistent `_mapDraw` and delegates the whole
-//       region backdrop to `MapDraw.draw` (upstream lifecycle: `resetForLabelLayout` on `geoRoam`, the
-//       self-roam short-circuit, `_clearMapDraw` on remove/dispose, `__updateOnOwnRoam`). The previously
-//       inlined static subset (`_buildGeoJSON` / `_buildSVG` / `_morphGeoJSON` / `_resetLabelForRegion`
-//       and their file-tail helpers) is DELETED — it was a duplicate of MapDraw (PORTING §2).
-//
-//       ── BEHAVIOUR CHANGES the switchover deliberately accepts (all in the direction of upstream) ──
-//       (1) REGION FILL MORPH DROPPED. The deleted `_morphGeoJSON` was a port INVENTION (an L5 feature):
-//           it kept a name-keyed cache of the region `CompoundPath`s and `updateProps`-tweened their
-//           visualMap fill across a merge-mode value change. Upstream `MapDraw._buildGeoJSON`
-//           (MapDraw.ts:297) simply does `regionsGroup.removeAll()` and rebuilds every region path, so
-//           regions are neither identity-reused nor colour-tweened. Retired with the switchover;
-//           `MapMorphTests.testRegionFillMorphsOnValueChange` was rewritten to assert the rebuild.
-//       (2) REGION ENTRANCE FADE DROPPED. The deleted `createCompoundPath` did an
-//           `initProps({ style: { opacity: 0 } })` fade-in. Upstream MapDraw.ts contains NO `initProps` /
-//           `updateProps` call at all — map regions appear at their final opacity. Retired with the
-//           switchover; `MapTransitionTests.test_region_fades_in_when_animation_on` was inverted.
-//       (3) REGION LABEL POSITIONING moved to MapDraw's `labelXY` percent-offset form. `_buildGeoJSON`
-//           always passes the region `centerPt` as `labelXY` (MapDraw.ts:368), and
-//           `resetLabelForRegion` then OVERWRITES `el.textConfig.position` with a two-element percent
-//           STRING ARRAY (`['x%','y%']`, MapDraw.ts:742) plus a `layoutRect`. Consequence: an explicit
-//           `label.position: 'top'` no longer reaches `textConfig.position` for a geoJSON REGION (it is
-//           still honoured for the legend-symbol label below, and for SVG regions, which pass
-//           `labelXY == nil`). This is faithful; `MapLabelTests` was updated to the array shape.
+//     → `MapDraw` (component/helper/MapDraw.swift).
 //   import ChartView from '../../view/Chart';                     → `ChartView` (view/Chart.swift).
 //   import MapSeries, { getMainMapSeries, MapDataItemOption, mapSeriesNeedsDrawMap, SERIES_TYPE_MAP }
-//       from './MapSeries';   → assumed sibling `MapSeriesModel` / free functions (see block below).
+//       from './MapSeries';   → chart/map/MapSeries.swift (`MapSeriesModel`).
 //   import GlobalModel from '../../model/Global';                 → `GlobalModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';           → `ExtensionAPI`.
 //   import { Payload, DisplayState, ECElement, RoamPayload } from '../../util/types';  → util/types.swift.
 //   import { setLabelStyle, getLabelStatesModels } from '../../label/labelStyle';
-//     → label/labelStyle is ported (label/labelStyle.swift) and used directly by `_renderSymbolLabel`
+//     → label/labelStyle.swift, used directly by `_renderSymbolLabel`
 //       (the REGION labels are owned by `MapDraw.resetLabelForRegion`).
 //   import { setStatesFlag, Z2_EMPHASIS_LIFT } from '../../util/states';
-//     → util/states.swift is ported (`setStatesFlag`, `Z2_EMPHASIS_LIFT`). In this view
-//       `Z2_EMPHASIS_LIFT` (== 10) is still inlined as a local constant; the `setStatesFlag` region↔symbol
-//       hover link IS now ported (see `_renderSymbolLabel`, via `getHighDownInner(regionGroup).onHoverStateChange`).
-//
-// ── Assumed sibling API (chart/map/MapSeries.swift — lands in a later phase, like PieSeries/GeoModel) ──
-//   These are the members of the map SERIES model + its module free functions that `MapView` /
-//   `mapSymbolLayout` touch, mirroring upstream `chart/map/MapSeries.ts`:
-//
-//     public let SERIES_TYPE_MAP = "map"
-//     struct MapSeriesGroup { var f: [MapSeriesModel]; var r: [MapSeriesModel] }   // f: filtered-in series
-//     open class MapSeriesModel: SeriesModel {
-//         var originalData: SeriesData                              // pre-shallow-clone data (symbol layout)
-//         var seriesGroup: MapSeriesGroup?                          // group of series sharing one map/geo
-//         // coordinateSystem (inherited `Any?`) is a `Geo` for a map series (geoCreator wires it).
-//         func getHostGeoModel() -> GeoModel?                       // non-nil ⇒ drawn by GeoView, not here
-//         func getRegionModel(_ name: String) -> Model             // region option model (data-less path)
-//         // getData()/getFormattedLabel(...) are inherited (SeriesModel + DataFormatMixin).
-//     }
-//     func getMainMapSeries(_ mapSeriesGroup: MapSeriesGroup) -> MapSeriesModel?  // == group.f[0]; label owner
-//     func mapSeriesNeedsDrawMap(_ mapSeries: MapSeriesModel) -> Bool             // this series draws the map
-//   Adjust the call sites if the sibling's surface differs (cf. GeoView's assumed-Geo block).
+//     → util/states.swift. `Z2_EMPHASIS_LIFT` (== 10) is inlined as a local constant.
 
 // upstream: class MapView extends ChartView
 open class MapView: ChartView {
@@ -108,9 +60,6 @@ open class MapView: ChartView {
 
         // upstream: Not render if it is a toggleSelect action from self.
         //   if (payload && payload.type === 'mapToggleSelect' && payload.from === this.uid) { return; }
-        // note (deferred — select states/actions): `mapToggleSelect` is a select action. The guard
-        //   itself IS ported faithfully below; it only fires once select-action dispatch lands (select
-        //   actions are not yet dispatched, so `payload.type` is never 'mapToggleSelect' in practice).
         if payload.type == "mapToggleSelect",
            let from = payload.other["from"] as? String, from == self.uid {
             return
@@ -141,8 +90,7 @@ open class MapView: ChartView {
         //         && payload.seriesId === mapModel.id)) { ... } else { mapDraw && group.add(mapDraw.group); }
         //   the port's `Payload` is a non-Optional struct; the driver passes `Payload(type: "")`
         //   as the "no payload" sentinel, and dynamic payload fields live in `payload.other`.
-        //   roamHelperGeo now emits these exact upstream fields and invokes `__updateOnOwnRoam` before the
-        //   transform-only series pass, so a self-roam keeps the persistent MapDraw instead of rebuilding it.
+        //   The `geoRoam` action has moved the map already, by `__updateOnOwnRoam`.
         let isSelfRoam = payload.type == "geoRoam"
             && (payload.other["componentType"] as? String) == "series"
             && (payload.other["seriesId"] as? String) == mapModel.id
@@ -173,7 +121,7 @@ open class MapView: ChartView {
         }
 
         // upstream: mapModel.get('showLegendSymbol') && ecModel.getComponent('legend') && this._renderSymbols(mapModel);
-        if mapJsTruthy(mapModel.get("showLegendSymbol")) && ecModel.getComponent("legend") != nil {
+        if number.jsTruthy(mapModel.get("showLegendSymbol")) && ecModel.getComponent("legend") != nil {
             self._renderSymbols(mapModel)
         }
     }
@@ -195,7 +143,7 @@ open class MapView: ChartView {
         originalData.each(valueDim as Any) { [weak self] args in
             guard let self = self else { return }
             // args == [value, originalDataIndex]
-            let value = mapToNumber(args[0]) ?? Double.nan
+            let value = number.optionNumber(args[0]) ?? Double.nan
             let originalDataIndex = Int((args[1] as? Double) ?? -1)
 
             // upstream: if (isNaN(value)) { return; }
@@ -210,7 +158,7 @@ open class MapView: ChartView {
                 return
             }
             // upstream: const offset = layout.offset;
-            let offset = mapToNumber(layout["offset"]) ?? 0
+            let offset = number.optionNumber(layout["offset"]) ?? 0
 
             // upstream: const circle = new graphic.Circle({ style: { fill: ... }, shape: {...}, silent: true, z2: ... });
             var cs = CircleShape()
@@ -242,8 +190,8 @@ open class MapView: ChartView {
         }
     }
 
-    // upstream label branch of `_renderSymbols` (the `if (!offset) {...}` block). STATIC subset: draws the
-    //   region-name label under the symbol AND wires the region↔symbol hover link
+    // upstream label branch of `_renderSymbols` (the `if (!offset) {...}` block): draws the region-name
+    //   label under the symbol and wires the region↔symbol hover link
     //   (`regionGroup.onHoverStateChange` → `setStatesFlag(circle, toState)`).
     private func _renderSymbolLabel(
         _ mapModel: MapSeriesModel,
@@ -320,8 +268,7 @@ open class MapView: ChartView {
     // upstream: __updateOnOwnRoam(payload: RoamPayload, model: MapSeries, api: ExtensionAPI): void
     //   The performance shortcut the `geoRoam` action calls to re-transform the region `_transformGroup`
     //   directly (via `MapDraw.__updateOnOwnRoam` → `applyViewCoordSysTransToElement`), with no data /
-    //   visual processing. (roamHelperGeo currently registers the full-`update` deviation, so this is
-    //   reachable only once `update: 'updateTransform'` routing lands — see the note there.)
+    //   visual processing.
     public func __updateOnOwnRoam(
         _ payload: RoamPayload, _ componentOrSeries: ComponentModel, _ api: ExtensionAPI
     ) {
@@ -353,34 +300,13 @@ open class MapView: ChartView {
 // upstream: `class MapView extends ChartView` also `@implements RoamHostView['__updateOnOwnRoam']`
 //   (a structural implement, not a declared `implements`). Declared here as a real conformance so the
 //   roam dispatcher can find it; the signature matches `RoamHostView` EXACTLY (util/types.swift) —
-//   narrowing the model param would silently fail to witness it (MEMORY: protocol-witness trap).
+//   narrowing the model param would silently fail to witness it (see PORTING §4).
 extension MapView: RoamHostView {}
 
 // export default MapView;  → `open class MapView` above.
 
 
 // ============================================================================
-// note helpers — NOT part of MapView.ts upstream: the dynamic-option
-// coercions (`if (x)` truthiness / Int-vs-Double reads) this view still needs.
-// The style-bag → PathStyleProps bridge + `getFixedItemStyle` moved out with the
-// region build (they now live in MapDraw.swift, the real upstream home).
+// Helpers that are NOT part of MapView.ts upstream: the dynamic-option
+// coercions (`if (x)` truthiness / Int-vs-Double reads).
 // ============================================================================
-
-/// Coerce a dynamic option / ParsedValue to Double, tolerating Int boxing (CONVENTIONS trap #1).
-private func mapToNumber(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)`); mirrors GeoView.jsTruthy (CONVENTIONS §6).
-private func mapJsTruthy(_ v: Any?) -> Bool {
-    guard let v = v, !(v is NSNull) else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    if let a = v as? [Any] { return !a.isEmpty }
-    return true
-}

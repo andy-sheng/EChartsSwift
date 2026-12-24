@@ -33,34 +33,22 @@ import ZRenderKit
 // ================================================================================================
 // upstream file 1 — echarts/src/component/parallel/ParallelView.ts
 //
-// This component view carries NO axis drawing. It only wires the whole-coordinate-system pointer
-// interaction (axis-expand on click / mousemove, throttled + debounced) — now PORTED in full: the
-// mousedown/mouseup/mousemove handler table is registered on `getZr()`, gated by `checkTrigger`,
-// throttled via `util/throttle.createOrUpdate`, and dispatches the `parallelAxisExpand` action. The
-// per-axis brush/areaSelect drawing (in `ParallelAxisView` below) remains deferred (BrushController
-// seam). The visible N-axis backdrop is produced by the `ParallelAxisView` below (upstream file 2).
+// This component view carries NO axis drawing (see `ParallelAxisView` below, upstream file 2). It only
+// wires the whole-coordinate-system pointer interaction (axis-expand on click / mousemove).
 //
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import GlobalModel from '../../model/Global';                        → `GlobalModel`.
 //   import ParallelModel, { ParallelCoordinateSystemOption }
-//       from '../../coord/parallel/ParallelModel';
-//     → note: `coord/parallel/ParallelModel` (ported with the parallel COORD port).
-//       API: `open class ParallelModel: ComponentModel` with
-//       `var coordinateSystem: Parallel?` and the standard Model `get` surface (reads
-//       `axisExpandRate` / `axisExpandDebounce` / `axisExpandable` / `axisExpandTriggerOn`).
+//       from '../../coord/parallel/ParallelModel';                       → `ParallelModel`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                  → `ExtensionAPI`.
 //   import ComponentView from '../../view/Component';                    → `ComponentView`.
 //   import { ElementEventName } from 'zrender/src/core/types';           → String event name.
 //   import { ElementEvent } from 'zrender/src/Element';                  → `ElementEvent` (offsetX/offsetY).
 //   import { ParallelAxisExpandPayload } from '../axis/parallelAxisAction';
-//     → note: `component/axis/parallelAxisAction` (the axisExpand/axisAreaSelect actions) is ported;
-//       the pointer/brush interaction that dispatches them from this view is still deferred. The payload
-//       is modeled as a `[String: Any]` bag.
+//     → the payload is modeled as a `[String: Any]` bag.
 //   import { each, bind, extend } from 'zrender/src/core/util';         → `util.*` (ZRenderKit).
 //   import { ThrottleController, createOrUpdate, clear } from '../../util/throttle';
-//     → TODO: requires `util/throttle` (throttle/debounce controller), NOT ported.
-//       Deferred with the interaction seam; the `createOrUpdate`/`clear`/`debounceNextCall` call sites
-//       below are correspondingly deferred.
+//     → `throttleUtil.*` (util/throttle.swift).
 // ================================================================================================
 
 // upstream: const CLICK_THRESHOLD = 5; // > 4
@@ -85,8 +73,6 @@ public final class ParallelComponentView: ComponentView {
     public let type = "parallel"
 
     // @internal _model: ParallelModel;
-    // `coord/parallel/ParallelModel` is ported; this field is kept typed `Any?` here to avoid
-    //   an import cycle. upstream: `ParallelModel`.
     var _model: Any?   // upstream: ParallelModel
 
     // private _api: ExtensionAPI;
@@ -96,9 +82,7 @@ public final class ParallelComponentView: ComponentView {
     var _mouseDownPoint: [Double]?
 
     // private _handlers: Partial<Record<ElementEventName, ElementEventHandler>>;
-    //   stores the BOUND `EventCallback`s registered on `getZr()` (upstream stores the
-    //   `bind(handler, this)` results), keyed by event name — so `dispose` can `getZr().off(...)` them.
-    private var _handlers: [String: EventCallback]?
+    private var _handlers = ZrListeners()
 
     // upstream: the throttled `_throttledDispatchExpand` method. `util/throttle.ts` cannot swap a method
     //   on a live Swift instance, so the throttled wrapper is held in this slot (the closure-slot
@@ -130,34 +114,24 @@ public final class ParallelComponentView: ComponentView {
         //           api.getZr().on(eventName, this._handlers[eventName] = bind(handler, this));
         //       }, this);
         //   }
-        //   Register the pointer handlers ONCE on the zrender event bus. `bind(handler, this)` → an
-        //   `EventCallback` that (a) unpacks the `ElementEvent` from `args[0]` and (b) calls the handler
-        //   with the view as the explicit `this`. `ctx` is passed `nil` (NOT `self`): the `Eventful`
-        //   stores ctx strongly and zr is strongly reachable, so `self` there would form a retain cycle —
-        //   the closures already capture `[weak self]` (cf. EChartsView's zr.on wiring).
-        if self._handlers == nil {
-            self._handlers = [:]
-            let zr = api.getZr()
+        if self._handlers.isEmpty {
             for (eventName, handler) in handlers {
-                let cb: EventCallback = { [weak self] _, args in
-                    guard let self = self, let e = args.first as? ElementEvent else { return nil }
+                self._handlers.on(api.getZr(), eventName, { [weak self] e in
+                    guard let self = self else { return }
                     handler(self, e)
-                    return nil
-                }
-                self._handlers?[eventName] = cb
-                _ = zr?.on(eventName, cb, nil)
+                })
             }
         }
 
         // upstream: createOrUpdate(this, '_throttledDispatchExpand',
         //     parallelModel.get('axisExpandRate'), 'fixRate');
         //   The closure-slot adaptation returns the throttled wrapper to store back (see throttleUtil).
-        //   `axisExpandRate` read with `numOpt` (Int-vs-Double option trap — the default `17` is boxed
+        //   `axisExpandRate` read with `number.optionNumber` (Int-vs-Double option trap — the default `17` is boxed
         //   Int). The origin closure fires `_dispatchExpand` with the latest stashed opt.
         self._throttledDispatch = throttleUtil.createOrUpdate(
             existing: self._throttledDispatch,
             origin: { [weak self] in self?._dispatchExpand(self?._pendingExpandOpt) },
-            rate: numOpt(parallelModel.get("axisExpandRate")),
+            rate: number.optionNumber(parallelModel.get("axisExpandRate")),
             throttleType: .fixRate
         )
         _ = payload
@@ -171,17 +145,7 @@ public final class ParallelComponentView: ComponentView {
         //   this._handlers = null;
         // `clear` cancels any pending throttle timer and restores the origin (→ nil slot here).
         self._throttledDispatch = throttleUtil.clear(self._throttledDispatch)
-        // NOTE: `Eventful.off(event, handler)` cannot filter a specific closure by identity (Swift
-        //   closures are not comparable — documented divergence in Eventful.off), so this is effectively
-        //   a no-op; the stale handlers remain but are inert (their `[weak self]` returns early once the
-        //   view is gone). Kept structurally faithful to upstream.
-        let zr = api.getZr()
-        if let handlers = self._handlers {
-            for (eventName, handler) in handlers {
-                zr?.off(eventName, handler)
-            }
-        }
-        self._handlers = nil
+        self._handlers.off(api.getZr())
     }
 
     /**
@@ -294,11 +258,11 @@ private let handlers: [String: ParallelElementEventHandler] = [
 //   `axisExpandTriggerOn` ('click' | 'mousemove') matches the handler's trigger.
 private func checkTrigger(_ view: ParallelComponentView, _ triggerOn: String) -> Bool {
     guard let model = view._model as? ParallelModel else { return false }
-    return jsTruthy(model.get("axisExpandable"))
+    return number.jsTruthy(model.get("axisExpandable"))
         && (model.get("axisExpandTriggerOn") as? String) == triggerOn
 }
 
-// export default ParallelView;  -> `public final class ParallelView` above.
+// export default ParallelView;  -> `public final class ParallelComponentView` above.
 
 // PARALLEL-VIEW interaction helpers (narrow the `Any?` _model to the concrete coord/model surface).
 extension ParallelComponentView {
@@ -306,9 +270,9 @@ extension ParallelComponentView {
     func _coordinateSystem() -> Parallel? {
         return (self._model as? ParallelModel)?.coordinateSystem as? Parallel
     }
-    // `model.get('axisExpandDebounce')` — read with numOpt (Int-vs-Double option trap; default `50`).
+    // `model.get('axisExpandDebounce')` — read with number.optionNumber (Int-vs-Double option trap; default `50`).
     func _axisExpandDebounce() -> Double {
-        return numOpt((self._model as? ParallelModel)?.get("axisExpandDebounce")) ?? 0
+        return number.optionNumber((self._model as? ParallelModel)?.get("axisExpandDebounce")) ?? 0
     }
 }
 
@@ -317,51 +281,33 @@ extension ParallelComponentView {
 // Ported from echarts/src/component/axis/ParallelAxisView.ts — keep in sync with upstream
 //
 // This is the per-axis backdrop drawer: one `ParallelAxisView` per `parallelAxis` component. It draws a
-// single parallel axis (axis line + ticks + labels) via the ported `AxisBuilder`, placed with the
+// single parallel axis (axis line + ticks + labels) via `AxisBuilder`, placed with the
 // per-axis `position` / `rotation` supplied by the Parallel coord layout (`coordSys.getAxisLayout(dim)`).
 // The N-axis backdrop is the composition of the N registered `parallelAxis` component views.
 //
-// The brush/areaSelect drawing (BrushController mount/panels/covers, the `axisAreaSelect` action, and
-// the active-interval covers) is DEFERRED per the task scope — those paths are note below.
+// TODO: brushing an axis (areaSelect) is not wired: no `BrushController` is made here, no covers show the
+//   `activeIntervals`, and the `axisAreaSelect` action is never dispatched by a drag.
 //
 // upstream imports (mapped to this port; `→` marks the Swift symbol used):
 //   import * as zrUtil from 'zrender/src/core/util';                    → `util.*` (ZRenderKit).
 //   import AxisBuilder from './AxisBuilder';                            → `AxisBuilder` (component/axis).
 //   import BrushController, { ... } from '../helper/BrushController';
-//     → TODO: requires `component/helper/BrushController` (brush interaction seam), NOT ported.
+//     → component/helper/BrushController.swift, not used here yet (see the TODO above).
 //   import * as brushHelper from '../helper/brushHelper';
-//     → TODO: requires `component/helper/brushHelper` (brush panels/clip), NOT ported.
+//     → component/helper/brushHelper.swift, not used here yet (see the TODO above).
 //   import * as graphic from '../../util/graphic';
-//     → `graphic.Group` is the ZRenderKit `Group`; `graphic.BoundingRect` is ZRenderKit
-//       `BoundingRect` (used only in the deferred brush rect); `graphic.groupTransition` is the
-//       ported top-level free func in `util/graphic.swift` (called bare, see `render`).
+//     → `graphic.Group` is the ZRenderKit `Group`; `graphic.groupTransition` is the
+//       top-level free func in `util/graphic.swift` (called bare, see `render`).
 //   import ComponentView from '../../view/Component';                   → `ComponentView`.
 //   import ExtensionAPI from '../../core/ExtensionAPI';                 → `ExtensionAPI`.
 //   import GlobalModel from '../../model/Global';                       → `GlobalModel`.
 //   import ParallelAxisModel, { ParallelAreaSelectStyleProps }
 //       from '../../coord/parallel/AxisModel';
-//     → note: `coord/parallel/AxisModel` (ported as `ParallelAxisModel.swift`, NOT the
-//       generic `AxisModel.swift`). API:
-//       `open class ParallelAxisModel: <AxisBaseModel>` (so it satisfies `AxisBuilder`'s
-//       `AxisBaseModel` param) with `var axis: ParallelAxis` (typed `Any` on AxisBaseModel),
-//       `func getAreaSelectStyle() -> [String: Any]` (the makeStyleMapper bag: fill/lineWidth/stroke/
-//       width/opacity), `var activeIntervals: [[Double]]`, and `coordinateSystem: Parallel`.
+//     → `ParallelAxisModel` (coord/parallel/ParallelAxisModel.swift, NOT the generic `AxisModel.swift`).
 //   import { Payload } from '../../util/types';                         → `Payload`.
-//   import ParallelModel from '../../coord/parallel/ParallelModel';     → see file-1 note.
+//   import ParallelModel from '../../coord/parallel/ParallelModel';     → `ParallelModel`.
 //   import { ParallelAxisLayoutInfo } from '../../coord/parallel/Parallel';
-//     → note: `coord/parallel/Parallel.ParallelAxisLayoutInfo` (ported) is the per-axis layout struct
-//       (position: [Double], rotation, transform, axisNameAvailableWidth, axisLabelShow,
-//       nameTruncateMaxWidth, tickDirection: -1|1, labelDirection: -1|1).
-//
-// Assumed sibling coord/parallel API (from the coord port):
-//   Parallel (CoordinateSystemMaster):
-//     func getAxisLayout(_ dim: String) -> ParallelAxisLayoutInfo
-//     func getSlidedAxisExpandWindow(_ point: [Double]) -> ...   // DEFERRED (interaction)
-//   ParallelAxis (open class ParallelAxis: Axis):
-//     var dim: String
-//     func getExtent() -> [Double]
-//     func dataToCoord(_ v: Double, _ clamp: Bool) -> Double     // DEFERRED (brush covers)
-//     func coordToData(_ v: Double, _ clamp: Bool) -> Double     // DEFERRED (brush onBrush)
+//     → `ParallelAxisLayoutInfo`.
 // ================================================================================================
 
 // upstream: class ParallelAxisView extends ComponentView
@@ -374,15 +320,13 @@ public final class ParallelAxisView: ComponentView {
     public let type = "parallelAxis"
 
     // private _brushController: BrushController;
-    // TODO: requires `BrushController` (brush interaction seam), NOT ported; typed `Any?`.
+    // TODO: `BrushController` is not wired (see the file-2 header).
     private var _brushController: Any?
 
     // private _axisGroup: graphic.Group;
     private var _axisGroup: Group!
 
     // axisModel: ParallelAxisModel;
-    // `ParallelAxisModel` is ported; this field is kept typed `Any?` here (resolved via the
-    //   file-private shims below). upstream: ParallelAxisModel.
     var axisModel: Any?   // upstream: ParallelAxisModel
 
     // api: ExtensionAPI;
@@ -394,9 +338,6 @@ public final class ParallelAxisView: ComponentView {
     //       (this._brushController = new BrushController(api.getZr()))
     //           .on('brush', zrUtil.bind(this._onBrush, this));
     //   }
-    // TODO: the BrushController construction/mount is DEFERRED (brush interaction seam,
-    //   requires BrushController). The base `ComponentView.init(ecModel, api)` is a no-op; nothing else
-    //   to do statically.
     public override func `init`(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
         super.`init`(ecModel, api)
         // TODO: this._brushController = new BrushController(api.getZr()).on('brush', ...);
@@ -426,17 +367,15 @@ public final class ParallelAxisView: ComponentView {
         _ = self.group.add(self._axisGroup)
 
         // upstream: if (!axisModel.get('show')) { return; }
-        if !jsTruthy(axisModel.get("show")) {
+        if !number.jsTruthy(axisModel.get("show")) {
             return
         }
 
         // upstream: const coordSysModel = getCoordSysModel(axisModel, ecModel);
-        //   `getCoordSysModel` returns the `ParallelModel` (ported); typed `Any` here and
-        //   narrowed via the file-private shims below.
+        //   Typed `Any` here and narrowed via the file-private shims below.
         let coordSysModel = getCoordSysModel(axisModel, ecModel)
         // upstream: const coordSys = coordSysModel.coordinateSystem;
-        //   `coordSysModel.coordinateSystem` is the concrete `Parallel` coord system (ported,
-        //   API `getAxisLayout(dim)`). Referenced conventionally via the shims below.
+        //   Read via the shim below.
         //   Unchecked upstream, which throws when the axis's parallel component is not there (a
         //   `parallelIndex` past the parallels): no axis is drawn instead.
         guard let coordSys = coordSysModelCoordinateSystem(coordSysModel) else {
@@ -448,9 +387,9 @@ public final class ParallelAxisView: ComponentView {
         //   (`ParallelAreaSelectStyleProps` == fill/lineWidth/stroke/width/opacity) as `[String: Any]`.
         let areaSelectStyle = parallelAxisModelGetAreaSelectStyle(axisModel)
         // upstream: const areaWidth = areaSelectStyle.width;
-        //   Read with `numOpt` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap
+        //   Read with `number.optionNumber` (NOT a bare `as? Double`) — the Int-vs-Double option-read trap
         //   (CONVENTIONS trap #1): the makeStyleMapper default `width: 20` is a bare Int literal.
-        let areaWidth = numOpt(areaSelectStyle["width"])
+        let areaWidth = number.optionNumber(areaSelectStyle["width"])
 
         // upstream: const dim = axisModel.axis.dim;
         //   `ParallelAxisModel.axis` is a `ParallelAxis` (typed `Any` on AxisBaseModel); `dim`
@@ -458,7 +397,6 @@ public final class ParallelAxisView: ComponentView {
         let dim = parallelAxisModelAxisDim(axisModel)
 
         // upstream: const axisLayout = coordSys.getAxisLayout(dim);
-        //   returns `ParallelAxisLayoutInfo` from the ported `Parallel` coord.
         let axisLayout = parallelGetAxisLayout(coordSys, dim)
 
         // upstream: const builderOpt = zrUtil.extend({strokeContainThreshold: areaWidth}, axisLayout);
@@ -479,8 +417,8 @@ public final class ParallelAxisView: ComponentView {
         )
 
         // upstream: const axisBuilder = new AxisBuilder(axisModel, api, builderOpt);
-        //   `ParallelAxisModel` (ported) satisfies `AxisBuilder`'s `AxisBaseModel` parameter (it
-        //   mixes in `AxisModelCommonMixin` upstream). Passed via the conventional AxisBaseModel view.
+        //   `ParallelAxisModel` satisfies `AxisBuilder`'s `AxisBaseModel` parameter (it
+        //   mixes in `AxisModelCommonMixin` upstream).
         let axisBuilder = AxisBuilder(parallelAxisModelAsAxisBaseModel(axisModel), api, builderOpt)
 
         // upstream: axisBuilder.build();
@@ -491,14 +429,11 @@ public final class ParallelAxisView: ComponentView {
 
         // upstream: this._refreshBrushController(builderOpt, areaSelectStyle, axisModel,
         //     coordSysModel, areaWidth, api);
-        // TODO: the brush controller refresh (select-area rect, panels, covers) is DEFERRED
-        //   (brush interaction seam, requires BrushController). The static axis backdrop above is complete
-        //   without it.
         self._refreshBrushController(&builderOpt, areaSelectStyle, axisModel, coordSysModel, areaWidth, api)
 
         // upstream: graphic.groupTransition(oldAxisGroup, this._axisGroup, axisModel);
-        //   `groupTransition` is ported in `util/graphic.swift` as a bare top-level free func
-        //   (the `graphic.` qualifier is dropped). It matches old/new elements by `anid` and animates
+        //   `groupTransition` is a top-level free func in `util/graphic.swift` (the `graphic.`
+        //   qualifier is dropped). It matches old/new elements by `anid` and animates
         //   each freshly-built element from its old pose to its new one.
         groupTransition(oldAxisGroup, self._axisGroup, axisModel)
     }
@@ -521,8 +456,6 @@ public final class ParallelAxisView: ComponentView {
     //           .enableBrush({ brushType: 'lineX', brushStyle: areaSelectStyle, removeOnClick: true })
     //           .updateCovers(getCoverInfoList(axisModel));
     //   }
-    // TODO: brush/areaSelect drawing — requires BrushController + brushHelper, NOT ported.
-    //   The whole body reaches the brush interaction seam. Signature preserved so it re-syncs 1:1.
     func _refreshBrushController(
         _ builderOpt: inout AxisBuilderCfg,
         _ areaSelectStyle: [String: Any],
@@ -531,7 +464,7 @@ public final class ParallelAxisView: ComponentView {
         _ areaWidth: Double?,
         _ api: ExtensionAPI
     ) {
-        // TODO: brush controller mount/panels/covers — requires BrushController (see method comment above).
+        // TODO: brush controller mount/panels/covers (see the file-2 header).
         _ = (builderOpt, areaSelectStyle, axisModel, coordSysModel, areaWidth, api)
     }
 
@@ -547,16 +480,14 @@ public final class ParallelAxisView: ComponentView {
     //               parallelAxisId: axisModel.id, intervals: intervals });
     //       }
     //   }
-    // TODO: brush selection path (emits the `axisAreaSelect` action) — requires
-    //   BrushController. Not wired.
     func _onBrush(_ eventParam: Any) {
-        // TODO: brush→axisAreaSelect action dispatch — requires BrushController.
+        // TODO: brush→axisAreaSelect action dispatch (see the file-2 header).
         _ = eventParam
     }
 
     // upstream: dispose() { this._brushController.dispose(); }
     public override func dispose(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
-        // TODO: this._brushController.dispose() — requires BrushController (brush seam), NOT ported.
+        // TODO: this._brushController.dispose() (see the file-2 header).
         _ = (ecModel, api)
     }
 }
@@ -568,10 +499,7 @@ public final class ParallelAxisView: ComponentView {
 //           && ecModel.findComponents({mainType: 'parallelAxis', query: payload})[0] === axisModel;
 //   }
 //   Guards `render` against re-running for the axis that originated an `axisAreaSelect` action (the
-//   brush realtime path). For the static render path (no such action) this returns `false` and render
-//   proceeds. note: the `axisAreaSelect` action itself is ported (parallelAxisAction); only the
-//   brush controller that originates it from this view is deferred. The guard is kept faithful so the
-//   static path early-outs correctly.
+//   brush realtime path).
 private func fromAxisAreaSelect(
     _ axisModel: ComponentModel, _ ecModel: GlobalModel, _ payload: Payload
 ) -> Bool {
@@ -597,19 +525,16 @@ private func fromAxisAreaSelect(
 //           brushType: 'lineX', panelId: 'pl',
 //           range: [axis.dataToCoord(interval[0], true), axis.dataToCoord(interval[1], true)] }));
 //   }
-// TODO: active-interval → brush cover mapping (feeds the deferred BrushController.
-//   updateCovers) — requires BrushController. Reads `ParallelAxisModel.activeIntervals` and
-//   `ParallelAxis.dataToCoord`.
+// TODO: not translated, it feeds the unwired `BrushController.updateCovers` (see the file-2 header).
 
 // upstream:
 //   function getCoordSysModel(axisModel, ecModel): ParallelModel {
 //       return ecModel.getComponent('parallel', axisModel.get('parallelIndex')) as ParallelModel;
 //   }
-//   upstream returns a typed `ParallelModel` (ported); returned as `Any` here and narrowed
-//   via the file-private shims below.
+//   Returned as `Any` here and narrowed via the file-private shims below.
 private func getCoordSysModel(_ axisModel: ComponentModel, _ ecModel: GlobalModel) -> Any {
-    // upstream: axisModel.get('parallelIndex') — read with `numOpt` (Int-vs-Double option trap #1).
-    let parallelIndex = numOpt(axisModel.get("parallelIndex"))
+    // upstream: axisModel.get('parallelIndex') — read with `number.optionNumber` (Int-vs-Double option trap #1).
+    let parallelIndex = number.optionNumber(axisModel.get("parallelIndex"))
     return ecModel.getComponent("parallel", parallelIndex) as Any
 }
 
@@ -617,16 +542,11 @@ private func getCoordSysModel(_ axisModel: ComponentModel, _ ecModel: GlobalMode
 
 
 // ================================================================================================
-// FILE-PRIVATE SIBLING SHIMS
-// Thin stand-ins for coord/parallel sibling APIs that land with the PARALLEL COORD port (not yet in
-// Sources). They keep the render body above byte-faithful to upstream while the concrete
-// `Parallel` / `ParallelAxis` / `ParallelAxisModel` / `ParallelModel` types are unavailable. Delete
-// each when its real sibling lands and call the sibling directly. (Mirrors the file-private helper
-// pattern in SingleAxisView / RadiusAxisView.)
+// FILE-PRIVATE SHIMS
+// They narrow the loosely typed values above to the concrete coord/parallel types.
 // ================================================================================================
 
-// `coordSysModel.coordinateSystem` — the `Parallel` coord system. Now that the coord port has landed,
-//   the real accessor is `(coordSysModel as! ParallelModel).coordinateSystem`.
+// `coordSysModel.coordinateSystem` — the `Parallel` coord system.
 private func coordSysModelCoordinateSystem(_ coordSysModel: Any) -> Parallel? {
     return (coordSysModel as? ParallelModel)?.coordinateSystem as? Parallel
 }
@@ -653,31 +573,10 @@ private func parallelAxisModelAxisDim(_ axisModel: ComponentModel) -> String {
     return ""
 }
 
-// view `ParallelAxisModel` (ported) as the `AxisBaseModel` that `AxisBuilder.init` requires
+// view `ParallelAxisModel` as the `AxisBaseModel` that `AxisBuilder.init` requires
 //   (ParallelAxisModel mixes in `AxisModelCommonMixin` upstream, so it IS an AxisBaseModel). Resolved via
 //   a force-cast here; upstream passes `axisModel` directly.
 private func parallelAxisModelAsAxisBaseModel(_ axisModel: ComponentModel) -> AxisBaseModel {
     // ParallelAxisModel IS an AxisBaseModel (it mixes AxisModelCommonMixin upstream).
     return axisModel as! AxisBaseModel
-}
-
-/// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]`
-/// defaultOption literals use (e.g. a bare `"width": 20`). A bare `as? Double` returns nil on an Int,
-/// silently dropping the value — the recurring Int-vs-Double option-read trap (CONVENTIONS trap #1).
-private func numOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
-
-/// JS truthiness for the dynamic option bag (`if (x)` on `get(...)` results); mirrors the same
-/// file-private helper in CartesianAxisView/SingleAxisView (CONVENTIONS §6).
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if let b = v as? Bool { return b }
-    if let d = v as? Double { return d != 0 && !d.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }

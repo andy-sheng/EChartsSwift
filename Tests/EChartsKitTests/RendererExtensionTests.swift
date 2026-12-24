@@ -12,6 +12,15 @@ final class RendererExtensionTests: XCTestCase {
         }
     }
 
+    private enum ProcessorExtension: EChartsExtension {
+        static var seriesCounts: [Double] = []
+        static func install(_ registers: EChartsExtensionInstallRegisters) {
+            registers.registerProcessor(2000, AxisStatProcessorRegistration(overallReset: { ecModel in
+                seriesCounts.append(ecModel.getSeriesCount())
+            }))
+        }
+    }
+
     private final class Host: ZRenderHost {
         var width: Double = 240
         var height: Double = 160
@@ -50,6 +59,15 @@ final class RendererExtensionTests: XCTestCase {
         let replacement = try echarts.`init`(host, nil, opts)
         defer { replacement.dispose() }
         XCTAssertFalse(replacement === chart)
+    }
+
+    func testAProcessorOfAnExtensionRuns() {
+        echarts.use(ProcessorExtension.self)
+        let chart = ECharts(width: 240, height: 160)
+        defer { chart.dispose() }
+        chart.setOption(["animation": false, "xAxis": ["data": ["A", "B"]],
+                         "yAxis": [:], "series": [["type": "bar", "data": [2, 4]]]])
+        XCTAssertEqual(ProcessorExtension.seriesCounts, [1])
     }
 
     func testSSRSkipsHostAndLegacyHeadlessRemainsHeadless() throws {

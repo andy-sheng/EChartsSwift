@@ -1,5 +1,5 @@
 // Ported from echarts/src/scale/Log.ts — keep in sync with upstream
-// NOTE (PORT_STATUS §8): on-disk basename renamed `Log.swift` -> `LogScale.swift` to avoid the
+// NOTE: on-disk basename renamed `Log.swift` -> `LogScale.swift` to avoid the
 // case-insensitive (macOS APFS) object-file collision with `util/log.swift` (`log.swift.o`),
 // which silently dropped this file's symbols from the EChartsKit static archive. Type names and
 // upstream mapping are unchanged; re-sync stays mechanical.
@@ -27,7 +27,7 @@ import ZRenderKit
 
 // upstream imports:
 //   import Scale, { ScaleGetTicksOpt } from './Scale';            -> sibling scale/Scale.swift (`Scale`, `ScaleGetTicksOpt`)
-//   import IntervalScale from './Interval';                       -> sibling scale/Interval.swift (`IntervalScale`) [other agent this phase]
+//   import IntervalScale from './Interval';                       -> sibling scale/Interval.swift (`IntervalScale`)
 //   import { ScaleTick, NullUndefined, AxisBreakOption } from '../util/types';
 //                                                                 -> util/types.swift (`ScaleTick`, `AxisBreakOption`; NullUndefined -> Optional, §6)
 //   import { logScalePowTick, IntervalScaleGetLabelOpt, logScaleLogTick, ValueTransformLookupOpt } from './helper';
@@ -41,14 +41,13 @@ import ZRenderKit
 //            SCALE_EXTENT_KIND_EFFECTIVE, SCALE_MAPPER_DEPTH_OUT_OF_BREAK, ScaleMapperTransformOutOpt } from './scaleMapper';
 //                                                                 -> scale/scaleMapper.swift (top-level)
 //   import { map } from 'zrender/src/core/util';                  -> ZRenderKit `util.map`
-//   import { isValidBoundsForExtent } from '../util/model';       -> util/model.swift (`model.isValidBoundsForExtent`)
+//   import { isValidBoundsForExtent } from '../util/model';       -> util/modelUtil.swift (`model.isValidBoundsForExtent`)
 //   import { isNullableNumberFinite } from '../util/number';      -> util/number.swift (`number.isNullableNumberFinite`)
 //
 // note (cross-sibling dependency): this file relies on the established mapper design in
 //   scale/scaleMapper.swift where `ScaleMapper` is a base *class* of stored method-slot closures,
 //   mounted via `decorateScaleMapper`. That requires `Scale` (and thus `LogScale`) to be a
-//   `ScaleMapper` subclass — see the note in scale/Scale.swift. `IntervalScale` / `IntervalScaleSetting`
-//   are translated by another agent this phase; the references below match upstream Interval.ts.
+//   `ScaleMapper` subclass — see the note in scale/scaleMapper.swift.
 
 // upstream: type LogScaleSetting = { logBase: number | NullUndefined; breakOption: AxisBreakOption[] | NullUndefined; }
 public struct LogScaleSetting {
@@ -107,7 +106,7 @@ public final class LogScale: Scale, ClassManageable {
 
     // upstream: constructor(setting: LogScaleSetting)
     public init(_ setting: LogScaleSetting) {
-        // ---- Phase 1: initialize stored properties that need no `self` (before super.init). ----
+        // ---- Initialize stored properties that need no `self` (before super.init). ----
         // upstream: this.base = setting.logBase || 10;  (JS `||`: 0 / NaN / null -> 10)
         self.base = number.or(setting.logBase, 10)
 
@@ -231,9 +230,8 @@ public final class LogScale: Scale, ClassManageable {
     //   init-parameter order of `DecoratedScaleMapperMethods` places getExtent/getExtentUnsafe before
     //   setExtent/setExtent2 (differs from upstream method declaration order); each closure is
     //   annotated with its upstream position.
-    // verify capture — the closures are stored on `this` (via decorateScaleMapper) and
-    //   capture `this`, a real retain cycle; `[unowned this]` breaks it (the closures never outlive
-    //   the host).
+    // The closures are stored on `this` (via decorateScaleMapper) and capture `this`;
+    //   `[unowned this]` breaks the retain cycle (the closures never outlive the host).
     static func mapperMethods(_ this: LogScale) -> DecoratedScaleMapperMethods {
         return DecoratedScaleMapperMethods(
 
@@ -364,16 +362,6 @@ public final class LogScale: Scale, ClassManageable {
 }
 
 // upstream: Scale.registerClass(LogScale);
-// upstream runs this side-effecting registration at module import time. Swift libraries
-//  have no import-time hook, and a lazy `let` global only initializes on first access (so it would
-//  never run). Exposed instead as an idempotent static bootstrap that the EChartsKit registration
-//  entry point must invoke once (mirroring `IntervalScale.registerScaleClass()`).
-extension LogScale {
-    @discardableResult
-    public static func registerScaleClass() -> Bool {
-        Scale.registerClass(LogScale.self)
-        return true
-    }
-}
+// Not registered, see Interval.swift.
 
 // upstream: export default LogScale;  -> `public final class LogScale` above.

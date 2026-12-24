@@ -352,8 +352,8 @@ open class DataZoomModel: ComponentModel {
             // const globalOption = this.ecModel.option;
             let globalOption = (self.ecModel?.option as? [String: Any]) ?? [:]
             // this.option.throttle = (globalOption.animation && globalOption.animationDurationUpdate > 0) ? 100 : 20;
-            let animation = jsTruthy(globalOption["animation"])
-            let durUpdate = dzAsNum(globalOption["animationDurationUpdate"]) ?? 0
+            let animation = number.jsTruthy(globalOption["animation"])
+            let durUpdate = number.optionNumber(globalOption["animationDurationUpdate"]) ?? 0
             if var opt = self.option as? [String: Any] {
                 opt["throttle"] = (animation && durUpdate > 0) ? 100.0 : 20.0
                 self.option = opt
@@ -420,7 +420,11 @@ open class DataZoomModel: ComponentModel {
 
     // getAxisProxy(axisDim, axisIndex): AxisProxy   (null/undefined if not found)
     open func getAxisProxy(_ axisDim: String, _ axisIndex: Double) -> AxisProxy? {
-        return getAxisProxyFromModel(self.getAxisModel(axisDim, axisIndex))
+        // An axis model has no axis if the grid lacks the other one. Upstream throws then, here the axis is skipped.
+        guard let axisModel = self.getAxisModel(axisDim, axisIndex), axisModel.axis is Axis else {
+            return nil
+        }
+        return getAxisProxyFromModel(axisModel)
     }
 
     // getAxisModel(axisDim, axisIndex): AxisBaseModel   (null/undefined if not found)
@@ -565,28 +569,10 @@ fileprivate func jsNotNull(_ value: Any?) -> Bool {
     return true
 }
 
-// JS truthiness of a `Any?` bag value (for `globalOption.animation` etc.).
-fileprivate func jsTruthy(_ value: Any?) -> Bool {
-    guard let value = value, !(value is NSNull) else { return false }
-    if let b = value as? Bool { return b }
-    if let n = value as? Double { return n != 0 && !n.isNaN }
-    if let i = value as? Int { return i != 0 }
-    if let s = value as? String { return !s.isEmpty }
-    return true
-}
-
 // JS truthiness of an optional string (`optionOrient || ...`, `!dim`).
 fileprivate func jsTruthyString(_ value: String?) -> Bool {
     guard let value = value else { return false }
     return !value.isEmpty
-}
-
-// Int-vs-Double coercion for numeric option reads (defaultOptions box numbers as Int).
-fileprivate func dzAsNum(_ value: Any?) -> Double? {
-    if let d = value as? Double { return d }
-    if let i = value as? Int { return Double(i) }
-    if let f = value as? Float { return Double(f) }
-    return nil
 }
 
 // JS `dict[key] = value` where `value` may be `undefined` (nil). Assigning `undefined` in JS removes

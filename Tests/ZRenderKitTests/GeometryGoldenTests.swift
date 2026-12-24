@@ -147,17 +147,14 @@ final class GeometryGoldenTests: XCTestCase {
     }
 
     /// contain(x,y) must match the real zrender shape's hit-test at every probe point
-    /// (mirrors pathContain.html / poly.html). Restricted to FILL shapes: a fill shape's
-    /// contain is the unambiguous "point inside the filled region" test. Stroke-only shapes
-    /// (BezierCurve) are excluded here — see test_strokeOnly_knownDivergence.
+    /// (mirrors pathContain.html / poly.html): "inside the filled region" for a fill shape,
+    /// "near the stroke" for a stroke-only one (BezierCurve).
     /// The grid fingerprint diverges on any hit-test bug; we report the first few
     /// mismatches rather than 300+ separate failures.
     func test_contain_matchesZRenderOracle() throws {
         let fx = try loadFixture()
-        var checked = 0
-        for c in fx.cases where (c.hasFill ?? false) && !(c.hasStroke ?? false) {
+        for c in fx.cases {
             guard let path = buildPath(c) else { XCTFail("unmodelled type \(c.type)"); continue }
-            checked += 1
             var mismatches: [String] = []
             for probe in c.contain where path.contain(probe.x, probe.y) != probe.inside {
                 if mismatches.count < 8 {
@@ -168,34 +165,19 @@ final class GeometryGoldenTests: XCTestCase {
                 "\(c.name) (\(c.demo)) contain() diverged from zrender at \(mismatches.count)+ probe(s): "
                 + mismatches.joined(separator: ", "))
         }
-        XCTAssertGreaterThan(checked, 0, "expected at least one fill shape to hit-test")
     }
 
-    /// KNOWN PORT GAP captured by this oracle (not a test artifact): for a *stroke-only,
-    /// no-fill* path (BezierCurve/Line/Polyline), zrender's `getBoundingRect()` and
-    /// `contain()` inflate/route through `strokeContainThreshold` (default 5) — i.e. the
-    /// box grows by max(lineWidth, strokeContainThreshold)/2 and contain becomes a
-    /// stroke-proximity test, not a fill test. The Swift port currently uses plain
-    /// lineWidth/2 and a fill test. This documents the divergence the fixture proves
-    /// (bezier.styledRect = {17.5,27.5,165,95} vs Swift's {19.5,29.5,161,91}); the
-    /// underlying *geometry* is faithful (asserted in test_pathBoundingRect...).
-    /// Flip this to a hard assertion once the framework applies strokeContainThreshold.
-    func test_strokeOnly_styledBoundingRect_knownDivergence() throws {
+    /// `getBoundingRect()` includes zrender's style policy. For a *stroke-only, no-fill* path
+    /// (BezierCurve/Line/Polyline) the box grows by max(lineWidth, strokeContainThreshold)/2.
+    func test_styledBoundingRect_matchesZRenderOracle() throws {
         let fx = try loadFixture()
-        for c in fx.cases where (c.hasStroke ?? false) && !(c.hasFill ?? false) {
-            guard let path = buildPath(c), let swiftStyled = path.getBoundingRect() else { continue }
-            // The port matches the pure geometry but NOT zrender's strokeContainThreshold policy.
-            let appliesThreshold = abs(swiftStyled.width - c.styledRect.width) < 1e-6
-            if appliesThreshold { continue }   // framework was fixed — nothing to skip.
-            throw XCTSkip(
-                "KNOWN GAP — \(c.name) (\(c.demo)): zrender inflates a stroke-only path's "
-                + "getBoundingRect by strokeContainThreshold(5)/2 → styled \(rectStr(c.styledRect)); "
-                + "Swift port uses lineWidth/2 → \(rectStr(swiftStyled)). Pure geometry IS faithful "
-                + "(pathRect \(rectStr(c.pathRect))). note: apply strokeContainThreshold in "
-                + "Path.getBoundingRect/contain for no-fill paths.")
+        let tol = 5e-6
+        for c in fx.cases {
+            guard let bb = buildPath(c)?.getBoundingRect() else { XCTFail("no rect for \(c.name)"); continue }
+            XCTAssertEqual(bb.x, c.styledRect.x, accuracy: tol, "\(c.name) styledRect.x")
+            XCTAssertEqual(bb.y, c.styledRect.y, accuracy: tol, "\(c.name) styledRect.y")
+            XCTAssertEqual(bb.width, c.styledRect.width, accuracy: tol, "\(c.name) styledRect.width")
+            XCTAssertEqual(bb.height, c.styledRect.height, accuracy: tol, "\(c.name) styledRect.height")
         }
     }
-
-    private func rectStr(_ r: Rect) -> String { "{\(r.x),\(r.y),\(r.width),\(r.height)}" }
-    private func rectStr(_ r: BoundingRect) -> String { "{\(r.x),\(r.y),\(r.width),\(r.height)}" }
 }

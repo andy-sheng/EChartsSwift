@@ -21,17 +21,17 @@
 import Foundation
 import ZRenderKit
 // import * as zrUtil from 'zrender/src/core/util';                 -> util (ZRenderKit)
-// import env from 'zrender/src/core/env';                          -> ZRenderKit `env` is module-internal (see isAnimationEnabled note)
-// import * as modelUtil from '../util/model';                      -> EChartsKit `model` namespace (util/model.swift)
+// import env from 'zrender/src/core/env';                          -> not used (see isAnimationEnabled)
+// import * as modelUtil from '../util/model';                      -> EChartsKit `model` namespace (util/modelUtil.swift)
 // import { ... } from '../util/types';                             -> EChartsKit util/types.swift (same module)
 // import ComponentModel, { ComponentModelConstructor } from './Component';  -> ComponentModel (sibling model/Component.swift)
 // import {PaletteMixin} from './mixin/palette';                    -> PaletteMixin (sibling model/mixin/palette.swift)
 // import { DataFormatMixin } from '../model/mixin/dataFormat';     -> DataFormatMixin (sibling model/mixin/dataFormat.swift)
 // import Model from '../model/Model';                              -> Model (sibling model/Model.swift)
 // import { getLayoutParams, mergeLayoutParam, fetchLayoutMode } from '../util/layout';
-//                                                                  -> util/layout.swift (mergeLayoutParam/copyLayoutParams); getLayoutParams/fetchLayoutMode layout-mode selection still deferred
+//                                                                  -> util/layout.swift
 // import {createTask} from '../core/task';                         -> createTask (core/task.swift); labeled bridging overload below
-// import GlobalModel from './Global';                              -> GlobalModel (util/types.swift placeholder protocol; real type lands separately this phase)
+// import GlobalModel from './Global';                              -> GlobalModel (model/Global.swift)
 // import { CoordinateSystem } from '../coord/CoordinateSystem';    -> CoordinateSystem (coord/CoordinateSystem.swift)
 // import { ExtendableConstructor, mountExtend, Constructor } from '../util/clazz';  -> clazz / Constructor (util/clazz.swift)
 // import { PipelineContext, SeriesTaskContext, GeneralTask, OverallTask, SeriesTask, Pipeline } from '../core/Scheduler';
@@ -39,7 +39,7 @@ import ZRenderKit
 // import LegendVisualProvider from '../visual/LegendVisualProvider';  -> LegendVisualProvider (visual/LegendVisualProvider.swift)
 // import SeriesData from '../data/SeriesData';                     -> SeriesData (data/SeriesData.swift)
 // import Axis from '../coord/Axis';                                -> Axis (coord/Axis.swift)
-// import type { BrushCommonSelectorsForSeries, BrushSelectableArea } from '../component/brush/selector';  -> note: both types ARE ported (component/brush/brushVisual.swift); brush/selector.ts not yet split into its own module.
+// import type { BrushCommonSelectorsForSeries, BrushSelectableArea } from '../component/brush/selector';  -> component/brush/selector.swift
 // import makeStyleMapper from './mixin/makeStyleMapper';           -> makeStyleMapper (sibling model/mixin/makeStyleMapper.swift)
 // import { SourceManager } from '../data/helper/sourceManager';    -> SourceManager (data/helper/sourceManager.swift)
 // import { Source } from '../data/Source';                         -> Source (data/Source.swift)
@@ -48,7 +48,7 @@ import ZRenderKit
 // import {Group} from '../util/graphic';                           -> ZRenderKit.Group
 // import {LegendIconParams} from '../component/legend/LegendModel'; -> LegendIconParams (component/legend/LegendView.swift)
 // import {dimPermutations} from '../component/marker/MarkAreaView';  -> dimPermutations (component/marker/MarkAreaView.swift)
-// import type ChartView from '../view/Chart';                      -> ChartView (util/types.swift placeholder)
+// import type ChartView from '../view/Chart';                      -> ChartView (view/Chart.swift)
 
 
 // const inner = modelUtil.makeInner<{ data, dataBeforeProcessed, sourceManager }, SeriesModel>();
@@ -60,12 +60,10 @@ final class SeriesModelInner {
     var sourceManager: SourceManager?
     init() {}
 }
-private let seriesInnerStore = WeakMap<SeriesModel, SeriesModelInner>()
+// note (ownership, PORTING §17): the record is a property of the series, not a side table entry, so that the
+//   data goes away together with the series. `getData()` is also hot.
 private func inner(_ host: SeriesModel) -> SeriesModelInner {
-    if let existing = seriesInnerStore.get(host) { return existing }
-    let created = SeriesModelInner()
-    seriesInnerStore.set(host, created)
-    return created
+    return host._inner
 }
 
 func getSelectionKey(_ data: SeriesData, _ dataIndex: Int) -> String {
@@ -92,9 +90,8 @@ public let SERIES_UNIVERSAL_TRANSITION_PROP = "__universalTransitionEnabled"
 //     getLegendIcon(opt: LegendIconParams): ECSymbol | Group
 //     brushSelector(dataIndex, data, selectors, area): boolean
 //     enableAriaDecal(): void
-//   Most are kept as documentation only: they are optional by contract (declaration-merged) and
-//   are implemented by concrete series subclasses as needed. (ChartView/Axis/ECSymbol/
-//   LegendIconParams now exist; only the brush selectors remain deferred.)
+//   They are optional by contract (declaration-merged) and are implemented by concrete series
+//   subclasses as needed.
 //   EXCEPTION: `preventIncremental` and `__preparePipelineContext` are real `open func` slots on the
 //   class below (see near `getProgressiveThreshold`) — core/Scheduler.swift dispatches on them, and
 //   Swift cannot feature-detect a method, so each base body implements upstream's "absent" branch.
@@ -102,19 +99,14 @@ public let SERIES_UNIVERSAL_TRANSITION_PROP = "__universalTransitionEnabled"
 // upstream: class SeriesModel<Opt extends SeriesOption = SeriesOption> extends ComponentModel<Opt>
 //
 // the generic `Opt` is dropped per CONVENTIONS §2 (the dynamic option tree is the `Any`
-//   bag; keyed access casts to `[String: Any]`). `SeriesModel` is the project's real reference type
-//   for series — `open class` (subclassed by every concrete series). It replaces the forward-
-//   reference placeholder `protocol SeriesModel` that previously lived in util/types.swift.
+//   bag; keyed access casts to `[String: Any]`).
 //
 //   The two upstream `zrUtil.mixin(...)` grafts are ported as protocol conformances (CONVENTIONS §2):
 //     - `mixin(SeriesModel, PaletteMixin)` -> `: PaletteMixin` (its `getColorFromPalette`/
 //       `clearColorPalette` extension methods are inherited; the `get` requirement is satisfied below).
-//     - `mixin(SeriesModel, DataFormatMixin)` -> `: DataFormatMixin`. The impedance that once blocked
-//       this (the mixin required a *non-optional* `ecModel: GlobalModel`, but `Model.ecModel` is
-//       `GlobalModel?`) is resolved by relaxing the mixin's `ecModel` requirement to `GlobalModel?`
-//       (neither extension method reads it) and defaulting `animatedValue` in the extension. So
-//       `getDataParams`/`getFormattedLabel`/`getRawValue` are now inherited from the mixin; the
-//       `formatTooltip` override below wins over the extension's empty default (as upstream).
+//     - `mixin(SeriesModel, DataFormatMixin)` -> `: DataFormatMixin`. `getDataParams`/`getFormattedLabel`/
+//       `getRawValue` are inherited from the mixin; the `formatTooltip` override below wins over the
+//       extension's empty default (as upstream).
 //   `DataHost` (the `getData` contract `DataFormatMixin` refines) is conformed directly.
 open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin {
 
@@ -144,11 +136,10 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     open var seriesIndex: Double = 0
 
     // Injected outside / @see `injectCoordinateSystem`
-    // coord/CoordinateSystem.swift is ported; this injected slot stays `Any?` (holds any coord system).
+    // `Any?`: holds any coord system.
     open var coordinateSystem: Any?
 
     // Injected outside
-    // `SeriesTask` is the real type from core/Scheduler.swift (`Task<SeriesTaskContext>`).
     open var dataTask: SeriesTask!
 
     // Injected outside
@@ -159,7 +150,6 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     // Props to tell visual/style.ts about how to do visual encoding.
     // ---------------------------------------
     // legend visual provider to the legend component
-    // visual/LegendVisualProvider.swift is ported; this slot stays `Any?`.
     open var legendVisualProvider: Any?
 
     // Access path of style for visual
@@ -192,6 +182,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     // Props about data selection
     // ---------------------------------------
     private var _selectedDataIndicesMap: [String: Double] = [:]
+    fileprivate let _inner = SeriesModelInner()
     public var preventUsingHoverLayer: Bool = false   // upstream: readonly; injected
 
     // static protoInitialize = (function () { proto.type = 'series.__base__'; proto.seriesIndex = 0;
@@ -217,7 +208,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         // Upstream merges theme+defaults into `option` IN PLACE (option === this.option), so
         // getInitialData sees the fully-merged option. The Swift option bag is a value type and
         // mergeDefaultAndTheme wrote the merge back to self.option — pass THAT, not the raw param
-        // (which lacks the merged defaults/theme). See PORT_STATUS §29 #0a.
+        // (which lacks the merged defaults/theme).
         let data = self.getInitialData(self.option, ecModel)
 
         if __DEV__ {
@@ -362,7 +353,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 
         // Upstream rebinds newSeriesOption to the merged this.option; the Swift merge wrote into
         // self.option but did not rebind, so pass the merged self.option (not the raw partial
-        // delta, which would rebuild data missing everything not in the update). PORT_STATUS §29 #0b.
+        // delta, which would rebuild data missing everything not in the update).
         let data = self.getInitialData(self.option, ecModel)
         if let data = data {
             wrapData(data, self)
@@ -377,7 +368,8 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         }
     }
 
-    open func fillDataTextStyle(_ data: Any?) {
+    /// `key`: where `data` is in `option`. Upstream changes the items in place.
+    open func fillDataTextStyle(_ data: Any?, _ key: String = "data") {
         // Default data label emphasis `show`
         // FIXME Tree structure data ?
         // FIXME Performance ?
@@ -386,7 +378,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
             let props = ["show"]
             // upstream mutates each `data[i]` in place (reference semantics). Swift value
             //   types require read-modify-write-back: mutate a local copy of the array and, if any item
-            //   changed, write it back through `self.option["data"]` (both call sites pass that bag).
+            //   changed, write it back to `self.option`.
             var mutated = arr
             var changed = false
             for i in 0..<mutated.count {
@@ -399,7 +391,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
             }
             if changed {
                 var opt = (self.option as? [String: Any]) ?? [:]
-                opt["data"] = mutated
+                opt[key] = mutated
                 self.option = opt
             }
         }
@@ -458,10 +450,8 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
             let data = task.context.data!
             // upstream: return (dataType == null || !data.getLinkedData) ? data : data.getLinkedData(dataType);
             // `!data.getLinkedData` is an instance-method presence check == "data is a linked
-            //   (graph/tree) data". Swift can't attach the method per-instance, so the real logic lives in
-            //   `linkSeriesData` (data/helper/linkSeriesData.swift): `getLinkedData(data)` returns the
-            //   mainData for a linked data and `nil` for an unlinked one. So `getLinkedData(data, dataType)`
-            //   is non-nil iff data IS linked and the sub-data exists → mirrors `data.getLinkedData(dataType)`.
+        //   (graph/tree) data". `linkSeriesData.getLinkedData` (data/helper/linkSeriesData.swift) returns
+        //   `nil` for an unlinked one.
             if dataType == nil {
                 return data
             }
@@ -547,7 +537,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         let encode = self.get("encode", true)
         if let encode = encode {
             // return zrUtil.createHashMap<OptionEncodeValue, DimensionName>(encode);
-            // the `createHashMap` shim (util/model.swift) has no init-from-object; build
+            // the `createHashMap` shim (util/modelUtil.swift) has no init-from-object; build
             //   it manually from the dynamic `encode` dict.
             let hm: HashMap<OptionEncodeValue> = createHashMap()
             if let dict = encode as? [String: Any] {
@@ -562,27 +552,6 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 
     open func getSourceManager() -> SourceManager {
         return inner(self).sourceManager!
-    }
-
-    /// Break the port-only side-store/task ownership graph during ECharts disposal. JavaScript's
-    /// WeakMap/GC drops this state with the model; ARC needs the entry removed explicitly.
-    func disposeForChart() {
-        dataTask?.context?.data?.detachHostModelForChartDispose()
-        dataTask?.context?.outputData?.detachHostModelForChartDispose()
-        dataTask?.dispose()
-        dataTask?.context = nil
-        coordinateSystem = nil
-        boxCoordinateSystem = nil
-
-        if let record = seriesInnerStore.get(self) {
-            record.data?.detachHostModelForChartDispose()
-            record.dataBeforeProcessed?.detachHostModelForChartDispose()
-            record.sourceManager?.dispose()
-            record.sourceManager = nil
-            record.data = nil
-            record.dataBeforeProcessed = nil
-        }
-        _ = seriesInnerStore.delete(self)
     }
 
     open func getSource() -> Source {
@@ -638,32 +607,21 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     open func getBaseAxis() -> Any? {
         // const coordSys = this.coordinateSystem;
         // return coordSys && coordSys.getBaseAxis && coordSys.getBaseAxis();
-        // (coord/CoordinateSystem + coord/Axis have landed.) `coordinateSystem` is `Any?`; upstream
-        //   duck-types `coordSys.getBaseAxis`. NOTE: `Cartesian2D.getBaseAxis(): Axis2D` does NOT witness
-        //   the `CoordinateSystem.getBaseAxis(): Axis?` protocol requirement (concrete non-optional
-        //   subclass return vs optional protocol return → the protocol's nil default is used, same
-        //   pattern as `getRect`), so a `as? CoordinateSystem` cast would spuriously return nil. Narrow
-        //   to the concrete `Cartesian2D` — the same pattern `BarView`/`barGrid` use. (Polar is out of
-        //   the current bar scope → nil.)
-        // NOTE: narrow to the concrete coord sys (Cartesian2D or Polar). Both expose a concrete
-        //   `getBaseAxis()`; other coord systems remain out of scope → nil.
+        // Narrow to the concrete coord sys: the protocol's nil-returning default answers a call of
+        //   `getBaseAxis()` through `CoordinateSystem` for `Cartesian2D`.
         if let coordSys = self.coordinateSystem as? Cartesian2D {
-            // The base axis MUST be bound to an explicit `Axis2D` local, NOT returned inline. `Cartesian2D`
-            //   has a concrete `getBaseAxis(): Axis2D`, and its superprotocol `CoordinateSystem` declares
-            //   `getBaseAxis(): Axis?` WITH A nil-returning default (CoordinateSystem.swift:316). In an
-            //   untyped `Any?`-return position, Swift overload resolution prefers the protocol's `-> Axis?`
-            //   member (its optional result matches the `Any?` context) over the concrete `-> Axis2D`, so a
-            //   direct `return coordSys.getBaseAxis()` binds the DEFAULT and yields nil (verified: bars then
-            //   get NaN x/width because the axis-statistics `isBaseAxis` check fails → §35b). The typed local
-            //   pins resolution to the concrete method.
+            // The explicit `Axis2D` pins the overload: an inline `return coordSys.getBaseAxis()` in this
+            //   `Any?` context binds the protocol's nil-returning default.
             let baseAxis: Axis2D = coordSys.getBaseAxis()
             return baseAxis
         }
-        // Polar has a concrete `getBaseAxis(): Axis` (not the protocol default), so no typed-local pin is
-        //   needed. Required so `associateSeriesWithAxis` records polar bars under their base axis (the
-        //   axis-statistics `isBaseAxis` identity check) → `barLayoutPolar` can then lay them out.
         if let coordSys = self.coordinateSystem as? Polar {
-            return coordSys.getBaseAxis()
+            let baseAxis: Axis = coordSys.getBaseAxis()
+            return baseAxis
+        }
+        if let coordSys = self.coordinateSystem as? Single {
+            let baseAxis: SingleAxis = coordSys.getBaseAxis()
+            return baseAxis
         }
         return nil
     }
@@ -684,12 +642,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         let data = self.getData()
         // const coordSys = this.coordinateSystem;
         // const axis = coordSys && coordSys.getAxis(axisDim);
-        //   PROTOCOL-WITNESS: `coordinateSystem.getAxis(axisDim)` through the erased `CoordinateSystem`
-        //   existential dispatches the nil-returning protocol default (Cartesian2D's non-optional-param
-        //   `getAxis(_:)` does not witness `getAxis(_ dim: DimensionName?) -> Axis?`). Narrow to the
-        //   concrete coord sys: Cartesian2D/Polar take the named axis; Single (themeRiver streamgraph)
-        //   has exactly one axis. These are the concrete counterparts of upstream's generic
-        //   `coordSys.getAxis(axisDim)` call.
+        //   Narrow to the concrete coord sys: Cartesian2D/Polar take the named axis; Single has one axis.
         let axis: Axis
         if let coordSys = self.coordinateSystem as? Cartesian2D, let a = coordSys.getAxis(axisDim) {
             axis = a
@@ -779,25 +732,20 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
         // Disable animation if using echarts in node but not give ssr flag.
         // In ssr mode, renderToString will generate svg with css animation.
         // if (env.node && !(ecModel && ecModel.ssr)) { return false; }
-        // zrender `env` is module-internal to ZRenderKit (not exposed to EChartsKit). The
-        //   native client is treated as browser-like (`env.node` false), so this early-return is
-        //   skipped; revisit if `env` is bridged. (GlobalModel.ssr now exists.)
+        // The native client is treated as browser-like (`env.node` false), so this early-return is skipped.
         _ = ecModel
 
         var animationEnabled = self.getShallow("animation")
-        if jsTruthy(animationEnabled) {
+        if number.jsTruthy(animationEnabled) {
             // Absent threshold => no cap (JS `count > undefined` is false, animation stays on).
-            // Using 0 would wrongly disable animation for any non-empty data. PORT_STATUS §29 #1.
-            // Dynamic option numbers commonly arrive as `Int` (the global default is the integer
-            // literal 2000). A Double-only cast silently treated that value as infinity, so large
-            // heatmaps/scatters animated thousands of elements while echarts.js correctly disabled
-            // animation at the threshold.
-            if Double(self.getData().count()) > (seriesOptionNum(self.getShallow("animationThreshold")) ?? Double.infinity) {
+            // Using 0 would wrongly disable animation for any non-empty data.
+            // The option can be an `Int` (the global default is the integer literal 2000).
+            if Double(self.getData().count()) > (number.optionNumber(self.getShallow("animationThreshold")) ?? Double.infinity) {
                 animationEnabled = false
             }
         }
         // return !!animationEnabled;
-        return jsTruthy(animationEnabled)
+        return number.jsTruthy(animationEnabled)
     }
 
     open override func restoreData() {
@@ -849,12 +797,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
      * Get progressive rendering count each step
      */
     open func getProgressiveThreshold() -> Double {
-        // option numbers are boxed as `Int` when written as integer literals
-        // (globalDefault.swift stores `"progressiveThreshold": 3000`), so a plain `as? Double`
-        // returns nil and the threshold would silently collapse to 0 — tripping the progressive
-        // gate at zero elements. Coerce Int/Double/NSNumber alike (same shape as
-        // ScatterSeries.getProgressiveThreshold's `scatterNum`).
-        return seriesOptionNum(self.get("progressiveThreshold")) ?? 0
+        return number.optionNumber(self.get("progressiveThreshold")) ?? 0
     }
 
     // upstream (declaration-merged `interface SeriesModel`, Series.ts:82-89):
@@ -889,7 +832,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     open func unselect(_ innerDataIndices: [Double], _ dataType: SeriesDataType? = nil) {
         var opt = (self.option as? [String: Any]) ?? [:]
         let selectedMap = opt["selectedMap"]
-        if !jsTruthy(selectedMap) {
+        if !number.jsTruthy(selectedMap) {
             return
         }
         let selectedMode = opt["selectedMode"]
@@ -945,16 +888,16 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 
     open func isSelected(_ dataIndex: Double, _ dataType: SeriesDataType? = nil) -> Bool {
         let selectedMap = (self.option as? [String: Any])?["selectedMap"]
-        if !jsTruthy(selectedMap) {
+        if !number.jsTruthy(selectedMap) {
             return false
         }
 
         let data = self.getData(dataType)
 
         let inMap = (selectedMap as? String) == "all"
-            || jsTruthy((selectedMap as? [String: Any])?[getSelectionKey(data, Int(dataIndex))])
+            || number.jsTruthy((selectedMap as? [String: Any])?[getSelectionKey(data, Int(dataIndex))])
         return inMap
-            && !jsTruthy(data.getItemModel(Int(dataIndex)).get(["select", "disabled"]))
+            && !number.jsTruthy(data.getItemModel(Int(dataIndex)).get(["select", "disabled"]))
     }
 
     open func isUniversalTransitionEnabled() -> Bool {
@@ -964,7 +907,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 
         let universalTransitionOpt = (self.option as? [String: Any])?["universalTransition"]
         // Quick reject
-        if !jsTruthy(universalTransitionOpt) {
+        if !number.jsTruthy(universalTransitionOpt) {
             return false
         }
 
@@ -974,14 +917,14 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 
         // Can be simply 'universalTransition: true'
         // return universalTransitionOpt && universalTransitionOpt.enabled;
-        return jsTruthy((universalTransitionOpt as? [String: Any])?["enabled"])
+        return number.jsTruthy((universalTransitionOpt as? [String: Any])?["enabled"])
     }
 
     private func _innerSelect(_ data: SeriesData, _ innerDataIndices: [Double]) {
         var option = (self.option as? [String: Any]) ?? [:]
         let selectedMode = option["selectedMode"]
         let len = innerDataIndices.count
-        if !jsTruthy(selectedMode) || len == 0 {
+        if !number.jsTruthy(selectedMode) || len == 0 {
             return
         }
 
@@ -1016,7 +959,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     private func _initSelectedMapFromData(_ data: SeriesData) {
         // Ignore select info in data if selectedMap exists.
         // NOTE It's only for legacy usage. edge data is not supported.
-        if jsTruthy((self.option as? [String: Any])?["selectedMap"]) {
+        if number.jsTruthy((self.option as? [String: Any])?["selectedMap"]) {
             return
         }
 
@@ -1028,7 +971,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
                 let rawItem = data.getRawDataItem(Int(idx))
                 // if (rawItem && (rawItem as OptionDataItemObject).selected)
                 // rawItem is a dynamic `OptionDataItem`; `.selected` read via dict.
-                if let dict = rawItem as? [String: Any], jsTruthy(dict["selected"]) {
+                if let dict = rawItem as? [String: Any], number.jsTruthy(dict["selected"]) {
                     dataIndices.append(idx)
                 }
             }
@@ -1078,10 +1021,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
 //   zrUtil.mixin(SeriesModel, DataFormatMixin);
 //   zrUtil.mixin(SeriesModel, PaletteMixin);
 //
-// PORT (CONVENTIONS §2): `PaletteMixin` + `DataHost` + `DataFormatMixin` are all conformed on the
-//   class declaration above. The former `Model.ecModel: GlobalModel?` (optional) vs
-//   `DataFormatMixin.ecModel: GlobalModel` (non-optional) impedance was resolved by relaxing the
-//   mixin's `ecModel` requirement to optional (see the class header note).
+//   -> conformances on the class declaration above.
 //   The optional `getShadowDim()` is implemented by subclasses (dataZoom shadow) when needed.
 
 // export type SeriesModelConstructor = typeof SeriesModel & ExtendableConstructor;
@@ -1170,29 +1110,14 @@ func getCurrentTask(_ seriesModel: SeriesModel) -> SeriesTask? {
     // const scheduler = (seriesModel.ecModel || {}).scheduler;
     // const pipeline = scheduler && scheduler.getPipeline(seriesModel.uid);
     // ... return the pipeline currentTask (or its agentStub for an OverallTask).
-    // TODO: core/Scheduler.swift IS ported and GlobalModel now has `scheduler`, but
-    //   wiring this to resolve `pipeline.currentTask` (+ agentStub) back to a `SeriesTask` and thereby
-    //   change getData/setData's data source is deferred to the C2 render-pipeline routing work — the
-    //   render pipeline does not yet publish a per-series currentTask whose context.data is authoritative.
-    //   Returns nil for now (so getData/setData fall back to `inner(this).data`).
+    // TODO: not ported: with the render pipeline (see `Scheduler.prepareView`) this has to return
+    //   `pipeline.currentTask` (or its agentStub). Without it getData/setData use `inner(this).data`.
     _ = seriesModel
     return nil
 }
 
 // export default SeriesModel;  -> `open class SeriesModel` above.
 
-
-// ============================================================================
-// core/Scheduler.swift, core/task.swift, and data/helper/sourceManager.swift are all
-// ported — the former local stubs (SeriesTask/SeriesTaskContext/SourceManager) were removed and
-// replaced by the real types. What remains below is a single labeled `createTask` bridging overload
-// (mapping the `(context)`-only closures to the real generic `createTask`) plus small value bags,
-// keeping this file's `init`/`mergeOption`/`getData`/`setData` structurally identical to upstream.
-// ============================================================================
-
-// '../core/Scheduler' — SeriesTaskContext and SeriesTask are now the REAL types ported in
-//   core/Scheduler.swift (`SeriesTaskContext: TaskContext`, `SeriesTask = Task<SeriesTaskContext>`).
-//   The former local stubs were removed by the Scheduler-porting agent, per their note note.
 
 // '../core/task' — createTask({ count, reset }). Bridges the `dataTask` config closures (which use
 //   the upstream `(context)`-only shape) to the real `createTask<Ctx>(TaskDefineParam)` (core/task.swift).
@@ -1214,10 +1139,6 @@ func createTask(
     ))
 }
 
-// '../data/helper/sourceManager' — SourceManager is now the REAL type ported in
-//   data/helper/sourceManager.swift (faithful port of echarts/src/data/helper/sourceManager.ts).
-//   The former local stub was removed by the sourceManager-integration agent.
-
 // upstream inline param type of `appendData`: `{ data: ArrayLike<any> }` — the anonymous object type
 //   becomes a value struct (CONVENTIONS §4; no identity, plain data bag).
 public struct SeriesAppendDataParams {
@@ -1225,30 +1146,6 @@ public struct SeriesAppendDataParams {
     public init(data: ArrayLike<Any>) {
         self.data = data
     }
-}
-
-// Coerce a dynamic option value to Double (nil when non-numeric). Not an upstream symbol —
-// option numbers may be boxed as Int, Double or NSNumber, so a bare `as? Double` is unsafe.
-private func seriesOptionNum(_ v: Any?) -> Double? {
-    switch v {
-    case is Bool: return nil
-    case let d as Double: return d
-    case let i as Int: return Double(i)
-    case let n as NSNumber: return n.doubleValue
-    default: return nil
-    }
-}
-
-// JS truthiness shim for the dynamic option bag (nil/false/0/NaN/"" are falsy). Not an upstream
-// symbol — replaces inline `if (x)` / `x || y` truthiness on `Any?` option values.
-private func jsTruthy(_ v: Any?) -> Bool {
-    guard let v = v else { return false }
-    if v is NSNull { return false }
-    if let b = v as? Bool { return b }
-    if let n = v as? Double { return n != 0 && !n.isNaN }
-    if let i = v as? Int { return i != 0 }
-    if let s = v as? String { return !s.isEmpty }
-    return true
 }
 
 // ---------------------------------------------------------------------------

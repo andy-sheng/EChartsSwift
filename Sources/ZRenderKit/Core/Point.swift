@@ -7,8 +7,8 @@ import Foundation
 // Faithful port of the JS `x || 0` idiom (NOT `x ?? 0`): JS treats `0`, `NaN`, `null`, and
 // `undefined` as falsy, so `x || 0` substitutes 0 for all of them. `?? 0` only covers nil,
 // leaving NaN intact — which would poison transform matrices / origins downstream. Used by
-// `Point` ctor and `Transformable` (originX/Y, rotation, scale-ratio). See PORT_STATUS §3
-// item 3. Accepts an Optional so it serves both `x?: number` and non-optional `number` sites
+// `Point` ctor and `Transformable` (originX/Y, rotation, scale-ratio).
+// Accepts an Optional so it serves both `x?: number` and non-optional `number` sites
 // (non-optionals promote to Optional automatically).
 @inline(__always) func jsOr0(_ x: Double?) -> Double {
     guard let x = x, x != 0, !x.isNaN else { return 0 }

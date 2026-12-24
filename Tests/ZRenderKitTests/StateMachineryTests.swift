@@ -172,6 +172,29 @@ final class StateMachineryTests: XCTestCase {
         XCTAssertEqual(rectWidth(r) ?? 0, 100, accuracy: 1e-6, "clearStates restores shape.width")
     }
 
+    /// The entries that only one of the arrays has are NaN on the way, as in zrender.js.
+    func test_additive_animation_of_arrays_with_another_length() {
+        let rect = Rect(["shape": ["width": 10.0, "height": 10.0, "r": [1.0, 2.0, 3.0, 4.0]] as [String: Any]])
+        func radii() -> [Double] { rect.shape.animationGet("r") as? [Double] ?? [] }
+        func animate(to r: [Double]) {
+            var cfg = ElementAnimateConfig()
+            cfg.duration = 300
+            cfg.additive = true
+            cfg.easing = .named("linear")
+            rect.animateTo(["shape": ["r": r]], cfg)
+        }
+        func step(_ time: Double) {
+            for animator in rect.animators { _ = animator.getClip()?.step(time, 50) }
+        }
+        animate(to: [5, 6, 7, 8])
+        step(0)
+        step(75)
+        XCTAssertEqual(radii(), [2, 3, 4, 5])
+        animate(to: [9, 9])
+        for time in stride(from: 75.0, through: 450, by: 25) { step(time) }
+        XCTAssertEqual(radii().prefix(2), [9, 9])
+    }
+
     func test_useStates_merges_and_restores_dropped() throws {
         let r = makeStatefulRect()
 
@@ -290,5 +313,90 @@ final class StateMachineryTests: XCTestCase {
 
         host.clearStates()
         XCTAssertEqual(host.textConfig?.position as? String, "center")
+    }
+
+    // MARK: a state and an animation of the same style. The values are those of zrender.js.
+
+    private func animatedElements(_ transition: Double?) -> [Displayable] {
+        let style: [String: Any] = ["text": "a", "fill": "red", "stroke": "red", "lineWidth": 1.0, "opacity": 1.0]
+        let elements = [Rect(["style": style]), ZRText(["style": style])]
+        for el in elements {
+            if let transition = transition {
+                var config = ElementAnimateConfig()
+                config.duration = transition
+                el.stateTransition = config
+            }
+        }
+        return elements
+    }
+
+    private func animateLineWidthAndOpacity(_ el: Displayable) {
+        var config = ElementAnimateConfig()
+        config.duration = 150
+        el.animateTo(["style": ["lineWidth": 7.0, "opacity": 0.6]], config)
+    }
+
+    /// The steps of `drive`: the new clips start, then `ms` go by.
+    private func pass(_ el: Element, _ ms: Double) {
+        for ms in [0, ms] {
+            clock += ms
+            for animator in el.animators {
+                if let clip = animator.getClip(), clip.step(clock, ms) { clip.ondestroy() }
+            }
+        }
+    }
+
+    private func check(_ el: Displayable, _ lineWidth: Double, _ opacity: Double, _ message: String, line: UInt = #line) {
+        let values = (el as? ZRText).map { ($0.textStyle.lineWidth, $0.textStyle.opacity) }
+            ?? (el as? Path).map { ($0.pathStyle.lineWidth, $0.pathStyle.opacity) }
+        XCTAssertEqual(values?.0 ?? 1, lineWidth, accuracy: 1e-3, "lineWidth, \(message)", line: line)
+        XCTAssertEqual(values?.1 ?? 1, opacity, accuracy: 1e-3, "opacity, \(message)", line: line)
+    }
+
+    /// Leaving a state also restores what an animation has changed during the state.
+    func test_leaving_a_state_while_the_style_is_animated() {
+        for transition in [nil, 100.0] {
+            for el in animatedElements(transition) {
+                let name = "\(type(of: el)), transition \(transition ?? 0)"
+                el.ensureState("emphasis").style = ["fill": "blue"]
+                el.useState("emphasis")
+                pass(el, 200)
+                animateLineWidthAndOpacity(el)
+                pass(el, 50)
+                check(el, 3, 0.8667, name)
+                el.clearStates()
+                if transition == nil {
+                    check(el, 1, 1, name)
+                }
+                else {
+                    check(el, 3, 0.8667, name)
+                    pass(el, 50)
+                    check(el, 2, 0.9333, name)
+                }
+                pass(el, 300)
+                check(el, 1, 1, name)
+            }
+        }
+    }
+
+    /// A state lets the animation of the other fields go on, and leaving it restores the end of it.
+    func test_entering_a_state_while_the_style_is_animated() {
+        for transition in [nil, 100.0] {
+            for el in animatedElements(transition) {
+                let name = "\(type(of: el)), transition \(transition ?? 0)"
+                el.ensureState("blur").style = ["opacity": 0.1]
+                animateLineWidthAndOpacity(el)
+                pass(el, 50)
+                check(el, 3, 0.8667, name)
+                el.useState("blur")
+                pass(el, 50)
+                check(el, 5, transition == nil ? 0.4 : 0.4833, name)
+                pass(el, 300)
+                check(el, 7, 0.1, name)
+                el.clearStates()
+                pass(el, 300)
+                check(el, 7, 0.6, name)
+            }
+        }
     }
 }

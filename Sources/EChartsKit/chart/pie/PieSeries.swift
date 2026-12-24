@@ -30,7 +30,7 @@ import ZRenderKit
 //   import { makeSeriesEncodeForNameBased } from '../../data/helper/sourceHelper';
 //       -> `sourceHelper.makeSeriesEncodeForNameBased` (data/helper/sourceHelper.swift).
 //   import LegendVisualProvider from '../../visual/LegendVisualProvider';
-//       -> visual/LegendVisualProvider.swift (PORTED). Wired below (init sets self.legendVisualProvider).
+//       -> visual/LegendVisualProvider.swift.
 //   import SeriesModel from '../../model/Series';                  -> SeriesModel (model/Series.swift).
 //   import { ... } from '../../util/types';                        -> util/types.swift (type-only; the dynamic
 //       option tree is the `[String: Any]` bag per CONVENTIONS §2).
@@ -49,7 +49,7 @@ import ZRenderKit
 public let SERIES_TYPE_PIE = "pie"
 
 // const innerData = modelUtil.makeInner<{ seats?: number[] }, SeriesData>();
-//   Read by `getDataParams` (percent seats), ported below.
+//   Read by `getDataParams` (percent seats).
 //   `makeInner` requires a class Host/value (CONVENTIONS §2 + innerStore.swift); the anonymous inner
 //   record `{ seats?: number[] }` is modeled as a small class.
 public final class PieInnerData {
@@ -83,8 +83,8 @@ open class PieSeriesModel: SeriesModel {
         // Enable legend selection for each data item. Use functions (not direct data refs) because the
         //   data reference may change; the provider defers access until getAllNames/getItemVisual is called.
         self.legendVisualProvider = LegendVisualProvider(
-            { [unowned self] in self.getData() },
-            { [unowned self] in self.getRawData() }
+            { [weak self] in self?.getData() },
+            { [weak self] in self?.getRawData() }
         )
 
         // this._defaultLabelLine(option);
@@ -204,10 +204,10 @@ open class PieSeriesModel: SeriesModel {
         // Not show label line if `label.normal.show = false`
         // labelLineNormalOpt.show = labelLineNormalOpt.show && option.label.show;
         labelLineNormalOpt["show"] =
-            PieSeriesModel.isTruthy(labelLineNormalOpt["show"]) && PieSeriesModel.isTruthy(labelOpt["show"])
+            number.jsTruthy(labelLineNormalOpt["show"]) && number.jsTruthy(labelOpt["show"])
         // labelLineEmphasisOpt.show = labelLineEmphasisOpt.show && option.emphasis.label.show;
         labelLineEmphasisOpt["show"] =
-            PieSeriesModel.isTruthy(labelLineEmphasisOpt["show"]) && PieSeriesModel.isTruthy(emphasisLabelOpt["show"])
+            number.jsTruthy(labelLineEmphasisOpt["show"]) && number.jsTruthy(emphasisLabelOpt["show"])
 
         // Write the mutated sub-bags back (value-type read-modify-write-back).
         option["labelLine"] = labelLineNormalOpt
@@ -215,21 +215,10 @@ open class PieSeriesModel: SeriesModel {
         option["emphasis"] = emphasis
     }
 
-    // Faithful JS `&&`/truthiness for an option-bag value (absent/NSNull/false/0/"" are falsy).
-    private static func isTruthy(_ value: Any?) -> Bool {
-        guard let value = value, !(value is NSNull) else { return false }
-        if let b = value as? Bool { return b }
-        if let i = value as? Int { return i != 0 }
-        if let d = value as? Double { return d != 0 }
-        if let s = value as? String { return !s.isEmpty }
-        return true
-    }
-
     // upstream: static defaultOption: Omit<PieSeriesOption, 'type'> = { ... }
     //   LOAD-BEARING: `coordinateSystemUsage: 'box'` is what `registerLayOutOnCoordSysUsage` /
     //   `createBoxLayoutReference` / `getCircleLayout` key on to resolve the pie's view rect (analogous
-    //   to line's `coordinateSystem` being load-bearing). The full label/labelLine/labelLayout subtree
-    //   is kept VERBATIM even though rendering is deferred (it is the diffable option surface).
+    //   to line's `coordinateSystem` being load-bearing).
     open override class var defaultOption: ModelOption? {
         return [
             // zlevel: 0,
@@ -271,9 +260,7 @@ open class PieSeriesModel: SeriesModel {
             "top": 0.0,
             "right": 0.0,
             "bottom": 0.0,
-            // POTENTIAL-BUG: upstream value is `null`; NSNull() retains the key in the [String: Any] bag.
-            //   Faithful to JS (which keeps `width: null`), but readers using `option["width"] != nil`
-            //   see NSNull (non-nil) instead of an absent key — treat NSNull as null when reading.
+            // `NSNull()` keeps the `null` of upstream: a reader must treat it as null, not as a set value.
             "width": NSNull(),
             "height": NSNull(),
 
@@ -363,9 +350,8 @@ open class PieSeriesModel: SeriesModel {
 //
 // Swift library files can not run top-level statements, so the call is wrapped in a lazily-initialized
 // global whose initializer runs the registration EXACTLY ONCE on first access (matching a load-time
-// side effect; `registerLayOutOnCoordSysUsage` asserts uniqueness, so it must not run twice). INTEGRATION
-// must reference this symbol once during pie install (e.g. `_ = pieLayOutOnCoordSysUsageRegistered`),
-// mirroring how the module's other registrations are wired in ECharts.
+// side effect; `registerLayOutOnCoordSysUsage` asserts uniqueness, so it must not run twice). ECharts.swift
+// references it when it installs pie.
 public let pieLayOutOnCoordSysUsageRegistered: Void = {
     registerLayOutOnCoordSysUsage(RegisterLayOutOnCoordSysUsageOpt(
         fullType: PieSeriesModel.type,

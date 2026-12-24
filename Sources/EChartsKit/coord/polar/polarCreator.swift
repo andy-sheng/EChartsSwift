@@ -153,19 +153,19 @@ private func setAxis(_ axis: Axis, _ axisModel: PolarAxisModel) {
     // axis.onBand = isAxisOnBand(axis.scale, axisModel);
     axis.onBand = axisHelper.isAxisOnBand(axis.scale, axisModel)
     // axis.inverse = axisModel.get('inverse');
-    axis.inverse = (axisModel.get("inverse") as? Bool) ?? false
+    axis.inverse = number.jsTruthy(axisModel.get("inverse"))
 
     // if (isAngleAxisModel(axisModel)) { ... }
     if isAngleAxisModel(axisModel) {
         // axis.inverse = axis.inverse !== axisModel.get('clockwise');
-        let clockwise = (axisModel.get("clockwise") as? Bool) ?? false
-        axis.inverse = axis.inverse != clockwise
+        //   The comparison is strict: a flag given as a number is never equal to a boolean.
+        axis.inverse = !jsStrictEquals(axisModel.get("inverse"), axisModel.get("clockwise"))
         // const startAngle = axisModel.get('startAngle');
         //   default `startAngle` is stored as an Int literal (e.g. 90) → coerce Int→Double, else the
         //   whole polar rotates (the Int-vs-Double option-read trap).
-        let startAngle = asNumberOpt(axisModel.get("startAngle")) ?? 0
+        let startAngle = number.optionNumber(axisModel.get("startAngle")) ?? 0
         // const endAngle = axisModel.get('endAngle') ?? (startAngle + (axis.inverse ? -360 : 360));
-        let endAngle = asNumberOpt(axisModel.get("endAngle")) ?? (startAngle + (axis.inverse ? -360 : 360))
+        let endAngle = number.optionNumber(axisModel.get("endAngle")) ?? (startAngle + (axis.inverse ? -360 : 360))
         // axis.setExtent(startAngle, endAngle);
         axis.setExtent(startAngle, endAngle)
     }
@@ -206,12 +206,17 @@ public enum polarCreator {
             // const angleAxisModel = polarModel.findAxisModel('angleAxis');
             let angleAxisModel = polarModel.findAxisModel("angleAxis")
 
+            // upstream runs into a TypeError when the option gives the polar no radiusAxis or angleAxis.
+            //   Such a polar has no coordinate system here, so its series are left out.
+            guard let radiusAxisModel = radiusAxisModel, let angleAxisModel = angleAxisModel else {
+                log.error("radiusAxis or angleAxis of polar \"\(Int(idx))\" not found")
+                return
+            }
+
             // setAxis(radiusAxis, radiusAxisModel);
-            //   upstream findAxisModel is non-null (PolarModel.dependencies guarantees the axis models
-            //   exist); force-unwrapped here (the polar axis models are registered concrete classes).
-            setAxis(radiusAxis, radiusAxisModel!)
+            setAxis(radiusAxis, radiusAxisModel)
             // setAxis(angleAxis, angleAxisModel);
-            setAxis(angleAxis, angleAxisModel!)
+            setAxis(angleAxis, angleAxisModel)
 
             // resizePolar(polar, polarModel, api);
             resizePolar(polar, polarModel, api)
@@ -240,17 +245,16 @@ public enum polarCreator {
                     // if (!polarModel) { throw new Error('Polar "' + zrUtil.retrieve(...) + '" not found'); }
                     if polarModel == nil {
                         // upstream `throw new Error('Polar "' + zrUtil.retrieve(polarIndex, polarId, 0)
-                        //   + '" not found')`. `eachSeries`'s callback is non-throwing, so a fatalError stands in
-                        //   for the dev-only throw. `retrieve` (first non-null of index/id/0) is inlined below
-                        //   rather than calling `util.retrieve` — its variadic generic cannot unify Double?/String?.
+                        //   + '" not found')`. Logged here, the series then has no coordinate system.
+                        //   `retrieve` (first non-null of index/id/0) is inlined below rather than calling `util.retrieve` — its variadic generic cannot unify Double?/String?.
                         var polarRef: Any = 0
-                        if let polarIndex = asNumberOpt(seriesModel.get("polarIndex")) {
+                        if let polarIndex = number.optionNumber(seriesModel.get("polarIndex")) {
                             polarRef = polarIndex
                         }
                         else if let polarId = seriesModel.get("polarId") as? String {
                             polarRef = polarId
                         }
-                        fatalError("Polar \"\(polarRef)\" not found")
+                        log.error("Polar \"\(polarRef)\" not found")
                     }
                 }
                 // const polar = seriesModel.coordinateSystem = polarModel.coordinateSystem;
@@ -272,13 +276,3 @@ public enum polarCreator {
 }
 
 // export default polarCreator;  -> `public enum polarCreator` above.
-
-// Coerce a dynamic option value to Double, tolerating the Int boxing that `[String: Any]`
-// defaultOption literals use (e.g. `"startAngle": 90`). A bare `as? Double` returns nil on an
-// Int, which silently drops the value — the recurring Int-vs-Double option-read trap.
-private func asNumberOpt(_ v: Any?) -> Double? {
-    if let d = v as? Double { return d }
-    if let i = v as? Int { return Double(i) }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.doubleValue }
-    return nil
-}
