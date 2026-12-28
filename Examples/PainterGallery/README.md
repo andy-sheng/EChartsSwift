@@ -11,13 +11,14 @@ From the EChartsSwift root:
 
 ```sh
 scripts/sync-rasterizer.sh
-swift run --package-path Examples/PainterGallery EChartsDemoGallery
 swift run --package-path Examples/PainterGallery DemoGallery
+swift run --package-path Examples/PainterGallery EChartsDemoGallery --list
 ```
 
 The existing macOS gallery build and screenshot scripts resolve this package
 automatically. Core tests remain `swift test` from the root. Plugin tests use
 `swift test --package-path RasterizerPainter` and include real Metal readback.
 
-`Sources/EChartsDemoGallery/EChartsHostView.swift` demonstrates the registered renderer
-path with the gallery's existing pointer handling and animation clock.
+`DemoGallery` is an app. `EChartsDemoGallery` is a command-line tool that renders the ECharts demos
+and compares them with echarts.js; the app that shows them is `Sources/EChartsDemoGalleryMac` in the
+root package, built by `scripts/build-echarts-gallery.sh` without this package.

@@ -87,6 +87,13 @@ let package = Package(
             name: "EChartsDemoGalleryiOS",
             dependencies: ["ZRenderKit", "NativePainter", "NativeRenderer", "EChartsKit", "EChartsDemoCore"],
             path: "Sources/EChartsDemoGalleryiOS"
+        ),
+        // The same gallery for macOS, written with AppKit, staged as a .app by scripts/build-echarts-gallery.sh.
+        // Compiles to a stub `exit(1)` main elsewhere.
+        .executableTarget(
+            name: "EChartsDemoGalleryMac",
+            dependencies: ["ZRenderKit", "NativePainter", "NativeRenderer", "EChartsKit", "EChartsDemoCore"],
+            path: "Sources/EChartsDemoGalleryMac"
         )
     ]
 )

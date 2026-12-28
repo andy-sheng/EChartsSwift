@@ -628,7 +628,9 @@ option 是动态字典，编译器不会检查拼写错误、未支持的字段�
 
 ## 示例与开发
 
-[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) 中有 300 多个示例，大部分移植自 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)，并附有对应的 JavaScript 配置。示例应用会并排显示原生图表和 echarts.js 的渲染结果。
+[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) 中有 300 多个示例，大部分移植自 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)，并附有对应的 JavaScript 配置。示例应用也可以改用 echarts.js 渲染同一个示例，便于对照。
+
+iOS 和 macOS 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改示例的 JavaScript 源码，停止输入片刻后原生图表随之更新。请用 `--release` 构建：未写完的源码可能触发断言，调试版本会因此中断。
 
 ```bash
 # 下载锁定版本的 ECharts / ZRender 源码，供测试和对照使用
@@ -639,12 +641,15 @@ swift build
 swift test
 
 # iOS 模拟器示例应用
-scripts/build-echarts-gallery-ios.sh
+scripts/build-echarts-gallery-ios.sh --release
 
-# macOS 示例应用，需要 RasterizerPainter
+# macOS 示例应用；加 --zip 会在 build/packages 生成可拷到其他 Mac 的包
+scripts/build-echarts-gallery.sh --release --zip
+
+# macOS 的 ZRender 示例应用，需要 RasterizerPainter
 git clone https://github.com/andy-sheng/RasterizerPainter.git
 scripts/sync-rasterizer.sh
-scripts/build-echarts-gallery.sh
+scripts/build-demo-gallery.sh
 ```
 
 这些步骤只用于开发本项目，在应用中集成时不需要执行。

@@ -629,7 +629,9 @@ An option is a dynamic dictionary, so the compiler does not catch typos, unsuppo
 
 ## Examples and development
 
-[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) contains more than 300 examples. Most are ported from the [official ECharts examples](https://echarts.apache.org/examples/en/index.html) and include the matching JavaScript option. The example apps show the native chart next to the echarts.js result.
+[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) contains more than 300 examples. Most are ported from the [official ECharts examples](https://echarts.apache.org/examples/en/index.html) and include the matching JavaScript option. The example apps can also draw each example with echarts.js, to compare.
+
+The iOS app and the macOS app list all examples on one page, like the ECharts website. Each example opens with its JavaScript source, which you can edit: the native chart follows a moment after the last key. Build them with `--release`, because a debug build stops at the assertions that an unfinished edit can hit.
 
 ```bash
 # Download the pinned ECharts / ZRender sources used by the tests and comparisons
@@ -640,12 +642,15 @@ swift build
 swift test
 
 # Example app for the iOS Simulator
-scripts/build-echarts-gallery-ios.sh
+scripts/build-echarts-gallery-ios.sh --release
 
-# Example app for macOS, which needs RasterizerPainter
+# Example app for macOS; --zip also makes a package for other Macs in build/packages
+scripts/build-echarts-gallery.sh --release --zip
+
+# ZRender gallery for macOS, which needs RasterizerPainter
 git clone https://github.com/andy-sheng/RasterizerPainter.git
 scripts/sync-rasterizer.sh
-scripts/build-echarts-gallery.sh
+scripts/build-demo-gallery.sh
 ```
 
 These steps are only for developing this project. You do not need them to use the package in an app.

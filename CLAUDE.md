@@ -20,8 +20,10 @@ rules for this repository and takes precedence over this summary.
 - `RasterizerPainter/`: independent Git repository and Swift package for the Metal painter.
 - `Sources/EChartsDemoCore`: shared ECharts demo definitions.
 - `Examples/PainterGallery/Sources/DemoGallery`: macOS ZRender demo gallery.
-- `Examples/PainterGallery/Sources/EChartsDemoGallery`: macOS ECharts comparison gallery.
-- `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery.
+- `Examples/PainterGallery/Sources/EChartsDemoGallery`: command-line tool that renders and compares the ECharts demos;
+  the capture, scene and validate scripts run it.
+- `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery: all examples on one page, with editable sources.
+- `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit. Shared logic is in `Sources/EChartsDemoCore`.
 - `Tests/ZRenderKitTests`, `Tests/EChartsKitTests` and `Tests/NativePainterTests`: unit, parity, and rendering tests.
 - `Oracle`: ECharts/ZRender golden-fixture generator and committed fixtures.
 - `upstream`: pinned, read-only ECharts and ZRender reference checkouts.

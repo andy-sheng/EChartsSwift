@@ -1,6 +1,5 @@
-// macOS gallery host. Default creation follows echarts.use -> registerPainter -> echarts.init.
-// Explicit painter injection remains available for existing capture/test callers. This host
-// retains the gallery input handlers, animation clock and demo-owned timers.
+// The live chart of the time-based commands (--anim-native, --anim-invariant, …): the animation clock and the
+// timers of a demo. It is in no window and gets no input; the interaction commands have their own host.
 #if canImport(AppKit)
 import AppKit
 import ZRenderKit
@@ -8,53 +7,40 @@ import NativePainter
 import EChartsKit
 import EChartsDemoCore
 import NativeRenderer
-import RasterizerRenderer
+
 final class EChartsHostView: NSView, ZRenderHost {
 
     private(set) var echartsView: EChartsView!
-    /// `CALayerPainter` by default; an alternative backend (the Metal `RasterizerPainter`)
-    /// can be injected at init — same seam as `ZRenderView`.
     private var painter: LayerHostedPainter!
     private let proxy = NativeHandlerProxy()
     private var animationLoop: AnimationLoop!
     /// Timers a demo's `drive` hook scheduled (the native side of the example's setInterval /
-    /// setTimeout). Owned here so they die with the view — the gallery builds a fresh host per demo,
-    /// and a leaked timer would keep setOption-ing a disposed chart.
+    /// setTimeout). Owned here so they die with the view: a leaked timer would keep setOption-ing a
+    /// disposed chart.
     private var driveTimers: [Timer] = []
     private var isDisposed = false
-    /// Gallery policy, not an ECharts option: when false every later drive/setOption call is stamped
+    /// Policy of this host, not an ECharts option: when false every later drive/setOption call is stamped
     /// with animation:false as well. Timers still run, so the switch disables interpolation without
     /// freezing race/dynamic data progression.
     var animationsEnabled = true
 
-    public init(frame: CGRect, dpr: Double? = nil, painter injected: LayerHostedPainter? = nil,
-                renderer: String = "canvas") {
-        self.scale = dpr ?? 2
+    override init(frame: CGRect) {
         super.init(frame: frame)
         self.wantsLayer = true
-        if let injected {
-            self.painter = injected
-            self.echartsView = EChartsView(width: Double(frame.width), height: Double(frame.height),
-                painter: injected, proxy: proxy, useCoarsePointer: false)
-            self.layer?.addSublayer(injected.rootLayer)
-        } else {
-            echarts.use([CanvasRenderer.self, RasterizerRenderer.self])
-            var opts = EChartsInitOpts()
-            opts.renderer = renderer
-            opts.devicePixelRatio = scale
-            opts.useCoarsePointer = false
-            do { self.echartsView = try echarts.`init`(self, nil, opts) }
-            catch { preconditionFailure("Unable to create gallery painter: \(error)") }
-            self.painter.setBackgroundColor("white")
-        }
+        echarts.use([CanvasRenderer.self])
+        var opts = EChartsInitOpts()
+        opts.devicePixelRatio = devicePixelRatio
+        opts.useCoarsePointer = false
+        do { self.echartsView = try echarts.`init`(self, nil, opts) }
+        catch { preconditionFailure("Unable to create the demo host: \(error)") }
+        self.painter.setBackgroundColor("white")
         self.animationLoop = AnimationLoop(animation: echartsView.zr.animation)
         self.animationLoop.start()
     }
 
-    private let scale: Double
     var width: Double { Double(bounds.width) }
     var height: Double { Double(bounds.height) }
-    var devicePixelRatio: Double { scale }
+    var devicePixelRatio: Double { 2 }
     var handlerProxy: HandlerProxyInterface? { proxy }
     func attach(_ zr: ZRender) throws {
         guard let painter = zr.painter as? LayerHostedPainter else {
@@ -75,7 +61,7 @@ final class EChartsHostView: NSView, ZRenderHost {
         dispose()
     }
 
-    /// Explicitly stop a demo before the gallery releases it. A drive callback usually captures the
+    /// Explicitly stop a demo before it is released. A drive callback usually captures the
     /// chart, so deinit alone cannot break the host -> timer -> host retain cycle.
     func dispose() {
         guard !isDisposed else { return }
@@ -134,61 +120,6 @@ final class EChartsHostView: NSView, ZRenderHost {
         opt.height = Double(size.height)
         echartsView.zr.resize(opt)
         echartsView.zr.refresh()
-    }
-
-    // Pointer -> proxy so hover/tooltip/emphasis (already wired in EChartsView) work live.
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.activeInActiveApp, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
-            owner: self))
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        // Pointer moves are forwarded directly; ZRenderView's per-frame coalescing is not ported here.
-        proxy.mousemove(makeMouseEvent("mousemove", event, which: 0))
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        proxy.mouseout(makeMouseEvent("mouseout", event, which: 0))
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        proxy.mousedown(makeMouseEvent("mousedown", event, which: 1))
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        proxy.mousemove(makeMouseEvent("mousemove", event, which: 1))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let e = makeMouseEvent("mouseup", event, which: 1)
-        proxy.mouseup(e)
-        if event.clickCount >= 2 {
-            proxy.dblclick(makeMouseEvent("dblclick", event, which: 1))
-        } else {
-            proxy.click(makeMouseEvent("click", event, which: 1))
-        }
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let e = makeMouseEvent("mousewheel", event, which: 0)
-        e.zrDelta = Double(event.scrollingDeltaY)
-        proxy.wheel(e)
-    }
-
-    private func makeMouseEvent(_ type: String, _ event: NSEvent, which: Double) -> ZRRawEvent {
-        let p = convert(event.locationInWindow, from: nil)
-        let e = ZRRawEvent()
-        e.type = type
-        e.zrX = Double(p.x)
-        e.zrY = Double(p.y)
-        e.clientX = Double(p.x)
-        e.clientY = Double(p.y)
-        e.which = which
-        e.button = which > 0 ? which - 1 : nil
-        return e
     }
 }
 
@@ -257,9 +188,7 @@ extension EChartsHostView: EChartsDemoChart {
     /// The example's `myChart.on('click', params => ...)`. Forwards to the ported chart event bus
     /// (`ECharts.on` — `Eventful` + `MessageCenter`, echarts.ts `_initEvents`).
     ///
-    /// The zr pointer events that feed this bus are already delivered on the main thread (they come
-    /// from this NSView's mouse handlers → `NativeHandlerProxy` → `zr.handler`), so hopping is not
-    /// needed; `MainActor.assumeIsolated` states that invariant rather than deferring the call (a demo
+    /// The events that feed this bus are already delivered on the main thread, so hopping is not needed; `MainActor.assumeIsolated` states that invariant rather than deferring the call (a demo
     /// handler that re-enters `setOption` must run BEFORE the click returns, as it does in JS).
     ///
     /// After the handler runs, the scene is re-pulled: a handler that `dispatchAction`s (or otherwise
