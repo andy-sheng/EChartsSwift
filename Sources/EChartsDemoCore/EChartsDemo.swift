@@ -9,9 +9,9 @@
 //
 // Structure mirrors DemoGallery 1:1: an `EChartsDemo` value type, a `Demos/<name>.swift` file per
 // case, and a generated `Registry.swift` index. This module (EChartsDemoCore) is the shared demo
-// registry consumed by BOTH gallery front-ends: the macOS one (Examples/PainterGallery/Sources/
-// EChartsDemoGallery — AppKit GUI + headless CLI) and the iOS one (Sources/EChartsDemoGalleryiOS — UIKit
-// app, simulator-only).
+// registry consumed by all front-ends: the one-page galleries with editable sources, for iOS
+// (Sources/EChartsDemoGalleryiOS — UIKit) and for macOS (Sources/EChartsDemoGalleryMac — AppKit), and the
+// command-line tool (Examples/PainterGallery/Sources/EChartsDemoGallery).
 
 import Foundation
 import ZRenderKit
@@ -77,7 +77,28 @@ public extension EChartsDemoChart {
 
 // MARK: - Demo value type (mirrors DemoGallery.Demo, option-driven)
 
+/// A value that is built on first use. Listing the registry must not build ~340 options (some hold tens of
+/// thousands of points, or read an asset): a gallery that shows all demos on one page only needs their names.
+private final class Lazy<Value> {
+    private var make: (() -> Value)?
+    private var made: Value?
+    private let lock = NSRecursiveLock()
+
+    init(_ make: @escaping () -> Value) { self.make = make }
+
+    var value: Value {
+        lock.lock()
+        defer { lock.unlock() }
+        if let made { return made }
+        let value = make!()
+        made = value
+        make = nil
+        return value
+    }
+}
+
 /// One gallery case: a named ECharts `option` plus the logical canvas size both panes render at.
+/// `option`, `liveOption`, `mapRegistrations` and `webOptionJS` are built on first use.
 public struct EChartsDemo {
     /// Stable id, also the PNG basename and the `--render` / `--compare` argument. Official-tab demos
     /// are named `official-<example-id>`: the two collections' ids overlap (both have a `gauge-simple`
@@ -87,11 +108,13 @@ public struct EChartsDemo {
     public let summary: String     // one-line description
     public let width: Double
     public let height: Double
-    public let option: [String: Any]
+    public var option: [String: Any] { lazyOption.value }
+    private let lazyOption: Lazy<[String: Any]>
     /// Optional initial option for the live gallery. Static/headless rendering continues to use
     /// `option`; streaming examples can start live from an empty series without first constructing
     /// and briefly presenting their complete stable-frame dataset.
-    public let liveOption: [String: Any]?
+    public var liveOption: [String: Any]? { lazyLiveOption.value }
+    private let lazyLiveOption: Lazy<[String: Any]?>
     /// Whether the native (EChartsKit) pane can render this demo. HTML always renders. A demo that the
     /// port can not draw sets this false so the gallery shows an honest "native N/A".
     public let nativeSupported: Bool
@@ -100,7 +123,8 @@ public struct EChartsDemo {
     /// HTML pane needs the SAME `echarts.registerMap(name, data)` injected into the page BEFORE
     /// setOption — real echarts has no map registered otherwise, so a `map`/`geo` demo renders blank.
     /// Declare a demo's maps here so BOTH panes register them. Order is not significant.
-    public let mapRegistrations: [String: Any]
+    public var mapRegistrations: [String: Any] { lazyMapRegistrations.value }
+    private let lazyMapRegistrations: Lazy<[String: Any]>
 
     /// Which demo set this belongs to: the port-driven gallery (`.port`, default) or the
     /// official-examples replica tab (`.official` — cases mirrored from
@@ -112,7 +136,8 @@ public struct EChartsDemo {
     /// functions above it). When set, the HTML pane RUNS THIS instead of serializing `option`
     /// to JSON — option closures (formatters, renderItem, ...) then execute as real JS, which
     /// JSON round-tripping cannot express. The native pane always uses `option`.
-    public let webOptionJS: String?
+    public var webOptionJS: String? { lazyWebOptionJS.value }
+    private var lazyWebOptionJS: Lazy<String?>
 
     /// Extra wall-clock setup time before the deterministic Web entrance oracle enumerates clips.
     /// This is not animation time: zrender remains stopped while an example finishes immediate
@@ -135,23 +160,30 @@ public struct EChartsDemo {
     public init(name: String, category: String, summary: String,
                 width: Double = 400, height: Double = 300,
                 nativeSupported: Bool = true,
-                mapRegistrations: [String: Any] = [:],
+                mapRegistrations: @autoclosure @escaping () -> [String: Any] = [:],
                 collection: Collection = .port,
-                webOptionJS: String? = nil,
+                webOptionJS: @autoclosure @escaping () -> String? = nil,
                 entranceSetupDelayMs: Int = 0,
-                liveOption: [String: Any]? = nil,
+                liveOption: @autoclosure @escaping () -> [String: Any]? = nil,
                 drive: (@MainActor (EChartsDemoChart) -> Void)? = nil,
-                option: [String: Any]) {
+                option: @autoclosure @escaping () -> [String: Any]) {
         self.name = name; self.category = category; self.summary = summary
         self.width = width; self.height = height
         self.nativeSupported = nativeSupported
-        self.mapRegistrations = mapRegistrations
+        self.lazyMapRegistrations = Lazy(mapRegistrations)
         self.collection = collection
-        self.webOptionJS = webOptionJS
+        self.lazyWebOptionJS = Lazy(webOptionJS)
         self.entranceSetupDelayMs = entranceSetupDelayMs
-        self.liveOption = liveOption
+        self.lazyLiveOption = Lazy(liveOption)
         self.drive = drive
-        self.option = option
+        self.lazyOption = Lazy(option)
+    }
+
+    /// The same demo with another example script: what the web pane runs after the source was edited.
+    public func withWebOptionJS(_ source: String) -> EChartsDemo {
+        var demo = self
+        demo.lazyWebOptionJS = Lazy { source }
+        return demo
     }
 }
 

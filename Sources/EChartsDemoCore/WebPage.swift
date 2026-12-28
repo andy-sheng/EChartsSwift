@@ -1,13 +1,13 @@
-// WebPage.swift — the shared "real echarts.js" reference pane, used by BOTH galleries
-// (macOS EChartsDemoGallery and iOS EChartsDemoGalleryiOS).
+// WebPage.swift — the shared "real echarts.js" reference pane, used by the galleries
+// (EChartsDemoGalleryMac and EChartsDemoGalleryiOS) and the command-line tool EChartsDemoGallery.
 
 import Foundation
 
 // ---------------------------------------------------------------------------
 // upstream echarts UMD dist (the REAL echarts 6.1.0), resolved from the source checkout during
-// local development. A device build can bundle the repo-relative runtime resources beneath a
-// `Repository` directory; that fallback keeps every existing `Upstream.repoRoot` asset lookup using
-// the same path on macOS, Simulator, and physical iOS devices.
+// local development. An app can bundle the repo-relative runtime resources beneath a `Repository`
+// directory, which keeps every existing `Upstream.repoRoot` asset lookup using the same path on macOS,
+// Simulator, and physical iOS devices.
 // ---------------------------------------------------------------------------
 public enum Upstream {
     private static let sourceRepoRoot = URL(fileURLWithPath: #filePath)
@@ -15,10 +15,8 @@ public enum Upstream {
         .deletingLastPathComponent()   // Sources
         .deletingLastPathComponent()   // repo root
 
+    /// What an app carries goes first, so that it shows the same on every machine.
     public static let repoRoot: URL = {
-        if FileManager.default.fileExists(atPath: sourceRepoRoot.path) {
-            return sourceRepoRoot
-        }
         if let resources = Bundle.main.resourceURL {
             let bundledRoot = resources.appendingPathComponent("Repository", isDirectory: true)
             if FileManager.default.fileExists(atPath: bundledRoot.path) {
@@ -61,7 +59,10 @@ public func echartsHTMLPage(
     _ demo: EChartsDemo,
     snapshot: Bool = false,
     freezeEntranceAnimation: Bool = false,
-    captureIntervals: Bool = false
+    captureIntervals: Bool = false,
+    theme: String? = nil,
+    locale: String? = nil,
+    decal: Bool = false
 ) -> String? {
     guard let dist = try? String(contentsOf: Upstream.echartsDistJS, encoding: .utf8) else { return nil }
     // The example script: either the official example's verbatim JS (which may drive `myChart` and
@@ -92,6 +93,9 @@ public func echartsHTMLPage(
         registerJS += "      echarts.registerMap(\(quotedName), \(json));\n"
     }
 
+    let decalJS = decal
+        ? "if (opt && typeof opt === 'object') { opt.aria = { enabled: true, decal: { show: true } }; }" : ""
+
     return """
     <!DOCTYPE html><html><head><meta charset="utf-8">
     <meta name="viewport" content="width=\(Int(demo.width))">
@@ -101,7 +105,7 @@ public func echartsHTMLPage(
     <script>
     \(registerJS)
       // What the official editor puts in scope before an example runs.
-      var myChart = echarts.init(document.getElementById('main'), null, { renderer: 'canvas' });
+      var myChart = echarts.init(document.getElementById('main'), \(theme.map { "'\($0)'" } ?? "null"), { renderer: 'canvas'\(locale.map { ", locale: '\($0)'" } ?? "") });
       var option;
       var app = {};            // the editor's live-config bag; examples assign app.config/app.configParameters
 
@@ -128,6 +132,7 @@ public func echartsHTMLPage(
       myChart.setOption = function (opt, a, b) {
         __applied = true;
         if (__snapshot && opt && typeof opt === 'object') { opt.animation = false; }
+        \(decalJS)
         var result = __setOption(opt, a, b);
         // A zero-delay example may call setOption after the page's main script returns. Creating its
         // animators wakes zrender again, so park RAF immediately inside the wrapper as well.

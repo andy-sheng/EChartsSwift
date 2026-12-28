@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
 # Build the iOS EChartsDemoGallery test app — the same gallery as
-# scripts/build-echarts-gallery.sh, but as a UIKit app for the iOS SIMULATOR
-# (demo list + native | echarts.js panes, shared demo registry via EChartsDemoCore).
+# scripts/build-echarts-gallery.sh, but as a UIKit app for the iOS SIMULATOR: all charts on one page, and
+# for each its source, which can be edited, next to the chart (shared demo registry via EChartsDemoCore).
 #
 #   1. Sync the pinned upstream checkouts (scripts/sync-upstream.sh).
 #   2. Ensure upstream echarts's `dist/echarts.js` is present — the detail view's
 #      web pane inlines this UMD bundle.
 #   3. Cross-compile the EChartsDemoGalleryiOS SwiftPM product for the arm64
 #      simulator triple and stage a self-contained .app bundle into ./build/.
+#   4. Draw the pictures of the first page with Tools/GalleryThumbnails, a macOS tool,
+#      if ./build/gallery-thumbs does not have one for each demo.
 #
 # Usage:
 #   scripts/build-echarts-gallery-ios.sh              fast development build (debug)
@@ -16,6 +18,7 @@
 #   scripts/build-echarts-gallery-ios.sh --release-wmo maximum-optimization release build
 #   scripts/build-echarts-gallery-ios.sh --run        install + launch in a booted iPhone simulator
 #                                                     (boots the newest available iPhone if none is)
+#   scripts/build-echarts-gallery-ios.sh --thumbs     draw the pictures of the first page again
 #   scripts/build-echarts-gallery-ios.sh --out <dir>  stage into <dir> instead of ./build
 #   scripts/build-echarts-gallery-ios.sh -h | --help
 #
@@ -36,6 +39,7 @@ SCRATCH_PATH="$ROOT/build/swiftpm-ios"
 CONFIG="debug"
 WMO=0
 RUN=0
+THUMBS=0
 OUT="$ROOT/build"
 
 while [ "$#" -gt 0 ]; do
@@ -44,6 +48,7 @@ while [ "$#" -gt 0 ]; do
     --release)     CONFIG="release"; WMO=0 ;;
     --release-wmo) CONFIG="release"; WMO=1 ;;
     --run)     RUN=1 ;;
+    --thumbs)  THUMBS=1 ;;
     --out)     shift; OUT="${1:?--out needs a path}" ;;
     -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -74,13 +79,13 @@ source "$ROOT/scripts/build-prerequisites.sh"
 # ---------------------------------------------------------------------------
 # 1. Sync upstream (clone/fetch each repo to the locked SHA + echarts dist).
 # ---------------------------------------------------------------------------
-say "1/3  Syncing pinned upstream checkouts"
+say "1/4  Syncing pinned upstream checkouts"
 prepare_upstream
 
 # ---------------------------------------------------------------------------
 # 2. Ensure upstream echarts's dist (the web-pane dependency) is present.
 # ---------------------------------------------------------------------------
-say "2/3  Ensuring upstream echarts dist (web pane inlines dist/echarts.js)"
+say "2/4  Ensuring upstream echarts dist (web pane inlines dist/echarts.js)"
 if [ ! -f "$DIST" ]; then
   echo "ERROR: $DIST missing." >&2
   echo "       Re-run scripts/sync-upstream.sh to fetch the pinned echarts dist." >&2
@@ -91,7 +96,7 @@ echo "ok      dist present ($(cd "$ROOT" && du -h "$DIST" | cut -f1)) — $DIST"
 # ---------------------------------------------------------------------------
 # 3. Cross-compile for the simulator and stage a launchable iOS .app.
 # ---------------------------------------------------------------------------
-say "3/3  Building EChartsDemoGalleryiOS ($BUILD_MODE, $TRIPLE) and staging .app into ${OUT#$ROOT/}"
+say "3/4  Building EChartsDemoGalleryiOS ($BUILD_MODE, $TRIPLE) and staging .app into ${OUT#$ROOT/}"
 SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 swift build --package-path "$ROOT" -c "$CONFIG" --product EChartsDemoGalleryiOS \
   "${SWIFT_ARGS[@]}" --triple "$TRIPLE" --sdk "$SDK_PATH"
@@ -140,15 +145,13 @@ cat > "$APP/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Keep repo-relative asset lookups working when the app cannot see the source checkout, as on a
-# physical device. Bundle the complete demo asset tree and the upstream JavaScript files referenced
-# by WebPage and the transform/statistical demos.
-REPOSITORY="$APP/Repository"
-mkdir -p "$REPOSITORY/upstream/echarts/dist" "$REPOSITORY/upstream/echarts/test/lib"
-/usr/bin/ditto "$ROOT/assets" "$REPOSITORY/assets"
-cp "$ROOT/upstream/echarts/dist/echarts.js" "$REPOSITORY/upstream/echarts/dist/echarts.js"
-cp "$ROOT/upstream/echarts/test/lib/ecStat.min.js" "$REPOSITORY/upstream/echarts/test/lib/ecStat.min.js"
-cp "$ROOT/upstream/echarts/test/lib/ecSimpleTransform.js" "$REPOSITORY/upstream/echarts/test/lib/ecSimpleTransform.js"
+copy_repository "$APP/Repository"
+
+# ---------------------------------------------------------------------------
+# 4. The pictures of the first page.
+# ---------------------------------------------------------------------------
+say "4/4  Pictures of the first page"
+copy_thumbnails "$APP/Thumbnails" "$THUMBS"
 
 # Ad-hoc sign — arm64 simulator binaries must carry a code signature to launch.
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true

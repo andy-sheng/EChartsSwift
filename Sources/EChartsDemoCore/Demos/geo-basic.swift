@@ -13,7 +13,7 @@
 // the gallery's JS generator does not do that yet, so the HTML pane is a follow-up (nativeSupported: true).
 import EChartsKit
 
-private let toyGeoJSON: [String: Any] = [
+let toyGeoJSON: [String: Any] = [
     "type": "FeatureCollection",
     "features": [
         // West region: lng 0..10, lat 0..10

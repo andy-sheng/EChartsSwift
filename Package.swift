@@ -46,6 +46,13 @@ let package = Package(
             dependencies: ["NativePainter", "EChartsKit", "EChartsDemoCore"],
             path: "Tools/ChartPerformanceProbe"
         ),
+        // Draws the pictures for the first page of the gallery app, and compares the example sources with the
+        // ported options.
+        .executableTarget(
+            name: "GalleryThumbnails",
+            dependencies: ["NativePainter", "NativeRenderer", "EChartsKit", "EChartsDemoCore"],
+            path: "Tools/GalleryThumbnails"
+        ),
         .testTarget(
             name: "ZRenderKitTests",
             dependencies: ["ZRenderKit", "NativePainter"],
@@ -72,14 +79,13 @@ let package = Package(
             dependencies: ["ZRenderKit", "EChartsKit"],
             path: "Sources/EChartsDemoCore"
         ),
-        // iOS ECharts demo gallery — the same gallery as a UIKit app (UISplitViewController: demo
-        // list + native | echarts.js panes). Same demo registry via EChartsDemoCore. Built for the
-        // iOS SIMULATOR and staged as a .app by scripts/build-echarts-gallery-ios.sh (the web pane
-        // reads upstream/echarts/dist off the host filesystem, which only the simulator can).
+        // iOS ECharts demo gallery — a UIKit app: all examples on one page, and for each its source, which can be
+        // edited, next to the chart. Same demo registry via EChartsDemoCore. Built for the iOS SIMULATOR and staged
+        // as a .app by scripts/build-echarts-gallery-ios.sh.
         // Compiles to a stub `exit(1)` main on non-UIKit platforms so `swift build` stays green.
         .executableTarget(
             name: "EChartsDemoGalleryiOS",
-            dependencies: ["ZRenderKit", "NativePainter", "EChartsKit", "EChartsDemoCore"],
+            dependencies: ["ZRenderKit", "NativePainter", "NativeRenderer", "EChartsKit", "EChartsDemoCore"],
             path: "Sources/EChartsDemoGalleryiOS"
         )
     ]

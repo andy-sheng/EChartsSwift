@@ -1,5 +1,7 @@
 // gallery-batch6 — a sixth batch of demos from canonical echarts `test/` scenarios (goal clause 2).
 // Coordinate-system + visual variations. Verified via `--render-all` (0 failed).
+import EChartsKit
+
 extension EChartsDemoRegistry {
 
     static let demo_visualmap_continuous_bar = EChartsDemo(
@@ -36,12 +38,16 @@ extension EChartsDemoRegistry {
         name: "geo-scatter", category: "Geo",
         summary: "scatter points over the toy geo backdrop",
         width: 460, height: 320,
-        option: [
-            "geo": ["map": "toy", "roam": false] as [String: Any],
-            "series": [["type": "scatter", "coordinateSystem": "geo",
-                        "symbolSize": 12.0,
-                        "data": [[10.0, 20.0], [30.0, 15.0], [20.0, 35.0]]] as [String: Any]]
-        ])
+        mapRegistrations: ["toy": toyGeoJSON],
+        option: {
+            ECharts.registerMap("toy", toyGeoJSON)
+            return [
+                "geo": ["map": "toy", "roam": false] as [String: Any],
+                "series": [["type": "scatter", "coordinateSystem": "geo",
+                            "symbolSize": 12.0,
+                            "data": [[10.0, 20.0], [30.0, 15.0], [20.0, 35.0]]] as [String: Any]]
+            ]
+        }())
 
     static let demo_gauge_progress = EChartsDemo(
         name: "gauge-progress", category: "Gauge",
