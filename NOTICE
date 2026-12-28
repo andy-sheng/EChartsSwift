@@ -1,0 +1,71 @@
+EChartsSwift
+Copyright (c) 2026 andy-sheng
+
+The original code of this project is licensed under the MIT License (see
+LICENSE). This project also contains code translated from other projects.
+That code remains under the licenses listed below.
+
+EChartsSwift is an unofficial port. It is not affiliated with or endorsed by
+The Apache Software Foundation. Apache ECharts is a trademark of The Apache
+Software Foundation.
+
+------------------------------------------------------------------------------
+Apache ECharts 6.1.0 - Apache License 2.0
+https://github.com/apache/echarts
+
+Sources/EChartsKit and the ported tests are translated from TypeScript to
+Swift and modified. Each translated file names its upstream source in its
+first line. The demos in Sources/EChartsDemoCore and the data in assets are
+based on the Apache ECharts examples
+(https://github.com/apache/echarts-examples, Apache License 2.0).
+
+License: licenses/LICENSE-echarts
+Notice, reproduced from Apache ECharts (licenses/NOTICE-echarts):
+
+    Apache ECharts
+    Copyright 2017-2026 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (https://www.apache.org/).
+
+------------------------------------------------------------------------------
+ZRender 6.1.0 - BSD 3-Clause License
+https://github.com/ecomfe/zrender
+Copyright (c) 2017, Baidu Inc.
+
+Sources/ZRenderKit is translated from TypeScript to Swift and modified. The
+ZRender demos in Examples/PainterGallery are based on the ZRender test pages.
+
+License: licenses/LICENSE-zrender
+
+------------------------------------------------------------------------------
+d3.js - BSD 3-Clause License
+https://github.com/d3/d3
+Copyright 2010-2016 Mike Bostock
+
+Used through Apache ECharts in:
+    Sources/EChartsKit/chart/treemap/treemapLayout.swift
+    Sources/EChartsKit/chart/tree/layoutHelper.swift
+    Sources/EChartsKit/chart/graph/forceHelper.swift
+    Sources/EChartsKit/scale/TimeScale.swift
+    Sources/EChartsKit/util/number.swift
+The demo scripts in assets/lib are d3-array, d3-geo and d3-hierarchy,
+Copyright 2020 Mike Bostock.
+
+License: licenses/LICENSE-d3
+
+------------------------------------------------------------------------------
+tween.js - MIT License
+https://github.com/tweenjs/tween.js
+
+Used through ZRender in Sources/ZRenderKit/Animation/easing.swift.
+
+License: licenses/LICENSE-tween.js
+
+------------------------------------------------------------------------------
+hilbert - Apache License 2.0
+https://github.com/w8r/hilbert
+
+Used through ZRender in Sources/ZRenderKit/Tool/morphPath.swift.
+
+License: the Apache License 2.0 text in licenses/LICENSE-echarts
