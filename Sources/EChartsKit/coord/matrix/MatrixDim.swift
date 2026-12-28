@@ -481,12 +481,13 @@ public final class MatrixDim {
         if dimIdx == self.dimIdx {
             // upstream: locator < _leavesCount ? _cells[locator] : undefined.
             // JS `_cells[-n]` is undefined; guard the lower bound to avoid an out-of-range trap.
-            let i = Int(locator)
+            //   So is `_cells[0.5]` and `_cells[Infinity]`.
+            guard let i = Int(exactly: locator) else { return nil }
             return (i >= 0 && i < self._leavesCount) ? self._cells[i] : nil
         }
         else {
             // upstream: _levels[locator + _levels.length]. Out-of-range -> undefined (nil).
-            let i = Int(locator) + self._levels.count
+            guard let i = Int(exactly: locator + Double(self._levels.count)) else { return nil }
             return (i >= 0 && i < self._levels.count) ? self._levels[i] : nil
         }
     }
@@ -505,8 +506,8 @@ public final class MatrixDim {
         // an in-bounds-looking ordinal that JS reads as `undefined` but Swift traps on. Guard the
         // subscript (mirrors `getUnitLayoutInfo`); the caller (`coordDataToAllCellLevelLayout`)
         // already treats a nil cell as "not found in body".
-        if util.eqNaN(ordinal) { return nil }
-        let i = Int(ordinal)
+        // `Int(exactly:)` is nil for NaN and for an infinite coord.
+        guard let i = Int(exactly: ordinal) else { return nil }
         return (i >= 0 && i < self._cells.count) ? self._cells[i] : nil
     }
 

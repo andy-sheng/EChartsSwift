@@ -103,7 +103,7 @@ public func themeRiverLayout(
             // const height = rect.height - boundaryGap[0] - boundaryGap[1];
             let height = rect.height - (boundaryGap[0] as! Double) - (boundaryGap[1] as! Double)
             // doThemeRiverLayout(data, seriesModel, height);
-            doThemeRiverLayout(data, seriesModel, height)
+            guard doThemeRiverLayout(data, seriesModel, height) else { return }
         }
         else {
             // boundaryGap[0] = numberUtil.parsePercent(boundaryGap[0], rect.width);
@@ -113,7 +113,7 @@ public func themeRiverLayout(
             // const width = rect.width - boundaryGap[0] - boundaryGap[1];
             let width = rect.width - (boundaryGap[0] as! Double) - (boundaryGap[1] as! Double)
             // doThemeRiverLayout(data, seriesModel, width);
-            doThemeRiverLayout(data, seriesModel, width)
+            guard doThemeRiverLayout(data, seriesModel, width) else { return }
         }
 
         // (value-type write-back of the mutated boundaryGap alias — see note above)
@@ -136,10 +136,10 @@ private func doThemeRiverLayout(
     _ data: SeriesData,
     _ seriesModel: ThemeRiverSeriesModel,
     _ height: Double
-) {
+) -> Bool {
     // if (!data.count()) { return; }
     if data.count() == 0 {
-        return
+        return true
     }
     // const coordSys = seriesModel.coordinateSystem;
     let coordSys = seriesModel.coordinateSystem as! Single
@@ -166,6 +166,13 @@ private func doThemeRiverLayout(
             pt[1] = number.numberCoerce(data.get(valueDim, idx))
             return pt
         }
+    }
+
+    // upstream throws a TypeError in `computeBaseline`. Here the series is reported and left out,
+    //   see PORTING.md §15.
+    guard layerPoints.allSatisfy({ $0.count == layerPoints[0].count }) else {
+        log.error("Each layer of a themeRiver series needs one value for each time.")
+        return false
     }
 
     // const base = computeBaseline(layerPoints);
@@ -208,6 +215,7 @@ private func doThemeRiverLayout(
             ] as [String: Any])
         }
     }
+    return true
 }
 
 /**

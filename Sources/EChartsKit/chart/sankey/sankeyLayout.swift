@@ -177,8 +177,8 @@ private func computeNodeBreadths(
             let item = node.hostGraph.data.getRawDataItem(node.dataIndex)
             let itemDepth = rawDepth(item)
             let isItemDepth = itemDepth != nil && itemDepth! >= 0
-            if isItemDepth && Int(itemDepth!) > maxNodeDepth {
-                maxNodeDepth = Int(itemDepth!)
+            if isItemDepth, let depth = number.optionInt(itemDepth), depth > maxNodeDepth {
+                maxNodeDepth = depth
             }
             node.setLayout(["depth": isItemDepth ? itemDepth! : Double(x)], true)
             orient == "vertical"

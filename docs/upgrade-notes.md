@@ -51,12 +51,13 @@
   - `api.style()` 包含标签的文字样式；`api.visual("color")` 返回字符串；`setOption` 引起的渲染中 `params.actionType` 为 `nil`。
 - 关系图缩放和平移时不再重新布局，与 echarts.js 相同：节点、边和边标签按视图整体变换。同时设置了 `labelLayout` 时，边标签会随视图比例缩小，这也与 echarts.js 相同。
 - 图形组件：支持 `arc` 类型。未知类型写日志并跳过，调试版本不再中断。
-- 主题河流忽略 `label.formatter`，与 echarts.js 相同。
+- 主题河流忽略 `label.formatter`，与 echarts.js 相同。同一层在同一时间有多个值时写日志并跳过该系列，不再中断。
 
 ### 标签
 
 - 高亮、淡出和选中状态的标签样式随 `stateAnimation` 过渡。
 - 引导线默认取数据项的颜色。
+- `backgroundColor` 或主题是深色时，没有指定颜色的标签为浅色，不再有白色描边，与 echarts.js 相同。支持 `darkMode`。
 - `color: 'inherit'` 遇到渐变或图案时文字为黑色，`backgroundColor: 'inherit'` 则使用该渐变。桑基图标签的 `'inherit'` 得到默认文字颜色。
 - `labelLayout` 的百分比、`hideOverlap` 和 `moveOverlap` 按 echarts.js 计算。
 - `position` 是未知名称时，标签放在图形左上角，不再当作 `inside`。极坐标柱图支持数组形式的 `position`。

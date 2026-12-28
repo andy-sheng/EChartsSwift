@@ -324,6 +324,40 @@ final class DriverLifecycleTests: XCTestCase {
         ec.dispose()
     }
 
+    func testLabelsKnowTheBackground() throws {
+        let view = EChartsView(width: 400, height: 300)
+        let zr = view.zr
+        /// The colour of the value of the only point.
+        func labelFill(_ option: Option) -> String? {
+            var option = option
+            let series: Option = ["type": "line", "data": [7.0], "label": ["show": true] as Option]
+            option["xAxis"] = ["data": ["a"], "show": false] as Option
+            option["yAxis"] = ["show": false] as Option
+            option["series"] = [series]
+            option["animation"] = false
+            view.setOption(option, notMerge: true)
+            for case let text as TSpan in zr.storage.getDisplayList(true) {
+                guard case .string(let fill)? = text.tspanStyle?.fill else { continue }
+                return fill
+            }
+            return nil
+        }
+        let onWhite = labelFill([:])
+        XCTAssertFalse(zr.isDarkMode())
+        let onBlack = labelFill(["backgroundColor": "#000"])
+        XCTAssertTrue(zr.isDarkMode())
+        XCTAssertNotNil(onWhite)
+        XCTAssertNotEqual(onWhite, onBlack)
+        _ = labelFill(["backgroundColor": [
+            "type": "linear", "x": 0.0, "y": 0.0, "x2": 0.0, "y2": 1.0,
+            "colorStops": [["offset": 0.0, "color": "#111"] as Option, ["offset": 1.0, "color": "#222"] as Option],
+        ] as Option])
+        XCTAssertTrue(zr.isDarkMode())
+        _ = labelFill(["backgroundColor": "#000", "darkMode": false])
+        XCTAssertFalse(zr.isDarkMode())
+        view.dispose()
+    }
+
     // MARK: views
 
     private func barCount(_ ec: ECharts, _ seriesIndex: Int) -> Int {

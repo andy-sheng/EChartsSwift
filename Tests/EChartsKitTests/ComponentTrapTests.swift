@@ -359,4 +359,12 @@ final class ComponentTrapTests: XCTestCase {
         XCTAssertNil(pie.getLinkedData())
         XCTAssertNil(pie.getLinkedDataAll().first?.data)
     }
+
+    func testThemeRiverWithTwoValuesForOneTimeIsLeftOut() {
+        let rows: [[Any]] = [["2015/11/08", 10.0, "a"], ["2015/11/08", 5.0, "a"], ["2015/11/09", 7.0, "b"]]
+        let ec = render([
+            "singleAxis": ["type": "time"] as Option, "series": [["type": "themeRiver", "data": rows] as Option]
+        ])
+        XCTAssertNil(ec.getModel()?.getSeriesByIndex(0)?.getData().getLayout("layoutInfo"))
+    }
 }

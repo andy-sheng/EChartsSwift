@@ -284,6 +284,12 @@ public final class ZRender {
         // upstream: `this.painter.setBackgroundColor?.(backgroundColor)` — optional painter hook.
         self.painter.setBackgroundColor(backgroundColor)
         self.refresh()
+        self.setTextBackgroundColor(backgroundColor)
+    }
+
+    /// not in upstream. The part of `setBackgroundColor` that the automatic colors of texts depend on, for a host
+    /// that draws the background itself.
+    public func setTextBackgroundColor(_ backgroundColor: Any?) {
         self._backgroundColor = backgroundColor
         // module-qualify: the `isDarkMode()` instance method shadows the global helper.
         self._darkMode = ZRenderKit.isDarkMode(backgroundColor)

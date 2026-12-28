@@ -93,10 +93,11 @@ open class SankeySeriesModel: SeriesModel, RoamHostModel {
             let levelItem = levels[i] as? [String: Any]
             let depth = number.optionNumber(levelItem?["depth"])
             // if (levels[i].depth != null && levels[i].depth >= 0) {
-            if depth != nil && depth! >= 0 {
+            // A depth that is not a natural number is a key that no node has.
+            if let depth, depth >= 0, let key = Int(exactly: depth) {
                 // levelModels[levels[i].depth] = new Model(levels[i], this, ecModel);
                 // note (ownership, PORTING §17): `holdParentWeakly`, because `self` keeps the model.
-                self.levelModels[Int(depth!)] = Model(levelItem, self, ecModel).holdParentWeakly()
+                self.levelModels[key] = Model(levelItem, self, ecModel).holdParentWeakly()
             }
             else {
                 // if (__DEV__) { throw new Error('levels[i].depth is mandatory and should be natural number'); }
@@ -133,7 +134,7 @@ open class SankeySeriesModel: SeriesModel, RoamHostModel {
             if let layout = self.getData().getItemLayout(idx) as? [String: Any],
                let nodeDepth = number.optionNumber(layout["depth"]) {
                 // const levelModel = seriesModel.levelModels[nodeDepth];
-                if let levelModel = self.levelModels[Int(nodeDepth)] {
+                if let key = Int(exactly: nodeDepth), let levelModel = self.levelModels[key] {
                     model.parentModel = levelModel
                 }
             }
@@ -161,7 +162,7 @@ open class SankeySeriesModel: SeriesModel, RoamHostModel {
             // const layout = edge.node1.getLayout();
             if let layout = edge?.node1.getLayout() as? [String: Any],
                let depth = number.optionNumber(layout["depth"]) {
-                if let levelModel = self.levelModels[Int(depth)] {
+                if let key = Int(exactly: depth), let levelModel = self.levelModels[key] {
                     model.parentModel = levelModel
                 }
             }

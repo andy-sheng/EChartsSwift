@@ -1668,8 +1668,21 @@ public final class ECharts: EChartsType {
         // (6) VISUAL — the part of the visual stages that does not need the layout.
         performVisualTasks(ecModel, api, payload)
 
-        // background / darkMode (zr.setBackgroundColor / setDarkMode) — note (platform): the driver exposes a
-        //     bare Group; background is a host concern, handled by the native host, not this layer.
+        // Set background and dark mode before rendering, because they affect auto-color-determination
+        // in zrender Text, and consequently affect the bounding rect if stroke is added.
+        // note (platform): `render` draws the background as an element, see `_bgRect`, so the painter is not told.
+        if let zr = getZr() {
+            switch zrPaintFromStyleValue(ecModel.get("backgroundColor")) {
+            case .string(let color)? where !color.isEmpty: zr.setTextBackgroundColor(color)
+            case .linearGradient(let gradient)?: zr.setTextBackgroundColor(gradient)
+            case .radialGradient(let gradient)?: zr.setTextBackgroundColor(gradient)
+            default: zr.setTextBackgroundColor("transparent")
+            }
+            // Force set dark mode.
+            if let darkMode = ecModel.get("darkMode") as? Bool {
+                zr.setDarkMode(darkMode)
+            }
+        }
 
         // (7) LAYOUT + RENDER — `render(this, ecModel, api, payload, updateParams)`.
         render(ecModel, api, payload, updateParams)
