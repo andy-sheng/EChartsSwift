@@ -8,6 +8,8 @@ private final class LoggingCanvas: ReplayCanvas {
     let surfaceHeight: Double
     let deviceScale: Double
     var log: [String] = []
+    var prefersPathChunks = false
+    var chunks: [PathProxy] = []
 
     init(_ width: Double, _ height: Double, _ dpr: Double) {
         (surfaceWidth, surfaceHeight, deviceScale) = (width, height, dpr)
@@ -46,6 +48,10 @@ private final class LoggingCanvas: ReplayCanvas {
     func stroke(_ style: PaintStyle) {
         if paint(style.stroke, style.strokeGradient, style.strokePattern) == "none" { return }
         log.append("stroke \(path) \(paint(style.stroke, style.strokeGradient, style.strokePattern)) \(style.lineWidth) \(style.lineDash ?? []) \(style.lineDashOffset) \(style.lineCap) \(style.lineJoin) \(style.miterLimit)")
+    }
+    func paintChunks(_ chunks: [PathProxy], _ style: PaintStyle, composited: Bool) {
+        self.chunks = chunks
+        log.append("chunks \(chunks.count) \(hex(style.fill)) \(hex(style.stroke))" + (composited ? " composited" : ""))
     }
     func fillRects(_ rects: [Double], _ style: PaintStyle, compound: Bool, composited: Bool) {
         log.append("rects \(rects.map(rounded)) \(paint(style.fill, style.fillGradient, style.fillPattern)) \(compound) \(composited)")
@@ -374,6 +380,66 @@ final class DrawListTests: XCTestCase {
         XCTAssertEqual(try bounds { $0.ellipse(0, 0, 20, 10, pi / 2, 0, 2 * pi, false) }, [-10, -20, 10, 20])
         XCTAssertEqual(try bounds { $0.moveTo(-30, 0); $0.arc(0, 0, 10, 0, pi, false) }, [-30, 0, 10, 10])
         XCTAssertEqual(try bounds { $0.lineTo(3, 4); $0.lineTo(.nan, 5) }, [3, 4, 3, 4])
+    }
+
+    /// A path of many symbols comes in parts to a canvas that wants that: each symbol once, and near ones together.
+    func testAPathOfManyShapesInParts() throws {
+        // Every shape is a square in a square, and they come from all over the place.
+        let encoder = DrawPathEncoder()
+        let shapes = 100
+        for i in 0..<shapes {
+            let x = Double(i * 37 % shapes / 10 * 10), y = Double(i * 37 % 10 * 10)
+            encoder.rect(x, y, 4, 4)
+            encoder.rect(x + 1, y + 1, 2, 2)
+        }
+        func frame(_ drawing: [UInt32]) -> ContiguousArray<UInt32> {
+            let resources = [DrawListResource.definePath.rawValue, UInt32(encoder.words.count + 1), 1] + encoder.words
+            return ContiguousArray([
+                DrawListFormat.magic, DrawListFormat.version, Float(100).bitPattern, Float(100).bitPattern,
+                Float(1).bitPattern, 0, UInt32(resources.count), UInt32(drawing.count)
+            ] + resources + drawing)
+        }
+        func op(_ op: DrawListOp, _ arguments: UInt32...) -> [UInt32] {
+            return [op.rawValue | UInt32(arguments.count) << 8] + arguments
+        }
+        let color = op(.paintColor, 0x8033_6699)
+        func draw(_ drawing: [UInt32], inParts: Bool = true) throws -> LoggingCanvas {
+            let reader = makeReader()
+            try reader.load(frame(drawing))
+            let canvas = LoggingCanvas(100, 100, 1)
+            canvas.prefersPathChunks = inParts
+            try reader.draw(into: canvas)
+            return canvas
+        }
+
+        let canvas = try draw(color + op(.fillPath, 1, 2))
+        XCTAssertEqual(canvas.log.count, 1)
+        XCTAssertTrue(canvas.log[0].hasPrefix("chunks 13 "), canvas.log[0])
+        var corners: [[Double]] = []
+        for chunk in canvas.chunks {
+            var moves: [[Double]] = []
+            var i = 0
+            while i < Int(chunk.len()) {
+                let command = chunk.data[i]
+                if command == PathProxy.CMD.M { moves.append([chunk.data[i + 1], chunk.data[i + 2]]) }
+                i += command == PathProxy.CMD.Z ? 1 : 3
+            }
+            XCTAssertLessThanOrEqual(moves.count, 16)
+            for i in stride(from: 0, to: moves.count, by: 2) {
+                XCTAssertEqual(moves[i + 1], [moves[i][0] + 1, moves[i][1] + 1], "a shape stays whole")
+                corners.append(moves[i])
+            }
+            let box = chunk.getBoundingRect()
+            XCTAssertLessThan(box.width * box.height, 100 * 100 / 3)
+        }
+        corners.sort { $0[0] != $1[0] ? $0[0] < $1[0] : $0[1] < $1[1] }
+        XCTAssertEqual(corners, (0..<shapes).map { [Double($0 / 10 * 10), Double($0 % 10 * 10)] })
+
+        // As a whole: for a canvas that takes any path, and for a path that is one shape.
+        XCTAssertFalse(try draw(color + op(.fillPath, 1, 2), inParts: false).log[0].hasPrefix("chunks"))
+        XCTAssertFalse(try draw(color + op(.fillPath, 1)).log[0].hasPrefix("chunks"))
+        XCTAssertFalse(try draw(color + op(.fillPath, 1, 200)).log[0].hasPrefix("chunks"))
+        XCTAssertTrue(try draw(op(.opacity, Float(0.5).bitPattern) + color + op(.strokePath, 1, 2)).log.last!.hasSuffix("composited"))
     }
 
     func testBrokenFramesAreErrors() {

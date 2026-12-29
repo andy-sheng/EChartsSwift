@@ -244,6 +244,15 @@ impl ElementHooks for LargeSymbolPathHooks {
         Some(rects)
     }
 
+    fn largeSymbolSubpaths(&self, el: &El) -> u32 {
+        let Some(symbolProxy) = el.shape::<LargeSymbolPathShape>().and_then(|shape| shape.symbolProxy.clone()) else {
+            return 0;
+        };
+        let mut path = PathProxy::new();
+        symbolProxy.buildPath(&mut path);
+        path.countSubpaths()
+    }
+
     fn contain(&self, el: &El, x: f64, y: f64) -> Option<bool> {
         let [x, y] = el.tf().transformCoordToLocal(x, y);
         let rect = el.getBoundingRect();

@@ -473,6 +473,27 @@ fn the_symbols_of_a_large_series_are_rects_in_bulk() {
 }
 
 #[test]
+fn a_path_of_many_symbols_says_so() {
+    struct Symbols;
+    impl ElementHooks for Symbols {
+        fn largeSymbolSubpaths(&self, _el: &El) -> u32 {
+            2
+        }
+    }
+    let mut chart = Chart::new();
+    let el = rect(0.0, 0.0, 1.0, 1.0, obj! { fill: "red", stroke: "blue", lineWidth: 1 });
+    el.setHooks(Symbols);
+    chart.zr.add(&el);
+    let log = chart.frame();
+    assert!(log.iter().any(|line| line.starts_with("fill shapes of 2 ")), "{log:?}");
+    assert!(log.iter().any(|line| line.starts_with("stroke shapes of 2 ")), "{log:?}");
+    // A part of a path is a new path.
+    el.setStyle(&obj! { strokePercent: 0.5 });
+    let log = chart.frame();
+    assert!(log.iter().any(|line| line.starts_with("fill ")) && !log.iter().any(|line| line.contains("shapes")), "{log:?}");
+}
+
+#[test]
 fn an_image_that_arrives_later_lays_out_and_paints_again() {
     let mut chart = Chart::new();
     let known = Rc::new(Cell::new(false));

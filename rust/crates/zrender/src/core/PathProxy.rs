@@ -197,6 +197,29 @@ impl PathProxy {
         self
     }
 
+    /// How many `moveTo` a renderer gets, also those of `rect`. (Not in upstream)
+    pub fn countSubpaths(&mut self) -> u32 {
+        #[derive(Default)]
+        struct Count(u32);
+        impl PathRebuilder for Count {
+            fn moveTo(&mut self, _: f64, _: f64) {
+                self.0 += 1;
+            }
+            fn rect(&mut self, _: f64, _: f64, _: f64, _: f64) {
+                self.0 += 1;
+            }
+            fn lineTo(&mut self, _: f64, _: f64) {}
+            fn bezierCurveTo(&mut self, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64) {}
+            fn quadraticCurveTo(&mut self, _: f64, _: f64, _: f64, _: f64) {}
+            fn arc(&mut self, _: f64, _: f64, _: f64, _: f64, _: f64, _: bool) {}
+            fn ellipse(&mut self, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: f64, _: bool) {}
+            fn closePath(&mut self) {}
+        }
+        let mut count = Count::default();
+        self.rebuildPath(&mut count, 1.0);
+        count.0
+    }
+
     pub fn getBoundingRect(&self) -> BoundingRect {
         let mut min = [f64::MAX; 2];
         let mut max = [-f64::MAX; 2];

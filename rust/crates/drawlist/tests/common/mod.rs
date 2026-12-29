@@ -143,8 +143,11 @@ impl Host {
                 op::FILL_RECTS => {
                     format!("rects {}{}", self.rects[&w[0]], if w[1] == 1 { " compound" } else { "" })
                 }
-                op::FILL_PATH => format!("fill {}", self.paths[&w[0]]),
-                op::STROKE_PATH => format!("stroke {}", self.paths[&w[0]]),
+                op::FILL_PATH | op::STROKE_PATH => {
+                    let name = if code == op::FILL_PATH { "fill" } else { "stroke" };
+                    let shapes = w.get(1).map_or(String::new(), |subpaths| format!("shapes of {subpaths} "));
+                    format!("{name} {shapes}{}", self.paths[&w[0]])
+                }
                 op::DRAW_TEXT => format!(
                     "text {} ({}) at {} align {} baseline {}{}",
                     self.texts[&w[0]], self.fonts[&w[1]], floats(&w[2..4]), w[4] & 0xff, w[4] >> 8,

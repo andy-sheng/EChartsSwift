@@ -112,9 +112,11 @@ public enum DrawListOp: UInt32 {
     /// width, cap (`LineCap`) | join (`LineJoin`) << 8, miter limit, dash offset, then the dash lengths
     case strokeStyle = 44
 
-    /// path id, with the nonzero winding rule
+    /// path id, with the nonzero winding rule. Then nothing, or a number: the path is made of many shapes, like the
+    /// symbols of a large series, and each one has so many subpaths. The host can draw such a path in parts if that is
+    /// faster, but a translucent paint must not add up where the parts overlap.
     case fillPath = 45
-    /// path id
+    /// like `fillPath`
     case strokePath = 46
     /// rects id, then 1 to paint them like one path: where they overlap, a translucent paint does not add up.
     /// 0 to paint one after the other.

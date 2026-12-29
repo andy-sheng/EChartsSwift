@@ -13,7 +13,8 @@ final class ProgressiveRenderingTests: CoreTestCase {
         chart.onImage = { image = $0 }
         chart.setOption([
             "animation": false, "backgroundColor": "#ffffff",
-            "xAxis": ["type": "value", "min": 0, "max": 100], "yAxis": ["min": 0, "max": 100],
+            "xAxis": ["type": "value", "min": 0, "max": 100, "splitLine": ["show": false]],
+            "yAxis": ["min": 0, "max": 100, "splitLine": ["show": false]],
             "series": series.map {
                 $0.merging([
                     "progressive": progressive, "progressiveThreshold": 100, "progressiveChunkMode": "sequential"
@@ -33,6 +34,26 @@ final class ProgressiveRenderingTests: CoreTestCase {
         ))
         context.draw(last, in: CGRect(x: 0, y: 0, width: last.width, height: last.height))
         return (bytes, frames)
+    }
+
+    /// Upstream paints the symbols from 4 pixels on as one path. Here they come in parts, and a translucent color must not
+    /// add up where the symbols overlap.
+    func testLargeSymbolsAreOneShape() throws {
+        let points = (0..<4000).map { (i: Int) -> [Double] in
+            let x = i * 37 % 1000, y = i * 7919 % 9973
+            return [Double(x) / 10, Double(y) / 100]
+        }
+        for symbol in ["circle", "rect", "pin"] {
+            let picture = try pixels([[
+                "type": "scatter", "symbol": symbol, "symbolSize": 14, "data": points, "large": true,
+                "itemStyle": ["color": "#000000", "opacity": 0.5]
+            ]], 0).pixels
+            // The middle of the chart is full of symbols: half black on white, and nothing darker.
+            let row = 300 * 800 * 4
+            let middle = (300..<500).map { Int(picture[row + $0 * 4]) }
+            XCTAssertEqual(middle.min()!, 127, accuracy: 2, symbol)
+            XCTAssertGreaterThan(middle.filter { $0 < 132 }.count, 150, symbol)
+        }
     }
 
     func testThePictureIsTheSame() throws {

@@ -30,6 +30,7 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
     public private(set) var background: RGBAColor?
 
     private var paths: [UInt32: PathProxy] = [:]
+    private var pathChunks: [UInt32: [PathProxy]] = [:]
     private var texts: [UInt32: String] = [:]
     private var fonts: [UInt32: FontDescription] = [:]
     private var rects: [UInt32: [Double]] = [:]
@@ -89,8 +90,12 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
         let s = a.startIndex
         func need(_ count: Int) throws { if a.count < count { throw ReadError.malformed(at: s) } }
         switch op {
-        case .definePath: paths[id] = try readPath(a)
-        case .deletePath: paths[id] = nil
+        case .definePath:
+            paths[id] = try readPath(a)
+            pathChunks[id] = nil
+        case .deletePath:
+            paths[id] = nil
+            pathChunks[id] = nil
         case .defineText: texts[id] = try readString(a)
         case .deleteText: texts[id] = nil
         case .defineFont:
@@ -166,6 +171,74 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
             i += count
         }
         return path
+    }
+
+    /// The parts of a path of many shapes with so many subpaths each, or `nil` if it is small enough.
+    ///
+    /// The time of one fill grows with the square of the number of shapes that overlap, and with the area around all
+    /// of them. So a part has few shapes, and they are close to each other. The order of the shapes makes no difference
+    /// for one paint.
+    private func chunks(of path: PathProxy, id: UInt32, subpaths: Int) -> [PathProxy]? {
+        if let chunks = pathChunks[id] { return chunks }
+        let size = 8
+        let data = path.data
+        let end = Int(path.len())
+        // The shapes: where each one begins in the data, and its first point.
+        var shapes: [(start: Int, end: Int, x: Double, y: Double)] = []
+        var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
+        var count = subpaths
+        var i = 0
+        while i < end {
+            // (`readPath` makes no other commands.)
+            switch data[i] {
+            case PathProxy.CMD.M:
+                if count == subpaths {
+                    // (`sorted` needs an order: NaN has none.)
+                    let x = data[i + 1].isFinite ? data[i + 1] : 0, y = data[i + 2].isFinite ? data[i + 2] : 0
+                    if !shapes.isEmpty { shapes[shapes.count - 1].end = i }
+                    shapes.append((i, end, x, y))
+                    minX = min(minX, x); minY = min(minY, y); maxX = max(maxX, x); maxY = max(maxY, y)
+                    count = 0
+                }
+                count += 1
+                i += 3
+            case PathProxy.CMD.L: i += 3
+            case PathProxy.CMD.Q: i += 5
+            case PathProxy.CMD.C: i += 7
+            default: i += 1
+            }
+        }
+        guard shapes.count > size else { return nil }
+
+        // Rows as high as a part is wide, one from left to right and the next one back.
+        let area = max(maxX - minX, 1) * max(maxY - minY, 1)
+        let height = (area * Double(size) / Double(shapes.count)).squareRoot()
+        let order = shapes.indices.map { i -> (row: Double, x: Double, shape: Int) in
+            let row = ((shapes[i].y - minY) / height).rounded(.down)
+            return (row, row.truncatingRemainder(dividingBy: 2) == 0 ? shapes[i].x : -shapes[i].x, i)
+        }.sorted { $0.row != $1.row ? $0.row < $1.row : $0.x < $1.x }
+
+        var chunks: [PathProxy] = []
+        for start in stride(from: 0, to: order.count, by: size) {
+            let chunk = PathProxy()
+            for item in order[start..<min(start + size, order.count)] {
+                var i = shapes[item.shape].start
+                let end = shapes[item.shape].end
+                while i < end {
+                    func p(_ k: Int) -> Double { return data[i + k] }
+                    switch data[i] {
+                    case PathProxy.CMD.M: _ = chunk.moveTo(p(1), p(2)); i += 3
+                    case PathProxy.CMD.L: _ = chunk.lineTo(p(1), p(2)); i += 3
+                    case PathProxy.CMD.Q: _ = chunk.quadraticCurveTo(p(1), p(2), p(3), p(4)); i += 5
+                    case PathProxy.CMD.C: _ = chunk.bezierCurveTo(p(1), p(2), p(3), p(4), p(5), p(6)); i += 7
+                    default: _ = chunk.closePath(); i += 1
+                    }
+                }
+            }
+            chunks.append(chunk)
+        }
+        pathChunks[id] = chunks
+        return chunks
     }
 
     private func readString(_ a: ArraySlice<UInt32>) throws -> String {
@@ -292,16 +365,18 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
                 stroke.lineDashOffset = f(3)
                 stroke.lineDash = count > 4 ? (4..<count).map(f) : nil
 
-            case .fillPath:
+            case .fillPath, .strokePath:
                 try need(1)
                 guard let path = paths[a[s]] else { throw ReadError.malformed(at: at) }
+                let stroking = op == .strokePath
+                let paint = style(stroking: stroking)
+                if count > 1, canvas.prefersPathChunks, paint.fill != nil || paint.stroke != nil,
+                   let chunks = chunks(of: path, id: a[s], subpaths: Int(a[s + 1])) {
+                    canvas.paintChunks(chunks, paint, composited: opacity != 1 || hasShadow || blend != .sourceOver)
+                    break
+                }
                 canvas.setPath(path, percent: 1)
-                canvas.fill(style(stroking: false))
-            case .strokePath:
-                try need(1)
-                guard let path = paths[a[s]] else { throw ReadError.malformed(at: at) }
-                canvas.setPath(path, percent: 1)
-                canvas.stroke(style(stroking: true))
+                if stroking { canvas.stroke(paint) } else { canvas.fill(paint) }
             case .fillRects:
                 try need(2)
                 guard let rects = rects[a[s]] else { throw ReadError.malformed(at: at) }

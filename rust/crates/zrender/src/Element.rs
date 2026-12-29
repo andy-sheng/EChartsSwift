@@ -72,6 +72,12 @@ pub trait ElementHooks {
         None
     }
 
+    /// Renderer seam: how many subpaths each symbol has if the path consists of many symbols, so that a rasterizer can take
+    /// them in parts. 0 for another path.
+    fn largeSymbolSubpaths(&self, _el: &El) -> u32 {
+        0
+    }
+
     /// Renderer seam: scatter fills each rect of `largeSymbolBoostRects` on its own, so a translucent
     /// paint adds up; the bars of a large series are filled like one path.
     fn largeRectsAreCompound(&self, _el: &El) -> bool {

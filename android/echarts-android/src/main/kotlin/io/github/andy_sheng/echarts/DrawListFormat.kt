@@ -97,9 +97,10 @@ object DrawListFormat {
      *  dash offset, then the dash lengths */
     const val STROKE_STYLE = 44
 
-    /** path id, with the nonzero winding rule */
+    /** path id, with the nonzero winding rule. Then nothing, or the number of subpaths of each shape if the path is made of
+     *  many shapes, like the symbols of a large series. A host can draw those in parts; Skia is fast without that. */
     const val FILL_PATH = 45
-    /** path id */
+    /** like FILL_PATH */
     const val STROKE_PATH = 46
     /** rects id, then 1 to paint them like one path, 0 one after the other */
     const val FILL_RECTS = 47

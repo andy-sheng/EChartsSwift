@@ -303,25 +303,25 @@ impl Recorder {
                 return self.fill_rects(style, rects, hooks.largeRectsAreCompound(&el));
             }
         }
-        // TODO: a path with thousands of symbols that overlap (large scatter from 4 pixels on) takes seconds in Core Graphics.
-        // The Swift core fills it in parts, `paintChunks` of CGRenderer.swift. `FILL_PATH` and `STROKE_PATH` need a flag
-        // for that, because only the host can draw a translucent paint in parts without adding it up.
         // Fill and stroke both follow the part that is left of the path: "Not support separate fill and stroke".
         let percent = style.number("strokePercent", 1.0);
         let path = self.path_of(style.el, if percent < 1.0 { percent } else { 1.0 });
         if path == 0 {
             return;
         }
+        // 20 000 symbols that overlap take seconds in Core Graphics, if it does not draw them in parts.
+        let subpaths = if percent < 1.0 { 0 } else { style.el.hooks().map_or(0, |hooks| hooks.largeSymbolSubpaths(&style.el.el())) };
+        let arguments: &[u32] = if subpaths > 0 { &[path, subpaths] } else { &[path] };
         let order = if style.get("strokeFirst").truthy() { [true, false] } else { [false, true] };
         for stroking in order {
             if stroking {
                 let Some(stroke) = paint::stroke(style) else { continue };
                 if self.set_paint(style, "stroke", "strokeOpacity") {
                     self.set_stroke(stroke);
-                    self.draw(op::STROKE_PATH, &[path]);
+                    self.draw(op::STROKE_PATH, arguments);
                 }
             } else if self.set_paint(style, "fill", "fillOpacity") {
-                self.draw(op::FILL_PATH, &[path]);
+                self.draw(op::FILL_PATH, arguments);
             }
         }
     }
