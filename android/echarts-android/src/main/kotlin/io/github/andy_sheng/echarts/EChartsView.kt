@@ -1,6 +1,9 @@
 // The chart as an android.view.View. Units of the chart are dp (pixels / display density), so options
 // mean the same thing as on the other platforms. Detaching from the window only pauses the chart; call
 // [dispose] when the chart is over.
+//
+// In a list, a drag scrolls the list unless the chart uses it: for a map that roams, a dataZoom, a brush or another
+// element that can be dragged. With `isEnabled = false` the chart does not react and the views behind it get all touches.
 
 package io.github.andy_sheng.echarts
 
@@ -25,7 +28,7 @@ class EChartsView @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density.toDouble()
 
-    val chart = EChartsChart(context, 1.0, 1.0, density)
+    val chart = EChartsChart(context, 0.0, 0.0, density)
 
     /** The pixels per dp of the picture. null is the one of the screen. A view that is shown scaled can take more, to be
      * sharp, or less, to need less memory. */
@@ -47,7 +50,7 @@ class EChartsView @JvmOverloads constructor(
         }
     }
 
-    private var tracking = false
+    private var keepsGesture = false
     private var lastTapTime = 0L
     private var lastTapX = 0.0
     private var lastTapY = 0.0
@@ -57,7 +60,9 @@ class EChartsView @JvmOverloads constructor(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                chart.pinch(detector.focusX / density, detector.focusY / density, detector.scaleFactor.toDouble())
+                keepGesture(
+                    chart.pinch(detector.focusX / density, detector.focusY / density, detector.scaleFactor.toDouble())
+                )
                 return true
             }
         }
@@ -146,7 +151,8 @@ class EChartsView @JvmOverloads constructor(
     // ------------------------------------------------------------------ Touch
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (chart.isDisposed) return false
+        if (chart.isDisposed || !isEnabled) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) keepsGesture = false
         scaleDetector.onTouchEvent(event)
         val which = if (event.buttonState and MotionEvent.BUTTON_SECONDARY != 0) 3 else 0
         val modifiers = modifiers(event)
@@ -160,32 +166,30 @@ class EChartsView @JvmOverloads constructor(
                 lastTapX = event.x / density
                 lastTapY = event.y / density
                 val began = triples(event, event.actionIndex)
-                tracking = chart.touch(TouchPhase.BEGAN, began, clickCount, which, modifiers)
-                if (tracking) {
-                    // The chart took the gesture: an outer scroller keeps its hands off.
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                } else {
-                    chart.touch(TouchPhase.CANCELLED, began, clickCount, which, modifiers)
-                }
-                return tracking
+                keepGesture(chart.touch(TouchPhase.BEGAN, began, clickCount, which, modifiers))
             }
-            MotionEvent.ACTION_POINTER_DOWN ->
+            MotionEvent.ACTION_POINTER_DOWN -> {
                 chart.touch(TouchPhase.BEGAN, triples(event, event.actionIndex), clickCount, which, modifiers)
+                // A pinch is recognized only after a distance at which a scroller would have taken the gesture.
+                keepGesture(true)
+            }
             MotionEvent.ACTION_MOVE ->
-                chart.touch(TouchPhase.MOVED, triples(event), clickCount, which, modifiers)
-            MotionEvent.ACTION_POINTER_UP ->
+                keepGesture(chart.touch(TouchPhase.MOVED, triples(event), clickCount, which, modifiers))
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP ->
                 chart.touch(TouchPhase.ENDED, triples(event, event.actionIndex), clickCount, which, modifiers)
-            MotionEvent.ACTION_UP -> {
-                chart.touch(TouchPhase.ENDED, triples(event, event.actionIndex), clickCount, which, modifiers)
-                tracking = false
-            }
-            MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_CANCEL ->
                 chart.touch(TouchPhase.CANCELLED, triples(event), clickCount, which, modifiers)
-                tracking = false
-            }
             else -> return super.onTouchEvent(event)
         }
+        // The view always wants the rest of the gesture, because the tooltip follows the finger. A scroller around it can
+        // take the gesture nevertheless, by itself, until the chart uses it.
         return true
+    }
+
+    private fun keepGesture(used: Boolean) {
+        if (!used || keepsGesture) return
+        keepsGesture = true
+        parent?.requestDisallowInterceptTouchEvent(true)
     }
 
     /** `id, x, y` of the changed pointers: one of them, or all for a move. */

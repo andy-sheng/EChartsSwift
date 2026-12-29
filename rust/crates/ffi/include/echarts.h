@@ -145,7 +145,10 @@ typedef struct ech_chart_host {
 } ech_chart_host;
 
 /* Creates a chart that draws width × height points at `scale` pixels per point. `theme` and `locale`
- * are a registered name, an object, or nothing. The host struct is copied. */
+ * are a registered name, an object, or nothing. The host struct is copied.
+ *
+ * If the size is not known yet, it is 0 × 0. The chart takes everything then, but it lays its option out only
+ * when ech_chart_resize gives it a size, with the animation of the beginning. */
 ech_chart *ech_chart_create(const ech_chart_host *host, double width, double height, double scale,
                             ech_value theme, ech_value locale);
 
@@ -267,8 +270,8 @@ bool ech_chart_wheel(ech_chart *chart, double x, double y, double dx, double dy,
                      uint32_t modifiers);
 
 /* A pinch step that the platform recognized. `scale` is the change since the previous call; 1 is no
- * change and is ignored. */
-void ech_chart_pinch(ech_chart *chart, double x, double y, double scale);
+ * change and is ignored. Returns whether the chart used it, like ech_chart_touch. */
+bool ech_chart_pinch(ech_chart *chart, double x, double y, double scale);
 
 /* Whether the host recognizes pinches itself and calls ech_chart_pinch (the default). Turn it off to
  * let the core recognize pinches from the touches instead. */
@@ -277,8 +280,10 @@ void ech_chart_set_host_recognizes_pinches(ech_chart *chart, bool host_does);
 /* Touches changed. phase: 0 began, 1 moved, 2 ended, 3 cancelled. `touches` holds the changed touches
  * as id, x, y triples — count of them; the id of a finger stays the same from began to ended.
  * click_count 2 makes a quick tap a double click. `which` is the button of an indirect pointer, else 1.
- * Returns whether the chart used the touch — it began on an element or a listener prevented the
- * default — so an enclosing scroll view can take the rest. */
+ * Returns whether the chart uses the gesture: it drags something, like a map, the window of a dataZoom or a brush.
+ * It stays true until the last finger is up. An enclosing scroll view must leave the gesture alone then; while it is
+ * false, the scroll view may take it (send 3 for the touches then). Send all touches in either case: a tooltip follows
+ * the finger without using the gesture. */
 bool ech_chart_touch(ech_chart *chart, uint32_t phase, const double *touches, size_t count,
                      uint32_t click_count, uint32_t which, uint32_t modifiers);
 

@@ -65,6 +65,8 @@ public final class EChartsChart {
 
     /// `theme` is a registered name or a dictionary. `locale` as well: `"EN"`, `"ZH"`, a name of
     /// `registerLocale`, or a dictionary with the texts that differ from the English ones.
+    ///
+    /// If the size is not known yet, it is 0 × 0: the chart lays its option out when `resize` gives it a size.
     public init?(width: Double, height: Double, scale: Double, theme: Any? = nil, locale: Any? = nil) {
         EChartsPlatform.install()
         var host = ech_chart_host(
@@ -434,8 +436,10 @@ public final class EChartsChart {
         return ech_chart_wheel(chart, x, y, dx, dy, precise, modifiers.rawValue)
     }
 
-    public func pinch(x: Double, y: Double, scale: Double) {
-        ech_chart_pinch(chart, x, y, scale)
+    /// `scale` is the change since the previous call. Returns whether the chart used the pinch, like `touch`.
+    @discardableResult
+    public func pinch(x: Double, y: Double, scale: Double) -> Bool {
+        return ech_chart_pinch(chart, x, y, scale)
     }
 
     public enum TouchPhase: UInt32 {
@@ -443,7 +447,10 @@ public final class EChartsChart {
     }
 
     /// `touches` are `(id, x, y)` of the changed touches; the id of a finger stays the same from began
-    /// to ended. Returns whether the chart used the touch, so a scroll view can take the rest.
+    /// to ended. Returns whether the chart uses the gesture: it drags something, like a map, the window of a dataZoom
+    /// or a brush. It stays true until the last finger is up. A scroll view must leave the gesture alone then, and may
+    /// take it while this is false. Send all touches in either case: a tooltip follows the finger without using the
+    /// gesture.
     @discardableResult
     public func touch(
         _ phase: TouchPhase, touches: [(id: Double, x: Double, y: Double)], clickCount: UInt32 = 1,

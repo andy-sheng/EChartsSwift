@@ -52,10 +52,9 @@ impl HostHandlerProxy {
         event.zrByTouch = true;
     }
 
-    /// Whether an element is at the point. `PointerInput::touches` reports a touch that begins on empty
-    /// space as unused, so the host can hand it to an enclosing scroll view.
-    pub fn hits(&self, x: f64, y: f64) -> bool {
-        self.zr.upgrade().is_some_and(|zr| zr.findHover(x, y).target.is_some())
+    /// Whether the pointer drags an element.
+    pub fn is_dragging(&self) -> bool {
+        self.zr.upgrade().is_some_and(|zr| zr.handler.isDragging())
     }
 
     // ------------------------------------------------------------------ Mouse stream

@@ -130,7 +130,7 @@ object Native {
     external fun wheel(
         chart: Long, x: Double, y: Double, dx: Double, dy: Double, precise: Boolean, modifiers: Int
     ): Boolean
-    external fun pinch(chart: Long, x: Double, y: Double, scale: Double)
+    external fun pinch(chart: Long, x: Double, y: Double, scale: Double): Boolean
     external fun setHostRecognizesPinches(chart: Long, hostDoes: Boolean)
 
     /** [touches] holds `id, x, y` of each changed touch. phase: 0 began, 1 moved, 2 ended,

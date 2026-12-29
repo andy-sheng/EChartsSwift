@@ -9,14 +9,14 @@ use std::rc::Rc;
 use echarts_ffi::{
     EchChart, EchChartHost, EchPlatform, EchValue, ech_call, ech_chart_append_data, ech_chart_append_numbers,
     ech_chart_clear, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy,
-    ech_chart_frame, ech_chart_get_aria_label, ech_chart_get_device_pixel_ratio, ech_chart_get_height, ech_chart_get_image,
-    ech_chart_get_option, ech_chart_get_visual, ech_chart_get_width, ech_chart_make_action_from_event,
-    ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off, ech_chart_on,
-    ech_chart_resize, ech_chart_set_group, ech_chart_set_option, ech_chart_set_pointer_size, ech_chart_set_theme,
-    ech_chart_show_loading, ech_chart_touch, ech_chart_wheel, ech_chart_zr_off, ech_chart_zr_on, ech_connect,
-    ech_data_view_close, ech_data_view_refresh, ech_disconnect, ech_function_call, ech_image_loaded, ech_register_custom_series,
-    ech_register_locale, ech_register_map, ech_register_shape, ech_register_theme, ech_register_transform,
-    ech_return_value, ech_set_platform, ech_timer_fired,
+    ech_chart_dispatch_action, ech_chart_frame, ech_chart_get_aria_label, ech_chart_get_device_pixel_ratio,
+    ech_chart_get_height, ech_chart_get_image, ech_chart_get_option, ech_chart_get_visual, ech_chart_get_width,
+    ech_chart_make_action_from_event, ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up,
+    ech_chart_off, ech_chart_on, ech_chart_pinch, ech_chart_resize, ech_chart_set_group, ech_chart_set_option,
+    ech_chart_set_pointer_size, ech_chart_set_theme, ech_chart_set_visible, ech_chart_show_loading, ech_chart_touch,
+    ech_chart_wheel, ech_chart_zr_off, ech_chart_zr_on, ech_connect, ech_data_view_close, ech_data_view_refresh,
+    ech_disconnect, ech_function_call, ech_image_loaded, ech_register_custom_series, ech_register_locale, ech_register_map,
+    ech_register_shape, ech_register_theme, ech_register_transform, ech_return_value, ech_set_platform, ech_timer_fired,
 };
 use jsvalue::{obj, Value};
 
@@ -1212,6 +1212,45 @@ fn numbers_that_json_does_not_have_cross_in_both_directions() {
     unsafe { ech_chart_destroy(chart) };
 }
 
+/// Whether the chart uses the steps of a drag with one finger: down, two moves, up, and down again.
+fn uses_drag(chart: *mut EchChart, [x, y]: [f64; 2]) -> [bool; 5] {
+    let step = |phase, by: f64| unsafe { ech_chart_touch(chart, phase, [7.0, x + by, y + by].as_ptr(), 1, 1, 1, 0) };
+    let used = [step(0, 0.0), step(1, 5.0), step(1, 9.0), step(2, 9.0), step(0, 9.0)];
+    step(3, 9.0);
+    used
+}
+
+#[test]
+fn a_scroll_view_must_not_take_a_drag_that_the_chart_uses() {
+    let host = Host::default();
+    let make = |more: &str| {
+        let chart = host.create(None);
+        set_option(chart, &BARS.replacen('{', &format!("{{{more},"), 1));
+        host.run_frames(chart);
+        chart
+    };
+    // The dataZoom takes a drag that starts between the bars too, from its first move. A pinch as well.
+    let chart = make(
+        r#""dataZoom": [{"type": "inside", "start": 20, "end": 80}, {"type": "slider", "height": 30, "bottom": 5}]"#
+    );
+    let [x, _] = pixel_of(chart, "[1, 1]");
+    assert_eq!(uses_drag(chart, [x + 40.0, 80.0]), [false, true, true, true, false]);
+    assert!(unsafe { ech_chart_pinch(chart, x, 80.0, 1.2) });
+    // Its slider can be dragged, which is known at once.
+    assert_eq!(uses_drag(chart, [200.0, 280.0])[..4], [true; 4]);
+    unsafe { ech_chart_destroy(chart) };
+
+    // So can an element of the app. Only a title cannot.
+    let chart = make(
+        r#""title": {"text": "Title"},
+           "graphic": {"type": "circle", "draggable": true, "shape": {"cx": 350, "cy": 40, "r": 9}}"#
+    );
+    assert_eq!(uses_drag(chart, [350.0, 40.0])[..4], [true; 4]);
+    assert_eq!(uses_drag(chart, [10.0, 10.0]), [false; 5]);
+    unsafe { ech_chart_destroy(chart) };
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+}
+
 #[test]
 fn input_reports_whether_the_chart_used_it() {
     let host = Host::default();
@@ -1223,10 +1262,11 @@ fn input_reports_whether_the_chart_used_it() {
     let on_bar = [1.0, x, y];
     let empty = [1.0, 398.0, 2.0];
     unsafe {
-        assert!(ech_chart_touch(chart, 0, on_bar.as_ptr(), 1, 1, 1, 0), "a touch on a bar is used");
-        ech_chart_touch(chart, 2, on_bar.as_ptr(), 1, 1, 1, 0);
-        assert!(!ech_chart_touch(chart, 0, empty.as_ptr(), 1, 1, 1, 0), "a touch on empty space is not");
-        ech_chart_touch(chart, 3, empty.as_ptr(), 1, 1, 1, 0);
+        for place in [&on_bar, &empty] {
+            assert!(!ech_chart_touch(chart, 0, place.as_ptr(), 1, 1, 1, 0), "nothing can be dragged");
+            ech_chart_touch(chart, 3, place.as_ptr(), 1, 1, 1, 0);
+        }
+        assert!(!ech_chart_pinch(chart, x, y, 1.2), "nothing zooms");
         assert!(!ech_chart_wheel(chart, x, y, 0.0, -3.0, false, 0), "nothing scrolls without roam");
     }
 
@@ -1482,4 +1522,47 @@ fn images_arrive_later() {
     assert!(labels.len() > 53);
     assert!(labels.iter().any(|image| image[7] == 20.0), "an icon is as wide as its image");
     unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_chart_waits_for_its_size() {
+    let (host, reference) = (Host::default(), Host::default());
+    let option = r#"{ "xAxis": { "data": ["a", "b"] }, "yAxis": {}, "series": [{ "type": "bar", "data": [3, 1] }] }"#;
+    let expected = reference.create(None);
+    set_option(expected, option);
+    reference.run_frames(expected);
+
+    let chart = unsafe {
+        ech_set_platform(&host.platform());
+        ech_chart_create(&host.chart_host(), 0.0, 0.0, 1.0, EchValue::NONE, EchValue::NONE)
+    };
+    set_option(chart, option);
+    unsafe {
+        ech_chart_dispatch_action(chart, json(r#"{"type": "legendUnSelect", "name": "nothing"}"#), false, false);
+        ech_chart_set_visible(chart, false);
+        ech_chart_set_visible(chart, true);
+        ech_chart_frame(chart);
+    }
+    let read = |value: EchValue| host.reader.read(value);
+    assert_eq!(read(unsafe { ech_chart_get_option(chart) }).get("series").at(0).get("type").as_str(), Some("bar"));
+    assert!(!host.wants_frames.get());
+    assert!(host.frames.borrow().is_empty());
+    assert!(image_of(chart, "", false).is_empty());
+
+    unsafe { ech_chart_resize(chart, 400.0, 300.0, 1.0, EchValue::NONE) };
+    let frames = host.run_frames(chart);
+    assert!(frames > 20, "the bars grow: {frames}");
+    assert_eq!(image_of(chart, "", false), image_of(expected, "", false));
+    // The next size comes at once.
+    unsafe { ech_chart_resize(chart, 300.0, 300.0, 1.0, EchValue::NONE) };
+    assert!(host.run_frames(chart) < 20);
+    unsafe {
+        ech_chart_destroy(chart);
+        ech_chart_destroy(expected);
+        // Without ever having a size
+        let chart = ech_chart_create(&host.chart_host(), 0.0, 0.0, 1.0, EchValue::NONE, EchValue::NONE);
+        set_option(chart, option);
+        ech_chart_destroy(chart);
+    }
+    assert_eq!(*host.logs.borrow(), [""; 0]);
 }

@@ -20,6 +20,22 @@ fun EChart(
     notMerge: Boolean = false,
     configure: (EChartsView) -> Unit = {},
 ) {
+    Chart(option, modifier, configure) { view -> view.chart.setOption(option, notMerge = notMerge) }
+}
+
+/** [EChart] for an option that is a JSON text */
+@Composable
+fun EChart(
+    json: String,
+    modifier: Modifier = Modifier,
+    notMerge: Boolean = false,
+    configure: (EChartsView) -> Unit = {},
+) {
+    Chart(json, modifier, configure) { view -> view.chart.setOptionJson(json, notMerge = notMerge) }
+}
+
+@Composable
+private fun Chart(option: Any, modifier: Modifier, configure: (EChartsView) -> Unit, set: (EChartsView) -> Unit) {
     AndroidView(
         factory = { context -> EChartsView(context).also(configure) },
         modifier = modifier,
@@ -27,7 +43,7 @@ fun EChart(
             // `update` runs on every recomposition; only a changed option goes to the chart.
             if (view.tag !== option) {
                 view.tag = option
-                view.chart.setOption(option, notMerge = notMerge)
+                set(view)
             }
         },
         onRelease = { view -> view.dispose() },

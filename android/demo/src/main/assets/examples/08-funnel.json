@@ -1,0 +1,1 @@
+{"title":{"text":"Funnel","left":"center"},"tooltip":{"trigger":"item"},"legend":{"bottom":0},"series":[{"type":"funnel","left":"15%","width":"70%","top":45,"bottom":40,"gap":2,"label":{"position":"inside"},"data":[{"value":60,"name":"Visit"},{"value":40,"name":"Inquiry"},{"value":20,"name":"Order"},{"value":80,"name":"Click"},{"value":100,"name":"Show"}]}]}

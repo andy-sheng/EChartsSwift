@@ -1,5 +1,7 @@
-// A page of charts, in Compose. The options are plain maps; the tooltip formatter is a Kotlin function
-// that crosses into the core.
+// All kinds of charts and components on one page, in Compose. Most options are JSON files in the assets; those with
+// functions are in Examples.kt.
+//
+// `adb shell am start -n io.github.andy_sheng.echarts.demo/.MainActivity --es example sankey,tree` shows only these.
 
 package io.github.andy_sheng.echarts.demo
 
@@ -7,90 +9,61 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.andy_sheng.echarts.EChartsChart
+import io.github.andy_sheng.echarts.EChartsView
 import io.github.andy_sheng.echarts.compose.EChart
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EChartsChart.registerMap("island", asset("maps/island.json"))
+        val files = assets.list("examples").orEmpty().sorted()
+        val names = files.map { it.substringAfter('-').removeSuffix(".json") }
+        val only = intent.getStringExtra("example")?.split(',')
+        val height = intent.getIntExtra("height", 300)
         setContent {
-            LazyColumn(Modifier.fillMaxSize()) {
-                item {
-                    EChart(
-                        option = BAR,
-                        modifier = Modifier.fillMaxWidth().height(350.dp).padding(8.dp),
-                        configure = { view ->
-                            view.chart.on("click") { params ->
-                                Log.i("EChartsDemo", "clicked $params")
-                            }
-                        },
-                    )
-                }
-                item {
-                    EChart(LINE, Modifier.fillMaxWidth().height(350.dp).padding(8.dp))
-                }
-                item {
-                    EChart(PIE, Modifier.fillMaxWidth().height(350.dp).padding(8.dp))
+            LazyColumn(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding()) {
+                items((names + FUNCTION_EXAMPLES.keys).filter { only == null || it in only }) { name ->
+                    val file = files.getOrNull(names.indexOf(name))
+                    Example(name, file?.let { "examples/$it" }, height)
                 }
             }
         }
     }
+
+    private fun asset(path: String) = assets.open(path).bufferedReader().use { it.readText() }
+
+    @Composable
+    private fun Example(name: String, file: String?, height: Int) {
+        val modifier = Modifier.fillMaxWidth().height(height.dp).padding(horizontal = 8.dp)
+        val configure = { view: EChartsView -> logEvents(name, view.chart) }
+        if (file != null) {
+            EChart(json = remember(file) { asset(file) }, modifier, configure = configure)
+        } else {
+            EChart(FUNCTION_EXAMPLES.getValue(name), modifier, configure = configure)
+        }
+    }
+
+    private fun logEvents(name: String, chart: EChartsChart) {
+        for (event in EVENTS) chart.on(event) { Log.i("EChartsDemo", "$name: $event ${it - "batch"}".take(300)) }
+    }
 }
 
-private val WEEK = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-private val BAR: Map<String, Any?> = mapOf(
-    "backgroundColor" to "#ffffff",
-    "tooltip" to mapOf(
-        "formatter" to { args: List<Any?> ->
-            val params = args.firstOrNull() as? Map<*, *>
-            "${params?.get("name")}: ${params?.get("value")}"
-        },
-    ),
-    "xAxis" to mapOf("type" to "category", "data" to WEEK),
-    "yAxis" to mapOf("type" to "value"),
-    "series" to listOf(
-        mapOf("type" to "bar", "data" to listOf(120, 200, 150, 80, 70, 110, 130)),
-    ),
-)
-
-private val LINE: Map<String, Any?> = mapOf(
-    "backgroundColor" to "#ffffff",
-    "tooltip" to mapOf("trigger" to "axis"),
-    "xAxis" to mapOf("type" to "category", "boundaryGap" to false, "data" to WEEK),
-    "yAxis" to mapOf("type" to "value"),
-    "series" to listOf(
-        mapOf(
-            "type" to "line",
-            "smooth" to true,
-            "areaStyle" to emptyMap<String, Any?>(),
-            "data" to listOf(820, 932, 901, 934, 1290, 1330, 1320),
-        ),
-    ),
-)
-
-private val PIE: Map<String, Any?> = mapOf(
-    "backgroundColor" to "#ffffff",
-    "tooltip" to mapOf("trigger" to "item"),
-    "series" to listOf(
-        mapOf(
-            "name" to "Access",
-            "type" to "pie",
-            "radius" to listOf("40%", "70%"),
-            "itemStyle" to mapOf("borderRadius" to 8, "borderColor" to "#fff", "borderWidth" to 2),
-            "data" to listOf(
-                mapOf("value" to 1048, "name" to "Search"),
-                mapOf("value" to 735, "name" to "Direct"),
-                mapOf("value" to 580, "name" to "Email"),
-                mapOf("value" to 484, "name" to "Ads"),
-                mapOf("value" to 300, "name" to "Video"),
-            ),
-        ),
-    ),
+private val EVENTS = listOf(
+    "click", "legendselectchanged", "legendscroll", "datazoom", "georoam", "graphroam", "brushselected",
+    "timelinechanged", "magictypechanged", "restore"
 )

@@ -22,6 +22,7 @@ class EChartsChartInstrumentedTest : ChartTest() {
     fun theViewDescribesTheChart() = onMain {
         val view = EChartsView(context)
         view.chart.setOption(mapOf("series" to listOf(mapOf("type" to "pie", "data" to listOf(1, 2)))))
+        view.layout(0, 0, 600, 400)
         assertNull(view.contentDescription)
         assertFalse(view.isImportantForAccessibility)
         view.chart.setOption(mapOf("aria" to mapOf("enabled" to true), "title" to mapOf("text" to "Sales")))
@@ -30,6 +31,27 @@ class EChartsChartInstrumentedTest : ChartTest() {
         assertTrue(view.isImportantForAccessibility)
         view.contentDescription = "Of the app"
         assertEquals("Of the app", view.contentDescription)
+        view.dispose()
+    }
+
+    /** An app sets the option in `onCreate`, long before there is a size. */
+    @Test
+    fun theFirstLayoutOfAViewPlaysTheAnimation() = onMain {
+        val view = EChartsView(context)
+        val chart = view.chart
+        chart.setOption(mapOf("xAxis" to mapOf("data" to listOf("a")), "yAxis" to emptyMap<String, Any?>(),
+            "series" to listOf(mapOf("type" to "bar", "data" to listOf(1)))))
+        assertFalse(chart.wantsFrames)
+        assertNull(chart.getImage())
+        view.layout(0, 0, 600, 400)
+        fun frames() = generateSequence { if (chart.wantsFrames) chart.frame() else null }.take(300).count()
+        val first = frames()
+        assertTrue("$first", first > 20)
+        // The next size is there at once.
+        view.layout(0, 0, 400, 400)
+        val second = frames()
+        assertTrue("$second", second < 20)
+        assertEquals(400, chart.bitmap!!.width)
         view.dispose()
     }
 
@@ -94,7 +116,7 @@ class EChartsChartInstrumentedTest : ChartTest() {
         assertEquals(listOf("a", "b", "c"), (results["formatted"] as List<*>).take(3))
         assertEquals(600 to 600, results["bitmap size"])
         assertEquals(true, results["bar found"])
-        assertEquals(true, results["bar touch used"])
+        assertEquals("nothing drags a bar, so a list may scroll", false, results["bar touch used"])
         assertEquals(true, results["contains bar"])
         assertNotNull(results["bar pixel"])
         assertNotEquals(Color.WHITE, results["bar pixel"])

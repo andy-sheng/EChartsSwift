@@ -594,12 +594,12 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_wheel(
     unsafe { ech_chart_wheel(chart as *mut EchChart, x, y, dx, dy, precise != 0, modifiers as u32) as jboolean }
 }
 
-/// `Native.pinch(chart: Long, x: Double, y: Double, scale: Double)`
+/// `Native.pinch(chart: Long, x: Double, y: Double, scale: Double): Boolean`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_pinch(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, scale: jdouble,
-) {
-    unsafe { ech_chart_pinch(chart as *mut EchChart, x, y, scale) }
+) -> jboolean {
+    unsafe { ech_chart_pinch(chart as *mut EchChart, x, y, scale) as jboolean }
 }
 
 /// `Native.setHostRecognizesPinches(chart: Long, hostDoes: Boolean)`

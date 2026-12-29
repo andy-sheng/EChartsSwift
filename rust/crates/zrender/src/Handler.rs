@@ -399,6 +399,11 @@ impl Handler {
     // ------------------------------------------------------------------ Draggable
     // FIXME Draggable on element which has parent rotation or scale
 
+    /// (Not in upstream.) Whether an element is being dragged. A host keeps the gesture from an enclosing scroll view then.
+    pub fn isDragging(&self) -> bool {
+        self._draggingTarget.borrow().is_some()
+    }
+
     fn _dragStart(&self, e: &ElementEvent) {
         let mut draggingTarget = e.target.clone();
         // Find if there is draggable in the ancestor

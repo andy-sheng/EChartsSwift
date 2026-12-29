@@ -196,7 +196,17 @@ pub struct EchChart {
     animation_loop: Rc<AnimationLoop>,
     on_frame: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     listeners: RefCell<Vec<Listener>>,
+    /// The host has said that nobody sees the chart.
+    is_hidden: Cell<bool>,
+    /// What is done as soon as the chart has a size, or None if it has one
+    ///
+    /// The view of an app often gets its option before its size. A layout for a chart without a size would be thrown away,
+    /// and the resize would also cut off the animation of the beginning. So the option waits, like one with `lazyUpdate`,
+    /// and the first size lays it out.
+    waiting: RefCell<Option<Vec<AfterSize>>>,
 }
+
+type AfterSize = Box<dyn FnOnce(&Rc<EchChart>)>;
 
 /// A list of names that are separated by commas
 ///
@@ -258,6 +268,19 @@ impl EchChart {
         });
     }
 
+    fn has_size(&self) -> bool {
+        self.waiting.borrow().is_none()
+    }
+
+    /// Calls `f` now, or after the first layout if the chart does not have a size yet.
+    fn once_it_has_a_size(self: &Rc<Self>, f: impl FnOnce(&Rc<EchChart>) + 'static) {
+        if let Some(waiting) = self.waiting.borrow_mut().as_mut() {
+            waiting.push(Box::new(f));
+            return;
+        }
+        f(self);
+    }
+
     /// Who the functions in its options belong to
     fn owner(&self) -> Owner {
         self as *const EchChart as usize
@@ -266,6 +289,9 @@ impl EchChart {
 
 /// Creates a chart that draws `width` × `height` points at `scale` pixels per point. `theme` and
 /// `locale` are a registered name, an object, or nothing.
+///
+/// If the size is not known yet, it is 0 × 0. The chart takes everything then, but it lays its option out only when
+/// `ech_chart_resize` gives it a size, with the animation of the beginning.
 ///
 /// # Safety
 /// `host` points to an `ech_chart_host`, which is copied. The values are readable.
@@ -338,7 +364,18 @@ pub unsafe extern "C" fn ech_chart_create(
         );
         animation_loop.start();
 
-        let chart = EchChart { chart, host, input, animation_loop, on_frame, listeners: RefCell::default() };
+        let has_size = width > 0.0 && height > 0.0;
+        animation_loop.set_suspended(!has_size);
+        let chart = EchChart {
+            chart,
+            host,
+            input,
+            animation_loop,
+            on_frame,
+            listeners: RefCell::default(),
+            is_hidden: Cell::new(false),
+            waiting: RefCell::new(if has_size { None } else { Some(Vec::new()) }),
+        };
         Rc::into_raw(Rc::new(chart)).cast_mut()
     })
 }
@@ -370,7 +407,9 @@ pub unsafe extern "C" fn ech_chart_destroy(chart: *mut EchChart) {
     guarded((), || {
         // SAFETY: promised by the host
         let chart = unsafe { Rc::from_raw(chart) };
-        chart.animation_loop.stop();
+        if chart.has_size() {
+            chart.animation_loop.stop();
+        }
         let zr = chart.chart.getZr().clone();
         let views = DATA_VIEWS.with_borrow(|views| {
             let of_chart = views.iter().filter(|open| Rc::ptr_eq(&open.view.zr, &zr));
@@ -407,7 +446,7 @@ pub unsafe extern "C" fn ech_chart_set_option(
             option,
             SetOptionOpts {
                 notMerge: flags & ECH_NOT_MERGE != 0,
-                lazyUpdate: flags & ECH_LAZY_UPDATE != 0,
+                lazyUpdate: flags & ECH_LAZY_UPDATE != 0 || !chart.has_size(),
                 silent: flags & ECH_SILENT != 0,
                 replaceMerge: unsafe { names_of(replace_merge) },
                 transition: Value::Undefined,
@@ -452,8 +491,9 @@ pub unsafe extern "C" fn ech_chart_append_numbers(
     })
 }
 
-fn append_data(chart: &EchChart, series_index: u32, data: Value) {
-    chart.chart.appendData(&obj! { seriesIndex: f64::from(series_index), data: data }.into());
+fn append_data(chart: &Rc<EchChart>, series_index: u32, data: Value) {
+    let params = obj! { seriesIndex: f64::from(series_index), data: data }.into();
+    chart.once_it_has_a_size(move |chart| chart.chart.appendData(&params));
 }
 
 /// The present option. A function in it is the one that the host has given.
@@ -532,13 +572,25 @@ pub unsafe extern "C" fn ech_chart_resize(chart: *mut EchChart, width: f64, heig
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
         let opts = unsafe { opts.read(chart.owner()) }.unwrap_or_default();
+        let is_first = !chart.has_size();
+        if is_first && !(width > 0.0 && height > 0.0) {
+            return;
+        }
+        // The first layout has the animation of the option instead of none.
+        let animation =
+            if is_first { obj! { duration: Value::Undefined }.into() } else { opts.get("animation").clone() };
         chart.chart.resize(ResizeOpts {
             width,
             height,
             devicePixelRatio: scale,
-            animation: opts.get("animation").clone(),
+            animation,
             silent: silent_of(&opts),
         });
+        let waiting = if is_first { chart.waiting.take() } else { None };
+        waiting.into_iter().flatten().for_each(|f| f(&chart));
+        if is_first {
+            chart.animation_loop.set_suspended(chart.is_hidden.get());
+        }
     })
 }
 
@@ -562,7 +614,7 @@ pub unsafe extern "C" fn ech_chart_get_image(
 ) -> *const u32 {
     thread_local!(static IMAGE: RefCell<Vec<u32>> = RefCell::default());
     let words = guarded(Vec::new(), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let Some(chart) = (unsafe { EchChart::get(chart) }).filter(|chart| chart.has_size()) else { return Vec::new() };
         let opts = unsafe { opts.read(0) }.unwrap_or_default();
         let excluded = opts.get("excludeComponents");
         let opts = DataURLOpts {
@@ -598,7 +650,7 @@ pub unsafe extern "C" fn ech_chart_get_image(
 #[no_mangle]
 pub unsafe extern "C" fn ech_chart_frame(chart: *mut EchChart) {
     guarded((), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        let Some(chart) = (unsafe { EchChart::get(chart) }).filter(|chart| chart.has_size()) else { return };
         let on_frame = chart.on_frame.borrow().clone();
         match on_frame {
             Some(tick) => tick(),
@@ -619,7 +671,10 @@ pub unsafe extern "C" fn ech_chart_frame(chart: *mut EchChart) {
 pub unsafe extern "C" fn ech_chart_set_visible(chart: *mut EchChart, visible: bool) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        chart.animation_loop.set_suspended(!visible);
+        chart.is_hidden.set(!visible);
+        if chart.has_size() {
+            chart.animation_loop.set_suspended(!visible);
+        }
     })
 }
 
@@ -632,7 +687,7 @@ pub unsafe extern "C" fn ech_chart_dispatch_action(chart: *mut EchChart, payload
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
         let Some(payload) = (unsafe { payload.read(chart.owner()) }) else { return };
-        chart.chart.dispatchAction(payload, DispatchActionOpt { silent, flush });
+        chart.once_it_has_a_size(move |chart| chart.chart.dispatchAction(payload, DispatchActionOpt { silent, flush }));
     })
 }
 
@@ -795,16 +850,14 @@ pub unsafe extern "C" fn ech_chart_wheel(
 }
 
 /// A pinch step that the platform recognized. `scale` is the change since the previous call; 1 is no
-/// change and is ignored.
+/// change and is ignored. Returns whether the chart used it, like `ech_chart_touch`.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_pinch(chart: *mut EchChart, x: f64, y: f64, scale: f64) {
-    guarded((), || {
-        if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.input.pinched(sample(x, y, 0, 1), scale);
-        }
+pub unsafe extern "C" fn ech_chart_pinch(chart: *mut EchChart, x: f64, y: f64, scale: f64) -> bool {
+    guarded(false, || {
+        unsafe { EchChart::get(chart) }.is_some_and(|chart| chart.input.pinched(sample(x, y, 0, 1), scale))
     })
 }
 
@@ -826,8 +879,10 @@ pub unsafe extern "C" fn ech_chart_set_host_recognizes_pinches(chart: *mut EchCh
 /// touches as `id, x, y` triples; the id of a finger stays the same from began to ended. `click_count`
 /// 2 makes a quick tap a double click. `which` is the button of an indirect pointer, else 1.
 ///
-/// Returns whether the chart used the touch — it began on an element or a listener prevented the
-/// default — so an enclosing scroll view can take the rest.
+/// Returns whether the chart uses the gesture: it drags something, like a map, the window of a dataZoom or a brush. It
+/// stays true until the last finger is up. An enclosing scroll view must leave the gesture alone then; while it is false,
+/// the scroll view may take it (send 3 for the touches then). Send all touches in either case: a tooltip follows the
+/// finger without using the gesture.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread; `touches` points to `count * 3` doubles.
@@ -992,7 +1047,8 @@ pub unsafe extern "C" fn ech_chart_set_theme(chart: *mut EchChart, theme: EchVal
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
         let silent = silent_of(&unsafe { opts.read(0) }.unwrap_or_default());
-        chart.chart.setTheme(&unsafe { theme.read(chart.owner()) }.unwrap_or_default(), silent);
+        let theme = unsafe { theme.read(chart.owner()) }.unwrap_or_default();
+        chart.once_it_has_a_size(move |chart| chart.chart.setTheme(&theme, silent));
     })
 }
 

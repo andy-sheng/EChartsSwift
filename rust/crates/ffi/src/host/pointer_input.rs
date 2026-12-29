@@ -93,6 +93,8 @@ pub struct PointerInput {
 
     /// The touches on the view, in the order in which they began. The first one drives the pointer.
     active_touches: RefCell<Vec<TouchSample>>,
+    /// Whether the chart has used the gesture of these touches.
+    keeps_gesture: Cell<bool>,
 }
 
 /// What one line of a mouse wheel scrolls in a browser, in points.
@@ -112,6 +114,7 @@ impl PointerInput {
             last_sample: Cell::new(Sample::new(0.0, 0.0)),
             pending_move: Cell::new(None),
             active_touches: RefCell::default(),
+            keeps_gesture: Cell::new(false),
         }
     }
 
@@ -293,14 +296,17 @@ impl PointerInput {
 
     /// `scale` is the change since the previous call, as zrender's own recognizer reports it. 1 is no
     /// change and must not be sent: ECharts zooms out for every scale that is not above 1.
-    pub fn pinched(&self, s: Sample, scale: f64) {
+    ///
+    /// Returns whether a listener prevented the default action, i.e. the chart used the pinch.
+    pub fn pinched(&self, s: Sample, scale: f64) -> bool {
         if scale == 1.0 || scale <= 0.0 || !scale.is_finite() {
-            return;
+            return false;
         }
         self.input();
         self.flush_pending_move();
         let mut event = self.make_event(s, Button::NONE);
         self.proxy.pinch(&mut event, scale);
+        event.defaultPrevented.get()
     }
 
     // ------------------------------------------------------------------ Touch
@@ -308,10 +314,10 @@ impl PointerInput {
     /// `sample` supplies the modifiers and the tap count; its position is not used. `which` is the
     /// button of an indirect pointer (trackpad or mouse of an iPad), else `LEFT`.
     ///
-    /// Returns whether the chart used the touch: a listener prevented the default action, or the touch
-    /// began on an element. When it did not, the host should let an enclosing scroll view take over.
-    /// (The Swift original returns nothing; the hosts of the C interface need this to cooperate with
-    /// scroll views without a second hit test.)
+    /// Returns whether the chart uses the gesture, from the first step that it used until the last finger is up: a
+    /// listener prevented the default action, as roam, dataZoom and brush do, or an element is being dragged, for which
+    /// upstream prevents nothing. An enclosing scroll view must leave the gesture alone then, and may take it until then.
+    /// The host sends all touches in either case, because a tooltip follows the finger without preventing anything.
     pub fn touches(&self, phase: TouchPhase, changed: &[TouchSample], sample: Sample, which: u32) -> bool {
         let Some(first) = changed.first() else { return false };
         self.input();
@@ -355,12 +361,8 @@ impl PointerInput {
                 if which == Button::RIGHT {
                     self.proxy.contextmenu(&event);
                 }
-                event.defaultPrevented.get() || self.proxy.hits(s.x, s.y)
             }
-            TouchPhase::Moved => {
-                self.proxy.touchmove(&mut event);
-                event.defaultPrevented.get()
-            }
+            TouchPhase::Moved => self.proxy.touchmove(&mut event),
             TouchPhase::Ended => {
                 if which == Button::RIGHT {
                     // releases without a click
@@ -368,12 +370,11 @@ impl PointerInput {
                 } else if self.proxy.touchend(&mut event) && s.click_count == 2 {
                     self.proxy.dblclick(&event);
                 }
-                event.defaultPrevented.get()
             }
-            TouchPhase::Cancelled => {
-                self.proxy.touchcancel(&mut event);
-                event.defaultPrevented.get()
-            }
+            TouchPhase::Cancelled => self.proxy.touchcancel(&mut event),
         }
+        let keeps = self.keeps_gesture.get() || event.defaultPrevented.get() || self.proxy.is_dragging();
+        self.keeps_gesture.set(keeps && !self.active_touches.borrow().is_empty());
+        keeps
     }
 }

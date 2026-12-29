@@ -354,17 +354,18 @@ class EChartsChart(
     fun wheel(x: Double, y: Double, dx: Double, dy: Double, precise: Boolean = true, modifiers: Int = 0): Boolean =
         withChart(false) { Native.wheel(it, x, y, dx, dy, precise, modifiers) }
 
-    fun pinch(x: Double, y: Double, scale: Double) {
-        withChart { Native.pinch(it, x, y, scale) }
-    }
+    /** [scale] is the change since the previous call. Returns whether the chart used the pinch, like [touch]. */
+    fun pinch(x: Double, y: Double, scale: Double): Boolean = withChart(false) { Native.pinch(it, x, y, scale) }
 
     /** Tell the core the view runs its own pinch recognizer, so two-finger touches are not zoomed twice. */
     fun setHostRecognizesPinches(hostDoes: Boolean) {
         withChart { Native.setHostRecognizesPinches(it, hostDoes) }
     }
 
-    /** The changed touches of one gesture phase as `id, x, y` triples ([TouchPhase]). Returns whether
-     * the chart used the gesture, so a scroll container can take the ones it does not. */
+    /** The changed touches of one gesture phase as `id, x, y` triples ([TouchPhase]). Returns whether the chart uses the
+     * gesture: it drags something, like a map, the window of a dataZoom or a brush. It stays true until the last finger is
+     * up. A scroll container must leave the gesture alone then, and may take it while this is false. Send all touches in
+     * either case: a tooltip follows the finger without using the gesture. */
     fun touch(
         phase: Int, touches: DoubleArray, clickCount: Int = 1, which: Int = 0, modifiers: Int = 0,
     ): Boolean = withChart(false) { Native.touch(it, phase, touches, clickCount, which, modifiers) }

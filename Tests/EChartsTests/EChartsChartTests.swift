@@ -640,7 +640,7 @@ final class EChartsChartTests: CoreTestCase {
 
         let pixel = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
         let tap = [(id: 1.0, x: pixel[0], y: pixel[1])]
-        XCTAssertTrue(chart.touch(.began, touches: tap), "the touch began on a bar")
+        XCTAssertFalse(chart.touch(.began, touches: tap), "nothing drags a bar, so a scroll view may take the gesture")
         chart.touch(.ended, touches: tap)
         XCTAssertEqual(clicks.count, 1)
         XCTAssertEqual(clicks.first?["seriesIndex"] as? Double, 0)

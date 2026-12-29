@@ -21,6 +21,9 @@ public typealias EChartsViewBase = NSView
 /// A chart in a view. Set an option and the chart draws, animates while something changes, and sleeps
 /// when nothing does; the chart follows the size of the view. `dispose()` ends it explicitly, else
 /// deinit does.
+///
+/// In a scroll view on iOS, a drag scrolls unless the chart uses it: for a map that roams, a dataZoom, a brush or another
+/// element that can be dragged.
 public final class EChartsView: EChartsViewBase {
 
     /// The chart. Its methods — `setOption`, `on`, `dispatchAction`, `convertToPixel`, … — are the API.
@@ -41,11 +44,14 @@ public final class EChartsView: EChartsViewBase {
     private var touchIds: [ObjectIdentifier: Double] = [:]
     private var nextTouchId: Double = 1
 
+    /// Whether the chart uses the present gesture, so no scroll view around it may take it.
+    private var keepsGesture = false
+
     public init(frame: CGRect, theme: Any? = nil, locale: Any? = nil) {
         super.init(frame: frame)
         let scale = defaultDPR()
         let chart = EChartsChart(
-            width: max(Double(frame.width), 1), height: max(Double(frame.height), 1), scale: scale,
+            width: Double(frame.width), height: Double(frame.height), scale: scale,
             theme: theme, locale: locale
         )
         presented = (frame.size, scale)
@@ -56,7 +62,7 @@ public final class EChartsView: EChartsViewBase {
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
-        self.chart = EChartsChart(width: 1, height: 1, scale: defaultDPR())
+        self.chart = EChartsChart(width: 0, height: 0, scale: defaultDPR())
         connect()
         setUp()
     }
@@ -225,7 +231,10 @@ public final class EChartsView: EChartsViewBase {
         if flags.contains(.control) { modifiers.insert(.ctrl) }
         if flags.contains(.alternate) { modifiers.insert(.alt) }
         let secondary = event?.buttonMask.contains(.secondary) ?? false
-        chart?.touch(phase, touches: changed, clickCount: clickCount, which: secondary ? 3 : 1, modifiers: modifiers)
+        let used = chart?.touch(
+            phase, touches: changed, clickCount: clickCount, which: secondary ? 3 : 1, modifiers: modifiers
+        )
+        keepsGesture = used == true && !touchIds.isEmpty
     }
 
     @objc private func pinchChanged(_ g: UIPinchGestureRecognizer) {
@@ -361,9 +370,11 @@ extension EChartsView: UIGestureRecognizerDelegate {
         return event.type == .scroll
     }
 
-    /// A recognizer cannot hand single events on to an enclosing scroll view, as `scrollWheel` can on
-    /// macOS. So the first step decides who gets the whole scroll.
+    /// UIKit asks this for the recognizers of the views around this one too, like the one of a scroll view.
     public override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g.view === self else { return !keepsGesture }
+        // A recognizer cannot hand single events on to an enclosing scroll view, as `scrollWheel` can on macOS. So the first
+        // step decides who gets the whole scroll.
         guard let g = g as? UIPanGestureRecognizer else { return true }
         return scroll(g)
     }
