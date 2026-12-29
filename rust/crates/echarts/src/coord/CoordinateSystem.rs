@@ -4,6 +4,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use jsvalue::{Str, Value};
+use zrender::core::matrix::MatrixArray;
 use zrender::core::BoundingRect;
 
 use super::Axis;
@@ -79,7 +80,7 @@ pub trait CoordinateSystemMaster: Any {
 /// For example: cartesian is CoordinateSystem.
 /// series.coordinateSystem is CoordinateSystem.
 ///
-/// TODO: `prepareCustoms`, and the methods of a `GeoLikeCoordSys`
+/// TODO: `prepareCustoms`
 #[allow(unused_variables)]
 pub trait CoordinateSystem: Any {
     fn type_(&self) -> &'static str;
@@ -157,11 +158,29 @@ pub trait CoordinateSystem: Any {
         true
     }
 
+    /// Optional; e.g. only for `GeoLikeCoordSys`.
+    /// @see VIEW_COORD_SYS_TRANS_RAW
+    fn getViewRect(&self) -> Option<BoundingRect> {
+        None
+    }
+
+    /// Optional; e.g. only for `GeoLikeCoordSys`.
+    fn getRoamTransform(&self) -> Option<MatrixArray> {
+        None
+    }
+
     // Currently only Cartesian2D implements it.
     // But if other coordinate systems implement it, should follow this signature.
     fn getAxesByScale(&self, scaleType: &str) -> Vec<Rc<Axis>> {
         Vec::new()
     }
+}
+
+pub fn isGeoLikeCoordSys(coordSys: &dyn CoordinateSystem) -> bool {
+    let dimensions = coordSys.dimensions();
+    let is = |i: usize, name: &str| dimensions.get(i).is_some_and(|dim| *dim == name);
+    // Not use coordSys.type === 'geo' because coordSys maybe extended
+    is(0, "lng") && is(1, "lat") && coordSys.getViewRect().is_some()
 }
 
 /// The coordinate system as its own type

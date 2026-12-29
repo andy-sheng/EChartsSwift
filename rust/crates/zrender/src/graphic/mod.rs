@@ -22,7 +22,7 @@ mod text;
 
 pub use compound_path::{CompoundPath, CompoundPathShape};
 pub use group::{groupBoundingRect, Group};
-pub use helper::image::SceneImage;
+pub use helper::image::{PixelImage, SceneImage};
 pub use image::{ImageData, ZRImage};
 pub use incremental_displayable::{IncrementalData, IncrementalDisplayable, INCREMENTAL_ID_TRUE_COMPAT};
 pub use path::{Path, PathData};

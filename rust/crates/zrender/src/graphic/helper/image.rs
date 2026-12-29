@@ -20,6 +20,15 @@ pub struct SceneImage {
     pub dpr: f64,
 }
 
+/// An image whose pixels are computed, like those of the canvas that upstream gives to a `ZRImage`.
+/// As a value it is `Value::Native(Rc<PixelImage>)`.
+pub struct PixelImage {
+    pub width: usize,
+    pub height: usize,
+    /// `0xAARRGGBB`, not premultiplied, row by row from the top
+    pub pixels: Vec<u32>,
+}
+
 /// The width and the height of an image source, if they are known: a URL, or an object with these two members.
 pub fn sizeOf(image: &Value) -> Option<[f64; 2]> {
     if let Some(src) = image.as_str() {
@@ -27,6 +36,9 @@ pub fn sizeOf(image: &Value) -> Option<[f64; 2]> {
     }
     if let Some(image) = image.native::<SceneImage>() {
         return Some([(image.width * image.dpr).round(), (image.height * image.dpr).round()]);
+    }
+    if let Some(image) = image.native::<PixelImage>() {
+        return Some([image.width as f64, image.height as f64]);
     }
     let size = [image.get("width").as_f64()?, image.get("height").as_f64()?];
     (size[0] > 0.0 && size[1] > 0.0).then_some(size)

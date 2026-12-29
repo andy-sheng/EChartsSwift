@@ -5,11 +5,12 @@ use crate::font::Font;
 use crate::format::{encode_string, float, resource};
 use jsvalue::Value;
 use std::cell::Cell;
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 use zrender::core::PathProxy;
-use zrender::graphic::SceneImage;
+use zrender::graphic::{PixelImage, SceneImage};
 
 use crate::path::PathEncoder;
 
@@ -90,7 +91,7 @@ pub struct Resources {
     fonts: Named<Vec<u32>>,
     images: Named<String>,
     /// By the address of the image, which lives at least as long as its entry
-    scenes: HashMap<*const SceneImage, (u32, u64, Rc<SceneImage>)>,
+    drawn_images: HashMap<*const (), (u32, u64, Rc<dyn Any>)>,
 
     /// The rects of the large series that are shown. An unchanged series hands out the same buffer again.
     rects: Vec<RectsEntry>,
@@ -156,7 +157,7 @@ impl Resources {
 
         // Images are large.
         let mut unused = self.images.forget(frame);
-        self.scenes.retain(|_, (id, last_use, _)| {
+        self.drawn_images.retain(|_, (id, last_use, _)| {
             let keeps = *last_use == frame;
             if !keeps {
                 unused.push(*id);
@@ -178,7 +179,7 @@ impl Resources {
         self.texts.clear();
         self.fonts.clear();
         self.images.clear();
-        self.scenes.clear();
+        self.drawn_images.clear();
         self.rects.clear();
         self.surfaces.clear();
         self.words.clear();
@@ -282,13 +283,20 @@ impl Resources {
     /// The id of an image that the host has, or what has to be drawn to define it.
     pub fn image(&mut self, image: &Value) -> Result<u32, Option<Rc<SceneImage>>> {
         if let Some(scene) = image.native::<SceneImage>() {
-            return match self.scenes.get_mut(&Rc::as_ptr(&scene)) {
-                Some(entry) => {
-                    entry.1 = self.frame;
-                    Ok(entry.0)
-                }
-                None => Err(Some(scene)),
-            };
+            return self.drawn_image(&scene).ok_or(Some(scene));
+        }
+        if let Some(image) = image.native::<PixelImage>() {
+            if let Some(id) = self.drawn_image(&image) {
+                return Ok(id);
+            }
+            if image.width == 0 || image.height == 0 {
+                return Err(None);
+            }
+            let id = self.add_drawn_image(&image);
+            let mut words = vec![id, image.width as u32, image.height as u32];
+            words.extend_from_slice(&image.pixels);
+            self.write(resource::DEFINE_IMAGE_PIXELS, &words);
+            return Ok(id);
         }
         // A URL, or an object that has one
         let url = image.as_str().or_else(|| image.get("src").as_str()).ok_or(None)?.to_string();
@@ -300,11 +308,22 @@ impl Resources {
         Ok(id)
     }
 
-    pub fn define_scene(&mut self, scene: &Rc<SceneImage>, ops: &[u32]) -> u32 {
+    fn drawn_image<T>(&mut self, image: &Rc<T>) -> Option<u32> {
+        let entry = self.drawn_images.get_mut(&Rc::as_ptr(image).cast())?;
+        entry.1 = self.frame;
+        Some(entry.0)
+    }
+
+    fn add_drawn_image<T: Any>(&mut self, image: &Rc<T>) -> u32 {
         // One range of ids for all images
         self.images.last += 1;
         let id = self.images.last;
-        self.scenes.insert(Rc::as_ptr(scene), (id, self.frame, scene.clone()));
+        self.drawn_images.insert(Rc::as_ptr(image).cast(), (id, self.frame, image.clone()));
+        id
+    }
+
+    pub fn define_scene(&mut self, scene: &Rc<SceneImage>, ops: &[u32]) -> u32 {
+        let id = self.add_drawn_image(scene);
         let mut words = vec![id, float(scene.width), float(scene.height), float(scene.dpr)];
         words.extend_from_slice(ops);
         self.write(resource::DEFINE_IMAGE_SCENE, &words);

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use zrender::core::platform;
 use zrender::element::ElementHooks;
 use zrender::graphic::shape::{CircleShape, RectShape};
-use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, SceneImage, TSpan, ZRImage};
+use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, PixelImage, SceneImage, TSpan, ZRImage};
 use zrender::{El, ZRender, ZRenderInitOpt};
 
 /// What a host has, with a text for each resource.
@@ -92,6 +92,11 @@ impl Host {
                 resource::DEFINE_IMAGE_SCENE => {
                     let ops = self.instructions(&words[4..]).join("; ");
                     assert!(self.images.insert(id, format!("{} [{ops}]", floats(&words[1..4]))).is_none());
+                }
+                resource::DEFINE_IMAGE_PIXELS => {
+                    assert_eq!(words.len(), 3 + (words[1] * words[2]) as usize);
+                    let pixels = words[3..].iter().map(|pixel| format!(" {pixel:08x}")).collect::<String>();
+                    assert!(self.images.insert(id, format!("{}x{}{pixels}", words[1], words[2])).is_none());
                 }
                 resource::DELETE_IMAGE => assert!(self.images.remove(&id).is_some()),
                 resource::UPDATE_SURFACE => {
@@ -430,6 +435,27 @@ fn a_scene_is_an_image() {
     // The host has drawn it, so the path of the scene is not needed any more.
     chart.frame();
     assert_eq!(chart.host.received, [resource::DELETE_PATH]);
+}
+
+#[test]
+fn an_image_can_have_computed_pixels() {
+    let mut chart = Chart::new();
+    let pixels = Rc::new(PixelImage { width: 2, height: 1, pixels: vec![0xff0000ff, 0x80ff0000] });
+    let image = |image: &Rc<PixelImage>, x: f64| ZRImage::new(obj! { image: Value::Native(image.clone()), x: x, width: 8 });
+    let images = [image(&pixels, 1.0), image(&pixels, 20.0)];
+    images.iter().for_each(|image| chart.zr.add(image));
+    let log = chart.frame();
+    // The height follows from the size of the image.
+    let drawn = |x: f64| format!("image 2x1 ff0000ff 80ff0000 0 0 0 0 {x} 0 8 4");
+    assert_eq!(log.iter().filter(|line| line.starts_with("image")).collect::<Vec<_>>(), [&drawn(1.0), &drawn(20.0)]);
+    assert_eq!(chart.host.received, [resource::DEFINE_IMAGE_PIXELS]);
+
+    // Without an area there is nothing to draw.
+    let empty = Rc::new(PixelImage { width: 0, height: 5, pixels: Vec::new() });
+    images.iter().for_each(|image| chart.zr.remove(image));
+    chart.zr.add(&image(&empty, 1.0));
+    assert!(!chart.frame().iter().any(|line| line.starts_with("image")));
+    assert_eq!(chart.host.received, [resource::DELETE_IMAGE]);
 }
 
 #[test]

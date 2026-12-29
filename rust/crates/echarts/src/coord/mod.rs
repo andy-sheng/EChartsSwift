@@ -19,5 +19,7 @@ mod coordinate_system;
 pub mod view;
 
 pub use axis::{Axis, AxisPosition, AxisTickCoord};
-pub use coordinate_system::{downcast, CoordinateSystem, CoordinateSystemDataLayout, CoordinateSystemMaster};
+pub use coordinate_system::{
+    downcast, isGeoLikeCoordSys, CoordinateSystem, CoordinateSystemDataLayout, CoordinateSystemMaster,
+};
 pub use view::View;

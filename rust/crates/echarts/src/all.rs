@@ -26,7 +26,7 @@ pub fn installAll() {
         chart::candlestick::install,
         chart::effectScatter::install,
         chart::lines::install,
-        // TODO: heatmap
+        chart::heatmap::install,
         // TODO: pictorialBar
         // TODO: themeRiver
         chart::sunburst::install,
