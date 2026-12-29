@@ -8,13 +8,18 @@
  *     node Oracle/dump-charts.js line bar            only these files of Oracle/charts
  *     DEMOS='official-(line|bar)' OUT=/tmp/x.jsonl node Oracle/dump-charts.js
  *                                                    the examples of the gallery whose names match
+ *     EXAMPLES=/tmp/examples.jsonl DEMOS=calendar OUT=/tmp/x.jsonl node Oracle/dump-charts.js
+ *                                                    the same with the sources of this file, for the examples whose data is
+ *                                                    computed in Swift. A line of it is {name, width, height, source}, where
+ *                                                    `source` is the `webOptionJS` of an `EChartsDemo`.
  *
  * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
- *     ['dataView', 'refresh', content], ['dataView', 'close']
+ *     ['dataView', 'refresh', content], ['dataView', 'close'], ['convert', method, finder, value, opt]
  * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `dataView` presses a button of
- * the data view of the toolbox after its content has been changed,
+ * the data view of the toolbox after its content has been changed, `convert` calls a method of the chart like
+ * `convertToPixel` or `containPixel`, whose result is recorded with the events,
  * and every `frame` has a record of what is painted and of the events of the chart.
  */
 
@@ -208,7 +213,8 @@ function argument(value, depth = 0) {
             return null;
         }
         const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
-            'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total', 'index', 'count'];
+            'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total', 'index', 'count',
+            'nameMap', 'yyyy', 'yy', 'MM', 'M', 'coord'];
         return Object.fromEntries(keys.filter(key => value[key] !== undefined && typeof value[key] !== 'function')
             .map(key => [key, argument(value[key], depth + 1)]));
     }
@@ -388,6 +394,10 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
             recorded.push(['dataView', button, content == null ? null : content]);
             page.press(button, content);
         },
+        convert(method, finder, value, opt) {
+            recorded.push(['convert', method, finder, value, opt === undefined ? null : opt]);
+            log.push([method, plain(chart[method](structuredClone(finder), structuredClone(value), opt))]);
+        },
         frame(ms) {
             recorded.push(['frame', ms]);
             clock.now += ms;
@@ -433,6 +443,10 @@ function splices(text) {
 
 /** The examples of the gallery with their source in JavaScript */
 function demos(filter) {
+    if (process.env.EXAMPLES) {
+        const lines = fs.readFileSync(process.env.EXAMPLES, 'utf8').split('\n').filter(Boolean);
+        return lines.map(line => JSON.parse(line)).filter(({name, source}) => source && filter.test(name));
+    }
     const folder = path.join(__dirname, '..', 'Sources', 'EChartsDemoCore', 'Demos');
     const result = [];
     for (const file of fs.readdirSync(folder).sort()) {

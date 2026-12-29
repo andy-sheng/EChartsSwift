@@ -57,7 +57,7 @@ pub fn installSimple() {
     });
     CoordinateSystemManager::register(
         COORD_SYS_TYPE_CARTESIAN_2D,
-        CoordinateSystemCreator { create: Grid::create, dimensions: &CARTESIAN_2D_DIMENSIONS },
+        CoordinateSystemCreator { create: Grid::create, dimensions: &CARTESIAN_2D_DIMENSIONS, dimensionTypes: &[] },
     );
 
     axisModelCreator!("x", None);

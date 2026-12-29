@@ -10,6 +10,7 @@ use super::Api;
 use crate::coord::{CoordinateSystem, CoordinateSystemMaster};
 use crate::model::{ComponentModel, GlobalModel};
 use crate::util::model::SINGLE_REFERRING;
+use crate::util::types::DimensionType;
 
 pub type CoordinateSystemCreate = fn(&Rc<GlobalModel>, &Api) -> Vec<Rc<dyn CoordinateSystemMaster>>;
 
@@ -17,9 +18,11 @@ pub type CoordinateSystemCreate = fn(&Rc<GlobalModel>, &Api) -> Vec<Rc<dyn Coord
 pub struct CoordinateSystemCreator {
     pub create: CoordinateSystemCreate,
     /// Some coordinate system do not have static dimensions (like parallel)
-    ///
-    /// upstream: `dimensions` or `getDimensionsInfo`
     pub dimensions: &'static [&'static str],
+    /// The dimensions that have a type of their own, whatever the data is.
+    ///
+    /// upstream: the static method `getDimensionsInfo`
+    pub dimensionTypes: &'static [(&'static str, DimensionType)],
 }
 
 /// FIXME:

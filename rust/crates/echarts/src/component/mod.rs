@@ -1,5 +1,6 @@
 pub mod axis;
 pub mod axisPointer;
+pub mod calendar;
 pub mod dataZoom;
 pub mod dataset;
 pub mod grid;

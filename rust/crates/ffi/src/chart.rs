@@ -522,7 +522,7 @@ pub unsafe extern "C" fn ech_chart_convert_to_pixel(
         else {
             return std::ptr::null_mut();
         };
-        to_c_string(to_host_json(&chart.chart.convertToPixel(&finder, &value)))
+        to_c_string(to_host_json(&chart.chart.convertToPixel(&finder, &value, &Value::Undefined)))
     })
 }
 
@@ -541,7 +541,7 @@ pub unsafe extern "C" fn ech_chart_convert_from_pixel(
         else {
             return std::ptr::null_mut();
         };
-        to_c_string(to_host_json(&chart.chart.convertFromPixel(&finder, &value)))
+        to_c_string(to_host_json(&chart.chart.convertFromPixel(&finder, &value, &Value::Undefined)))
     })
 }
 

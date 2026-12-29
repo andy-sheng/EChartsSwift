@@ -244,12 +244,12 @@ impl CoordinateSystemMaster for Radar {
         }
     }
 
-    fn convertToPixel(&self, _: &GlobalModel, _finder: &ParsedModelFinder, _value: &Value) -> Option<Value> {
+    fn convertToPixel(&self, _: &GlobalModel, _finder: &ParsedModelFinder, _value: &Value, _opt: &Value) -> Option<Value> {
         platform::log("Not implemented.");
         None
     }
 
-    fn convertFromPixel(&self, _: &GlobalModel, _finder: &ParsedModelFinder, _pixel: &Value) -> Option<Value> {
+    fn convertFromPixel(&self, _: &GlobalModel, _finder: &ParsedModelFinder, _pixel: &Value, _opt: &Value) -> Option<Value> {
         platform::log("Not implemented.");
         None
     }

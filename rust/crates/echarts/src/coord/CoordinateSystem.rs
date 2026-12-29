@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use jsvalue::{Str, Value};
+use jsvalue::{obj, Str, Value};
 use zrender::core::matrix::MatrixArray;
 use zrender::core::BoundingRect;
 
@@ -17,6 +17,23 @@ use crate::util::model::ParsedModelFinder;
 pub struct CoordinateSystemDataLayout {
     pub rect: BoundingRect,
     pub contentRect: Option<BoundingRect>,
+    /// Only from a matrix. See `MatrixXYLocatorRange`.
+    pub matrixXYLocatorRange: Option<[[f64; 2]; 2]>,
+}
+
+impl CoordinateSystemDataLayout {
+    /// For the callers of the API
+    pub fn to_value(&self) -> Value {
+        let rect = |rect: &BoundingRect| obj! { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+        let mut layout = obj! { rect: rect(&self.rect) };
+        if let Some(contentRect) = &self.contentRect {
+            layout.set("contentRect", rect(contentRect));
+        }
+        if let Some(range) = &self.matrixXYLocatorRange {
+            layout.set("matrixXYLocatorRange", range.iter().map(|range| range.to_vec().into()).collect::<Vec<Value>>());
+        }
+        layout.into()
+    }
 }
 
 /// The instance get from `CoordinateSystemManger` is `CoordinateSystemMaster`.
@@ -41,7 +58,15 @@ pub trait CoordinateSystemMaster: Any {
     // null/undefined value.
     // Aslo support
     //  const resultNumber = convertToPixel({someAxis: 0}, number);
-    fn convertToPixel(&self, ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value) -> Option<Value> {
+    fn convertToPixel(
+        &self, ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value, opt: &Value,
+    ) -> Option<Value> {
+        None
+    }
+
+    fn convertToLayout(
+        &self, ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value, opt: &Value,
+    ) -> Option<Value> {
         None
     }
 
@@ -49,7 +74,9 @@ pub trait CoordinateSystemMaster: Any {
     // coordinate system is applicable to the given `finder`.
     // Each coordinate system will be tried, until one returns non-
     // null/undefined value.
-    fn convertFromPixel(&self, ecModel: &GlobalModel, finder: &ParsedModelFinder, pixelValue: &Value) -> Option<Value> {
+    fn convertFromPixel(
+        &self, ecModel: &GlobalModel, finder: &ParsedModelFinder, pixelValue: &Value, opt: &Value,
+    ) -> Option<Value> {
         None
     }
 
@@ -98,6 +125,8 @@ pub trait CoordinateSystem: Any {
         None
     }
 
+    /// @param clamp The callers that have no option for it pass `false`, which stands for the default of the
+    ///  coordinate system. (Calendar and Matrix have own methods with all of their options.)
     /// @return Point in global pixel coordinate system.
     ///  An invalid returned point should be represented by `[NaN, NaN]`.
     fn dataToPoint(&self, data: &[Value], clamp: bool) -> [f64; 2];

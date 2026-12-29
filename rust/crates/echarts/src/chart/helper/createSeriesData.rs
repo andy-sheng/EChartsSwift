@@ -50,10 +50,14 @@ fn getCoordSysDimDefs(
     }
 
     // Get dimensions from registered coordinate system
-    // TODO: `getDimensionsInfo` of calendar and matrix
     let registeredCoordSys = seriesModel.get("coordinateSystem").as_str().and_then(CoordinateSystemManager::get);
-    let dimensions = registeredCoordSys.map_or(&["x", "y"][..], |coordSys| coordSys.dimensions);
-    dimensions.iter().map(|dim| CoordDimensionDefinition::from(*dim)).collect()
+    let (dimensions, types) = registeredCoordSys
+        .map_or((&["x", "y"][..], &[][..]), |coordSys| (coordSys.dimensions, coordSys.dimensionTypes));
+    let define = |dim: &&'static str| CoordDimensionDefinition {
+        type_: types.iter().find(|(name, _)| name == dim).map(|(_, type_)| *type_),
+        ..CoordDimensionDefinition::from(*dim)
+    };
+    dimensions.iter().map(define).collect()
 }
 
 fn injectOrdinalMeta(

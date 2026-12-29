@@ -27,7 +27,7 @@ pub fn install() {
     CoordinateSystemManager::register(
         COORD_SYS_TYPE_PARALLEL,
         // The dimensions are those of the component.
-        CoordinateSystemCreator { create: createParallelCoordSys, dimensions: &[] },
+        CoordinateSystemCreator { create: createParallelCoordSys, dimensions: &[], dimensionTypes: &[] },
     );
     registerPreprocessor(parallelPreprocessor);
 

@@ -6,6 +6,7 @@ pub mod axisNiceTicks;
 pub mod axisStatistics;
 mod axisStatisticsMetricsImpl;
 pub mod axisTickLabelBuilder;
+pub mod calendar;
 pub mod cartesian;
 pub mod parallel;
 pub mod radar;

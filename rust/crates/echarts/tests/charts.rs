@@ -129,10 +129,10 @@ fn numbers(values: impl IntoIterator<Item = f64>) -> Value {
     values.into_iter().collect::<Vec<f64>>().into()
 }
 
-const ARGUMENT_KEYS: [&str; 19] = [
+const ARGUMENT_KEYS: [&str; 25] = [
     "componentType", "seriesType", "seriesIndex", "seriesName", "name", "dataIndex", "data", "value", "color",
     "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total", "index",
-    "count",
+    "count", "nameMap", "yyyy", "yy", "MM", "M", "coord",
 ];
 
 /// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`
@@ -420,6 +420,18 @@ fn run(case: &Value) -> Result<(), String> {
                     Some("refresh") => view.refresh(step.at(2).as_str().unwrap_or(content)),
                     _ => view.close(),
                 }
+            }
+            "convert" => {
+                let (finder, value, opt) = (step.at(2), step.at(3), step.at(4));
+                let method = step.at(1);
+                let result = match method.as_str().unwrap() {
+                    "convertToPixel" => chart.convertToPixel(finder, value, opt),
+                    "convertToLayout" => chart.convertToLayout(finder, value, opt),
+                    "convertFromPixel" => chart.convertFromPixel(finder, value, opt),
+                    "containPixel" => chart.containPixel(finder, [0, 1].map(|i| value.at(i).to_number())).into(),
+                    other => panic!("unknown method {other}"),
+                };
+                events.borrow_mut().push(vec![method.clone(), result].into());
             }
             "frame" => {
                 now.set(now.get() + step.at(1).to_number());

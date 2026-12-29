@@ -246,7 +246,7 @@ impl CoordinateSystemMaster for View {
         VIEW_COORD_SYS_DIMENSIONS.map(Str::from).to_vec()
     }
 
-    fn convertToPixel(&self, _ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value) -> Option<Value> {
+    fn convertToPixel(&self, _: &GlobalModel, finder: &ParsedModelFinder, value: &Value, _opt: &Value) -> Option<Value> {
         let coordSys = getCoordSys(finder)?;
         let value = value.as_array()?;
         let point = |index: usize| value.get(index).map_or(f64::NAN, Value::to_number);
@@ -254,7 +254,7 @@ impl CoordinateSystemMaster for View {
             .then(|| self.dataToPoint([point(0), point(1)], false).into_iter().map(Value::from).collect::<Vec<_>>().into())
     }
 
-    fn convertFromPixel(&self, _ecModel: &GlobalModel, finder: &ParsedModelFinder, pixel: &Value) -> Option<Value> {
+    fn convertFromPixel(&self, _: &GlobalModel, finder: &ParsedModelFinder, pixel: &Value, _opt: &Value) -> Option<Value> {
         let coordSys = getCoordSys(finder)?;
         let pixel = pixel.as_array()?;
         let point = |index: usize| pixel.get(index).map_or(f64::NAN, Value::to_number);

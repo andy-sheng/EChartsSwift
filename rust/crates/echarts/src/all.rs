@@ -39,7 +39,7 @@ pub fn installAll() {
         // TODO: geo
         // TODO: singleAxis
         component::parallel::install,
-        // TODO: calendar
+        component::calendar::install,
         // TODO: matrix
         // TODO: graphic
         component::toolbox::install,

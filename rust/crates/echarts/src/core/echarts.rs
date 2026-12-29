@@ -463,17 +463,34 @@ impl ECharts {
 
     /// Convert from logical coordinate system to pixel coordinate system.
     /// See CoordinateSystem#convertToPixel.
-    pub fn convertToPixel(&self, finder: &Value, value: &Value) -> Value {
-        self.doConvertPixel(finder, |coordSys, ecModel, finder| coordSys.convertToPixel(ecModel, finder, value))
+    ///
+    /// TODO / PENDING:
+    ///  currently `convertToPixel` `convertFromPixel` `convertToLayout` may not be suitable
+    ///  for some extremely performance-sensitive scenarios (such as, handling massive amounts of data),
+    ///  since it performce "find component" every time.
+    ///  And it is not friendly to the nuances between different coordinate systems.
+    ///  @see <https://github.com/apache/echarts/issues/20985> for details
+    ///
+    /// @see CoordinateSystem['dataToPoint'] for parameters and return.
+    pub fn convertToPixel(&self, finder: &Value, value: &Value, opt: &Value) -> Value {
+        self.doConvertPixel(finder, |coordSys, ecModel, finder| coordSys.convertToPixel(ecModel, finder, value, opt))
+    }
+
+    /// Convert from logical coordinate system to pixel coordinate system.
+    /// See CoordinateSystem#convertToPixel.
+    ///
+    /// @see CoordinateSystem['dataToLayout'] for parameters and return.
+    pub fn convertToLayout(&self, finder: &Value, value: &Value, opt: &Value) -> Value {
+        self.doConvertPixel(finder, |coordSys, ecModel, finder| coordSys.convertToLayout(ecModel, finder, value, opt))
     }
 
     /// Convert from pixel coordinate system to logical coordinate system.
     /// See CoordinateSystem#convertFromPixel.
-    pub fn convertFromPixel(&self, finder: &Value, value: &Value) -> Value {
-        self.doConvertPixel(finder, |coordSys, ecModel, finder| coordSys.convertFromPixel(ecModel, finder, value))
+    ///
+    /// @see CoordinateSystem['pointToData'] for parameters and return.
+    pub fn convertFromPixel(&self, finder: &Value, value: &Value, opt: &Value) -> Value {
+        self.doConvertPixel(finder, |coordSys, ecModel, finder| coordSys.convertFromPixel(ecModel, finder, value, opt))
     }
-
-    // TODO: `convertToLayout`
 
     fn doConvertPixel(
         &self,

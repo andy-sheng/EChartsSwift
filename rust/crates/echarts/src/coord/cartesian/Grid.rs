@@ -327,7 +327,7 @@ impl CoordinateSystemMaster for Grid {
         }
     }
 
-    fn convertToPixel(&self, _ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value) -> Option<Value> {
+    fn convertToPixel(&self, _: &GlobalModel, finder: &ParsedModelFinder, value: &Value, _opt: &Value) -> Option<Value> {
         match self._findConvertTarget(finder) {
             (Some(cartesian), _) => {
                 Some(cartesian.dataToPoint(value.as_array().unwrap_or(&[]), false).to_vec().into())
@@ -337,7 +337,7 @@ impl CoordinateSystemMaster for Grid {
         }
     }
 
-    fn convertFromPixel(&self, _ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value) -> Option<Value> {
+    fn convertFromPixel(&self, _: &GlobalModel, finder: &ParsedModelFinder, value: &Value, _opt: &Value) -> Option<Value> {
         match self._findConvertTarget(finder) {
             (Some(cartesian), _) => {
                 let point = [value.at(0).to_number(), value.at(1).to_number()];

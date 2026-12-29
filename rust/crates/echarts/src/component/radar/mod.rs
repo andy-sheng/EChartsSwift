@@ -13,7 +13,7 @@ pub fn install() {
     CoordinateSystemManager::register(
         COORD_SYS_TYPE_RADAR,
         // Radar dimensions is based on the data
-        CoordinateSystemCreator { create: Radar::create, dimensions: &[] },
+        CoordinateSystemCreator { create: Radar::create, dimensions: &[], dimensionTypes: &[] },
     );
     registerClass(ComponentClass {
         type_: COMPONENT_TYPE_RADAR.into(),
