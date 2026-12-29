@@ -34,8 +34,12 @@ let scale = 2.0
 let settleSeconds: [String: Double] = [
     "official-lines-ny": 3, "official-line-race": 0.5, "official-bar-race": 0.5, "official-pie-pattern": 0.3,
     "official-scatter-map-brush": 0.6, "official-graph-force-dynamic": 3, "official-map-bar-morph": 0.1,
-    "official-custom-wind": 12, "official-graphic-stroke-animation": 1.8,
+    "official-custom-wind": 12,
 ]
+
+/// The pictures are without animation, but these examples show nothing then. They are taken while the animation runs, after so
+/// many seconds.
+let movingSeconds: [String: Double] = ["official-graphic-stroke-animation": 2.2]
 
 /// The run loop turns, so timers fire, and the chart gets its frames.
 @MainActor
@@ -70,8 +74,13 @@ func render(_ example: GalleryExample, notes: inout [String]) throws -> CGImage?
         notes += logged
     }
     let source = try ExampleSource(example.readSource())
-    try script.run(source.text, folds: source.folds, chart: chart, isStatic: true)
+    let moving = movingSeconds[example.name]
+    try script.run(source.text, folds: source.folds, chart: chart, isStatic: moving == nil)
     chart.frame()
+    if let moving {
+        wait(moving, chart)
+        return image
+    }
     wait((settleSeconds[example.name] ?? 0.03) + moreSeconds, chart)
     wait(patience, chart, until: { !chart.wantsFrames })
     return image
@@ -80,21 +89,22 @@ func render(_ example: GalleryExample, notes: inout [String]) throws -> CGImage?
 /// The picture that echarts.js draws for the same source.
 @MainActor
 func renderWeb(_ example: GalleryExample, notes: inout [String]) throws -> CGImage? {
-    guard let page = try example.webPage(example.readSource(), isStatic: true, locale: "ZH") else { return nil }
+    let moving = movingSeconds[example.name]
+    guard let page = try example.webPage(example.readSource(), isStatic: moving == nil, locale: "ZH") else { return nil }
     let frame = CGRect(x: 0, y: 0, width: example.width, height: example.height)
     let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
     let web = WKWebView(frame: frame)
     window.contentView = web
     web.loadHTMLString(page, baseURL: nil)
     wait(20, until: { !web.isLoading })
-    wait((settleSeconds[example.name] ?? 0.1) + moreSeconds)
+    wait(moving ?? (settleSeconds[example.name] ?? 0.1) + moreSeconds)
     func ask(_ expression: String) -> Any? {
         var answer: Any?
         web.evaluateJavaScript(expression) { result, _ in answer = result ?? NSNull() }
         wait(20, until: { answer != nil })
         return answer
     }
-    let end = Date(timeIntervalSinceNow: patience)
+    let end = Date(timeIntervalSinceNow: moving == nil ? patience : 0)
     while ask("window.__finished") as? Bool == false, Date() < end { wait(0.05) }
     var image: CGImage?, isDone = false
     web.takeSnapshot(with: nil) { snapshot, _ in
