@@ -8,26 +8,33 @@ upstream TypeScript structure so changes can be compared and synchronized. Struc
 fidelity takes priority over idiomatic Swift refactoring in translated code.
 
 The core is being rewritten in Rust for all platforms, see `docs/ARCHITECTURE.md`. New work on the core goes to
-`rust/`; the Swift core stays as a reference until Rust replaces it.
+`rust/`; the Swift core stays as a reference until Rust replaces it. The steps of its removal are in the section "State of
+the change to Rust" there.
 
 Before changing translated code, read `rust/PORTING.md` (Rust) or `PORTING.md` (Swift). They contain the binding
 translation rules for this repository and take precedence over this summary.
 
 ## Repository map
 
-- `rust/crates`: the Rust core: `jsvalue`, `zrender`, `echarts` and `drawlist`.
+- `rust/crates`: the Rust core: `jsvalue`, `zrender`, `echarts`, `drawlist` and `ffi`, the interface to the hosts.
+- `Sources/ECharts`: the Swift API of the Rust core, with the view for iOS and macOS. `android/`: the Kotlin API.
 - `Sources/ZRenderKit`: faithful port of `upstream/zrender/src`.
 - `Sources/EChartsKit`: faithful port of `upstream/echarts/src`.
 - `Sources/RenderCore`: the hand-written half of a painter that is the same everywhere: draw list, input, frames.
 - `Sources/EChartsApple`: Core Graphics/Core Animation renderer, text, images and the host views of iOS and macOS.
 - `RasterizerPainter/`: independent Git repository and Swift package for the Metal painter.
-- `Sources/EChartsDemoCore`: shared ECharts demo definitions.
+- `assets/examples`: the JavaScript sources of the ECharts examples, which the galleries and `scripts/compare-examples.sh` run.
+- `Sources/GalleryCore`: what the galleries share: the examples, and the JavaScript engine that runs them on the Rust core.
+- `Sources/EChartsDemoCore`: ECharts demos as Swift options, for the tests and tools of the Swift core.
 - `Examples/PainterGallery/Sources/DemoGallery`: macOS ZRender demo gallery.
 - `Examples/PainterGallery/Sources/EChartsDemoGallery`: command-line tool that renders and compares the ECharts demos;
   the capture, scene and validate scripts run it.
-- `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery: all examples on one page, with editable sources.
-- `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit. Shared logic is in `Sources/EChartsDemoCore`.
-- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests`, `Tests/RenderCoreTests` and `Tests/EChartsAppleTests`: unit, parity, and rendering tests.
+- `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery: all examples on one page, with editable sources, drawn by
+  the Rust core.
+- `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit. Shared logic is in `Sources/GalleryCore`.
+- `Tools/GalleryTool`: the same examples without a window: pictures, comparison with echarts.js, times, random edits.
+- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests`, `Tests/RenderCoreTests` and `Tests/EChartsAppleTests`: unit, parity, and rendering tests
+  of the Swift core. `Tests/EChartsTests`: the tests of the Rust core through its Swift API, and of the painter with it.
 - `Oracle`: ECharts/ZRender golden-fixture generator and committed fixtures.
 - `upstream`: pinned, read-only ECharts and ZRender reference checkouts.
 - `scripts`: synchronization, build, and parity-check helpers.
@@ -97,7 +104,14 @@ swift test --filter <TestCaseOrMethod>
 
 A filter that matches nothing also ends with exit code 0, so read how many tests were executed. `EChartsTests`, the tests of
 the Rust core through its Swift API, are skipped with a message until `scripts/build-rust-core.sh` has built the core; run
-that script again after a change in `rust/`.
+that script again after a change in `rust/`. `scripts/test-ios.sh` runs those of the UIKit view in a simulator.
+
+The tests of the core itself, and the comparison of all examples with the real ECharts, element by element:
+
+```bash
+(cd rust && cargo test --workspace && cargo clippy --workspace --all-targets)
+scripts/compare-examples.sh [--sweep pointer|dark|intervals] [<regular expression of the names>]
+```
 
 Useful demo commands:
 
@@ -105,8 +119,9 @@ Useful demo commands:
 swift run --package-path Examples/PainterGallery DemoGallery --list
 swift run --package-path Examples/PainterGallery EChartsDemoGallery --list
 scripts/build-demo-gallery.sh
-scripts/build-echarts-gallery.sh
+scripts/build-echarts-gallery.sh      # the galleries: they also build the Rust core, always optimized
 scripts/build-echarts-gallery-ios.sh
+swift run GalleryTool --list          # what else it does is at the top of Tools/GalleryTool/main.swift
 ```
 
 The demo build scripts default to Debug so incremental development builds only recompile

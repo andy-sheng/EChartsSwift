@@ -647,9 +647,9 @@ An option is a dynamic dictionary, so the compiler does not catch typos, unsuppo
 
 ## Examples and development
 
-[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) contains more than 300 examples. Most are ported from the [official ECharts examples](https://echarts.apache.org/examples/en/index.html) and include the matching JavaScript option. The example apps can also draw each example with echarts.js, to compare.
+[assets/examples](assets/examples) has the JavaScript source of 433 examples. Most are the [official ECharts examples](https://echarts.apache.org/examples/en/index.html). The example apps draw them with [the Rust core](#the-rust-core), and can also draw each one with echarts.js, to compare. [Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) has more than 300 of them as Swift options for `EChartsKit`.
 
-The iOS app and the macOS app list all examples on one page, like the ECharts website. Each example opens with its JavaScript source, which you can edit: the native chart follows a moment after the last key. Build them with `--release`, because a debug build stops at the assertions that an unfinished edit can hit.
+The iOS app and the macOS app list all examples on one page, like the ECharts website. Each example opens with its JavaScript source, which you can edit: the native chart follows a moment after the last key. The scripts also build the Rust core, so they need [Rust](https://rustup.rs).
 
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="The macOS app: all examples on one page, with the chart types in the sidebar">
@@ -691,8 +691,8 @@ These steps are only for developing this project. You do not need them to use th
 The chart core is being rewritten in Rust for every platform: the same options and the same pictures on iOS, macOS
 and Android, with one small player of drawing commands per platform. The design is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the Swift engine above stays the reference until the Rust core replaces
-it. On Android the whole library adds about 1.3 MB (zipped) to a download. Not every chart type is ported yet — the
-list is in `rust/crates/echarts/src/all.rs`.
+it. On Android the whole library adds about 1.3 MB (zipped) to a download. All chart types and components are ported, and
+the example apps already run on it. What it does differently from ECharts is in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
 ### Swift
 

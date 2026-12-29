@@ -149,6 +149,12 @@ function util() {
     record('convertToColorString', [['red', null], [{colorStops: [{color: 'blue'}]}, null], [{colorStops: []}, 'pink'], [null, null]]);
     record('getTooltipMarker', [[{color: 'red'}], [{color: 'a"b', type: 'subItem', extraCssText: 'x:y'}], [{color: ''}],
         [{color: 'red', renderMode: 'richText', markerId: 'm1'}], [{color: 'red', renderMode: 'richText', type: 'subItem'}]]);
+    record('sliderMove', Array.from({length: 600}, () => {
+        const extent = pick([[0, 100], [20, 50], [-10, 10], [1, 101], [0, 0]]);
+        const end = () => pick([random(-20, 120), Math.round(random(-20, 120)), extent[0], extent[1]]);
+        const span = () => pick([null, null, 0, 0.1, 10, 16, 300, random(0, 60)]);
+        return [pick([0, 1, -1, 5, -30, 200, NaN, random(-60, 60)]), [end(), end()], extent, pick(['all', 0, 1]), span(), span()];
+    }), (f, delta, ends, ...rest) => f(delta, ends.slice(), ...rest));
     return result;
 }
 
@@ -344,6 +350,16 @@ function model() {
     result.compressBatches = Array.from({length: 60}, () => {
         const args = [batch(), batch()];
         return [args, inside('compressBatches')(...args)];
+    });
+
+    // The order in which the components of an option are made and updated
+    const components = inside('ComponentModel');
+    const names = components.getAllClassMainTypes();
+    result.topologicalTravel = Array.from({length: 200}, (_, i) => {
+        const targets = i ? Array.from({length: Math.floor(random(0, 12))}, () => pick(names)) : names;
+        const order = [];
+        components.topologicalTravel(targets, names, type => order.push(type));
+        return [[targets], order];
     });
     return result;
 }

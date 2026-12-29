@@ -375,6 +375,50 @@ final class PainterTests: CoreTestCase {
         XCTAssertEqual(segments, [0, 20, 40, 60, 80, 100])
     }
 
+    /// The painter strokes a smooth line with many curves in strips. That is as close to an exact rendering as the stroke of
+    /// a few curves is.
+    func testDenseCurve() throws {
+        func check(
+            _ name: String, scale: Double = 1, alongY: Bool = false, limit: Double = 1.4, _ style: Style = [:]
+        ) throws {
+            func wave(_ count: Int) -> [String: Any] {
+                let points = (0...count).map { i -> [Double] in
+                    let x = Double(i) * 100 / Double(count), y = 60 + 40 * sin(x * 9 * 2 * Double.pi / 100)
+                    return alongY ? [y, 10 + x] : [10 + x, y]
+                }
+                // With a third, the curves have the slope of the wave at the points.
+                return [
+                    "type": "polyline", "shape": ["points": points, "smooth": 1 / 3.0] as [String: Any],
+                    "x": 0.3, "y": 0.7, "scaleX": 0.95,
+                    "style": ["fill": "none", "stroke": "#25a", "lineWidth": 2, "lineJoin": "bevel"].merging(style) { $1 }
+                ]
+            }
+            // 8 x 8 samples for each pixel
+            let large = try render([wave(400)], scale: scale * 8)
+            let width = large.width / 8
+            var truth = [Double](repeating: 0, count: width * large.height / 8)
+            for (i, alpha) in large.alphas.enumerated() {
+                truth[i / large.width / 8 * width + i % large.width / 8] += alpha / 64
+            }
+            func differences(_ count: Int) throws -> (max: Double, sum: Double) {
+                let differences = zip(try render([wave(count)], scale: scale).alphas, truth).map { abs($0 - $1) }
+                return (differences.max()!, differences.reduce(0, +))
+            }
+            let dense = try differences(3000), few = try differences(400)
+            XCTAssertGreaterThan(truth.max()!, 100, name)
+            XCTAssertLessThanOrEqual(dense.max, few.max + 12, name)
+            XCTAssertLessThanOrEqual(dense.sum, few.sum * limit, name)
+        }
+        try check("plain")
+        try check("along y", scale: 2, alongY: true)
+        try check("wide", ["lineWidth": 5, "lineCap": "square"])
+        try check("opacity", ["opacity": 0.5])
+        try check("translucent color", ["stroke": "rgba(20,50,90,0.5)", "lineWidth": 4])
+        try check("shadow", ["shadowColor": "#0a0", "shadowOffsetX": 5, "shadowBlur": 3])
+        // A gradient is clipped to the outline, without strips. This is what Core Graphics makes of so many curves.
+        try check("gradient", limit: 1.5, ["stroke": flatGradient("#25a")])
+    }
+
     /// Text is stroked with the miter limit 2 (`DEFAULT_TSPAN_STYLE`), so an outline reaches at most one line width beyond
     /// the glyphs. With the canvas default of 10, letters like M and W grow spikes.
     func testTextOutlineHasNoSpikes() throws {
@@ -489,6 +533,8 @@ private struct Pixels {
         XCTAssertEqual([width, height], [other.width, other.height])
         return zip(bytes, other.bytes).map { abs(Int($0) - Int($1)) }.max() ?? 0
     }
+
+    var alphas: [Double] { return stride(from: 3, to: bytes.count, by: 4).map { Double(bytes[$0]) } }
 
     var paintedCount: Int {
         return stride(from: 3, to: bytes.count, by: 4).reduce(0) { $0 + (bytes[$1] > 0 ? 1 : 0) }

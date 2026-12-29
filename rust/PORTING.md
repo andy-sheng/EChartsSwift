@@ -64,6 +64,8 @@ The real ECharts is the reference. Never write an expected value by hand.
    recorded with the next frame) and others, see the head of `dump-charts.js`. The maps for the cases are in `Oracle/maps.js`.
    A callback that gets functions, like the `stream` of a projection, is written twice: a cases file exports a function
    `({native}) => cases`, and `native(name, callback)` is `tests/common/natives.rs` in the test.
+   Where upstream ends with an exception, the case has `throws: true`: then this core must not end the app, has to go on
+   painting what is not broken, and has to show the next option. `incomplete.js` has many of them.
 2. `node Oracle/dump-charts.js <name>` runs them in the pinned upstream and writes `tests/fixtures/charts/<name>.jsonl`:
    every element of every frame, and the events. Keep a file below about 3 MB: small data, few frames.
 3. `ONLY=<name>/ SHOW=20 cargo test -p echarts --test charts` compares. `CASES=file.jsonl` reads another file.

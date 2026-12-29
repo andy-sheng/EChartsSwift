@@ -646,9 +646,9 @@ option 是动态字典，编译器不会检查拼写错误、未支持的字段�
 
 ## 示例与开发
 
-[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) 中有 300 多个示例，大部分移植自 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)，并附有对应的 JavaScript 配置。示例应用也可以改用 echarts.js 渲染同一个示例，便于对照。
+[assets/examples](assets/examples) 中有 433 个示例的 JavaScript 源码，大部分是 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)。示例应用用 [Rust 内核](#rust-内核)渲染它们，也可以改用 echarts.js 渲染同一个示例，便于对照。[Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) 中有其中 300 多个示例的 Swift 写法，供 `EChartsKit` 使用。
 
-iOS 和 macOS 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改示例的 JavaScript 源码，停止输入片刻后原生图表随之更新。请用 `--release` 构建：未写完的源码可能触发断言，调试版本会因此中断。
+iOS 和 macOS 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改示例的 JavaScript 源码，停止输入片刻后原生图表随之更新。构建脚本会一并构建 Rust 内核，因此需要安装 [Rust](https://rustup.rs)。
 
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="macOS 应用：一页列出所有示例，侧栏为图表分类">
@@ -689,8 +689,8 @@ scripts/build-demo-gallery.sh
 
 图表内核正在用 Rust 重写，供所有平台共用：同样的 option，在 iOS、macOS 和 Android 上画出同样的图，每个平台只需要
 一个小小的绘图指令播放器。设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；在 Rust 内核完全替代之前，上面的
-Swift 引擎仍是基准实现。在 Android 上整个库只给安装包增加约 1.3 MB（压缩后）。尚未移植全部图表类型，
-已有的列表在 `rust/crates/echarts/src/all.rs`。
+Swift 引擎仍是基准实现。在 Android 上整个库只给安装包增加约 1.3 MB（压缩后）。全部图表类型和组件
+都已移植，示例应用已经运行在它上面。与 ECharts 不同的地方见 [docs/DIFFERENCES.md](docs/DIFFERENCES.md)。
 
 ### Swift
 

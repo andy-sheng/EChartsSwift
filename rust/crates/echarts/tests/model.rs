@@ -3,7 +3,7 @@
 mod common;
 
 use common::{fixture, same};
-use echarts::model::LayoutMode;
+use echarts::model::{topologicalTravel, LayoutMode};
 use echarts::util::layout::{getLayoutRect, mergeLayoutParam};
 use echarts::util::model::{compressBatches, mappingToExists, MappingToExistsMode};
 use jsvalue::Value;
@@ -41,6 +41,12 @@ fn call(name: &str, args: &Value) -> Value {
             all.extend(rect.margin);
             all.into()
         }
+        "topologicalTravel" => {
+            let targets: Vec<jsvalue::Str> = list(a).iter().map(|name| name.to_js_string().into()).collect();
+            let mut order = Vec::new();
+            topologicalTravel(&targets, |name| order.push(Value::Str(name.clone())));
+            order.into()
+        }
         "compressBatches" => compressBatches(&list(a), &list(b)).map(Value::from).to_vec().into(),
         other => panic!("no function {other}"),
     }
@@ -59,6 +65,7 @@ fn withoutUndefined(value: &Value) -> Value {
 
 #[test]
 fn functions() {
+    echarts::installAll();
     let mut errors = Vec::new();
     for (name, cases) in fixture("model").as_object().unwrap().iter() {
         for case in cases.as_array().unwrap() {

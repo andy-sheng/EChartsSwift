@@ -3,6 +3,7 @@
 mod common;
 
 use common::{fixture, same};
+use echarts::component::helper::sliderMove::{sliderMove, SliderHandleIndex};
 use echarts::scale::ScaleTick;
 use echarts::util::date::Date;
 use echarts::util::format::*;
@@ -72,6 +73,15 @@ fn call(name: &str, args: &Value) -> Value {
         "regExpIsValid" => RegExp::new(a.as_str().unwrap(), "").is_ok().into(),
         "numericToNumber" => numericToNumber(a).into(),
         "getLeastCommonMultiple" => getLeastCommonMultiple(a.as_f64(), b.as_f64()).into(),
+        "sliderMove" => {
+            let index = match d.as_f64() {
+                None => SliderHandleIndex::All,
+                Some(index) => SliderHandleIndex::Handle(index as usize),
+            };
+            let mut ends = pair(b);
+            sliderMove(n(a), &mut ends, pair(c), index, args.at(4).as_f64(), args.at(5).as_f64());
+            ends.to_vec().into()
+        }
         "parseDate" => parseDate(a).0.into(),
         "timeFormat" => {
             let locale = echarts::core::locale::getLocale(d.as_str().unwrap());
