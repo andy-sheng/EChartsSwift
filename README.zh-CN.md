@@ -10,6 +10,12 @@
 
 EChartsSwift 是 [Apache ECharts](https://echarts.apache.org/zh/index.html) 的原生 Swift 实现，支持 iOS 和 macOS。它沿用 ECharts 的 option 结构和 API 命名，内置 23 种系列，使用 Core Graphics 和 Core Animation 绘制，不依赖 WebView 或 JavaScript。
 
+<p align="center">
+  <img src="docs/images/gallery-charts.webp" width="100%" alt="EChartsSwift 绘制的 16 个图表，包括堆叠面积图、旭日图、K 线图、关系图、雷达图、桑基图、矩形树图和地图等">
+</p>
+
+以上图表都是 ECharts 官方示例，由 Swift 引擎绘制。
+
 > 本项目是非官方移植，与 Apache 软件基金会没有隶属关系。项目处于实验阶段，尚未支持的功能见[已知限制](#已知限制)。
 
 ## 目录
@@ -631,6 +637,14 @@ option 是动态字典，编译器不会检查拼写错误、未支持的字段�
 [Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) 中有 300 多个示例，大部分移植自 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)，并附有对应的 JavaScript 配置。示例应用也可以改用 echarts.js 渲染同一个示例，便于对照。
 
 iOS 和 macOS 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改示例的 JavaScript 源码，停止输入片刻后原生图表随之更新。请用 `--release` 构建：未写完的源码可能触发断言，调试版本会因此中断。
+
+<p align="center">
+  <img src="docs/images/gallery-mac.webp" width="49%" alt="macOS 应用：一页列出所有示例，侧栏为图表分类">
+  <img src="docs/images/gallery-mac-example.webp" width="49%" alt="macOS 应用：示例源码与图表并排显示，深色模式">
+</p>
+<p align="center">
+  <img src="docs/images/gallery-iphone.webp" width="80%" alt="iOS 应用：示例列表，以及两个带源码的示例页">
+</p>
 
 ```bash
 # 下载锁定版本的 ECharts / ZRender 源码，供测试和对照使用

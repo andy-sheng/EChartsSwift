@@ -10,6 +10,12 @@ English | [简体中文](README.zh-CN.md)
 
 EChartsSwift is a native Swift implementation of [Apache ECharts](https://echarts.apache.org/en/index.html) for iOS and macOS. It keeps the ECharts option structure and API names, includes 23 series types, and draws with Core Graphics and Core Animation. It does not need a WebView or JavaScript.
 
+<p align="center">
+  <img src="docs/images/gallery-charts.webp" width="100%" alt="16 charts drawn by EChartsSwift, among them a stacked area chart, a sunburst, a candlestick chart, a graph, a radar chart, a Sankey diagram, a treemap and maps">
+</p>
+
+All of these charts are official ECharts examples, drawn by the Swift engine.
+
 > This is an unofficial port and is not affiliated with the Apache Software Foundation. The project is experimental. See [Known limitations](#known-limitations) for features that are not supported yet.
 
 ## Contents
@@ -632,6 +638,14 @@ An option is a dynamic dictionary, so the compiler does not catch typos, unsuppo
 [Sources/EChartsDemoCore/Demos](Sources/EChartsDemoCore/Demos) contains more than 300 examples. Most are ported from the [official ECharts examples](https://echarts.apache.org/examples/en/index.html) and include the matching JavaScript option. The example apps can also draw each example with echarts.js, to compare.
 
 The iOS app and the macOS app list all examples on one page, like the ECharts website. Each example opens with its JavaScript source, which you can edit: the native chart follows a moment after the last key. Build them with `--release`, because a debug build stops at the assertions that an unfinished edit can hit.
+
+<p align="center">
+  <img src="docs/images/gallery-mac.webp" width="49%" alt="The macOS app: all examples on one page, with the chart types in the sidebar">
+  <img src="docs/images/gallery-mac-example.webp" width="49%" alt="The macOS app: the source of an example next to its chart, in dark mode">
+</p>
+<p align="center">
+  <img src="docs/images/gallery-iphone.webp" width="80%" alt="The iOS app: the page with all examples, and two examples with their source">
+</p>
 
 ```bash
 # Download the pinned ECharts / ZRender sources used by the tests and comparisons
