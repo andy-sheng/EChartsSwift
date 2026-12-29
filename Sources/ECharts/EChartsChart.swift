@@ -25,8 +25,11 @@ public final class EChartsChart {
     public var onImage: ((CGImage) -> Void)?
 
     /// The chart starts (`true`) or stops (`false`) animating: drive `frame()` once per display frame
-    /// while it is on. `EChartsView` connects its display link here.
-    public var onWantsFrames: ((Bool) -> Void)?
+    /// while it is on. `EChartsView` connects its display link here. A new chart may want frames already; then this is
+    /// called at once.
+    public var onWantsFrames: ((Bool) -> Void)? {
+        didSet { if wantsFrames { onWantsFrames?(true) } }
+    }
 
     /// Shows a CSS cursor name like `"pointer"`. Only mouse platforms need it.
     public var onCursor: ((String) -> Void)?

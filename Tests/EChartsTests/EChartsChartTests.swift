@@ -346,6 +346,21 @@ final class EChartsChartTests: CoreTestCase {
         XCTAssertNotEqual(view.chart?.devicePixelRatio, 3)
     }
 
+    /// A new chart wants frames before its view can listen.
+    func testAViewDrivesItsAnimation() throws {
+        let view = EChartsView(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        defer { view.dispose() }
+        let chart = try XCTUnwrap(view.chart)
+        var option = bars
+        option["animationDuration"] = 100
+        chart.setOption(option)
+        XCTAssertTrue(chart.wantsFrames)
+        let end = Date(timeIntervalSinceNow: 5)
+        while chart.wantsFrames, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        XCTAssertFalse(chart.wantsFrames, "nobody drew the frames")
+        XCTAssertNotNil(view.layer?.contents)
+    }
+
     func testAFunctionOfAnArgumentThatIsCalledTooLateReturnsNothing() throws {
         let before = EChartsPlatform.log
         defer { EChartsPlatform.log = before }
