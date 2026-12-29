@@ -29,6 +29,13 @@ upstream/upstream/
 # Native-vs-web snapshot diff output (transient verification artifacts)
 /out/
 
+# Android: Gradle state, build output, the machine's SDK path, and the Rust core
+# .so files that scripts/build-android-core.sh produces.
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+/android/echarts-android/src/main/jniLibs/
+
 # Local editor / tool state + secrets (never commit)
 .vscode/
 .env
