@@ -6,11 +6,12 @@ use super::SERIES_TYPE_RADAR;
 use crate::coord::radar::{radarOf, Radar};
 use crate::core::StageHandler;
 use crate::model::GlobalModel;
+use crate::util::model::createSimpleOverallStageHandler;
 
 type Point = [f64; 2];
 
 pub fn radarLayoutStageHandler() -> StageHandler {
-    StageHandler::overall(|ecModel, _, _| radarLayout(ecModel))
+    createSimpleOverallStageHandler(SERIES_TYPE_RADAR, |ecModel, _, _| radarLayout(ecModel))
 }
 
 fn radarLayout(ecModel: &GlobalModel) {

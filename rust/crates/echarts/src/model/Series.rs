@@ -1,18 +1,15 @@
 // Ported from echarts/src/model/Series.ts — keep in sync with upstream
 //! A series is a `ComponentModel`, whose members that only series have are in `SeriesState`.
-//!
-//! TODO: `appendData`, and the tasks of
-//! progressive rendering: `getData` always returns the data as the last stage has left it.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::{Rc, Weak};
 
 use jsvalue::{Object, Str, Value};
 
 use super::mixin::{PaletteScope, StyleMapper};
-use super::{hasClass, ComponentModel, GlobalModel};
+use super::{hasClass, ComponentModel, GlobalModel, SeriesModel};
 use crate::coord::{Axis, CoordinateSystem};
+use crate::core::{createTask, Pipeline, Task, TaskContext, TaskDefineParam, TaskProgressParams, TaskResetCallbackReturn};
 use crate::data::helper::sourceManager::SourceManager;
 use crate::data::{SeriesData, Source};
 use crate::util::layout::mergeLayoutParam;
@@ -87,10 +84,6 @@ pub struct SeriesState {
     // CAUTION: Can read from it; but never write to it!
     pub pipelineContext: Cell<PipelineContext>,
 
-    /// The stages that the last update has made dirty and not performed, see `performVisualTasks` (upstream: `_dirty` of
-    /// the tasks in the pipeline of the series)
-    pub(crate) dirtyStages: RefCell<BTreeSet<usize>>,
-
     // legend visual provider to the legend component
     pub legendVisualProvider: RefCell<Option<Rc<LegendVisualProvider>>>,
 
@@ -104,12 +97,20 @@ pub struct SeriesState {
     /// key -> raw index, or -1
     _selectedDataIndicesMap: RefCell<Object>,
 
+    // @readonly
+    dataTask: OnceCell<Rc<Task>>,
+    /// upstream: `scheduler.getPipeline(series.uid)`
+    pub pipeline: RefCell<Weak<Pipeline>>,
+
     // upstream: `inner(series)`
     data: RefCell<Option<Rc<SeriesData>>>,
     dataBeforeProcessed: RefCell<Option<Rc<SeriesData>>>,
-    /// `restoreData` ran: the next `getData` starts over from `dataBeforeProcessed` (upstream: the dirty
-    /// flag of the data task)
-    dataDirty: Cell<bool>,
+}
+
+impl SeriesState {
+    pub fn dataTask(&self) -> &Rc<Task> {
+        self.dataTask.get().expect("a series has a data task")
+    }
 }
 
 fn getSelectionKey(data: &SeriesData, dataIndex: usize) -> Str {
@@ -125,6 +126,14 @@ impl ComponentModel {
     }
 
     pub(super) fn seriesInit(self: &Rc<Self>, ecModel: &Rc<GlobalModel>) {
+        let dataTask = createTask(TaskDefineParam {
+            count: Some(Box::new(dataTaskCount)),
+            reset: Some(Box::new(dataTaskReset)),
+            ..Default::default()
+        });
+        dataTask.context.replace(TaskContext { model: Rc::downgrade(self), ..Default::default() });
+        let _ = self.series.dataTask.set(dataTask);
+
         self.hooks.mergeDefaultAndTheme(self, ecModel);
 
         let sourceManager = self.sourceManager.get_or_init(|| Rc::new(SourceManager::new(self)));
@@ -143,6 +152,11 @@ impl ComponentModel {
             data.initData(&Value::Undefined, Vec::new(), None);
             Rc::new(data)
         });
+        wrapData(&data, self);
+        let dataTask = self.series.dataTask();
+        dataTask.dirty();
+        dataTask.context.borrow_mut().data = Some(data.clone());
+
         self.series.dataBeforeProcessed.replace(Some(data.clone()));
         autoSeriesName(self);
         self._initSelectedMapFromData(&data);
@@ -181,19 +195,30 @@ impl ComponentModel {
         self._initData(ecModel);
     }
 
+    /// Append data to list
+    pub fn appendData(&self, data: &Value) {
+        // FIXME ???
+        // (1) If data from dataset, forbidden append.
+        // (2) support append data of dataset.
+        self.getRawData().appendData(data);
+    }
+
     /// Consider some method like `filter`, `map` need make new data,
     /// We should make sure that `seriesModel.getData()` get correct
-    /// data in the stream procedure.
+    /// data in the stream procedure. So we fetch data from upstream
+    /// each time `task.perform` called.
     ///
     /// (Before the first update there is only the raw data.)
     pub fn getData(&self) -> Rc<SeriesData> {
-        // A restore marked the data dirty; start over from the raw data (upstream: `dataTaskReset`).
-        if self.series.dataDirty.replace(false) {
-            let data = self.getRawData().cloneShallow();
-            self.series.data.replace(Some(data.clone()));
-            return data;
-        }
-        self.series.data.borrow().clone().unwrap_or_else(|| self.getRawData())
+        let data = match getCurrentTask(self) {
+            Some(task) => task.data(),
+            // When series is not alive (that may happen when click toolbox
+            // restore or setOption with not merge mode), series data may
+            // be still need to judge animation or something when graphic
+            // elements want to know whether fade out.
+            None => self.series.data.borrow().clone(),
+        };
+        data.unwrap_or_else(|| self.getRawData())
     }
 
     /// upstream: `getData(dataType)`
@@ -217,7 +242,23 @@ impl ComponentModel {
     }
 
     pub fn setData(&self, data: Rc<SeriesData>) {
-        self.series.dataDirty.set(false);
+        if let Some(task) = getCurrentTask(self) {
+            let isDataTask = self.series.dataTask.get().is_some_and(|dataTask| Rc::ptr_eq(dataTask, &task));
+            let mut context = task.context.borrow_mut();
+            // Consider case: filter, data sample.
+            context.outputData = Some(data.clone());
+            // Caution: setData should update context.data,
+            // Because getData may be called multiply in a
+            // single stage and expect to get the data just
+            // set. (For example, AxisProxy, x y both call
+            // getData and setDate sequentially).
+            // So the context.data should be fetched from
+            // upstream each time when a stage starts to be
+            // performed.
+            if !isDataTask {
+                context.data = Some(data.clone());
+            }
+        }
         self.series.data.replace(Some(data));
     }
 
@@ -321,10 +362,8 @@ impl ComponentModel {
     }
 
     pub(super) fn seriesRestoreData(&self) {
-        // Lazy like upstream's `dataTask.dirty()`: the clone from the raw data happens on the next `getData`
-        // (see there), so that a restore directly followed by an option merge does not clone the old data —
-        // a linked struct (`data.tree()`/`data.graph()`) would otherwise point at that discarded clone.
-        self.series.dataDirty.set(true);
+        // See `dataTaskReset`.
+        self.series.dataTask().dirty();
     }
 
     /// @param scope By default the series
@@ -486,4 +525,45 @@ fn getSeriesAutoName(seriesModel: &ComponentModel) -> String {
     let displayName = |dataDim: &Str| data.getDimensionInfo(dataDim)?.displayName.clone().filter(|name| !name.is_empty());
     let nameArr: Vec<Str> = data.mapDimensionsAll("seriesName").iter().filter_map(displayName).collect();
     nameArr.iter().map(|name| &**name).collect::<Vec<_>>().join(" ")
+}
+
+fn dataTaskCount(task: &Rc<Task>) -> usize {
+    task.model().map_or(0, |seriesModel| seriesModel.getRawData().count())
+}
+
+fn dataTaskReset(task: &Rc<Task>) -> TaskResetCallbackReturn {
+    if let Some(seriesModel) = task.model() {
+        seriesModel.setData(seriesModel.getRawData().cloneShallow());
+    }
+    TaskResetCallbackReturn { forceFirstProgress: false, progress: vec![Rc::new(dataTaskProgress)] }
+}
+
+fn dataTaskProgress(task: &Rc<Task>, param: &TaskProgressParams) {
+    // Avoid repead cloneShallow when data just created in reset.
+    let outputData = task.context.borrow().outputData.clone();
+    if let (Some(outputData), Some(seriesModel)) = (outputData, task.model()) {
+        if param.end > outputData.count() {
+            seriesModel.getRawData().cloneShallowTo(&outputData);
+        }
+    }
+}
+
+// TODO refactor
+fn wrapData(data: &SeriesData, seriesModel: &Rc<SeriesModel>) {
+    let seriesModel = Rc::downgrade(seriesModel);
+    data.onDataChange(move |newList| {
+        if let Some(task) = seriesModel.upgrade().and_then(|seriesModel| getCurrentTask(&seriesModel)) {
+            // Consider case: filter, selectRange
+            task.setOutputEnd(newList.count());
+        }
+    });
+}
+
+/// (The current task is never an overall task, which has no pipeline, but its stub.)
+fn getCurrentTask(seriesModel: &SeriesModel) -> Option<Rc<Task>> {
+    // When pipline finished, the currrentTask keep the last
+    // task (renderTask).
+    let pipeline = seriesModel.series.pipeline.borrow().upgrade()?;
+    let task = pipeline.currentTask.borrow().clone();
+    task
 }

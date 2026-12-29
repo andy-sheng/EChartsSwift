@@ -20,12 +20,11 @@ use crate::coord::scaleRawExtentInfo::registerAxisContainShapeHandler;
 use crate::coord::Axis;
 use crate::core::StageHandler;
 use crate::model::{GlobalModel, SeriesModel};
+use crate::util::model::createSimpleOverallStageHandler;
 use crate::util::number::parsePercent;
 
-/// upstream: `createSimpleOverallStageHandler(SERIES_TYPE_BOXPLOT, boxplotLayout)`
-/// (the `seriesType` of an overall stage handler only narrows the dirty check)
 pub fn boxplotLayoutStageHandler() -> StageHandler {
-    StageHandler::overall(|ecModel, _, _| boxplotLayout(ecModel))
+    createSimpleOverallStageHandler(SERIES_TYPE_BOXPLOT, |ecModel, _, _| boxplotLayout(ecModel))
 }
 
 fn boxplotLayout(ecModel: &Rc<GlobalModel>) {

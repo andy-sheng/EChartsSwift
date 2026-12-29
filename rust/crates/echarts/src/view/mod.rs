@@ -8,7 +8,10 @@ use jsvalue::{Str, Value};
 use zrender::graphic::Group;
 use zrender::El;
 
-use crate::core::Api;
+use crate::chart::helper::createRenderPlanner::createRenderPlanner;
+use crate::core::{
+    createTask, Api, StageHandlerPlan, Task, TaskContext, TaskDefineParam, TaskProgressParams, TaskResetCallbackReturn,
+};
 use crate::data::SeriesData;
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
 use crate::util::graphic::traverseElements;
@@ -16,9 +19,15 @@ use crate::util::innerStore::Inner;
 use crate::util::model::queryDataIndex;
 use crate::util::states::{enterEmphasis, getHighlightDigit, isHighDownDispatcher, leaveEmphasis};
 
+/// The method of a chart that an update calls. upstream: `ChartView.markUpdateMethod`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChartMethod {
+    #[default]
+    Render,
+    UpdateView,
+}
+
 /// The methods of a chart or a component. The object that has them keeps the elements it reuses.
-///
-/// TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`)
 #[allow(unused_variables)]
 pub trait ViewHooks {
     fn init(&self, this: &Rc<View>, ecModel: &Rc<GlobalModel>, api: &Api) {}
@@ -70,10 +79,33 @@ pub trait ViewHooks {
     /// upstream: `ChartComponentRoamHostView['__updateOnOwnRoam']`, only on views that have it
     fn __updateOnOwnRoam(&self, this: &Rc<View>, payload: &Value, model: &Rc<ComponentModel>, api: &Api) {}
 
-    /// Whether upstream's view has `incrementalPrepareRender` and `incrementalRender`, and this one does in `render` what
-    /// they do if the series has `pipelineContext.progressiveRender`.
+    /// Whether this view has the next two methods.
     fn hasIncrementalRender(&self) -> bool {
         false
+    }
+
+    /// Rendering preparation in progressive mode.
+    /// Implement it if needed.
+    fn incrementalPrepareRender(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value,
+    ) {
+    }
+
+    /// Render in progressive mode.
+    /// Implement it if needed.
+    /// @param params See taskParams in `core/task.rs`
+    fn incrementalRender(
+        &self, params: &TaskProgressParams, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>,
+        api: &Api, payload: &Value,
+    ) {
+    }
+
+    /// Traverse the new rendered elements.
+    ///
+    /// It will traverse the new added element in progressive rendering.
+    /// And traverse all in normal rendering.
+    fn eachRendered(&self, this: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        this.superEachRendered(cb);
     }
 
     /// The other methods that an action can call, see `ActionInfo::update`: `manuallyShowTip`, `updateAxisPointer`, …
@@ -131,6 +163,8 @@ pub struct View {
     pub uid: Str,
     pub isChart: bool,
     pub group: El,
+    /// Only of a chart
+    renderTask: Option<Rc<Task>>,
 
     // ----------------------
     // Injectable properties
@@ -147,11 +181,20 @@ thread_local!(static NEXT_UID: Cell<u32> = const { Cell::new(0) });
 impl View {
     pub fn new(hooks: Box<dyn ViewHooks>, isChart: bool) -> Rc<View> {
         let uid = NEXT_UID.replace(NEXT_UID.get() + 1);
-        Rc::new(View {
+        Rc::new_cyclic(|this: &Weak<View>| View {
             hooks,
             uid: format!("{}_{uid}", if isChart { "viewChart" } else { "viewComponent" }).into(),
             isChart,
             group: Group::new(),
+            renderTask: isChart.then(|| {
+                let renderTask = createTask(TaskDefineParam {
+                    plan: Some(Box::new(renderTaskPlan)),
+                    reset: Some(Box::new(renderTaskReset)),
+                    ..Default::default()
+                });
+                renderTask.context.replace(TaskContext { view: this.clone(), ..Default::default() });
+                renderTask
+            }),
             __alive: Cell::new(false),
             __model: RefCell::default(),
             __id: RefCell::default(),
@@ -167,6 +210,10 @@ impl View {
         self.__model.borrow().upgrade()
     }
 
+    pub fn renderTask(&self) -> &Rc<Task> {
+        self.renderTask.as_ref().expect("a chart has a render task")
+    }
+
     pub fn superHighlight(&self, seriesModel: &SeriesModel, payload: &Value) {
         toggleHighlight(&seriesModel.getDataOf(payload.get("dataType").as_str()), payload, true);
     }
@@ -177,6 +224,10 @@ impl View {
 
     /// Traverse the new rendered elements.
     pub fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        self.hooks.eachRendered(self, cb);
+    }
+
+    pub fn superEachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
         if self.isChart {
             traverseElements(&self.group, cb);
         } else {
@@ -210,6 +261,68 @@ fn toggleHighlight(data: &SeriesData, payload: &Value, emphasis: bool) {
     } else {
         data.eachItemGraphicEl(|el, _| elSetState(el, emphasis, highlightDigit));
     }
+}
+
+thread_local!(static renderPlanner: StageHandlerPlan = createRenderPlanner());
+
+fn renderTaskPlan(task: &Rc<Task>) -> bool {
+    task.model().is_some_and(|model| renderPlanner.with(StageHandlerPlan::clone)(&model))
+}
+
+/// Calls back with what the methods of the view need.
+fn withRenderContext(
+    task: &Task, cb: impl FnOnce(&Rc<View>, &Rc<SeriesModel>, &Rc<GlobalModel>, &Api, &Value),
+) {
+    let context = task.context.borrow().clone();
+    if let (Some(view), Some(model), Some(ecModel), Some(api)) =
+        (context.view.upgrade(), context.model.upgrade(), context.ecModel.upgrade(), &context.api)
+    {
+        cb(&view, &model, &ecModel, api, &context.payload);
+    }
+}
+
+fn renderTaskReset(task: &Rc<Task>) -> TaskResetCallbackReturn {
+    // FIXME: remove updateView updateVisual
+    let progressiveRender = task.model().is_some_and(|model| model.series.pipelineContext.get().progressiveRender);
+    let updateMethod = task.context.borrow().updateMethod;
+
+    if progressiveRender {
+        withRenderContext(task, |view, model, ecModel, api, payload| {
+            view.hooks.incrementalPrepareRender(view, model, ecModel, api, payload);
+        });
+        return TaskResetCallbackReturn { forceFirstProgress: false, progress: vec![Rc::new(progressIncrementalRender)] };
+    }
+
+    match updateMethod {
+        ChartMethod::UpdateView => {
+            withRenderContext(task, |view, model, ecModel, api, payload| {
+                view.hooks.updateView(view, model, ecModel, api, payload);
+            });
+            TaskResetCallbackReturn::default()
+        }
+        // `appendData` is also supported when data amount
+        // is less than progressive threshold.
+        //
+        // Put view.render in `progress` to support appendData. But in this case
+        // view.render should not be called in reset, otherwise it will be called
+        // twise. Use `forceFirstProgress` to make sure that view.render is called
+        // in any cases.
+        ChartMethod::Render => {
+            TaskResetCallbackReturn { forceFirstProgress: true, progress: vec![Rc::new(progressRender)] }
+        }
+    }
+}
+
+fn progressIncrementalRender(task: &Rc<Task>, params: &TaskProgressParams) {
+    withRenderContext(task, |view, model, ecModel, api, payload| {
+        view.hooks.incrementalRender(params, view, model, ecModel, api, payload);
+    });
+}
+
+fn progressRender(task: &Rc<Task>, _: &TaskProgressParams) {
+    withRenderContext(task, |view, model, ecModel, api, payload| {
+        view.hooks.render(view, model, ecModel, api, payload);
+    });
 }
 
 // ------------------------------------------------------------------ The classes, by the type of the model

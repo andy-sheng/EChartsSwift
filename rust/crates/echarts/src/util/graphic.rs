@@ -23,6 +23,10 @@ pub use crate::animation::basicTransition::{
 };
 use crate::model::{ComponentModel, Model};
 
+pub const HOVER_LAYER_NO: f64 = 0.0;
+pub const HOVER_LAYER_FROM_THRESHOLD: f64 = 1.0;
+pub const HOVER_LAYER_FOR_INCREMENTAL: f64 = 2.0;
+
 /// upstream: the constructor of a shape
 pub type ShapeClass = Rc<dyn Fn() -> El>;
 
@@ -453,6 +457,23 @@ pub fn traverseElements(el: &El, cb: &mut dyn FnMut(&El) -> bool) {
     if !stopped {
         el.traverse(cb);
     }
+}
+
+/// What has been rendered in this frame of a progressive rendering, or everything.
+///
+/// upstream: `traverseElements(this._progressiveEls || this.group, cb)`
+pub fn traverseRenderedElements(progressiveEls: &RefCell<Option<Vec<El>>>, group: &El, cb: &mut dyn FnMut(&El) -> bool) {
+    let progressiveEls = progressiveEls.borrow().clone();
+    match progressiveEls {
+        Some(els) => els.iter().for_each(|el| traverseElements(el, cb)),
+        None => traverseElements(group, cb),
+    }
+}
+
+/// upstream: `updateIncrementalAndHover` and the like, which the views have on their own
+pub fn setIncrementalAndHoverLayer(el: &El, incrementalId: u32) {
+    el.incremental.set(incrementalId);
+    el.ensureState("emphasis", |state| state.set("hoverLayer", HOVER_LAYER_FOR_INCREMENTAL));
 }
 
 /// After a boundingRect applying a `transform`, whether to be still parallel screen X and Y.

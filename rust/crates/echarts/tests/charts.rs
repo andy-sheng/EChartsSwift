@@ -451,6 +451,8 @@ fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Resul
     }
     let own = |yes: bool| if yes { Value::Num(1.0) } else { Value::Null };
     check("silent", own(el.silent.get()), expected.get("silent"))?;
+    let incremental = Some(el.incremental.get() as f64).filter(|id| *id != 0.0);
+    check("incremental", incremental.into(), expected.get("incremental"))?;
     let list = |values: Vec<Value>| if values.is_empty() { Value::Null } else { values.into() };
     let states = el.currentStates.borrow().iter().cloned().map(Value::from).collect::<Vec<_>>();
     check("states", list(states), expected.get("states"))?;
@@ -516,7 +518,9 @@ fn installToolboxHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<
 
 fn run(case: &Value) -> Result<(), String> {
     let now = Rc::new(Cell::new(1_000_000.0));
-    let clock = now.clone();
+    // How far each reading of the time moves it, and by how much it has been moved since the last step of the case
+    let (tick, ahead) = (Rc::new(Cell::new(0.0)), Rc::new(Cell::new(0.0)));
+    let (clock, clockTick, clockAhead) = (now.clone(), tick.clone(), ahead.clone());
     // The generator of `dump-charts.js`
     let seed = Cell::new(1_u64);
     let random = move || {
@@ -527,7 +531,7 @@ fn run(case: &Value) -> Result<(), String> {
     let timers: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
     let (scheduled, cancelled, scheduleClock) = (timers.clone(), timers.clone(), now.clone());
     platform::setPlatformAPI(|p| {
-        p.getTime = Rc::new(move || clock.get());
+        p.getTime = Rc::new(move || clock.get() + clockAhead.replace(clockAhead.get() + clockTick.get()));
         p.random = Rc::new(random);
         p.scheduleTimer = Rc::new(move |id, delay| scheduled.borrow_mut().push((scheduleClock.get() + delay, id)));
         p.cancelTimer = Rc::new(move |id| cancelled.borrow_mut().retain(|timer| timer.1 != id));
@@ -548,12 +552,16 @@ fn run(case: &Value) -> Result<(), String> {
         "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
         "timelinechanged", "timelineplaychanged", "axisbreakchanged",
         "geoselectchanged", "geoselected", "geounselected", "georoam",
-    ] {
+    ]
+    .into_iter()
+    .chain(case.get("events").as_array().unwrap_or_default().iter().filter_map(Value::as_str))
+    {
+        let name = event.to_string();
         let events = events.clone();
         chart.on(event, Value::Undefined, move |params| {
             let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
             about.remove("data");
-            for key in eventKeys(event) {
+            for key in eventKeys(&name) {
                 let mut value = params.get(key).clone();
                 // The number in the id of a sender counts the objects that have been created.
                 for item in value.array_mut().into_iter().flatten().filter_map(Value::object_mut) {
@@ -564,7 +572,7 @@ fn run(case: &Value) -> Result<(), String> {
                 }
                 about.set(*key, value);
             }
-            events.borrow_mut().push(vec![event.into(), Value::from(about)].into());
+            events.borrow_mut().push(vec![Value::str(&name), Value::from(about)].into());
         });
     }
 
@@ -621,6 +629,7 @@ fn run(case: &Value) -> Result<(), String> {
 
     let mut frames = case.get("frames").as_array().unwrap().iter();
     for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
+        ahead.set(0.0);
         match step.at(0).as_str().unwrap() {
             "setOption" | "dispatchAction" => takeStep(step),
             "resize" => {
@@ -648,6 +657,8 @@ fn run(case: &Value) -> Result<(), String> {
                 let event = ZRRawEvent { zrX: step.at(1).to_number(), zrY: step.at(2).to_number(), ..Default::default() };
                 zr.handler.pinch(&event, step.at(3).to_number());
             }
+            "appendData" => chart.appendData(&option(step.at(1), &callbacks)),
+            "clock" => tick.set(step.at(1).to_number()),
             "timers" => {
                 let end = now.get() + step.at(1).to_number();
                 loop {

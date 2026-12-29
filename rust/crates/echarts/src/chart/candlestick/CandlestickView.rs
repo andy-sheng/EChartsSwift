@@ -1,7 +1,4 @@
 // Ported from echarts/src/chart/candlestick/CandlestickView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`, `eachRendered`,
-//! `_incrementalRenderNormal`, `_incrementalRenderLarge`, `_progressiveEls`)
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,9 +13,11 @@ use super::candlestickVisual::{getBorderColor, getColor};
 use crate::animation::basicTransition::{initProps, saveOldStyle, updateProps};
 use crate::chart::helper::createClipPathFromCoordSys::{createClipPath, updateClipPath, ShapeClipKind};
 use crate::chart::helper::whiskerBoxCommon::{getWhiskerBoxesLayout, resolveNormalBoxClipping};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::data::{DiffOp, SeriesData};
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
+use crate::util::graphic::traverseRenderedElements;
+use crate::util::model::getIncrementalId;
 use crate::util::states::{setStatesStylesFromModel, toggleHoverEmphasis};
 use crate::view::{View, ViewHooks};
 
@@ -29,12 +28,16 @@ pub struct CandlestickView {
     _isLargeDraw: Cell<Option<bool>>,
 
     _data: RefCell<Option<Rc<SeriesData>>>,
+
+    _progressiveEls: RefCell<Option<Vec<El>>>,
 }
 
 impl ViewHooks for CandlestickView {
     fn render(&self, this: &Rc<View>, seriesModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
         // If there is clipPath created in large mode. Remove it.
         this.group.removeClipPath();
+        // Clear previously rendered progressive elements.
+        self._progressiveEls.replace(None);
 
         self._updateDrawMode(this, seriesModel);
 
@@ -43,6 +46,33 @@ impl ViewHooks for CandlestickView {
         } else {
             self._renderNormal(this, seriesModel);
         }
+    }
+
+    fn hasIncrementalRender(&self) -> bool {
+        true
+    }
+
+    fn incrementalPrepareRender(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value,
+    ) {
+        self._clear(this);
+        self._updateDrawMode(this, seriesModel);
+    }
+
+    fn incrementalRender(
+        &self, params: &TaskProgressParams, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api,
+        _: &Value,
+    ) {
+        let progressiveEls = if self._isLargeDraw.get() == Some(true) {
+            createLarge(seriesModel, &this.group, true)
+        } else {
+            self._incrementalRenderNormal(params, this, seriesModel)
+        };
+        self._progressiveEls.replace(Some(progressiveEls));
+    }
+
+    fn eachRendered(&self, this: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self._progressiveEls, &this.group, cb);
     }
 
     fn remove(&self, this: &Rc<View>, _: &Rc<GlobalModel>, _: &Api) {
@@ -170,7 +200,7 @@ impl CandlestickView {
     fn _renderLarge(&self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>) {
         self._clear(this);
 
-        createLarge(seriesModel, &this.group);
+        createLarge(seriesModel, &this.group, false);
 
         let clipPath = if seriesModel.getIgnoreParent("clip").truthy() {
             createClipPath(seriesModel.coordinateSystem().as_ref(), false, seriesModel, None, None)
@@ -178,6 +208,29 @@ impl CandlestickView {
             None
         };
         updateClipPath(clipPath.is_some(), &this.group, clipPath.as_ref());
+    }
+
+    /// @return `_progressiveEls`
+    fn _incrementalRenderNormal(
+        &self, params: &TaskProgressParams, this: &Rc<View>, seriesModel: &Rc<SeriesModel>,
+    ) -> Vec<El> {
+        let data = seriesModel.getData();
+        let isSimpleBox = data.getLayout("isSimpleBox").truthy();
+
+        let transPointDim = getTransPointDimension(seriesModel);
+
+        let mut progressiveEls = Vec::new();
+        while let Some(dataIndex) = params.next() {
+            let itemLayout = data.getItemLayout(dataIndex);
+            let el = createNormalBox(&itemLayout, transPointDim, false);
+            setBoxCommon(&el, &data, dataIndex, isSimpleBox);
+
+            el.incremental.set(getIncrementalId(seriesModel, None));
+            this.group.add(&el);
+
+            progressiveEls.push(el);
+        }
+        progressiveEls
     }
 
     fn _clear(&self, this: &Rc<View>) {
@@ -320,7 +373,8 @@ zrender::shape! {
     }
 }
 
-fn createLarge(seriesModel: &Rc<SeriesModel>, group: &El) {
+/// @return The new elements, for `_progressiveEls`
+fn createLarge(seriesModel: &Rc<SeriesModel>, group: &El, incremental: bool) -> Vec<El> {
     let data = seriesModel.getData();
     let largePoints: FlatPoints = data.getLayout("largePoints").native().unwrap_or_default();
 
@@ -337,6 +391,12 @@ fn createLarge(seriesModel: &Rc<SeriesModel>, group: &El) {
     setLargeStyle(1.0, &elP, seriesModel);
     setLargeStyle(-1.0, &elN, seriesModel);
     setLargeStyle(0.0, &elDoji, seriesModel);
+
+    let els = vec![elP, elN, elDoji];
+    if incremental {
+        els.iter().for_each(|el| el.incremental.set(getIncrementalId(seriesModel, None)));
+    }
+    els
 }
 
 fn setLargeStyle(sign: f64, el: &El, seriesModel: &SeriesModel) {

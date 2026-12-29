@@ -1,6 +1,6 @@
 // Ported from echarts/src/chart/lines/LinesSeries.ts — keep in sync with upstream
 //!
-//! TODO: `appendData`, `preventIncremental` (progressive rendering)
+//! TODO: `appendData`
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -240,6 +240,10 @@ impl ComponentHooks for LinesSeriesModel {
             value,
             ..Default::default()
         }))
+    }
+
+    fn preventIncremental(&self, this: &ComponentModel) -> bool {
+        this.get(["effect", "show"]).truthy()
     }
 
     fn getProgressive(&self, this: &ComponentModel) -> f64 {

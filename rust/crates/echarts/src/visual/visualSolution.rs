@@ -8,6 +8,7 @@ use jsvalue::{Object, Str, Value};
 
 use super::helper::{getItemVisualFromData, setItemVisualFromData};
 use super::VisualMapping::{isValidType, prepareVisualTypes, VisualMapping, VisualMappingOption};
+use crate::core::StageHandlerProgressExecutor;
 use crate::data::SeriesData;
 
 /// The mappings of one state, `{[visualType]: VisualMapping}` with the hidden `__alphaForOpacity`
@@ -155,24 +156,21 @@ pub fn applyVisual(
     }
 }
 
-/// upstream returns a `StageHandlerProgressExecutor`; here the returned closure
-/// does what one progress call over the whole data does.
-///
 /// @param getValueState param: valueOrIndex, return: state.
 /// @param dim dimension or dimension index.
 pub fn incrementalApplyVisual(
     stateList: &[&str], visualMappings: VisualMappingCollection, getValueState: Rc<dyn Fn(&Value) -> Str>,
     dim: Option<usize>,
-) -> impl Fn(&SeriesData) {
+) -> StageHandlerProgressExecutor {
     let visualTypesMap = prepareVisualTypesMap(stateList, &visualMappings);
-    move |data| {
+    StageHandlerProgressExecutor::progress(move |params, data| {
         let store = data.getStore();
-        for dataIndex in 0..data.count() {
+        while let Some(dataIndex) = params.next() {
             let value = match dim {
                 Some(dimIndex) => store.getValue(dimIndex, dataIndex),
                 None => (dataIndex as f64).into(),
             };
             applyToItem(&visualMappings, &visualTypesMap, data, dataIndex, &value, &*getValueState);
         }
-    }
+    })
 }

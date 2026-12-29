@@ -10,6 +10,7 @@ use crate::core::{Api, StageHandler};
 use crate::data::SeriesData;
 use crate::model::{GlobalModel, SeriesModel};
 use crate::util::layout::{getLayoutRect, getRefContainer};
+use crate::util::model::createSimpleOverallStageHandler;
 use crate::util::number::{linearMap, parsePercent};
 
 fn getSortedIndices(data: &SeriesData, sort: &Value) -> Vec<usize> {
@@ -207,7 +208,7 @@ fn labelLayout(data: &SeriesData) {
 }
 
 pub fn funnelLayoutStageHandler() -> StageHandler {
-    StageHandler::overall(|ecModel, api, _| funnelLayout(ecModel, api))
+    createSimpleOverallStageHandler(SERIES_TYPE_FUNNEL, |ecModel, api, _| funnelLayout(ecModel, api))
 }
 
 fn funnelLayout(ecModel: &Rc<GlobalModel>, api: &Api) {

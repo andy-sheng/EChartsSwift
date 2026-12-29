@@ -1,23 +1,20 @@
 // Ported from echarts/src/chart/helper/LargeLineDraw.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`), and with it
-//! `_newAdded`, `__startIndex`, `incremental`, the draw cursor `_off`, `notClear` and `reset`/`beforeBrush`. Only then a
-//! line that is hovered has data for its tooltip: the handler of `mousemove` sets `hoverDataIdx + __startIndex` as the
-//! `dataIndex` (if `hoverDataIdx > 0`). Without a start index that is NaN, which has no data.
 
 // TODO Batch by color
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use jsvalue::Value;
 use zrender::contain::{line as lineContain, quadratic as quadraticContain};
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
 use zrender::core::{BoundingRect, PathProxy};
-use zrender::graphic::shape::{shape, BuildOptions, FlatPoints};
+use zrender::graphic::shape::{shape, BuildOptions, FlatPoints, ShapeField};
 use zrender::graphic::{Group, Path};
 use zrender::{El, ElementHooks};
 
-use super::ILineDraw;
+use super::{DrawCursor, ILineDraw};
+use crate::core::TaskProgressParams;
 use crate::data::SeriesData;
 use crate::util::innerStore::getECData;
 
@@ -26,6 +23,7 @@ shape! {
         polyline: bool = false,
         curveness: f64 = 0.0,
         segs: FlatPoints = FlatPoints::default(),
+        _off: DrawCursor = DrawCursor::default(),
     }
     {
         // upstream: `getDefaultStyle`, `tokens.color.neutral99` is the black of all stroked shapes
@@ -33,9 +31,9 @@ shape! {
             true
         }
 
-        fn buildPath(&self, ctx: &mut PathProxy, _: &BuildOptions) {
+        fn buildPath(&self, ctx: &mut PathProxy, options: &BuildOptions) {
             let curveness = self.curveness;
-            let mut segs = self.segs.iter().copied();
+            let mut segs = self.segs.iter().copied().skip(self._off.get());
             // A missing number is `undefined` in upstream.
             let mut next = move || segs.next();
 
@@ -63,6 +61,7 @@ shape! {
                     }
                 }
             }
+            self._off.moveTo(self.segs.len(), options);
         }
     }
 }
@@ -115,15 +114,38 @@ fn findDataIndex(el: &El, x: f64, y: f64) -> Option<usize> {
     None
 }
 
+/// upstream: these members of `LargeLinesPath`
+#[derive(Default)]
+struct LargeLinesState {
+    __startIndex: Cell<Option<usize>>,
+    hoverDataIdx: Cell<Option<usize>>,
+}
+
 /// The methods that `LargeLinesPath` overrides
 struct LargeLinesPathHooks;
 
 impl ElementHooks for LargeLinesPathHooks {
+    fn beforeBrush(&self, el: &El, contentRetained: bool) {
+        if !contentRetained {
+            if let Some(shape) = el.shape::<LargeLinesPathShape>() {
+                shape._off.reset(el);
+            }
+        }
+    }
+
+    fn afterBrush(&self, el: &El) {
+        // upstream: at the end of `buildPath`
+        el.notClear.set(el.incremental.get() != 0);
+    }
+
     fn contain(&self, el: &El, x: f64, y: f64) -> Option<bool> {
         let [x, y] = el.tf().transformCoordToLocal(x, y);
         let rect = el.getBoundingRect();
 
-        Some(rect.contain(x, y) && findDataIndex(el, x, y).is_some())
+        // Cache found data index.
+        let dataIdx = if rect.contain(x, y) { findDataIndex(el, x, y) } else { None };
+        el.inner::<LargeLinesState>().hoverDataIdx.set(dataIdx);
+        Some(dataIdx.is_some())
     }
 
     fn getBoundingRect(&self, el: &El) -> Option<BoundingRect> {
@@ -150,11 +172,12 @@ impl ElementHooks for LargeLinesPathHooks {
 
 pub struct LargeLineDraw {
     pub group: El,
+    _newAdded: RefCell<Vec<El>>,
 }
 
 impl Default for LargeLineDraw {
     fn default() -> LargeLineDraw {
-        LargeLineDraw { group: Group::new() }
+        LargeLineDraw { group: Group::new(), _newAdded: RefCell::default() }
     }
 }
 
@@ -164,6 +187,7 @@ impl LargeLineDraw {
         *lineEl.cursor.borrow_mut() = "default".into();
         lineEl.ignoreCoarsePointer.set(true);
         lineEl.setHooks(LargeLinesPathHooks);
+        self._newAdded.borrow_mut().push(lineEl.clone());
         self.group.add(&lineEl);
         lineEl
     }
@@ -187,9 +211,20 @@ impl LargeLineDraw {
         // Enable tooltip
         // PENDING May have performance issue when path is extremely large
         getECData(lineEl).borrow_mut().seriesIndex = Some(hostModel.seriesIndex());
+        let weakEl = Rc::downgrade(lineEl);
+        lineEl.events.on("mousemove", move |_| {
+            let Some(lineEl) = weakEl.upgrade() else { return };
+            let state = lineEl.inner::<LargeLinesState>();
+            let dataIndex = state.hoverDataIdx.get().filter(|dataIndex| *dataIndex > 0);
+            // Provide dataIndex for tooltip
+            // (Without a start index it is NaN in upstream, which has no data.)
+            let dataIndex = dataIndex.and_then(|dataIndex| Some(dataIndex + state.__startIndex.get()?));
+            getECData(&lineEl).borrow_mut().dataIndex = dataIndex;
+        });
     }
 
     fn _clear(&self) {
+        self._newAdded.borrow_mut().clear();
         self.group.removeAll();
     }
 }
@@ -207,6 +242,45 @@ impl ILineDraw for LargeLineDraw {
         lineEl.setShapeValue("segs", data.getLayout("linesPoints"));
 
         self._setCommon(&lineEl, data);
+    }
+
+    fn incrementalPrepareUpdate(&self, _data: &Rc<SeriesData>) {
+        self.group.removeAll();
+        self._clear();
+    }
+
+    fn incrementalUpdate(&self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32) {
+        let lastAdded = self._newAdded.borrow().first().cloned();
+        let linePoints: FlatPoints = data.getLayout("linesPoints").native().unwrap_or_default();
+
+        let oldSegs = lastAdded.as_ref().and_then(|lastAdded| Some(lastAdded.shape::<LargeLinesPathShape>()?.segs.clone()));
+
+        // Merging the exists. Each element has 1e4 points.
+        // Consider the performance balance between too much elements and too much points in one shape(may affect hover optimization)
+        match (lastAdded, oldSegs) {
+            (Some(lastAdded), Some(oldSegs)) if (oldSegs.len() as f64) < 2e4 => {
+                // Concat two array
+                let newSegs = Rc::new([&oldSegs[..], &linePoints[..]].concat());
+                lastAdded.setShapeValue("segs", newSegs.to_value());
+            }
+            _ => {
+                // Clear
+                self._newAdded.borrow_mut().clear();
+
+                let lineEl = self._create();
+                lineEl.incremental.set(incrementalId);
+                lineEl.setShapeValue("segs", linePoints.to_value());
+                self._setCommon(&lineEl, data);
+                lineEl.inner::<LargeLinesState>().__startIndex.set(Some(taskParams.start));
+            }
+        }
+    }
+
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        let newAdded = self._newAdded.borrow().first().cloned();
+        if let Some(newAdded) = newAdded {
+            cb(&newAdded);
+        }
     }
 
     fn remove(&self) {

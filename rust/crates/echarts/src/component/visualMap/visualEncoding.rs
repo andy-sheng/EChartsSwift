@@ -11,10 +11,11 @@ use crate::model::{ComponentModel, SeriesModel};
 use crate::visual::helper::getVisualFromData;
 use crate::visual::visualSolution;
 
-/// upstream: `visualMapEncodingHandlers`, both with `createOnAllSeries: true`
+/// (Both are created on all series.)
 pub fn visualMapEncodingHandlers() -> [StageHandler; 2] {
     [
         StageHandler::series(None, |seriesModel, ecModel, _api, _payload| {
+            let mut resetDefines = Vec::new();
             ecModel.eachComponent("visualMap", |visualMapModel, _| {
                 let pipelineContext = seriesModel.series.pipelineContext.get();
                 if !visualMapModel::isTargetSeries(visualMapModel, seriesModel) || pipelineContext.large {
@@ -26,15 +27,15 @@ pub fn visualMapEncodingHandlers() -> [StageHandler; 2] {
                     let visualMapModel = visualMapModel.clone();
                     Rc::new(move |value| visualMapModel::getValueState(&visualMapModel, value).into())
                 };
-                // upstream collects `resetDefines` progress executors; here the
-                // returned closure is applied to the whole data at once.
-                visualSolution::incrementalApplyVisual(
+                resetDefines.push(visualSolution::incrementalApplyVisual(
                     &visualMapModel::STATE_LIST,
                     visualMapModel::inner(visualMapModel).targetVisuals.borrow().clone(),
                     getValueState,
                     visualMapModel::getDataDimensionIndex(visualMapModel, &data),
-                )(&data);
+                ));
             });
+
+            resetDefines
         }),
         // Only support color.
         StageHandler::series(None, |seriesModel, ecModel, _api, _payload| {

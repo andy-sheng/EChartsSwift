@@ -1,7 +1,4 @@
 // Ported from echarts/src/chart/helper/LineDraw.ts and baseDraw.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`), and with it
-//! `_progressiveEls`, `_seriesScope` and `isEffectObject`
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,9 +9,11 @@ use zrender::graphic::Group;
 use zrender::El;
 
 use super::Line;
+use crate::core::TaskProgressParams;
 use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{getLabelStatesModels, LabelStatesModels};
 use crate::model::ComponentModel;
+use crate::util::graphic::{setIncrementalAndHoverLayer, traverseRenderedElements};
 
 /// A draw that `LinesView` can use: `LineDraw` or `LargeLineDraw`.
 ///
@@ -22,6 +21,9 @@ use crate::model::ComponentModel;
 pub trait ILineDraw {
     fn group(&self) -> &El;
     fn updateData(&self, lineData: &Rc<SeriesData>);
+    fn incrementalPrepareUpdate(&self, lineData: &Rc<SeriesData>);
+    fn incrementalUpdate(&self, taskParams: &TaskProgressParams, lineData: &Rc<SeriesData>, incrementalId: u32);
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool);
     /// False if the draw does not have this method.
     fn updateLayout(&self) -> bool {
         false
@@ -55,6 +57,10 @@ pub struct LineDraw {
     _LineCtor: Box<dyn LineLike>,
 
     _lineData: RefCell<Option<Rc<SeriesData>>>,
+
+    _seriesScope: RefCell<Option<LineDrawSeriesScope>>,
+
+    _progressiveEls: RefCell<Option<Vec<El>>>,
 }
 
 impl Default for LineDraw {
@@ -65,10 +71,19 @@ impl Default for LineDraw {
 
 impl LineDraw {
     pub fn new(LineCtor: impl LineLike + 'static) -> LineDraw {
-        LineDraw { group: Group::new(), _LineCtor: Box::new(LineCtor), _lineData: RefCell::default() }
+        LineDraw {
+            group: Group::new(),
+            _LineCtor: Box::new(LineCtor),
+            _lineData: RefCell::default(),
+            _seriesScope: RefCell::default(),
+            _progressiveEls: RefCell::default(),
+        }
     }
 
     pub fn updateData(&self, lineData: &Rc<SeriesData>) {
+        // Remove progressive els.
+        self._progressiveEls.replace(None);
+
         let group = &self.group;
         let Some(hostModel) = lineData.hostModel.upgrade() else { return };
 
@@ -104,8 +119,44 @@ impl LineDraw {
         lineData.eachItemGraphicEl(|el, idx| self._LineCtor.updateLayout(el, &lineData, idx));
     }
 
+    pub fn incrementalPrepareUpdate(&self, lineData: &Rc<SeriesData>) {
+        self._seriesScope.replace(lineData.hostModel.upgrade().map(|hostModel| makeSeriesScope(&hostModel)));
+        self._lineData.replace(None);
+        self.group.removeAll();
+    }
+
+    pub fn incrementalUpdate(&self, taskParams: &TaskProgressParams, lineData: &Rc<SeriesData>, incrementalId: u32) {
+        let seriesScope = self._seriesScope.borrow().clone();
+        let mut progressiveEls = Vec::new();
+
+        for idx in taskParams.start..taskParams.end {
+            let itemLayout = lineData.getItemLayout(idx);
+
+            if lineNeedsDraw(&itemLayout) {
+                let el = self._LineCtor.new(lineData, idx, seriesScope.as_ref());
+                el.traverse(&mut |el| {
+                    if !el.isGroup() && !isEffectObject(el) {
+                        setIncrementalAndHoverLayer(el, incrementalId);
+                    }
+                    false
+                });
+
+                self.group.add(&el);
+                lineData.setItemGraphicEl(idx, Some(&el));
+
+                progressiveEls.push(el);
+            }
+        }
+
+        self._progressiveEls.replace(Some(progressiveEls));
+    }
+
     pub fn remove(&self) {
         self.group.removeAll();
+    }
+
+    pub fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self._progressiveEls, &self.group, cb);
     }
 
     fn _doAdd(&self, lineData: &Rc<SeriesData>, idx: usize, seriesScope: &LineDrawSeriesScope) {
@@ -149,6 +200,15 @@ impl ILineDraw for LineDraw {
     fn updateData(&self, lineData: &Rc<SeriesData>) {
         LineDraw::updateData(self, lineData);
     }
+    fn incrementalPrepareUpdate(&self, lineData: &Rc<SeriesData>) {
+        LineDraw::incrementalPrepareUpdate(self, lineData);
+    }
+    fn incrementalUpdate(&self, taskParams: &TaskProgressParams, lineData: &Rc<SeriesData>, incrementalId: u32) {
+        LineDraw::incrementalUpdate(self, taskParams, lineData, incrementalId);
+    }
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        LineDraw::eachRendered(self, cb);
+    }
     fn updateLayout(&self) -> bool {
         LineDraw::updateLayout(self);
         true
@@ -156,6 +216,10 @@ impl ILineDraw for LineDraw {
     fn remove(&self) {
         LineDraw::remove(self);
     }
+}
+
+fn isEffectObject(el: &El) -> bool {
+    !el.animators.borrow().is_empty()
 }
 
 fn makeSeriesScope(hostModel: &ComponentModel) -> LineDrawSeriesScope {

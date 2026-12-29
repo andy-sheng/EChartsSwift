@@ -11,13 +11,15 @@ use jsvalue::{Object, Str, Value};
 use zrender::El;
 
 use super::mixin::{DataParamsOpt, PaletteScope};
-use super::{GlobalModel, Model, SeriesProps, SeriesState};
+use super::{GlobalModel, Model, PipelineContext, SeriesProps, SeriesState};
 use crate::coord::CoordinateSystem;
+use crate::core::Pipeline;
 use crate::data::helper::sourceManager::SourceManager;
 use crate::data::SeriesData;
 use crate::util::innerStore::Inner;
 use crate::util::layout::{getLayoutParams, mergeLayoutParam};
-use crate::util::model::{queryReferringComponents, QueryReferringOpt, Referring};
+use crate::util::model::{preparePipelineContext, queryReferringComponents, QueryReferringOpt, Referring};
+use crate::view::View;
 
 /// upstream: `ComponentLayoutMode`, of the type `box`
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -120,8 +122,17 @@ pub trait ComponentHooks {
         this.get("progressive").to_number()
     }
 
+    /// Get progressive rendering count each step
     fn getProgressiveThreshold(&self, this: &ComponentModel) -> f64 {
         this.get("progressiveThreshold").to_number()
+    }
+
+    fn preventIncremental(&self, this: &ComponentModel) -> bool {
+        false
+    }
+
+    fn __preparePipelineContext(&self, this: &ComponentModel, view: &View, pipeline: &Pipeline) -> PipelineContext {
+        preparePipelineContext(this, view, pipeline)
     }
 
     /// The axis that the data of the series is distributed on. `whiskerBoxCommon.ts` overrides it.

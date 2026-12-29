@@ -201,8 +201,11 @@ impl Element {
 
     pub fn buildPath(&self, ctx: &mut PathProxy) {
         if let Some(path) = self.asPath() {
-            let options =
-                BuildOptions { subPixelOptimize: path.subPixelOptimize.get(), lineWidth: self.styleNumber("lineWidth") };
+            let options = BuildOptions {
+                subPixelOptimize: path.subPixelOptimize.get(),
+                lineWidth: self.styleNumber("lineWidth"),
+                incremental: self.incremental.get() != 0,
+            };
             path.shape.borrow().buildPath(ctx, &options);
         }
     }

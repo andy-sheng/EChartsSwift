@@ -4,7 +4,6 @@
 //! See `EC_CYCLE` in upstream for the terms: a full update prepares the views, creates the coordinate systems,
 //! processes the data, computes the visuals and layouts and renders. A partial update is a shortcut for one action.
 //!
-//! TODO: progressive rendering with `appendData`
 //! TODO: `getDataURL`, `getConnectedDataURL`, `renderToCanvas`, `renderToSVGString`: the host has the pixels.
 
 use std::cell::{Cell, RefCell};
@@ -19,7 +18,7 @@ use super::action::{connectionEventTypes, getAction, publicEventTypes};
 use super::coordinateSystem::{CoordinateSystemCreator, CoordinateSystemManager};
 use super::lifecycle::{trigger as triggerLifecycle, triggerAfterInit, LifecycleEvent, UpdateLifecycleParams};
 use super::locale::{createLocaleObject, SYSTEM_LANG};
-use super::scheduler::{performDataProcessorTasks, performVisualTasks, PerformStageTaskOpt, VisualType, RENDER_STAGE};
+use super::scheduler::{shownSeries, PerformStageTaskOpt, Scheduler, VisualType};
 use super::{Api, ExtensionAPI};
 use crate::animation::basicTransition::{isElementRemoved, parseEasing};
 use crate::coord::geo::geoSourceManager;
@@ -27,11 +26,13 @@ use crate::coord::CoordinateSystemMaster;
 use crate::extension::{getPreprocessors, installBuiltins};
 use crate::legacy::dataSelectAction::handleLegacySelectEvents;
 use crate::loading::{defaultLoading, LoadingEffect};
-use crate::model::{parseClassType, ComponentModel, GlobalModel, PipelineContext, ResetOptionType, SeriesModel};
+use crate::model::{parseClassType, ComponentModel, GlobalModel, ResetOptionType, SeriesModel};
 use crate::preprocessor::backwardCompat::globalBackwardCompat;
 use crate::util::cycleCache::{resetCachePerECFullUpdate, resetCachePerECPrepare};
 use crate::util::event::findEventDispatcher;
-use crate::util::graphic::{retrieveZInfo, traverseUpdateZ};
+use crate::util::graphic::{
+    retrieveZInfo, traverseUpdateZ, HOVER_LAYER_FOR_INCREMENTAL, HOVER_LAYER_FROM_THRESHOLD, HOVER_LAYER_NO,
+};
 use crate::util::innerStore::{getECData, Inner};
 use crate::util::model::{
     convertOptionIdName, makeQueryConditionKindA, normalizeToArray, parseFinder, preParseFinder, ParseFinderOpt,
@@ -45,7 +46,7 @@ use crate::util::states::{
 };
 use crate::util::types::getECElement;
 use crate::util::{ECEventProcessor, EventInfo};
-use crate::view::{createView, View};
+use crate::view::{createView, ChartMethod, View};
 use crate::visual::helper::{getItemVisualFromData, getVisualFromData};
 
 pub const version: &str = "6.1.0";
@@ -104,13 +105,6 @@ enum ConnectStatus {
     Updated,
 }
 
-/// Which method of the charts is called. upstream: `ChartView.markUpdateMethod`, `render` by default
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChartMethod {
-    Render,
-    UpdateView,
-}
-
 /// What a component or chart has to be found again by
 #[derive(Default)]
 struct ViewRootGroup {
@@ -118,9 +112,7 @@ struct ViewRootGroup {
     __ecComponentInfo: RefCell<Option<(Str, usize)>>,
 }
 
-const HOVER_LAYER_NO: f64 = 0.0;
-const HOVER_LAYER_FROM_THRESHOLD: f64 = 1.0;
-const HOVER_LAYER_FOR_INCREMENTAL: f64 = 2.0;
+const TEST_FRAME_REMAIN_TIME: f64 = 1.0;
 
 const MOUSE_EVENT_NAMES: [&str; 9] = [
     "click", "dblclick", "mouseover", "mouseout", "mousemove", "mousedown", "mouseup", "globalout", "contextmenu",
@@ -171,6 +163,8 @@ pub struct ECharts {
 
     _api: Api,
 
+    _scheduler: Scheduler,
+
     _messageCenter: Eventful<Value>,
 
     // Can't dispatch action during rendering procedure
@@ -184,8 +178,6 @@ pub struct ECharts {
     _usingTHL: Cell<bool>,
 
     __pendingUpdate: RefCell<Option<PendingUpdate>>,
-    /// upstream: `scheduler.unfinished`. A series that is rendered progressively is done only in the next frame.
-    __unfinished: Cell<bool>,
     __flagInMainProcess: Cell<bool>,
     // Useful for detecting outdated rendering results for the following scenarios:
     //  - In EC_PARTIAL_UPDATE_CYCLE, some rendering may be skipped.
@@ -236,32 +228,35 @@ impl ECharts {
         events.setEventProcessor(_eventProcessor.clone());
 
         let locale = opts.locale.clone().or_falsy(SYSTEM_LANG);
-        let chart = Rc::new_cyclic(|this: &Weak<ECharts>| ECharts {
-            this: this.clone(),
-            id,
-            group: RefCell::default(),
-            events,
-            _eventProcessor,
-            _ssr: opts.ssr,
-            _zr: ZRender::new(painter, ZRenderInitOpt { pointerSize: opts.pointerSize, ssr: opts.ssr }),
-            _model: RefCell::default(),
-            _theme: RefCell::default(),
-            _locale: createLocaleObject(&locale),
-            _chartsViews: Views::default(),
-            _componentsViews: Views::default(),
-            _coordSysMgr: CoordinateSystemManager::default(),
-            _api: Rc::new(EChartsAPI { ecIns: this.clone(), inner: Inner::default() }),
-            _messageCenter: Eventful::default(),
-            _pendingActions: RefCell::default(),
-            _disposed: Cell::new(false),
-            _loadingFX: RefCell::default(),
-            _usingTHL: Cell::new(false),
-            __pendingUpdate: RefCell::default(),
-            __unfinished: Cell::new(false),
-            __flagInMainProcess: Cell::new(false),
-            __mainProcessVersion: Cell::new(1),
-            __connectUpdateStatus: Cell::new(ConnectStatus::Updated),
-            __needsUpdateStatus: Cell::new(false),
+        let chart = Rc::new_cyclic(|this: &Weak<ECharts>| {
+            let api: Api = Rc::new(EChartsAPI { ecIns: this.clone(), inner: Inner::default() });
+            ECharts {
+                this: this.clone(),
+                id,
+                group: RefCell::default(),
+                events,
+                _eventProcessor,
+                _ssr: opts.ssr,
+                _zr: ZRender::new(painter, ZRenderInitOpt { pointerSize: opts.pointerSize, ssr: opts.ssr }),
+                _model: RefCell::default(),
+                _theme: RefCell::default(),
+                _locale: createLocaleObject(&locale),
+                _chartsViews: Views::default(),
+                _componentsViews: Views::default(),
+                _coordSysMgr: CoordinateSystemManager::default(),
+                _scheduler: Scheduler::new(api.clone()),
+                _api: api,
+                _messageCenter: Eventful::default(),
+                _pendingActions: RefCell::default(),
+                _disposed: Cell::new(false),
+                _loadingFX: RefCell::default(),
+                _usingTHL: Cell::new(false),
+                __pendingUpdate: RefCell::default(),
+                __flagInMainProcess: Cell::new(false),
+                __mainProcessVersion: Cell::new(1),
+                __connectUpdateStatus: Cell::new(ConnectStatus::Updated),
+                __needsUpdateStatus: Cell::new(false),
+            }
         });
 
         chart._updateTheme(theme);
@@ -314,11 +309,51 @@ impl ECharts {
             self.triggerUpdatedEvent(silent);
         }
         // Avoid do both lazy update and progress in one frame.
-        else if self.__unfinished.take() {
-            // (Stream progress: upstream renders the remaining data here. All of it has been rendered already.)
+        else if let (true, Some(ecModel)) = (self._scheduler.unfinished.get(), self.getModel()) {
+            let scheduler = &self._scheduler;
+
+            // Stream progress.
+            let mut remainTime = TEST_FRAME_REMAIN_TIME;
+
+            // PENDING: guard the following by `this[IN_EC_CYCLE_KEY] = true`?
+
+            loop {
+                // Reset to false per iteration. Otherwise the last zr.flush
+                // can not be triggered and 'finish' event can not be triggered.
+                scheduler.unfinished.set(false);
+
+                let startTime = platform::getTime();
+
+                scheduler.performSeriesTasks(&ecModel);
+
+                // Currently dataProcessorFuncs do not check threshold.
+                scheduler.performDataProcessorTasks(&ecModel, Some(&Value::Undefined));
+
+                self.updateStreamModes(&ecModel);
+
+                // Do not update coordinate system here. Because that coord system update in
+                // each frame is not a good user experience. So we follow the rule that
+                // the extent of the coordinate system is determined in the first frame (the
+                // frame is executed immediately after task reset.
+                // this._coordSysMgr.update(ecModel, api);
+
+                scheduler.performVisualTasks(&ecModel, Some(&Value::Undefined), PerformStageTaskOpt::default());
+
+                self.renderSeries(&ecModel, None, &UpdateLifecycleParams::default(), None);
+
+                remainTime -= platform::getTime() - startTime;
+
+                if !(remainTime > 0.0 && scheduler.unfinished.get()) {
+                    break;
+                }
+            }
 
             // Call flush explicitly for trigger finished event.
-            self._zr.flush();
+            if !scheduler.unfinished.get() {
+                self._zr.flush();
+            }
+            // Else, zr flushing be ensue within the same frame,
+            // because zr flushing is after onframe event.
         }
     }
 
@@ -845,14 +880,49 @@ impl ECharts {
         }
     }
 
+    /// @param params `{seriesIndex, data}`
+    pub fn appendData(&self, params: &Value) {
+        if self._warnDisposed() {
+            return;
+        }
+
+        let Some(ecModel) = self.getModel() else { return };
+        let seriesIndex = params.get("seriesIndex").as_f64().unwrap_or(0.0) as usize;
+        let seriesModel = ecModel.getSeriesByIndex(seriesIndex);
+        let Some(seriesModel) = seriesModel.filter(|_| params.get("data").truthy()) else {
+            error("`appendData` needs data and the index of a series.");
+            return;
+        };
+
+        seriesModel.appendData(params.get("data"));
+
+        // NOTICE:
+        // `appendData` does not support to update axis scale extent of coordinate
+        // systems. In the expected usage of `appendData`, the initial extent of
+        // coordinate system should be explicitly specified (by `xxxAxis.data` for
+        // 'category' axis or by `xxxAxis.min/max` for other axes). Otherwise, if
+        // the extent keep changing while `appendData`, the location of the painted
+        // graphic elements have to be changed frequently.
+        self._scheduler.unfinished.set(true);
+
+        self._zr.wakeUp();
+    }
+
     // ------------------------------------------------------------------ upstream: `internalField`
 
     fn prepare(&self) {
         let ecModel = self._getModel();
         resetCachePerECPrepare(&ecModel);
 
+        let scheduler = &self._scheduler;
+
+        scheduler.restorePipelines(&ecModel);
+        scheduler.prepareStageTasks(&ecModel);
+
         self.prepareView(&ecModel, true);
         self.prepareView(&ecModel, false);
+
+        scheduler.plan();
     }
 
     /// Prepare view instances of charts and components
@@ -897,6 +967,9 @@ impl ECharts {
             view.__model.replace(Rc::downgrade(model));
             let info = (model.mainType.clone(), model.componentIndex);
             view.group.inner::<ViewRootGroup>().__ecComponentInfo.replace(Some(info));
+            if !isComponent {
+                self._scheduler.prepareView(&view, model, ecModel);
+            }
         };
 
         if isComponent {
@@ -916,6 +989,9 @@ impl ECharts {
         let (alive, removed) = views.list.take().into_iter().partition::<Vec<_>, _>(|view| view.__alive.get());
         views.list.replace(alive);
         for view in removed {
+            if !isComponent {
+                view.renderTask().dispose();
+            }
             zr.remove(&view.group);
             view.hooks.dispose(&view, ecModel, api);
             let mut map = views.map.borrow_mut();
@@ -1035,13 +1111,14 @@ impl ECharts {
         let Some(ecModel) = self.getModel() else { return };
         let api = &self._api;
         let zr = &self._zr;
+        let scheduler = &self._scheduler;
 
         resetCachePerECFullUpdate(&ecModel);
         ecModel.setUpdatePayload(payload.clone());
 
-        // (upstream does not restore the series that are not a target of the payload, and does not process them again.
-        // Here all tasks run again, so all series start from the raw data.)
-        ecModel.restoreData(None);
+        scheduler.restoreData(&ecModel, Some(payload));
+
+        scheduler.performSeriesTasks(&ecModel);
 
         // TODO
         // Save total ecModel here for undo/redo (after restoring data and before processing data).
@@ -1053,7 +1130,7 @@ impl ECharts {
 
         triggerLifecycle(LifecycleEvent::CoordsysAftercreate, &ecModel, api, updateParams);
 
-        performDataProcessorTasks(&ecModel, api, payload);
+        scheduler.performDataProcessorTasks(&ecModel, Some(payload));
 
         // Current stream render is not supported in data process. So we can update
         // stream modes after data processing, where the filtered data is used to
@@ -1067,7 +1144,7 @@ impl ECharts {
         self._coordSysMgr.update(&ecModel, api);
 
         clearColorPalette(&ecModel);
-        performVisualTasks(&ecModel, api, payload, PerformStageTaskOpt::default());
+        scheduler.performVisualTasks(&ecModel, Some(payload), PerformStageTaskOpt::default());
 
         // Set background and dark mode before rendering, because they affect auto-color-determination
         // in zrender Text, and consequently affect the bounding rect if stroke is added.
@@ -1102,9 +1179,13 @@ impl ECharts {
         let mut seriesDirtyMap = HashSet::new();
         for seriesModel in shownSeries(&ecModel) {
             let Some(chartView) = self._chartsViews.ofModel(&seriesModel) else { continue };
-            // (upstream renders again if the chart does not have this method.)
-            if chartView.hooks.updateTransform(&chartView, &seriesModel, &ecModel, api, payload).unwrap_or(true) {
-                seriesDirtyMap.insert(seriesModel.seriesIndex());
+            // Use the progressive pass if enabled, where each frame renders only a small amount.
+            // And `ISymbolDraw['updateLayout']` and `ILineDraw['updateLayout']` do not support
+            // progressive case.
+            let update = seriesModel.series.pipelineContext.get().progressiveRender
+                || chartView.hooks.updateTransform(&chartView, &seriesModel, &ecModel, api, payload).unwrap_or(true);
+            if update {
+                seriesDirtyMap.insert(seriesModel.uid.clone());
             }
         }
 
@@ -1114,11 +1195,12 @@ impl ECharts {
 
         // NOTICE: series data tasks must NOT be dirty, otherwise series data will be recreated.
 
-        let opt = PerformStageTaskOpt { visualType: None, dirtyMap: Some(&seriesDirtyMap) };
-        performVisualTasks(&ecModel, api, payload, opt);
+        // Keep pipe to the exist pipeline because it depends on the render task of the full pipeline.
+        let opt = PerformStageTaskOpt { setDirty: true, dirtyMap: Some(&seriesDirtyMap), ..Default::default() };
+        self._scheduler.performVisualTasks(&ecModel, Some(payload), opt);
 
         let updateParams = UpdateLifecycleParams::default();
-        self.renderSeries(&ecModel, payload, &updateParams, ChartMethod::Render, Some(&seriesDirtyMap));
+        self.renderSeries(&ecModel, Some((payload, ChartMethod::Render)), &updateParams, Some(&seriesDirtyMap));
 
         triggerLifecycle(LifecycleEvent::Afterupdate, &ecModel, api, &updateParams);
     }
@@ -1131,7 +1213,9 @@ impl ECharts {
 
         clearColorPalette(&ecModel);
 
-        performVisualTasks(&ecModel, &self._api, payload, PerformStageTaskOpt::default());
+        // Keep pipe to the exist pipeline because it depends on the render task of the full pipeline.
+        let opt = PerformStageTaskOpt { setDirty: true, ..Default::default() };
+        self._scheduler.performVisualTasks(&ecModel, Some(payload), opt);
 
         let updateParams = UpdateLifecycleParams::default();
         self.render(&ecModel, payload, &updateParams, ChartMethod::UpdateView);
@@ -1152,8 +1236,9 @@ impl ECharts {
         clearColorPalette(&ecModel);
 
         // Perform visual
-        let opt = PerformStageTaskOpt { visualType: Some(VisualType::Visual), dirtyMap: None };
-        performVisualTasks(&ecModel, api, payload, opt);
+        // Keep pipe to the exist pipeline because it depends on the render task of the full pipeline.
+        let opt = PerformStageTaskOpt { visualType: Some(VisualType::Visual), setDirty: true, ..Default::default() };
+        self._scheduler.performVisualTasks(&ecModel, Some(payload), opt);
 
         // FIXME: `visualType` may be removed, since it conflicts with `priority` of task. `updateVisual`
         // can be altered to start the pipeline with a certain priority, rather than only execute tasks
@@ -1290,26 +1375,12 @@ impl ECharts {
         }
     }
 
-    /// Data is always handled at once here, see `Scheduler.rs`: with `progressiveRender` a view only does without what
-    /// upstream does not do then, like animations.
-    ///
-    /// upstream: `scheduler.updateStreamModes`
     fn updateStreamModes(&self, ecModel: &GlobalModel) {
-        ecModel.eachSeries(|seriesModel, _| {
-            let hooks = &seriesModel.hooks;
-            let dataLen = seriesModel.getData().count();
-            let progressiveRender = hooks.getProgressive(seriesModel) > 0.0
-                && self._chartsViews.ofModel(seriesModel).is_some_and(|view| view.hooks.hasIncrementalRender())
-                && dataLen as f64 >= hooks.getProgressiveThreshold(seriesModel);
-            let large =
-                seriesModel.get("large").truthy() && dataLen as f64 >= seriesModel.get("largeThreshold").to_number();
-
-            // TODO: modDataCount should not updated if `appendData`, otherwise cause whole repaint.
-            // see `test/candlestick-large3.html`
-            let modDataCount = seriesModel.get("progressiveChunkMode").is("mod").then_some(dataLen);
-
-            seriesModel.series.pipelineContext.set(PipelineContext { progressiveRender, large, modDataCount });
-        });
+        for seriesModel in shownSeries(ecModel) {
+            if let Some(view) = self._chartsViews.ofModel(&seriesModel) {
+                self._scheduler.updateStreamModes(&seriesModel, &view);
+            }
+        }
     }
 
     fn triggerUpdatedEvent(&self, silent: bool) {
@@ -1341,7 +1412,7 @@ impl ECharts {
             // animation finished for robustness.
             this._zr.animation.isFinished()
                 && this.__pendingUpdate.borrow().is_none()
-                && !this.__unfinished.get()
+                && !this._scheduler.unfinished.get()
                 && this._pendingActions.borrow().is_empty()
             {
                 this.trigger("finished", Value::Undefined);
@@ -1399,7 +1470,7 @@ impl ECharts {
 
         self._chartsViews.all().iter().for_each(|chart| chart.__alive.set(false));
 
-        self.renderSeries(ecModel, payload, updateParams, method, None);
+        self.renderSeries(ecModel, Some((payload, method)), updateParams, None);
 
         // Remove groups of unrendered charts
         for chart in self._chartsViews.all() {
@@ -1423,40 +1494,44 @@ impl ECharts {
     }
 
     /// Render each chart and component
+    ///
+    /// @param payload None is `'remain'` in upstream: the render tasks keep theirs.
+    /// @param dirtyMap The uid of the series to render again
     fn renderSeries(
         &self,
         ecModel: &Rc<GlobalModel>,
-        payload: &Value,
+        payload: Option<(&Value, ChartMethod)>,
         updateParams: &UpdateLifecycleParams,
-        method: ChartMethod,
-        dirtyMap: Option<&HashSet<usize>>,
+        dirtyMap: Option<&HashSet<Str>>,
     ) {
         let api = &self._api;
+        let scheduler = &self._scheduler;
         let updateParams = &UpdateLifecycleParams { updatedSeries: ecModel.getSeries(), ..updateParams.clone() };
 
         // TODO progressive?
         triggerLifecycle(LifecycleEvent::SeriesBeforeupdate, ecModel, api, updateParams);
+
+        let mut unfinished = false;
 
         // Render all charts
         for seriesModel in shownSeries(ecModel) {
             let Some(chartView) = self._chartsViews.ofModel(&seriesModel) else { continue };
             chartView.__alive.set(true);
 
+            let renderTask = chartView.renderTask();
+            if let Some((payload, updateMethod)) = payload {
+                scheduler.updatePayload(renderTask, Some(payload));
+                renderTask.context.borrow_mut().updateMethod = updateMethod;
+            }
+
             // TODO states on marker.
             clearStates(&chartView);
 
-            // (upstream: the render task is dirty)
-            let isLeft = seriesModel.series.dirtyStages.borrow_mut().remove(&RENDER_STAGE);
-            if isLeft || dirtyMap.is_none_or(|dirtyMap| dirtyMap.contains(&seriesModel.seriesIndex())) {
-                match method {
-                    ChartMethod::Render => chartView.hooks.render(&chartView, &seriesModel, ecModel, api, payload),
-                    ChartMethod::UpdateView => {
-                        chartView.hooks.updateView(&chartView, &seriesModel, ecModel, api, payload);
-                    }
-                }
-                if seriesModel.series.pipelineContext.get().progressiveRender {
-                    self.__unfinished.set(true);
-                }
+            if dirtyMap.is_some_and(|dirtyMap| dirtyMap.contains(&seriesModel.uid)) {
+                renderTask.dirty();
+            }
+            if renderTask.perform(&scheduler.getPerformArgs(renderTask, false)) {
+                unfinished = true;
             }
 
             chartView.group.silent.set(seriesModel.get("silent").truthy());
@@ -1468,6 +1543,8 @@ impl ECharts {
 
             updateSeriesElementSelection(&seriesModel);
         }
+
+        scheduler.unfinished.set(unfinished || scheduler.unfinished.get());
 
         triggerLifecycle(LifecycleEvent::SeriesLayoutlabels, ecModel, api, updateParams);
 
@@ -1580,13 +1657,6 @@ impl ECharts {
             self._messageCenter.on(eventType, self.bind(handler));
         }
     }
-}
-
-/// `ecModel.eachSeries`, as a list: what is done with a series can need the global model.
-fn shownSeries(ecModel: &GlobalModel) -> Vec<Rc<SeriesModel>> {
-    let mut list = Vec::new();
-    ecModel.eachSeries(|seriesModel, _| list.push(seriesModel.clone()));
-    list
 }
 
 fn clearColorPalette(ecModel: &GlobalModel) {

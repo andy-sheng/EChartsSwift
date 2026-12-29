@@ -1,8 +1,11 @@
 // Ported from echarts/src/chart/lines/linesVisual.ts — keep in sync with upstream
 
+use std::rc::Rc;
+
 use jsvalue::Value;
 
-use crate::core::StageHandler;
+use crate::core::{StageHandler, StageHandlerProgressExecutor};
+use crate::data::SeriesData;
 
 fn normalize(a: Value) -> [Value; 2] {
     if a.is_array() { [a.at(0).clone(), a.at(1).clone()] } else { [a.clone(), a] }
@@ -19,10 +22,7 @@ pub fn linesVisual() -> StageHandler {
         data.setVisual("fromSymbolSize", fromSymbolSize);
         data.setVisual("toSymbolSize", toSymbolSize);
 
-        if !data.hasItemOption.get() {
-            return;
-        }
-        for idx in 0..data.count() {
+        let dataEach = |data: &Rc<SeriesData>, idx: usize| {
             let itemModel = data.getItemModel(idx);
             let [fromSymbol, toSymbol] = normalize(itemModel.getShallowIgnoreParent("symbol", true));
             let [fromSymbolSize, toSymbolSize] = normalize(itemModel.getShallowIgnoreParent("symbolSize", true));
@@ -37,6 +37,8 @@ pub fn linesVisual() -> StageHandler {
                     data.setItemVisual(idx, key, value);
                 }
             }
-        }
+        };
+
+        data.hasItemOption.get().then(|| StageHandlerProgressExecutor::dataEach(dataEach))
     })
 }

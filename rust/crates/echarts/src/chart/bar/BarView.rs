@@ -1,6 +1,4 @@
 // Ported from echarts/src/chart/bar/BarView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
@@ -21,7 +19,7 @@ use crate::chart::helper::sectorHelper::getSectorCornerRadius;
 use crate::coord::cartesian::Cartesian2D;
 use crate::coord::polar::{Polar, PolarArea};
 use crate::coord::{downcast, Axis, CoordinateSystem, CoordinateSystemClipArea};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{
     getLabelStatesModels, labelInner, seriesLabelFetcher, setLabelStyle, setLabelValueAnimation, DefaultText,
@@ -29,8 +27,9 @@ use crate::label::labelStyle::{
 };
 use crate::label::sectorLabel::{setSectorTextRotation, PositionMapping, SectorCalculateTextPosition, SectorLike};
 use crate::model::{ComponentModel, GlobalModel, Model, SeriesModel};
-use crate::util::graphic::{rectFrom, rectToObject};
+use crate::util::graphic::{rectFrom, rectToObject, traverseRenderedElements};
 use crate::util::innerStore::getECData;
+use crate::util::model::getIncrementalId;
 use crate::util::shape::sausage::SausageShape;
 use crate::util::states::{setStatesStylesFromModel, toggleHoverEmphasis};
 use crate::util::types::getECElement;
@@ -119,6 +118,8 @@ struct Members {
     _backgroundEls: RefCell<Vec<Option<El>>>,
 
     _model: RefCell<Option<Rc<SeriesModel>>>,
+
+    _progressiveEls: RefCell<Option<Vec<El>>>,
 }
 
 pub struct BarView(Rc<Members>);
@@ -133,6 +134,7 @@ impl Default for BarView {
             _backgroundGroup: RefCell::default(),
             _backgroundEls: RefCell::default(),
             _model: RefCell::default(),
+            _progressiveEls: RefCell::default(),
         }))
     }
 }
@@ -152,11 +154,42 @@ impl ViewHooks for BarView {
             log("Only cartesian2d and polar supported for bar.");
             return;
         };
+        // Clear previously rendered progressive elements.
+        me._progressiveEls.replace(None);
+
         if me._isLargeDraw.get() == Some(true) {
             me._renderLarge(&this.group, seriesModel);
         } else {
             me._renderNormal(&this.group, seriesModel, &coord, api, payload);
         }
+    }
+
+    fn hasIncrementalRender(&self) -> bool {
+        true
+    }
+
+    fn incrementalPrepareRender(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value,
+    ) {
+        self.0._clear(&this.group, None);
+        self.0._updateDrawMode(&this.group, seriesModel);
+        // incremental also need to clip, otherwise might be overlow.
+        // But must not set clip in each frame, otherwise all of the children will be marked redraw.
+        self.0._updateLargeClip(&this.group, seriesModel);
+    }
+
+    fn incrementalRender(
+        &self, _: &TaskProgressParams, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api,
+        _: &Value,
+    ) {
+        // Do not support progressive in normal mode.
+        let progressiveEls = self.0._incrementalRenderLarge(&this.group, seriesModel);
+        // Reset for eachRendered
+        self.0._progressiveEls.replace(Some(progressiveEls));
+    }
+
+    fn eachRendered(&self, this: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self.0._progressiveEls, &this.group, cb);
     }
 
     fn remove(&self, this: &Rc<View>, _: &Rc<GlobalModel>, api: &Api) {
@@ -401,8 +434,14 @@ impl Members {
 
     fn _renderLarge(&self, group: &El, seriesModel: &Rc<SeriesModel>) {
         self._clear(group, None);
-        createLarge(seriesModel, group);
+        createLarge(seriesModel, group, false);
         self._updateLargeClip(group, seriesModel);
+    }
+
+    /// @return `_progressiveEls`
+    fn _incrementalRenderLarge(&self, group: &El, seriesModel: &Rc<SeriesModel>) -> Vec<El> {
+        self._removeBackground(group);
+        createLarge(seriesModel, group, true)
     }
 
     fn _updateLargeClip(&self, group: &El, seriesModel: &Rc<SeriesModel>) {
@@ -954,6 +993,7 @@ zrender::shape! {
         points: FlatPoints = FlatPoints::default(),
         baseDimIdx: f64 = 0.0,
         barWidth: f64 = 0.0,
+        largeDataIndices: FlatPoints = FlatPoints::default(),
     }
     {
         fn buildPath(&self, ctx: &mut PathProxy, _: &BuildOptions) {
@@ -976,13 +1016,21 @@ impl LargeBarShape {
     }
 }
 
-fn createLarge(seriesModel: &SeriesModel, group: &El) {
+/// @return The new elements, for `_progressiveEls`
+fn createLarge(seriesModel: &SeriesModel, group: &El, incremental: bool) -> Vec<El> {
     // TODO support polar
     let data = seriesModel.getData();
     let baseDimIdx = if data.getLayout("valueAxisHorizontal").truthy() { 1.0 } else { 0.0 };
 
     let barWidth = data.getLayout("size").to_number();
-    let createPath = |points: FlatPoints| Path::new(LargeBarShape { points, baseDimIdx, barWidth });
+    let largeDataIndices: FlatPoints = data.getLayout("largeDataIndices").native().unwrap_or_default();
+    let incrementalId = if incremental { getIncrementalId(seriesModel, None) } else { 0 };
+    let createPath = |points: FlatPoints| {
+        let el = Path::new(LargeBarShape { points, baseDimIdx, barWidth, largeDataIndices: largeDataIndices.clone() });
+        el.incremental.set(incrementalId);
+        el
+    };
+    let mut els = Vec::new();
 
     if let Some(bgPoints) = data.getLayout("largeBackgroundPoints").native() {
         let bgEl = createPath(bgPoints);
@@ -990,6 +1038,7 @@ fn createLarge(seriesModel: &SeriesModel, group: &El) {
         bgEl.z2.set(0.0);
         bgEl.useStyle(seriesModel.getModel("backgroundStyle").getItemStyle(&[], None));
         group.add(&bgEl);
+        els.push(bgEl);
     }
 
     let el = createPath(data.getLayout("largePoints").native().unwrap_or_default());
@@ -1006,6 +1055,8 @@ fn createLarge(seriesModel: &SeriesModel, group: &El) {
         el.events.on("mousedown", largePathUpdateDataIndex(&el));
         el.events.on("mousemove", largePathUpdateDataIndex(&el));
     }
+    els.push(el);
+    els
 }
 
 /// (Upstream throttles it to avoid frequently traverse to find dataIndex.)
@@ -1022,8 +1073,8 @@ fn largePathUpdateDataIndex(largePath: &El) -> impl Fn(&ElementEvent) {
 fn largePathFindDataIndex(largePath: &El, x: f64, y: f64) -> Option<usize> {
     let isInside = |from: f64, size: f64, value: f64| mathMin(from, from + size) <= value && value <= mathMax(from, from + size);
     let shape = largePath.shape::<LargeBarShape>()?;
-    let found = shape.rects().position(|rect| isInside(rect[0], rect[2], x) && isInside(rect[1], rect[3], y));
-    found
+    let found = shape.rects().position(|rect| isInside(rect[0], rect[2], x) && isInside(rect[1], rect[3], y))?;
+    shape.largeDataIndices.get(found).map(|dataIndex| *dataIndex as usize)
 }
 
 fn createBackgroundShape(isHorizontalOrRadial: bool, layout: &Layout, coord: &CoordSysOfBar) -> Object {

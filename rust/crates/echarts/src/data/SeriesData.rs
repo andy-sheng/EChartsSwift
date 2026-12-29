@@ -881,6 +881,21 @@ impl SeriesData {
         list
     }
 
+    /// upstream: `cloneShallow(list)`: `list`, a clone of this data, gets what has changed here since.
+    pub fn cloneShallowTo(&self, list: &Rc<SeriesData>) {
+        list.hasItemOption.set(self.hasItemOption.get());
+        list._nameList.replace(self._nameList.borrow().clone());
+        list._idList.replace(self._idList.borrow().clone());
+        list._nameRepeatCount.replace(self._nameRepeatCount.borrow().clone());
+        list._invertedIndicesMap.replace(self._invertedIndicesMap.borrow().clone());
+        list._dimSummary.replace(self._dimSummary.borrow().clone());
+        list._approximateExtent.replace(self._approximateExtent.borrow().clone());
+        list._calculationInfo.replace(self._calculationInfo.borrow().clone());
+        list._store.replace(Some(self.getStore()));
+        transferInjection(self, list);
+        cloneShallowInjection(list);
+    }
+
     /// upstream: `cloneListForMapAndSample` and `transferProperties`, and the common part of the
     /// TRANSFERABLE_METHODS that `linkSeriesData` proxies
     fn _cloneForMapAndSample(&self, store: Rc<DataStore>) -> Rc<SeriesData> {

@@ -1,10 +1,9 @@
 // Ported from echarts/src/chart/heatmap/HeatmapSeries.ts — keep in sync with upstream
-//!
-//! TODO: `preventIncremental` (progressive rendering)
 
 use std::rc::Rc;
 
 use crate::chart::helper::createSeriesData::{createSeriesData, CreateSeriesDataOpt};
+use crate::core::coordinateSystem::CoordinateSystemManager;
 use crate::data::SeriesData;
 use crate::model::{registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
 
@@ -14,6 +13,11 @@ impl ComponentHooks for HeatmapSeriesModel {
     fn getInitialData(&self, this: &Rc<ComponentModel>, _: &GlobalModel) -> Option<Rc<SeriesData>> {
         let opt = CreateSeriesDataOpt { generateCoord: Some("value".into()), ..Default::default() };
         Some(createSeriesData(None, this, opt))
+    }
+
+    fn preventIncremental(&self, this: &ComponentModel) -> bool {
+        let coordSysCreator = this.get("coordinateSystem").as_str().and_then(CoordinateSystemManager::get);
+        coordSysCreator.is_some_and(|creator| creator.dimensions.starts_with(&["lng", "lat"]))
     }
 }
 

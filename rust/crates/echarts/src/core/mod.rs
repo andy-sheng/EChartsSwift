@@ -7,6 +7,7 @@ pub mod locale;
 mod extension_api;
 #[path = "Scheduler.rs"]
 mod scheduler;
+mod task;
 
 mod action;
 mod echarts;
@@ -16,3 +17,4 @@ pub use echarts::*;
 pub use extension_api::{Api, ExtensionAPI};
 pub use lifecycle::{registerPostInit, registerUpdateLifecycle, LifecycleEvent, UpdateLifecycleParams};
 pub use scheduler::*;
+pub use task::*;

@@ -12,7 +12,8 @@ mod tree_series;
 mod tree_view;
 
 use crate::component::helper::interactionMutex;
-use crate::core::{registerLayout, registerVisual, StageHandler, PRIORITY_VISUAL_CHART, PRIORITY_VISUAL_LAYOUT};
+use crate::core::{registerLayout, registerVisual, PRIORITY_VISUAL_CHART, PRIORITY_VISUAL_LAYOUT};
+use crate::util::model::createSimpleOverallStageHandler;
 use crate::view::registerChartView;
 
 pub use tree_series::SERIES_TYPE_TREE;
@@ -25,7 +26,7 @@ pub fn install() {
     tree_series::register();
     registerLayout(
         PRIORITY_VISUAL_LAYOUT,
-        StageHandler::overall(|ecModel, api, _payload| treeLayout::treeLayout(ecModel, api)),
+        createSimpleOverallStageHandler(SERIES_TYPE_TREE, |ecModel, api, _| treeLayout::treeLayout(ecModel, api)),
     );
     registerVisual(PRIORITY_VISUAL_CHART, treeVisual::treeVisualStageHandler());
 

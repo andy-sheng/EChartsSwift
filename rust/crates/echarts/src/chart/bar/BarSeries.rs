@@ -7,8 +7,13 @@ use jsvalue::Value;
 use super::base_bar_series;
 use crate::chart::helper::createSeriesData::{createSeriesData, CreateSeriesDataOpt, UseEncodeDefaulter};
 use crate::coord::Axis;
+use crate::core::Pipeline;
 use crate::data::SeriesData;
-use crate::model::{registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
+use crate::model::{
+    registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, PipelineContext,
+};
+use crate::util::model::preparePipelineContext;
+use crate::view::View;
 
 struct BarSeriesModel;
 
@@ -25,6 +30,15 @@ impl ComponentHooks for BarSeriesModel {
     fn getProgressive(&self, this: &ComponentModel) -> f64 {
         // Do not support progressive in normal mode.
         if this.get("large").truthy() { this.get("progressive").to_number() } else { 0.0 }
+    }
+
+    fn __preparePipelineContext(&self, this: &ComponentModel, view: &View, pipeline: &Pipeline) -> PipelineContext {
+        let mut context = preparePipelineContext(this, view, pipeline);
+        // Do not support progressive in normal mode.
+        if context.progressiveRender {
+            context.large = true;
+        }
+        context
     }
 
     fn getMarkerPosition(

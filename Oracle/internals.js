@@ -3,21 +3,34 @@
  * Loads the pinned bundle of ZRender or ECharts with access to everything inside of it, also what it does not
  * export: `load('zrender')('Animator')`.
  *
- * The time stands still and only moves with `clock.now`, so animations are the same in every run.
+ * The time stands still and only moves with `clock.now`, so animations are the same in every run. With `clock.tick`, each
+ * reading of the time takes so many milliseconds, which add up in `clock.ahead`. Two of them measure what is left of the
+ * budget of a frame, so the tick decides how many parts of a progressive rendering a frame has.
  */
 
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const clock = {now: 0};
+const clock = {now: 0, tick: 0, ahead: 0};
 
 class FixedDate extends Date {
     constructor(...args) {
-        super(...(args.length ? args : [clock.now]));
+        const now = args.length ? undefined : FixedDate.now();
+        super(...(args.length ? args : [now]));
+        this.now = now;
+    }
+    /** A date has whole milliseconds, but a tick can be less than one. */
+    getTime() {
+        return this.now === undefined ? super.getTime() : this.now;
+    }
+    valueOf() {
+        return this.getTime();
     }
     static now() {
-        return clock.now;
+        const now = clock.now + clock.ahead;
+        clock.ahead += clock.tick;
+        return now;
     }
 }
 

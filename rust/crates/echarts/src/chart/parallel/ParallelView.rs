@@ -1,6 +1,4 @@
 // Ported from echarts/src/chart/parallel/ParallelView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering: the lines are not split into chunks for several frames and have no `incremental` id
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,9 +11,10 @@ use zrender::El;
 
 use crate::animation::basicTransition::{initProps, saveOldStyle, updateProps, AnimateOrSetPropsOption};
 use crate::coord::parallel::{parallelOf, Parallel};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::data::{DiffOp, SeriesData};
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
+use crate::util::model::getIncrementalId;
 use crate::util::number::numericToNumber;
 use crate::util::states::{setStatesStylesFromModel, toggleHoverEmphasis};
 use crate::view::{View, ViewHooks};
@@ -51,13 +50,6 @@ impl ViewHooks for ParallelView {
 
         // Clear previously rendered progressive elements.
         dataGroup.removeAll();
-
-        // upstream: `incrementalPrepareRender` and `incrementalRender`
-        let progressive = seriesModel.series.pipelineContext.get().progressiveRender;
-        if progressive {
-            self._initialized.set(true);
-            self._data.replace(None);
-        }
 
         // (Upstream throws an error if there is no coordinate system.)
         let Some(coordSys) = parallelOf(seriesModel) else { return };
@@ -115,11 +107,33 @@ impl ViewHooks for ParallelView {
             dataGroup.setClipPath(&clipPath);
         }
 
-        self._data.replace((!progressive).then_some(data));
+        self._data.replace(Some(data));
     }
 
     fn hasIncrementalRender(&self) -> bool {
         true
+    }
+
+    fn incrementalPrepareRender(&self, _: &Rc<View>, _: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
+        self._initialized.set(true);
+        self._data.replace(None);
+        self._dataGroup.removeAll();
+    }
+
+    fn incrementalRender(
+        &self, taskParams: &TaskProgressParams, _: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api,
+        _: &Value,
+    ) {
+        let data = seriesModel.getData();
+        let Some(coordSys) = parallelOf(seriesModel) else { return };
+        let seriesScope = makeSeriesScope(seriesModel);
+
+        // (Upstream collects the lines in `_progressiveEls`, which nobody reads.)
+        for dataIndex in taskParams.start..taskParams.end {
+            let line = addEl(&data, &self._dataGroup, dataIndex, &coordSys.dimensions, &coordSys);
+            line.incremental.set(getIncrementalId(seriesModel, None));
+            updateElCommon(&line, &data, dataIndex, &seriesScope);
+        }
     }
 
     fn remove(&self, _: &Rc<View>, _: &Rc<GlobalModel>, _: &Api) {

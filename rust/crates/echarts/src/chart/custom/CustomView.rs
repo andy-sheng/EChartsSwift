@@ -1,6 +1,4 @@
 // Ported from echarts/src/chart/custom/CustomView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`, `eachRendered`, `_progressiveEls`)
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,14 +21,17 @@ use crate::coord::matrix::prepareCustom::matrixPrepareCustom;
 use crate::coord::polar::prepareCustom::polarPrepareCustom;
 use crate::coord::single::prepareCustom::singlePrepareCustom;
 use crate::coord::{downcast, CoordinateSystem};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::data::{DataDiffMode, DataDiffer, DiffOp, SeriesData};
 use crate::label::labelStyle::{createTextConfig, createTextStyle, getFont, TextCommonParams};
 use crate::layout::barGrid::{computeBarLayoutForCustomSeries, BarGridLayoutOption};
 use crate::model::mixin::DataParamsOpt;
 use crate::model::{ComponentModel, GlobalModel, Model, SeriesModel};
 use crate::util::decal::createOrUpdatePatternFromDecal;
-use crate::util::graphic::{getShapeClass, makePath, GraphicLayout};
+use crate::util::graphic::{
+    getShapeClass, makePath, setIncrementalAndHoverLayer, traverseRenderedElements, GraphicLayout,
+};
+use crate::util::model::getIncrementalId;
 use crate::util::states::{setDefaultStateProxy, toggleHoverEmphasis};
 use crate::util::styleCompat::{convertFromEC4CompatibleStyle, convertToEC4StyleForCustomSerise, isEC4CompatibleStyle};
 use crate::util::types::{getECElement, DimensionLoose};
@@ -116,12 +117,16 @@ fn copyElement(sourceEl: &El, targetEl: &El) {
 #[derive(Default)]
 pub struct CustomChartView {
     _data: RefCell<Option<Rc<SeriesData>>>,
+    _progressiveEls: RefCell<Option<Vec<El>>>,
 }
 
 impl ViewHooks for CustomChartView {
     fn render(
         &self, this: &Rc<View>, customSeries: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value,
     ) {
+        // Clear previously rendered progressive elements.
+        self._progressiveEls.replace(None);
+
         let oldData = self._data.borrow().clone();
         let data = customSeries.getData();
         let group = &this.group;
@@ -133,12 +138,7 @@ impl ViewHooks for CustomChartView {
             group.removeAll();
         }
 
-        let context = RenderContext {
-            api,
-            seriesModel: customSeries,
-            currentZ: customSeries.getIgnoreParent("z").or(0.0).to_number(),
-            currentZLevel: customSeries.getIgnoreParent("zlevel").or(0.0).to_number(),
-        };
+        let context = RenderContext::new(Some(api), customSeries);
         let oldElOf = |oldIdx: usize| oldData.as_ref().and_then(|oldData| oldData.getItemGraphicEl(oldIdx));
         for op in data.diff(oldData.as_deref()).execute() {
             match op {
@@ -170,6 +170,44 @@ impl ViewHooks for CustomChartView {
         }
 
         self._data.replace(Some(data));
+    }
+
+    fn hasIncrementalRender(&self) -> bool {
+        true
+    }
+
+    fn incrementalPrepareRender(&self, this: &Rc<View>, _: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
+        this.group.removeAll();
+        self._data.replace(None);
+    }
+
+    fn incrementalRender(
+        &self, params: &TaskProgressParams, this: &Rc<View>, customSeries: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>,
+        api: &Api, payload: &Value,
+    ) {
+        let data = customSeries.getData();
+        let renderItem = makeRenderItem(customSeries, &data, ecModel, api);
+        let context = RenderContext::new(None, customSeries);
+        let mut progressiveEls = Vec::new();
+
+        for idx in params.start..params.end {
+            let el = createOrUpdateItem(&context, None, idx, &renderItem(idx, payload), &this.group, &data);
+            if let Some(el) = el {
+                el.traverse(&mut |el| {
+                    if !el.isGroup() {
+                        setIncrementalAndHoverLayer(el, getIncrementalId(customSeries, None));
+                    }
+                    false
+                });
+                progressiveEls.push(el);
+            }
+        }
+
+        self._progressiveEls.replace(Some(progressiveEls));
+    }
+
+    fn eachRendered(&self, this: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self._progressiveEls, &this.group, cb);
     }
 
     fn filterForExposedEvent(
@@ -275,10 +313,22 @@ fn createEl(elOption: &Object) -> Option<El> {
 
 /// What the functions below need in one round of rendering
 struct RenderContext<'a> {
-    api: &'a Api,
+    /// None while the rendering is progressive
+    api: Option<&'a Api>,
     seriesModel: &'a Rc<SeriesModel>,
     currentZ: f64,
     currentZLevel: f64,
+}
+
+impl<'a> RenderContext<'a> {
+    fn new(api: Option<&'a Api>, seriesModel: &'a Rc<SeriesModel>) -> RenderContext<'a> {
+        RenderContext {
+            api,
+            seriesModel,
+            currentZ: seriesModel.getIgnoreParent("z").or(0.0).to_number(),
+            currentZLevel: seriesModel.getIgnoreParent("zlevel").or(0.0).to_number(),
+        }
+    }
 }
 
 /// ----------------------------------------------------------
@@ -749,7 +799,7 @@ fn wrapEncodeDef(data: &SeriesData) -> Object {
 
 fn createOrUpdateItem(
     context: &RenderContext, existsEl: Option<El>, dataIndex: usize, elOption: &Value, group: &El, data: &Rc<SeriesData>,
-) {
+) -> Option<El> {
     // [Rule]
     // If `renderItem` returns `null`/`undefined`/`false`, remove the previous el if existing.
     //     (It seems that violate the "merge" principle, but most of users probably intuitively
@@ -762,19 +812,20 @@ fn createOrUpdateItem(
         if let Some(existsEl) = existsEl {
             group.remove(&existsEl);
         }
-        return;
+        return None;
     };
     let el = doCreateOrUpdateEl(context, existsEl, dataIndex, elOption, group);
-    if let Some(el) = el {
-        data.setItemGraphicEl(dataIndex, Some(&el));
+    if let Some(el) = &el {
+        data.setItemGraphicEl(dataIndex, Some(el));
 
         toggleHoverEmphasis(
-            &el,
+            el,
             elOption.at("focus"),
             elOption.at("blurScope"),
             elOption.at("emphasisDisabled").truthy(),
         );
     }
+    el
 }
 
 fn doCreateOrUpdateEl(
@@ -826,7 +877,7 @@ fn doCreateOrUpdateEl(
 
     doCreateOrUpdateClipPath(&el, dataIndex, &elOption, seriesModel, isInit);
 
-    updateElNormal(Some(context.api), &el, dataIndex, &elOption, &attachedTxInfo.normal.cfg, seriesModel, isInit);
+    updateElNormal(context.api, &el, dataIndex, &elOption, &attachedTxInfo.normal.cfg, seriesModel, isInit);
 
     // `elOption.info` enables user to mount some info on
     // elements and use them in event handlers.

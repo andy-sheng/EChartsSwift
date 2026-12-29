@@ -1,23 +1,24 @@
 // Ported from echarts/src/chart/lines/LinesView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`, `eachRendered`), and with it `_finished`
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use jsvalue::{obj, Value};
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
+use zrender::El;
 
 use super::linesLayout::linesLayout;
 use crate::chart::helper::createClipPathFromCoordSys::createClipPath;
 use crate::chart::helper::{EffectLine, EffectPolyline, ILineDraw, LargeLineDraw, Line, LineDraw, Polyline};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
+use crate::util::model::getIncrementalId;
 use crate::view::{View, ViewHooks};
 
 #[derive(Default)]
 pub struct LinesView {
     _lastZlevel: Cell<Option<f64>>,
+    _finished: Cell<bool>,
 
     _lineDraw: RefCell<Option<Rc<dyn ILineDraw>>>,
 
@@ -65,13 +66,54 @@ impl ViewHooks for LinesView {
 
         // Undefined in upstream if no series needs a layer of its own
         self._lastZlevel.set(Some(zlevel).filter(|zlevel| !zlevel.is_nan()));
+
+        self._finished.set(true);
+    }
+
+    fn hasIncrementalRender(&self) -> bool {
+        true
+    }
+
+    fn incrementalPrepareRender(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, api: &Api, _: &Value,
+    ) {
+        let data = seriesModel.getData();
+
+        let lineDraw = self._updateLineDraw(this, seriesModel);
+
+        lineDraw.incrementalPrepareUpdate(&data);
+
+        self._clearLayer(api);
+
+        self._finished.set(false);
+    }
+
+    fn incrementalRender(
+        &self, taskParams: &TaskProgressParams, _: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api,
+        _: &Value,
+    ) {
+        let data = seriesModel.getData();
+        let lineDraw = self._lineDraw.borrow().clone();
+        if let Some(lineDraw) = lineDraw {
+            lineDraw.incrementalUpdate(taskParams, &data, getIncrementalId(seriesModel, None));
+        }
+
+        self._finished.set(taskParams.end == data.count());
+    }
+
+    fn eachRendered(&self, _: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        let lineDraw = self._lineDraw.borrow().clone();
+        if let Some(lineDraw) = lineDraw {
+            lineDraw.eachRendered(cb);
+        }
     }
 
     fn updateTransform(
         &self, _: &Rc<View>, seriesModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value,
     ) -> Option<bool> {
         // TODO Don't have to do update in large mode. Only do it when there are millions of data.
-        let Some(lineDraw) = self._lineDraw.borrow().clone() else { return Some(true) };
+        let lineDraw = self._lineDraw.borrow().clone().filter(|_| self._finished.get());
+        let Some(lineDraw) = lineDraw else { return Some(true) };
         // TODO Use same logic with ScatterView.
         // Manually update layout
         linesLayout().runSeries(seriesModel, ecModel, api, payload);

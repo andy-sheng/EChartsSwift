@@ -4,32 +4,45 @@ use std::rc::Rc;
 
 use jsvalue::Object;
 
-use crate::core::StageHandler;
+use crate::core::{Api, StageHandler};
+use crate::model::{GlobalModel, SeriesModel};
+use crate::util::model::removeDuplicates;
 
 use super::dataZoomModel;
 use super::helper::{getAlignTo, getAxisMainType, getAxisProxyFromModel, setAxisProxyToModel};
 use super::AxisProxy;
 
-pub fn dataZoomProcessor() -> StageHandler {
-    StageHandler::overall(|ecModel, api, _payload| {
-        // Upstream creates the `AxisProxy`s in `getTargetSeries`, a scheduler hook the Rust scheduler
-        // does not have. Creating them at the start of `overallReset` is equivalent: the axis-proxy
-        // cache is auto-cleared at each run of "ec prepare" either way.
-        ecModel.eachComponent("dataZoom", |dataZoomModel, _| {
-            dataZoomModel::eachTargetAxis(dataZoomModel, |axisDim, axisIndex| {
-                let axisModel = ecModel.getComponent(&getAxisMainType(axisDim), Some(axisIndex));
-                if let Some(axisModel) = axisModel {
-                    // Different dataZooms may control the same axis. In that case,
-                    // an axisProxy serves both of them.
-                    if getAxisProxyFromModel(Some(&axisModel)).is_none() {
-                        // Use the first dataZoomModel as the main model of axisProxy.
-                        let axisProxy = Rc::new(AxisProxy::new(axisDim.clone(), axisIndex, dataZoomModel, ecModel));
-                        setAxisProxyToModel(&axisModel, axisProxy);
-                    }
-                }
-            });
+/// `dataZoomProcessor` will only be performed in needed series. Consider if
+/// there is a line series and a pie series, it is better not to update the
+/// line series if only pie series is needed to be updated.
+fn getTargetSeries(ecModel: &Rc<GlobalModel>, _: &Api) -> Vec<Rc<SeriesModel>> {
+    // FIXME: it brings side-effect to `getTargetSeries`.
+    let mut proxyList: Vec<Rc<AxisProxy>> = Vec::new();
+    ecModel.eachComponent("dataZoom", |dataZoomModel, _| {
+        dataZoomModel::eachTargetAxis(dataZoomModel, |axisDim, axisIndex| {
+            let axisModel = ecModel.getComponent(&getAxisMainType(axisDim), Some(axisIndex));
+            // Different dataZooms may control the same axis. In that case,
+            // an axisProxy serves both of them.
+            if let (Some(axisModel), None) = (&axisModel, getAxisProxyFromModel(axisModel.as_ref())) {
+                // Use the first dataZoomModel as the main model of axisProxy.
+                let axisProxy = Rc::new(AxisProxy::new(axisDim.clone(), axisIndex, dataZoomModel, ecModel));
+                proxyList.push(axisProxy.clone());
+                setAxisProxyToModel(axisModel, axisProxy);
+            }
         });
+    });
 
+    let mut seriesModelMap: Vec<Rc<SeriesModel>> =
+        proxyList.iter().flat_map(|axisProxy| axisProxy.getTargetSeriesModels()).collect();
+    removeDuplicates(&mut seriesModelMap, |seriesModel| seriesModel.uid.clone());
+    seriesModelMap
+}
+
+pub fn dataZoomProcessor() -> StageHandler {
+    // Consider appendData, where filter should be performed. Because data process is
+    // in block mode currently, it is not need to worry about that the overallProgress
+    // execute every frame.
+    StageHandler::overall(|ecModel, api, _payload| {
         ecModel.eachComponent("dataZoom", |dataZoomModel, _| {
             // We calculate window and reset axis here but not in model
             // init stage and not after action dispatch handler, because
@@ -85,4 +98,6 @@ pub fn dataZoomProcessor() -> StageHandler {
             }
         });
     })
+    .dirtyOnOverallProgress()
+    .getTargetSeries(getTargetSeries)
 }

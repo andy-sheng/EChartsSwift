@@ -103,6 +103,8 @@ pub struct BuildOptions {
     pub subPixelOptimize: bool,
     /// `style.lineWidth`
     pub lineWidth: f64,
+    /// `el.incremental`
+    pub incremental: bool,
 }
 
 pub trait Shape: Any {

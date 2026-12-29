@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use jsvalue::{Object, Str, Value};
 
-use crate::core::{Api, StageHandler};
+use crate::core::{Api, StageHandler, StageHandlerProgressExecutor};
 use crate::model::mixin::{makeStyleMapper, PaletteScope, StyleMapper, ITEM_STYLE_KEY_MAP, LINE_STYLE_KEY_MAP};
 use crate::model::{GlobalModel, Model, SeriesModel};
 
@@ -27,7 +27,9 @@ fn getDefaultColorKey(seriesModel: &SeriesModel) -> &'static str {
     seriesModel.hooks.seriesProps().visualDrawType.as_str()
 }
 
-fn resetSeriesStyle(seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>, _: &Api, _: &Value) {
+fn resetSeriesStyle(
+    seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>, _: &Api, _: &Value,
+) -> Option<StageHandlerProgressExecutor> {
     let data = seriesModel.getData();
     let stylePath = seriesModel.hooks.seriesProps().visualStyleAccessPath;
     // Set in itemStyle
@@ -75,39 +77,42 @@ fn resetSeriesStyle(seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>, _:
     if let (false, Some(colorCallback)) = (ecModel.isSeriesFiltered(seriesModel), colorCallback) {
         data.setVisual("colorFromPalette", false);
 
-        for idx in 0..data.count() {
+        let seriesModel = seriesModel.clone();
+        return Some(StageHandlerProgressExecutor::dataEach(move |data, idx| {
             let dataParams = seriesModel.getDataParams(idx, None);
             let mut itemStyle = globalStyle.clone();
             itemStyle.set(colorKey, (colorCallback.0)(&[dataParams.into()]));
             data.setItemVisual(idx, "style", itemStyle);
-        }
+        }));
     }
+    None
 }
 
 pub fn seriesStyleTask() -> StageHandler {
     StageHandler::series(None, resetSeriesStyle).performRawSeries()
 }
 
-fn resetDataStyle(seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
+fn resetDataStyle(
+    seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value,
+) -> Option<StageHandlerProgressExecutor> {
     let props = seriesModel.hooks.seriesProps();
     let data = seriesModel.getData();
     if props.ignoreStyleOnData || !data.hasItemOption.get() {
-        return;
+        return None;
     }
 
     let stylePath = props.visualStyleAccessPath;
     // Set in itemStyle
     let mapper = getStyleMapper(seriesModel, stylePath);
 
-    let colorKey = data.getVisual("drawType");
-    let colorKey = colorKey.as_str().unwrap_or("");
+    let colorKey = data.getVisual("drawType").as_str().map(Str::new).unwrap_or_default();
 
-    for idx in 0..data.count() {
+    Some(StageHandlerProgressExecutor::dataEach(move |data, idx| {
         // Not use getItemModel for performance considuration
         let rawItem = data.getRawDataItem(idx);
         let itemStyleOption = rawItem.get(stylePath);
         if !itemStyleOption.truthy() {
-            continue;
+            return;
         }
         let sharedModel = Model::new(itemStyleOption.clone(), None, <_>::default());
         let style = mapper(&sharedModel, &[], None);
@@ -119,10 +124,10 @@ fn resetDataStyle(seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _
             data.setItemVisual(idx, "decal", decal.clone());
         }
 
-        if style.contains_key(colorKey) {
+        if style.contains_key(&colorKey) {
             data.setItemVisual(idx, "colorFromPalette", false);
         }
-    }
+    }))
 }
 
 pub fn dataStyleTask() -> StageHandler {
@@ -177,5 +182,5 @@ fn resetDataColorPalette(ecModel: &Rc<GlobalModel>, _: &Api, _: &Value) {
 }
 
 pub fn dataColorPaletteTask() -> StageHandler {
-    StageHandler::overall(resetDataColorPalette)
+    StageHandler::overall(resetDataColorPalette).performRawSeries()
 }

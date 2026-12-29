@@ -12,6 +12,7 @@ use crate::core::{Api, StageHandler};
 use crate::model::SeriesModel;
 use crate::util::graphic::rectToObject;
 use crate::util::layout::getCircleLayout;
+use crate::util::model::createSimpleOverallStageHandler;
 use crate::util::number::linearMap;
 
 const PI2: f64 = PI * 2.0;
@@ -34,7 +35,7 @@ pub fn getSeriesLayoutData(seriesModel: &SeriesModel) -> Rc<Cell<SeriesLayoutDat
 }
 
 pub fn pieLayoutStageHandler() -> StageHandler {
-    StageHandler::overall(|ecModel, api, _| {
+    createSimpleOverallStageHandler(SERIES_TYPE_PIE, |ecModel, api, _| {
         ecModel.eachSeriesByType(SERIES_TYPE_PIE, |seriesModel, _| pieLayout(seriesModel, api));
     })
 }

@@ -18,15 +18,19 @@
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
  *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
- *     ['convert', method, finder, value, opt], ['registerMap', name, definition, specialAreas]
+ *     ['convert', method, finder, value, opt], ['registerMap', name, definition, specialAreas],
+ *     ['appendData', params], ['clock', tick]
  * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `timers` lets the time pass and
  * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
  * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
- * `containPixel`, whose result is recorded with the events,
+ * `containPixel`, whose result is recorded with the events, `clock` lets each reading of the time take so many
+ * milliseconds from now on (a frame of a progressive rendering has one part with 1 and four parts with 0.3; without this
+ * step, all parts are in the first frame),
  * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
  *
- * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `customSeries`, functions for
- * `registerCustomSeries`, and `transforms`, a list for `registerTransform`.
+ * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `events`, the names of events
+ * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, and `transforms`, a list
+ * for `registerTransform`.
  */
 
 process.env.TZ = 'America/New_York';
@@ -601,6 +605,9 @@ function record([el, painted]) {
     if (el.silent) {
         result.silent = 1;
     }
+    if (el.incremental) {
+        result.incremental = el.incremental;
+    }
     const states = el.currentStates || [];
     if (states.length) {
         result.states = states.slice();
@@ -644,10 +651,11 @@ function recordTransform(external, transforms) {
 }
 
 function runCase({
-    name, width = 600, height = 400, theme, locale, queries = [], customSeries = {}, transforms = [], steps, script
+    name, width = 600, height = 400, theme, locale, queries = [], events = [], customSeries = {}, transforms = [], steps,
+    script
 }) {
     inside('registerPainter')('canvas', RecordingPainter);
-    clock.now = 1000000;
+    Object.assign(clock, {now: 1000000, tick: 0, ahead: 0});
     seed = 1;
     calls = [];
     sessions = new Map();
@@ -661,7 +669,7 @@ function runCase({
     const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height, locale});
     env.node = false;
     const zr = chart.getZr();
-    for (const event of EVENTS) {
+    for (const event of [...EVENTS, ...events]) {
         chart.on(event, params => {
             const about = argument(params || {});
             delete about.data;
@@ -721,6 +729,15 @@ function runCase({
                 zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
             });
         },
+        appendData(params) {
+            const both = option(params);
+            taken.push(['appendData', both.json]);
+            chart.appendData(both.live);
+        },
+        clock(tick) {
+            taken.push(['clock', tick]);
+            clock.tick = tick;
+        },
         timers(ms) {
             taken.push(['timers', ms]);
             const end = clock.now + ms;
@@ -768,13 +785,15 @@ function runCase({
         script(run, chart);
     }
     for (const [step, ...args] of steps || []) {
+        clock.ahead = 0;
         run[step](...args);
     }
     chart.dispose();
     page.uninstall();
     Object.assign(global, {setTimeout, clearTimeout});
     const more = {
-        ...(locale && {locale}), ...(queries.length && {queries}), ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
+        ...(locale && {locale}), ...(queries.length && {queries}), ...(events.length && {events}),
+        ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
         ...(Object.keys(customSeries).length && {customSeries: customSeriesJson}),
         ...(Object.keys(transformCalls).length && {transforms: transformCalls})
     };

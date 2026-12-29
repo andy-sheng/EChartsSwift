@@ -11,11 +11,12 @@ use super::candlestick_series::SERIES_TYPE_CANDLESTICK;
 use crate::chart::helper::axisSnippets::{
     createBandWidthBasedAxisContainShapeHandler, createMetricsNonOrdinalLinearPositiveMinGap, makeAxisStatKey,
 };
+use crate::chart::helper::createRenderPlanner::createRenderPlanner;
 use crate::chart::helper::whiskerBoxCommon::getWhiskerBoxesLayout;
 use crate::coord::axisBand::{calcBandWidth, CalculateBandWidthOpt, FromStat};
 use crate::coord::axisStatistics::{requireAxisStatistics, AxisStatKeyedClient};
 use crate::coord::scaleRawExtentInfo::registerAxisContainShapeHandler;
-use crate::core::StageHandler;
+use crate::core::{StageHandler, StageHandlerProgressExecutor, TaskProgressParams};
 use crate::data::SeriesData;
 use crate::model::SeriesModel;
 use crate::util::number::parsePercent;
@@ -23,7 +24,7 @@ use crate::util::vendor::float32;
 
 pub fn candlestickLayout() -> StageHandler {
     StageHandler::series(Some(SERIES_TYPE_CANDLESTICK), |seriesModel, _, _, _| {
-        let Some(coordSys) = seriesModel.coordinateSystem() else { return };
+        let coordSys = seriesModel.coordinateSystem()?;
         let data = seriesModel.getData();
         let candleWidth = calculateCandleWidth(seriesModel, &data);
         let cDimIdx = if getWhiskerBoxesLayout(seriesModel) == "horizontal" { 0 } else { 1 };
@@ -40,67 +41,67 @@ pub fn candlestickLayout() -> StageHandler {
         // The value is experimented visually.
         data.setLayout("isSimpleBox", candleWidth <= 1.3);
 
-        let (Some(cDimI), true) = (cDimI, vDimsI.len() >= 4) else {
-            return;
+        let (cDimI, true) = (cDimI?, vDimsI.len() >= 4) else {
+            return None;
         };
-        let openDimI = vDimsI[0];
-        let closeDimI = vDimsI[1];
-        let lowestDimI = vDimsI[2];
-        let highestDimI = vDimsI[3];
-        let (Some(openDimI), Some(closeDimI), Some(lowestDimI), Some(highestDimI)) =
-            (openDimI, closeDimI, lowestDimI, highestDimI)
-        else {
-            return;
-        };
+        let openDimI = vDimsI[0]?;
+        let closeDimI = vDimsI[1]?;
+        let lowestDimI = vDimsI[2]?;
+        let highestDimI = vDimsI[3]?;
 
-        let store = data.getStore();
-        let getPoint = |val: f64, axisDimVal: f64| -> [f64; 2] {
-            let mut p = [Value::Undefined, Value::Undefined];
-            p[cDimIdx] = axisDimVal.into();
-            p[vDimIdx] = val.into();
-            if axisDimVal.is_nan() || val.is_nan() {
-                [f64::NAN, f64::NAN]
-            } else {
-                coordSys.dataToPoint(&p, false)
-            }
-        };
+        let isLarge = seriesModel.series.pipelineContext.get().large;
+        let seriesModel = seriesModel.clone();
 
-        if seriesModel.series.pipelineContext.get().large {
-            // upstream: `largeProgress`
-            // Structure: [sign, x, yhigh, ylow, sign, x, yhigh, ylow, ...]
-            let count = data.count();
-            let mut points: Vec<f64> = Vec::with_capacity(count * 4);
-            let hasDojiColor = seriesModel.get(["itemStyle", "borderColorDoji"]).truthy();
+        let largeProgress = {
+            let coordSys = coordSys.clone();
+            move |params: &TaskProgressParams, data: &Rc<SeriesData>| {
+                // Structure: [sign, x, yhigh, ylow, sign, x, yhigh, ylow, ...]
+                let mut points: Vec<f64> = Vec::with_capacity(params.count * 4);
+                let store = data.getStore();
+                let hasDojiColor = seriesModel.get(["itemStyle", "borderColorDoji"]).truthy();
 
-            for dataIndex in 0..count {
-                let axisDimVal = store.get(cDimI, dataIndex);
-                let openVal = store.get(openDimI, dataIndex);
-                let closeVal = store.get(closeDimI, dataIndex);
-                let lowestVal = store.get(lowestDimI, dataIndex);
-                let highestVal = store.get(highestDimI, dataIndex);
+                while let Some(dataIndex) = params.next() {
+                    let axisDimVal = store.get(cDimI, dataIndex);
+                    let openVal = store.get(openDimI, dataIndex);
+                    let closeVal = store.get(closeDimI, dataIndex);
+                    let lowestVal = store.get(lowestDimI, dataIndex);
+                    let highestVal = store.get(highestDimI, dataIndex);
 
-                if axisDimVal.is_nan() || lowestVal.is_nan() || highestVal.is_nan() {
-                    points.extend([f64::NAN; 4]);
-                    continue;
+                    if axisDimVal.is_nan() || lowestVal.is_nan() || highestVal.is_nan() {
+                        points.extend([f64::NAN, 0.0, 0.0, 0.0]);
+                        continue;
+                    }
+
+                    points.push(getSign(&store, dataIndex, openVal, closeVal, closeDimI, hasDojiColor) as f64);
+
+                    let mut tmpIn = [Value::Undefined, Value::Undefined];
+                    tmpIn[cDimIdx] = axisDimVal.into();
+
+                    tmpIn[vDimIdx] = lowestVal.into();
+                    let point = coordSys.dataToPoint(&tmpIn, false);
+                    points.push(float32(point[0]));
+                    points.push(float32(point[1]));
+                    tmpIn[vDimIdx] = highestVal.into();
+                    let point = coordSys.dataToPoint(&tmpIn, false);
+                    points.push(float32(point[1]));
                 }
 
-                points.push(getSign(&store, dataIndex, openVal, closeVal, closeDimI, hasDojiColor) as f64);
-
-                let mut tmpIn = [Value::Undefined, Value::Undefined];
-                tmpIn[cDimIdx] = axisDimVal.into();
-
-                tmpIn[vDimIdx] = lowestVal.into();
-                let point = coordSys.dataToPoint(&tmpIn, false);
-                points.push(float32(point[0]));
-                points.push(float32(point[1]));
-                tmpIn[vDimIdx] = highestVal.into();
-                let point = coordSys.dataToPoint(&tmpIn, false);
-                points.push(float32(point[1]));
+                data.setLayout("largePoints", Value::Native(Rc::new(points)));
             }
+        };
 
-            data.setLayout("largePoints", Value::Native(Rc::new(points)));
-        } else {
-            // upstream: `normalProgress`
+        let normalProgress = move |params: &TaskProgressParams, data: &Rc<SeriesData>| {
+            let getPoint = |val: f64, axisDimVal: f64| -> [f64; 2] {
+                let mut p = [Value::Undefined, Value::Undefined];
+                p[cDimIdx] = axisDimVal.into();
+                p[vDimIdx] = val.into();
+                if axisDimVal.is_nan() || val.is_nan() {
+                    [f64::NAN, f64::NAN]
+                } else {
+                    coordSys.dataToPoint(&p, false)
+                }
+            };
+
             let addBodyEnd = |ends: &mut Vec<Value>, point: [f64; 2], start: bool| {
                 let mut point1 = point;
                 let mut point2 = point;
@@ -138,7 +139,8 @@ pub fn candlestickLayout() -> StageHandler {
                 vec![Value::Num(point[0]), Value::Num(point[1])].into()
             };
 
-            for dataIndex in 0..data.count() {
+            let store = data.getStore();
+            while let Some(dataIndex) = params.next() {
                 let axisDimVal = store.get(cDimI, dataIndex);
                 let openVal = store.get(openDimI, dataIndex);
                 let closeVal = store.get(closeDimI, dataIndex);
@@ -175,8 +177,15 @@ pub fn candlestickLayout() -> StageHandler {
                     },
                 );
             }
-        }
+        };
+
+        Some(if isLarge {
+            StageHandlerProgressExecutor::progress(largeProgress)
+        } else {
+            StageHandlerProgressExecutor::progress(normalProgress)
+        })
     })
+    .plan(createRenderPlanner())
 }
 
 /// Get the sign of a single data.

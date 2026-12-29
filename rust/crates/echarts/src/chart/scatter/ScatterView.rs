@@ -1,18 +1,18 @@
 // Ported from echarts/src/chart/scatter/ScatterView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`)
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use jsvalue::Value;
+use zrender::El;
 
 use crate::chart::helper::createClipPathFromCoordSys::createCoordSysClipAreaSimply;
 use crate::chart::helper::{ISymbolDraw, LargeSymbolDraw, SymbolDraw, SymbolDrawUpdateOpt};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::data::SeriesData;
 use crate::layout::points::pointsLayout;
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
+use crate::util::model::getIncrementalId;
 use crate::view::{View, ViewHooks};
 
 #[derive(Default)]
@@ -35,6 +35,35 @@ impl ViewHooks for ScatterView {
         self._finished.set(true);
     }
 
+    fn hasIncrementalRender(&self) -> bool {
+        true
+    }
+
+    fn incrementalPrepareRender(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value,
+    ) {
+        let data = seriesModel.getData();
+        let symbolDraw = self._updateSymbolDraw(&data, seriesModel, this);
+
+        symbolDraw.incrementalPrepareUpdate(&data);
+
+        self._finished.set(false);
+    }
+
+    fn incrementalRender(
+        &self, taskParams: &TaskProgressParams, _: &Rc<View>, seriesModel: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api,
+        _: &Value,
+    ) {
+        let data = seriesModel.getData();
+        let symbolDraw = self._symbolDraw.borrow().clone();
+        if let Some(symbolDraw) = symbolDraw {
+            let incrementalId = getIncrementalId(seriesModel, None);
+            symbolDraw.incrementalUpdate(taskParams, &data, incrementalId, &createSymbolDrawOpt(seriesModel));
+        }
+
+        self._finished.set(taskParams.end == data.count());
+    }
+
     /// See also VIEW_COORD_SYS_ANIMATION
     fn updateTransform(
         &self, this: &Rc<View>, seriesModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value,
@@ -54,6 +83,13 @@ impl ViewHooks for ScatterView {
                 symbolDraw.updateLayout(&createSymbolDrawOpt(seriesModel));
             }
             Some(false)
+        }
+    }
+
+    fn eachRendered(&self, _: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        let symbolDraw = self._symbolDraw.borrow().clone();
+        if let Some(symbolDraw) = symbolDraw {
+            symbolDraw.eachRendered(cb);
         }
     }
 

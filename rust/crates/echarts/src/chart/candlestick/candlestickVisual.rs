@@ -3,7 +3,8 @@
 use jsvalue::Value;
 
 use super::candlestick_series::SERIES_TYPE_CANDLESTICK;
-use crate::core::StageHandler;
+use crate::chart::helper::createRenderPlanner::createRenderPlanner;
+use crate::core::{StageHandler, StageHandlerProgressExecutor};
 use crate::model::Model;
 
 const positiveBorderColorQuery: [&str; 2] = ["itemStyle", "borderColor"];
@@ -31,25 +32,26 @@ pub fn candlestickVisual() -> StageHandler {
     StageHandler::series(Some(SERIES_TYPE_CANDLESTICK), |seriesModel, ecModel, _, _| {
         // Only visible series has each data be visual encoded
         if ecModel.isSeriesFiltered(seriesModel) {
-            return;
+            return None;
         }
 
         let isLargeRender = seriesModel.series.pipelineContext.get().large;
-        if isLargeRender {
-            return;
-        }
-        let data = seriesModel.getData();
-        for dataIndex in 0..data.count() {
-            let itemModel = data.getItemModel(dataIndex);
-            let sign = data.getItemLayout(dataIndex).get("sign").to_number();
+        (!isLargeRender).then(|| {
+            StageHandlerProgressExecutor::progress(|params, data| {
+                while let Some(dataIndex) = params.next() {
+                    let itemModel = data.getItemModel(dataIndex);
+                    let sign = data.getItemLayout(dataIndex).get("sign").to_number();
 
-            let mut style = itemModel.getItemStyle(&[], None);
-            style.set("fill", getColor(sign, &itemModel));
-            let stroke = getBorderColor(sign, &itemModel).or_falsy(style.at("fill").clone());
-            style.set("stroke", stroke);
+                    let mut style = itemModel.getItemStyle(&[], None);
+                    style.set("fill", getColor(sign, &itemModel));
+                    let stroke = getBorderColor(sign, &itemModel).or_falsy(style.at("fill").clone());
+                    style.set("stroke", stroke);
 
-            data.updateItemVisual(dataIndex, "style", |existsStyle| existsStyle.extend(&style));
-        }
+                    data.updateItemVisual(dataIndex, "style", |existsStyle| existsStyle.extend(&style));
+                }
+            })
+        })
     })
+    .plan(createRenderPlanner())
     .performRawSeries()
 }

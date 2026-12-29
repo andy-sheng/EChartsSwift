@@ -1,7 +1,7 @@
 // Ported from echarts/src/chart/heatmap/HeatmapView.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`, `eachRendered`, `_progressiveEls`)
 
+use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Value};
@@ -9,18 +9,21 @@ use zrender::core::jsMath::{max as mathMax, min as mathMin};
 use zrender::core::BoundingRect;
 use zrender::graphic::shape::RectShape;
 use zrender::graphic::{Path, ZRImage};
+use zrender::El;
 
 use super::heatmap_layer::{ColorFuncs, HeatmapLayer};
 use crate::component::visualMap::piecewise_model::getPieceList;
 use crate::component::visualMap::visual_map_model::{eachTargetSeries, getExtent, inner as visualMapInner};
 use crate::coord::axisBand::{calcBandWidth, CalculateBandWidthOpt};
 use crate::coord::{isGeoLikeCoordSys, CoordinateSystem};
-use crate::core::Api;
+use crate::core::{Api, TaskProgressParams};
 use crate::label::labelStyle::{
     getLabelStatesModels, seriesLabelFetcher, setLabelStyle, DefaultText, LabelStatesModels, SetLabelStyleOpt,
     TextCommonParams,
 };
 use crate::model::{ComponentModel, GlobalModel, Model, SeriesModel};
+use crate::util::graphic::{traverseRenderedElements, HOVER_LAYER_FOR_INCREMENTAL};
+use crate::util::model::getIncrementalId;
 use crate::util::states::toggleHoverEmphasis;
 use crate::view::{View, ViewHooks};
 use crate::visual::VisualMapping::VisualMappingPiece;
@@ -96,7 +99,9 @@ impl ItemScope {
 }
 
 #[derive(Default)]
-pub struct HeatmapView;
+pub struct HeatmapView {
+    _progressiveEls: RefCell<Option<Vec<El>>>,
+}
 
 impl ViewHooks for HeatmapView {
     fn render(&self, this: &Rc<View>, seriesModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, _: &Value) {
@@ -109,130 +114,177 @@ impl ViewHooks for HeatmapView {
             });
         });
 
+        // Clear previously rendered progressive elements.
+        self._progressiveEls.replace(None);
+
         this.group.removeAll();
 
         let Some(coordSys) = seriesModel.coordinateSystem() else { return };
         // Heatmap must use with visualMap. Upstream throws in development.
         if matches!(coordSys.type_(), "cartesian2d" | "calendar" | "matrix") {
-            _renderOnGridLike(this, seriesModel, &*coordSys);
+            self._renderOnGridLike(this, seriesModel, &*coordSys, 0..seriesModel.getData().count(), None);
         } else if isGeoLikeCoordSys(&*coordSys) {
             if let Some(visualMapModel) = visualMapOfThisSeries {
                 _renderOnGeo(this, &*coordSys, seriesModel, &visualMapModel, api);
             }
         }
     }
-}
 
-fn _renderOnGridLike(this: &Rc<View>, seriesModel: &Rc<SeriesModel>, coordSys: &dyn CoordinateSystem) {
-    let isCartesian2d = coordSys.type_() == "cartesian2d";
-    let isMatrix = coordSys.type_() == "matrix";
-    let mut width = f64::NAN;
-    let mut height = f64::NAN;
-    let mut xAxisExtent = [f64::NAN; 2];
-    let mut yAxisExtent = [f64::NAN; 2];
-
-    if isCartesian2d {
-        // Heatmap on cartesian must have two category axes, with boundaryGap true. Upstream throws in development.
-        let (Some(xAxis), Some(yAxis)) = (coordSys.getAxis("x"), coordSys.getAxis("y")) else { return };
-
-        // add 0.5px to avoid the gaps
-        width = calcBandWidth(&xAxis, CalculateBandWidthOpt::default()).w + 0.5;
-        height = calcBandWidth(&yAxis, CalculateBandWidthOpt::default()).w + 0.5;
-        xAxisExtent = xAxis.scale.getExtent();
-        yAxisExtent = yAxis.scale.getExtent();
+    fn hasIncrementalRender(&self) -> bool {
+        true
     }
 
-    let group = &this.group;
-    let data = seriesModel.getData();
+    fn incrementalPrepareRender(&self, this: &Rc<View>, _: &Rc<SeriesModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
+        this.group.removeAll();
+    }
 
-    let ofSeries = ItemScope::new(seriesModel);
-
-    let dataDims: Vec<_> = (if isCartesian2d || isMatrix { &["x", "y", "value"][..] } else { &["time", "value"] })
-        .iter()
-        .map(|dim| data.mapDimension(dim))
-        .collect();
-    let valueOf = |dim: usize, idx: usize| dataDims[dim].as_ref().map_or(f64::NAN, |dim| data.get(dim, idx));
-
-    for idx in 0..data.count() {
-        let style = data.getItemVisual(idx, "style").as_object().cloned().unwrap_or_default();
-        let defaultOpacity = style.at("opacity").as_f64();
-
-        let shape = if isCartesian2d {
-            let dataDimX = valueOf(0, idx);
-            let dataDimY = valueOf(1, idx);
-
-            // Ignore empty data and out of extent data
-            if valueOf(2, idx).is_nan()
-                || dataDimX.is_nan()
-                || dataDimY.is_nan()
-                || dataDimX < xAxisExtent[0]
-                || dataDimX > xAxisExtent[1]
-                || dataDimY < yAxisExtent[0]
-                || dataDimY > yAxisExtent[1]
-            {
-                continue;
+    fn incrementalRender(
+        &self, params: &TaskProgressParams, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>,
+        api: &Api, payload: &Value,
+    ) {
+        if let Some(coordSys) = seriesModel.coordinateSystem() {
+            // geo does not support incremental rendering?
+            if isGeoLikeCoordSys(&*coordSys) {
+                self.render(this, seriesModel, ecModel, api, payload);
+            } else {
+                self._progressiveEls.replace(Some(Vec::new()));
+                self._renderOnGridLike(this, seriesModel, &*coordSys, params.start..params.end, Some(true));
             }
+        }
+    }
 
-            let point = coordSys.dataToPoint(&[dataDimX.into(), dataDimY.into()], false);
-            BoundingRect { x: point[0] - width / 2.0, y: point[1] - height / 2.0, width, height }
-        } else if isMatrix {
-            let value: Vec<Value> = vec![valueOf(0, idx).into(), valueOf(1, idx).into()];
-            let Some(layout) = coordSys.dataToLayout(&value.into()) else { continue };
-            if layout.rect.x.is_nan() {
-                continue;
-            }
-            layout.rect
-        } else {
-            // Calendar
-            // Ignore empty data
-            if valueOf(1, idx).is_nan() {
-                continue;
-            }
-            let value: Vec<Value> = vec![valueOf(0, idx).into()];
-            let Some(layout) = coordSys.dataToLayout(&value.into()) else { continue };
-            let shape = layout.contentRect.unwrap_or(layout.rect);
-            if shape.x.is_nan() || shape.y.is_nan() {
-                continue;
-            }
-            shape
-        };
+    fn eachRendered(&self, this: &View, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self._progressiveEls, &this.group, cb);
+    }
+}
 
-        // Optimization for large dataset
-        let ofItem = data.hasItemOption.get().then(|| ItemScope::new(&data.getItemModel(idx)));
-        let scope = ofItem.as_ref().unwrap_or(&ofSeries);
+impl HeatmapView {
+    fn _renderOnGridLike(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, coordSys: &dyn CoordinateSystem, range: Range<usize>,
+        useIncremental: Option<bool>,
+    ) {
+        let isCartesian2d = coordSys.type_() == "cartesian2d";
+        let isMatrix = coordSys.type_() == "matrix";
+        let mut width = f64::NAN;
+        let mut height = f64::NAN;
+        let mut xAxisExtent = [f64::NAN; 2];
+        let mut yAxisExtent = [f64::NAN; 2];
 
-        let BoundingRect { x, y, width, height } = shape;
-        let rect = Path::new(RectShape { x, y, width, height, r: scope.borderRadius.clone() });
-        rect.useStyle(style);
-        if !isCartesian2d {
-            rect.z2.set(1.0);
+        if isCartesian2d {
+            // Heatmap on cartesian must have two category axes, with boundaryGap true. Upstream throws in development.
+            let (Some(xAxis), Some(yAxis)) = (coordSys.getAxis("x"), coordSys.getAxis("y")) else { return };
+
+            // add 0.5px to avoid the gaps
+            width = calcBandWidth(&xAxis, CalculateBandWidthOpt::default()).w + 0.5;
+            height = calcBandWidth(&yAxis, CalculateBandWidthOpt::default()).w + 0.5;
+            xAxisExtent = xAxis.scale.getExtent();
+            yAxisExtent = yAxis.scale.getExtent();
         }
 
-        let rawValue = seriesModel.getRawValue(idx, None);
-        let value = rawValue.at(2);
-        let defaultText = if value.is_nullish() { "-".into() } else { value.to_js_string().into() };
+        let group = &this.group;
+        let data = seriesModel.getData();
 
-        setLabelStyle(
-            &rect,
-            &scope.labelStatesModels,
-            &SetLabelStyleOpt {
-                labelFetcher: Some(seriesLabelFetcher(seriesModel)),
-                labelDataIndex: idx,
-                common: TextCommonParams { defaultOpacity, ..TextCommonParams::default() },
-                defaultText: DefaultText::Text(defaultText),
-                ..SetLabelStyleOpt::default()
-            },
-            None,
-        );
+        let ofSeries = ItemScope::new(seriesModel);
 
-        rect.ensureState("emphasis", |state| state.set("style", scope.emphasisStyle.clone()));
-        rect.ensureState("blur", |state| state.set("style", scope.blurStyle.clone()));
-        rect.ensureState("select", |state| state.set("style", scope.selectStyle.clone()));
+        let dataDims: Vec<_> = (if isCartesian2d || isMatrix { &["x", "y", "value"][..] } else { &["time", "value"] })
+            .iter()
+            .map(|dim| data.mapDimension(dim))
+            .collect();
+        let valueOf = |dim: usize, idx: usize| dataDims[dim].as_ref().map_or(f64::NAN, |dim| data.get(dim, idx));
 
-        toggleHoverEmphasis(&rect, &scope.focus, &scope.blurScope, scope.emphasisDisabled);
+        for idx in range {
+            let style = data.getItemVisual(idx, "style").as_object().cloned().unwrap_or_default();
+            let defaultOpacity = style.at("opacity").as_f64();
 
-        group.add(&rect);
-        data.setItemGraphicEl(idx, Some(&rect));
+            let shape = if isCartesian2d {
+                let dataDimX = valueOf(0, idx);
+                let dataDimY = valueOf(1, idx);
+
+                // Ignore empty data and out of extent data
+                if valueOf(2, idx).is_nan()
+                    || dataDimX.is_nan()
+                    || dataDimY.is_nan()
+                    || dataDimX < xAxisExtent[0]
+                    || dataDimX > xAxisExtent[1]
+                    || dataDimY < yAxisExtent[0]
+                    || dataDimY > yAxisExtent[1]
+                {
+                    continue;
+                }
+
+                let point = coordSys.dataToPoint(&[dataDimX.into(), dataDimY.into()], false);
+                BoundingRect { x: point[0] - width / 2.0, y: point[1] - height / 2.0, width, height }
+            } else if isMatrix {
+                let value: Vec<Value> = vec![valueOf(0, idx).into(), valueOf(1, idx).into()];
+                let Some(layout) = coordSys.dataToLayout(&value.into()) else { continue };
+                if layout.rect.x.is_nan() {
+                    continue;
+                }
+                layout.rect
+            } else {
+                // Calendar
+                // Ignore empty data
+                if valueOf(1, idx).is_nan() {
+                    continue;
+                }
+                let value: Vec<Value> = vec![valueOf(0, idx).into()];
+                let Some(layout) = coordSys.dataToLayout(&value.into()) else { continue };
+                let shape = layout.contentRect.unwrap_or(layout.rect);
+                if shape.x.is_nan() || shape.y.is_nan() {
+                    continue;
+                }
+                shape
+            };
+
+            // Optimization for large dataset
+            let ofItem = data.hasItemOption.get().then(|| ItemScope::new(&data.getItemModel(idx)));
+            let scope = ofItem.as_ref().unwrap_or(&ofSeries);
+
+            let BoundingRect { x, y, width, height } = shape;
+            let rect = Path::new(RectShape { x, y, width, height, r: scope.borderRadius.clone() });
+            rect.useStyle(style);
+            if !isCartesian2d {
+                rect.z2.set(1.0);
+            }
+
+            let rawValue = seriesModel.getRawValue(idx, None);
+            let value = rawValue.at(2);
+            let defaultText = if value.is_nullish() { "-".into() } else { value.to_js_string().into() };
+
+            setLabelStyle(
+                &rect,
+                &scope.labelStatesModels,
+                &SetLabelStyleOpt {
+                    labelFetcher: Some(seriesLabelFetcher(seriesModel)),
+                    labelDataIndex: idx,
+                    common: TextCommonParams { defaultOpacity, ..TextCommonParams::default() },
+                    defaultText: DefaultText::Text(defaultText),
+                    ..SetLabelStyleOpt::default()
+                },
+                None,
+            );
+
+            rect.ensureState("emphasis", |state| state.set("style", scope.emphasisStyle.clone()));
+            rect.ensureState("blur", |state| state.set("style", scope.blurStyle.clone()));
+            rect.ensureState("select", |state| state.set("style", scope.selectStyle.clone()));
+
+            toggleHoverEmphasis(&rect, &scope.focus, &scope.blurScope, scope.emphasisDisabled);
+
+            // (This is not 0 without `useIncremental` either.)
+            rect.incremental.set(getIncrementalId(seriesModel, useIncremental));
+            // PENDING
+            if useIncremental == Some(true) {
+                // Rect must use hover layer if it's incremental.
+                rect.ensureState("emphasis", |state| state.set("hoverLayer", HOVER_LAYER_FOR_INCREMENTAL));
+            }
+
+            group.add(&rect);
+            data.setItemGraphicEl(idx, Some(&rect));
+
+            if let Some(progressiveEls) = &mut *self._progressiveEls.borrow_mut() {
+                progressiveEls.push(rect);
+            }
+        }
     }
 }
 

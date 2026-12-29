@@ -1,7 +1,4 @@
 // Ported from echarts/src/chart/helper/LargeSymbolDraw.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`), and with it
-//! `startIndex`/`endIndex`, `incremental`, the draw cursor `_off`, `notClear` and `reset`/`beforeBrush`.
 
 // TODO Batch by color
 
@@ -11,17 +8,58 @@ use std::rc::Rc;
 use jsvalue::Value;
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
 use zrender::core::{BoundingRect, PathProxy};
+use zrender::graphic::constants::SHAPE_CHANGED_BIT;
 use zrender::graphic::shape::{BuildOptions, FlatPoints, Shape, ShapeField};
 use zrender::graphic::{Group, Path};
 use zrender::{El, ElementHooks};
 
 use super::{ISymbolDraw, SymbolDrawUpdateOpt};
 use crate::coord::CoordinateSystemClipArea;
+use crate::core::TaskProgressParams;
 use crate::data::SeriesData;
 use crate::util::innerStore::getECData;
+use crate::util::model::validateUpstreamOutputRange;
 use crate::util::symbol::{createSymbol, symbolPathSetColor};
 
 const BOOST_SIZE_THRESHOLD: f64 = 4.0;
+
+/// How much of a shape its incremental layer already has. `buildPath` starts there. It is no member that `setShape` knows.
+///
+/// upstream: `_off` of `LargeSymbolPath` and `LargeLinesPath`
+#[derive(Debug, Clone, Default)]
+pub struct DrawCursor(Cell<usize>);
+
+impl DrawCursor {
+    pub fn get(&self) -> usize {
+        self.0.get()
+    }
+
+    /// upstream: the end of `buildPath`
+    pub fn moveTo(&self, off: usize, options: &BuildOptions) {
+        if options.incremental {
+            self.0.set(off);
+        }
+    }
+
+    /// upstream: `reset`
+    ///
+    /// Upstream draws only the last part again if the shape has not changed since.
+    pub fn reset(&self, el: &El) {
+        el.notClear.set(false);
+        if self.0.replace(0) > 0 {
+            el.__dirty.set(el.__dirty.get() | SHAPE_CHANGED_BIT);
+        }
+    }
+}
+
+impl ShapeField for DrawCursor {
+    fn to_value(&self) -> Value {
+        Value::Undefined
+    }
+    fn from_value(_: &Value) -> Option<DrawCursor> {
+        None
+    }
+}
 
 /// upstream: `LargeSymbolPathShape`, with the members of `LargeSymbolPath` that `buildPath` reads
 #[derive(Clone)]
@@ -31,11 +69,19 @@ pub struct LargeSymbolPathShape {
 
     pub symbolProxy: Option<El>,
     pub softClipShape: Option<CoordinateSystemClipArea>,
+
+    _off: DrawCursor,
 }
 
 impl Default for LargeSymbolPathShape {
     fn default() -> LargeSymbolPathShape {
-        LargeSymbolPathShape { points: FlatPoints::default(), size: [0.0; 2], symbolProxy: None, softClipShape: None }
+        LargeSymbolPathShape {
+            points: FlatPoints::default(),
+            size: [0.0; 2],
+            symbolProxy: None,
+            softClipShape: None,
+            _off: DrawCursor::default(),
+        }
     }
 }
 
@@ -44,7 +90,7 @@ impl Shape for LargeSymbolPathShape {
         "largeSymbol"
     }
 
-    fn buildPath(&self, path: &mut PathProxy, _: &BuildOptions) {
+    fn buildPath(&self, path: &mut PathProxy, options: &BuildOptions) {
         let points = &self.points;
         let size = &self.size;
 
@@ -53,12 +99,10 @@ impl Shape for LargeSymbolPathShape {
         // canvas (`afterBrush`) needs a canvas; the draw list paints the one path as fast.
         let softClipShape = self.softClipShape;
 
-        let mut i = 0;
-        while i < points.len() {
-            let x = points[i];
-            i += 1;
-            let y = points[i];
-            i += 1;
+        let off = self._off.get();
+        // (With an odd number of coordinates, the last point has no `y`, and nothing is drawn.)
+        for point in points[off.min(points.len())..].chunks_exact(2) {
+            let [x, y] = [point[0], point[1]];
 
             if x.is_nan() || y.is_nan() {
                 continue;
@@ -74,6 +118,7 @@ impl Shape for LargeSymbolPathShape {
 
             symbolProxy.buildPath(path);
         }
+        self._off.moveTo(points.len(), options);
     }
 
     fn get(&self, key: &str) -> Option<Value> {
@@ -110,14 +155,17 @@ impl Shape for LargeSymbolPathShape {
     }
 }
 
-/// upstream: `hoverDataIdx` of `LargeSymbolPath`
+/// upstream: these members of `LargeSymbolPath`
 struct LargeSymbolState {
+    startIndex: Cell<Option<usize>>,
+    endIndex: Cell<usize>,
+
     hoverDataIdx: Cell<i64>,
 }
 
 impl Default for LargeSymbolState {
     fn default() -> LargeSymbolState {
-        LargeSymbolState { hoverDataIdx: Cell::new(-1) }
+        LargeSymbolState { startIndex: Cell::new(None), endIndex: Cell::new(0), hoverDataIdx: Cell::new(-1) }
     }
 }
 
@@ -147,10 +195,28 @@ fn findDataIndex(el: &El, x: f64, y: f64) -> i64 {
     -1
 }
 
+/// Reset draw cursor.
+fn reset(el: &El) {
+    if let Some(shape) = el.shape::<LargeSymbolPathShape>() {
+        shape._off.reset(el);
+    }
+}
+
 /// The methods that `LargeSymbolPath` overrides
 struct LargeSymbolPathHooks;
 
 impl ElementHooks for LargeSymbolPathHooks {
+    fn beforeBrush(&self, el: &El, contentRetained: bool) {
+        if !contentRetained {
+            reset(el);
+        }
+    }
+
+    fn afterBrush(&self, el: &El) {
+        // upstream: at the end of `buildPath`
+        el.notClear.set(el.incremental.get() != 0);
+    }
+
     fn contain(&self, el: &El, x: f64, y: f64) -> Option<bool> {
         let [x, y] = el.tf().transformCoordToLocal(x, y);
         let rect = el.getBoundingRect();
@@ -176,12 +242,9 @@ impl ElementHooks for LargeSymbolPathHooks {
         let mut minY = f64::INFINITY;
         let mut maxX = f64::NEG_INFINITY;
         let mut maxY = f64::NEG_INFINITY;
-        let mut i = 0;
-        while i < points.len() {
-            let x = points[i];
-            i += 1;
-            let y = points[i];
-            i += 1;
+        for point in points.chunks(2) {
+            let x = point[0];
+            let y = point.get(1).copied().unwrap_or(f64::NAN);
             minX = mathMin(x, minX);
             maxX = mathMax(x, maxX);
             minY = mathMin(y, minY);
@@ -220,12 +283,65 @@ impl LargeSymbolDraw {
     pub fn updateLayout(&self, _opt: &SymbolDrawUpdateOpt) {
         let data = self._data.borrow().clone();
         let Some(data) = data else { return };
-        let points = data.getLayout("points");
+        let allPoints: FlatPoints = data.getLayout("points").native().unwrap_or_default();
         self.group.eachChild(|child, _| {
-            // TODO: progressive rendering (the `points` slice of `startIndex`..`endIndex`, `reset`)
-            child.setShapeValue("points", points.clone());
+            let state = child.inner::<LargeSymbolState>();
+            let points = match state.startIndex.get() {
+                Some(startIndex) => {
+                    let [start, end] = [startIndex, state.endIndex.get()].map(|index| (index * 2).min(allPoints.len()));
+                    Rc::new(allPoints[start..end].to_vec())
+                }
+                None => allPoints.clone(),
+            };
+            child.setShapeValue("points", points.to_value());
+            // Reset draw cursor.
+            reset(child);
             child.stopAnimation(None, false);
         });
+    }
+
+    pub fn incrementalPrepareUpdate(&self, _data: &Rc<SeriesData>) {
+        self._clear();
+    }
+
+    pub fn incrementalUpdate(
+        &self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32, opt: &SymbolDrawUpdateOpt,
+    ) {
+        let lastAdded = self._newAdded.borrow().first().cloned();
+        let points: FlatPoints = data.getLayout("points").native().unwrap_or_default();
+        let oldPoints = lastAdded.as_ref().and_then(|lastAdded| Some(lastAdded.shape::<LargeSymbolPathShape>()?.points.clone()));
+
+        validateUpstreamOutputRange(&data.getLayout("pointsRange"), taskParams);
+
+        // Merging the exists. Each element has 1e4 points.
+        // Consider the performance balance between too much elements and too much points in one shape(may affect hover optimization)
+        match (lastAdded, oldPoints) {
+            (Some(lastAdded), Some(oldPoints)) if (oldPoints.len() as f64) < 2e4 => {
+                // Concat two array
+                let newPoints = Rc::new([&oldPoints[..], &points[..]].concat());
+                // Update endIndex
+                lastAdded.inner::<LargeSymbolState>().endIndex.set(taskParams.end);
+                lastAdded.setShapeValue("points", newPoints.to_value());
+            }
+            _ => {
+                self._newAdded.borrow_mut().clear();
+
+                let symbolEl = self._create();
+                let state = symbolEl.inner::<LargeSymbolState>();
+                state.startIndex.set(Some(taskParams.start));
+                state.endIndex.set(taskParams.end);
+                symbolEl.incremental.set(incrementalId);
+                symbolEl.setShapeValue("points", points.to_value());
+                self._setCommon(&symbolEl, data, opt);
+            }
+        }
+    }
+
+    pub fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        let newAdded = self._newAdded.borrow().first().cloned();
+        if let Some(newAdded) = newAdded {
+            cb(&newAdded);
+        }
     }
 
     fn _create(&self) -> El {
@@ -279,7 +395,8 @@ impl LargeSymbolDraw {
                 let dataIndex = symbolEl.inner::<LargeSymbolState>().hoverDataIdx.get();
                 if dataIndex >= 0 {
                     // Provide dataIndex for tooltip
-                    ecData.borrow_mut().dataIndex = Some(dataIndex as usize);
+                    let startIndex = symbolEl.inner::<LargeSymbolState>().startIndex.get().unwrap_or(0);
+                    ecData.borrow_mut().dataIndex = Some(dataIndex as usize + startIndex);
                 }
             }
         });
@@ -301,6 +418,17 @@ impl ISymbolDraw for LargeSymbolDraw {
     }
     fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt) {
         LargeSymbolDraw::updateData(self, data, &opt);
+    }
+    fn incrementalPrepareUpdate(&self, data: &Rc<SeriesData>) {
+        LargeSymbolDraw::incrementalPrepareUpdate(self, data);
+    }
+    fn incrementalUpdate(
+        &self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32, opt: &SymbolDrawUpdateOpt,
+    ) {
+        LargeSymbolDraw::incrementalUpdate(self, taskParams, data, incrementalId, opt);
+    }
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        LargeSymbolDraw::eachRendered(self, cb);
     }
     fn updateLayout(&self, opt: &SymbolDrawUpdateOpt) {
         LargeSymbolDraw::updateLayout(self, opt);

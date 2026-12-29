@@ -9,8 +9,10 @@ use jsvalue::{num_to_string, Object, Str, Value};
 
 use super::number::{getPrecision, round};
 use super::types::DimensionType;
+use crate::core::{Api, Pipeline, StageHandler, TaskProgressParams};
 use crate::data::SeriesData;
-use crate::model::{ComponentModel, ComponentQuery, GlobalModel};
+use crate::model::{ComponentModel, ComponentQuery, GlobalModel, PipelineContext, SeriesModel};
+use crate::view::View;
 
 fn interpolateNumber(p0: f64, p1: f64, percent: f64) -> f64 {
     (p1 - p0) * percent + p0
@@ -822,11 +824,49 @@ pub fn removeDuplicates<TItem, K: Eq + Hash>(arr: &mut Vec<TItem>, getKey: impl 
     arr.retain(|item| dupMap.insert(getKey(item)));
 }
 
+/// @return For `Element::incremental`. 0 means disable incremental. 1 is preserved for backward compatibility.
+pub fn getIncrementalId(seriesModel: &SeriesModel, useIncremental: Option<bool>) -> u32 {
+    if useIncremental.unwrap_or(true) {
+        seriesModel.seriesIndex() as u32 + 2
+    } else {
+        0
+    }
+}
+
+/// Whether the series is rendered in steps, or as one big path
+pub fn preparePipelineContext(seriesModel: &SeriesModel, view: &View, pipeline: &Pipeline) -> PipelineContext {
+    let dataLen = seriesModel.getData().count();
+    PipelineContext {
+        progressiveRender: pipeline.progressiveEnabled
+            && view.hooks.hasIncrementalRender()
+            && dataLen as f64 >= pipeline.threshold,
+        large: seriesModel.get("large").truthy() && dataLen as f64 >= seriesModel.get("largeThreshold").to_number(),
+        // TODO: modDataCount should not updated if `appendData`, otherwise cause whole repaint.
+        // see `test/candlestick-large3.html`
+        modDataCount: seriesModel.get("progressiveChunkMode").is("mod").then_some(dataLen),
+    }
+}
+
+/// When some task "blocks" the upstream part of the pipeline, the upstream output (typically, a TypedArray
+/// to carry layout points, e.g., `data.getLayout('points')`) range is from the start to the final end.
+/// A downstream comsumer should either properly record cursors when reading from the upstream output,
+/// or fail fast on that usage.
+/// Otherwise, take the `data.getLayout('points')` as an example, repeatedly merging it with the existing
+/// shape path can create a big path, which degrades performance but is hard to detect.
+///
+/// This method provides an assertion for that.
+///
+/// @param upstreamOutputRange `{start, end}`
+pub fn validateUpstreamOutputRange(upstreamOutputRange: &Value, thisTaskPlannedRange: &TaskProgressParams) {
+    debug_assert!(
+        upstreamOutputRange.get("start").as_f64() == Some(thisTaskPlannedRange.start as f64)
+            && upstreamOutputRange.get("end").as_f64() == Some(thisTaskPlannedRange.end as f64)
+    );
+}
+
 pub fn createSimpleOverallStageHandler(
     seriesType: &'static str,
-    overallReset: impl Fn(&Rc<crate::model::GlobalModel>, &crate::core::Api, &Value) + 'static,
-) -> crate::core::StageHandler {
-    let mut handler = crate::core::StageHandler::overall(overallReset);
-    handler.seriesType = Some(seriesType);
-    handler
+    overallReset: impl Fn(&Rc<GlobalModel>, &Api, &Value) + 'static,
+) -> StageHandler {
+    StageHandler::overall(overallReset).seriesType(seriesType)
 }

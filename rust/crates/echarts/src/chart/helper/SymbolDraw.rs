@@ -1,6 +1,4 @@
 // Ported from echarts/src/chart/helper/SymbolDraw.ts and baseDraw.ts — keep in sync with upstream
-//!
-//! TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`)
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,17 +10,23 @@ use zrender::El;
 use super::{FadeOutOpt, Symbol, SymbolOpts};
 use crate::animation::basicTransition::updateProps;
 use crate::coord::CoordinateSystemClipArea;
+use crate::core::TaskProgressParams;
 use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{getLabelStatesModels, LabelStatesModels};
 use crate::model::{Model, SeriesModel};
+use crate::util::graphic::{setIncrementalAndHoverLayer, traverseRenderedElements};
 
 /// A draw that `ScatterView` can use: `SymbolDraw` or `LargeSymbolDraw`.
 ///
-/// upstream: `ISymbolDraw` of `baseDraw.ts`.
-/// TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`)
+/// upstream: `ISymbolDraw` of `baseDraw.ts`
 pub trait ISymbolDraw {
     fn group(&self) -> &El;
     fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt);
+    fn incrementalPrepareUpdate(&self, data: &Rc<SeriesData>);
+    fn incrementalUpdate(
+        &self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32, opt: &SymbolDrawUpdateOpt,
+    );
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool);
     fn updateLayout(&self, opt: &SymbolDrawUpdateOpt);
     fn remove(&self, enableAnimation: bool);
 }
@@ -33,6 +37,17 @@ impl ISymbolDraw for SymbolDraw {
     }
     fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt) {
         SymbolDraw::updateData(self, data, opt);
+    }
+    fn incrementalPrepareUpdate(&self, data: &Rc<SeriesData>) {
+        SymbolDraw::incrementalPrepareUpdate(self, data);
+    }
+    fn incrementalUpdate(
+        &self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32, opt: &SymbolDrawUpdateOpt,
+    ) {
+        SymbolDraw::incrementalUpdate(self, taskParams, data, incrementalId, opt);
+    }
+    fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        SymbolDraw::eachRendered(self, cb);
     }
     fn updateLayout(&self, opt: &SymbolDrawUpdateOpt) {
         SymbolDraw::updateLayout(self, opt);
@@ -141,6 +156,8 @@ pub struct SymbolDraw {
     _seriesScope: RefCell<Option<Rc<SymbolDrawSeriesScope>>>,
 
     _getSymbolPoint: RefCell<Option<GetSymbolPoint>>,
+
+    _progressiveEls: RefCell<Option<Vec<El>>>,
 }
 
 impl Default for SymbolDraw {
@@ -157,6 +174,7 @@ impl SymbolDraw {
             _SymbolCtor: Box::new(SymbolCtor),
             _seriesScope: RefCell::default(),
             _getSymbolPoint: RefCell::default(),
+            _progressiveEls: RefCell::default(),
         }
     }
 
@@ -173,6 +191,9 @@ impl SymbolDraw {
 
     /// Update symbols draw by new data
     pub fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt) {
+        // Remove progressive els.
+        self._progressiveEls.replace(None);
+
         let group = &self.group;
         let Some(seriesModel) = data.hostModel.upgrade() else { return };
         let oldData = self._data.borrow().clone();
@@ -295,6 +316,44 @@ impl SymbolDraw {
                 data.setItemGraphicEl(idx, None);
             }
         }
+    }
+
+    pub fn incrementalPrepareUpdate(&self, data: &Rc<SeriesData>) {
+        let Some(seriesModel) = data.hostModel.upgrade() else { return };
+        *self._seriesScope.borrow_mut() = Some(Rc::new(makeSeriesScope(&seriesModel)));
+        *self._data.borrow_mut() = None;
+        self.group.removeAll();
+    }
+
+    pub fn incrementalUpdate(
+        &self, taskParams: &TaskProgressParams, data: &Rc<SeriesData>, incrementalId: u32, opt: &SymbolDrawUpdateOpt,
+    ) {
+        let seriesScope = self._seriesScope.borrow().clone();
+        let mut progressiveEls = Vec::new();
+
+        for idx in taskParams.start..taskParams.end {
+            let point = pointOfLayout(&data.getItemLayout(idx));
+            if let Some(point) = symbolNeedsDraw(data, point, idx, opt) {
+                let el = self._SymbolCtor.new(data, idx, seriesScope.as_deref(), &SymbolOpts::default());
+                el.traverse(&mut |el| {
+                    if !el.isGroup() {
+                        setIncrementalAndHoverLayer(el, incrementalId);
+                    }
+                    false
+                });
+                el.setPosition(point[0], point[1]);
+                self.group.add(&el);
+                data.setItemGraphicEl(idx, Some(&el));
+                progressiveEls.push(el);
+            }
+        }
+
+        // Clear
+        self._progressiveEls.replace(Some(progressiveEls));
+    }
+
+    pub fn eachRendered(&self, cb: &mut dyn FnMut(&El) -> bool) {
+        traverseRenderedElements(&self._progressiveEls, &self.group, cb);
     }
 
     pub fn remove(&self, enableAnimation: bool) {

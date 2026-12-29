@@ -86,7 +86,7 @@ fn buildArrow(ctx: &mut PathProxy, x: f64, y: f64, width: f64, height: f64) {
 ///
 /// upstream: `symbolShapeMakers` and `symbolBuildProxies`
 pub fn buildSymbol(ctx: &mut PathProxy, symbolType: &str, x: f64, y: f64, w: f64, h: f64) {
-    let options = BuildOptions { subPixelOptimize: false, lineWidth: 1.0 };
+    let options = BuildOptions { lineWidth: 1.0, ..Default::default() };
     let [cx, cy] = [x + w / 2.0, y + h / 2.0];
     match symbolType {
         "none" => {}

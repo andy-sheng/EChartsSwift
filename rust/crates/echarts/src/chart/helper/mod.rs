@@ -1,6 +1,7 @@
 pub mod axisSnippets;
 pub mod createClipPathFromCoordSys;
 pub mod createGraphFromNodeEdge;
+pub mod createRenderPlanner;
 pub mod createSeriesData;
 pub mod createSeriesDataSimply;
 pub mod enableAriaDecalForTree;
@@ -37,7 +38,7 @@ pub use effect_line::EffectLine;
 pub use effect_polyline::EffectPolyline;
 pub use effect_symbol::EffectSymbol;
 pub use large_line_draw::LargeLineDraw;
-pub use large_symbol_draw::LargeSymbolDraw;
+pub use large_symbol_draw::{DrawCursor, LargeSymbolDraw};
 pub use line::Line;
 pub use line_draw::{ILineDraw, LineDraw, LineDrawSeriesScope, LineLike};
 pub use line_path::ECLinePathShape;
