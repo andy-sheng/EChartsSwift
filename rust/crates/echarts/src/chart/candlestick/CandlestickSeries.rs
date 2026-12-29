@@ -29,13 +29,12 @@ impl ComponentHooks for CandlestickSeriesModel {
         whiskerBoxGetBaseAxis(this)
     }
 
-    // TODO: `getShadowDim` (the dataZoom data shadow)
-    // TODO: brushSelector (the brush component is not ported)
-}
+    /// Get dimension for shadow in dataZoom
+    fn getShadowDim(&self, _this: &ComponentModel) -> Option<Str> {
+        Some("open".into())
+    }
 
-/// upstream: `getShadowDim` of `CandlestickSeriesModel`: get dimension for shadow in dataZoom
-pub fn getShadowDim() -> Str {
-    "open".into()
+    // TODO: brushSelector (the brush component is not ported)
 }
 
 pub fn register() {

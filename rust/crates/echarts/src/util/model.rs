@@ -806,6 +806,16 @@ pub fn extentHasValue(extent: [f64; 2]) -> bool {
     span.is_finite() && span >= 0.0
 }
 
+/// NOTE: considered items are null/undefined/NaN - do nothing for this case.
+///
+/// (`isValidBoundsForExtent` requires `start <= end` while the body requires `extent[0] > extent[1]`,
+/// so the branch never fires; kept faithful to upstream.)
+pub fn ensureExtentAscSimply(extent: &mut [f64; 2]) {
+    if isValidBoundsForExtent(extent[0], extent[1]) && extent[0] > extent[1] {
+        extent[0] = extent[1];
+    }
+}
+
 /// - The earlier item takes precedence for duplicate items.
 pub fn removeDuplicates<TItem, K: Eq + Hash>(arr: &mut Vec<TItem>, getKey: impl Fn(&TItem) -> K) {
     let mut dupMap = HashSet::new();

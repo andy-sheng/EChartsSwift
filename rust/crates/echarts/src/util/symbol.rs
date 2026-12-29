@@ -110,6 +110,16 @@ pub fn buildSymbol(ctx: &mut PathProxy, symbolType: &str, x: f64, y: f64, w: f64
     }
 }
 
+/// Whether there is a symbol of this name.
+///
+/// upstream: `!!symbolBuildProxies[symbolType]`
+pub fn isSymbolBuildProxy(symbolType: &str) -> bool {
+    matches!(
+        symbolType,
+        "line" | "rect" | "roundRect" | "square" | "circle" | "diamond" | "pin" | "arrow" | "triangle"
+    )
+}
+
 zrender::shape! {
     /// upstream: `SymbolClz`
     SymbolShape, "symbol" {

@@ -570,23 +570,7 @@ pub fn isNullableNumberFinite(val: &Value) -> bool {
 /// this auto generated marker id.
 /// @return An positive integer.
 pub fn getRandomIdBase() -> f64 {
-    zrender::core::jsMath::round(mathRandom() * 9.0)
-}
-
-/// upstream: `Math.random()`. A small xorshift generator, seeded once per thread from the time.
-fn mathRandom() -> f64 {
-    thread_local!(static STATE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
-    STATE.with(|state| {
-        let mut x = state.get();
-        if x == 0 {
-            x = zrender::core::platform::getTime().to_bits() | 1;
-        }
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        state.set(x);
-        (x >> 11) as f64 / (1u64 << 53) as f64
-    })
+    zrender::core::jsMath::round(zrender::core::platform::random() * 9.0)
 }
 
 /// Get the greatest common divisor.

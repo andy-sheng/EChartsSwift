@@ -121,6 +121,8 @@ pub trait ViewHooks {
 /// upstream: `ComponentView` and `ChartView`
 pub struct View {
     pub hooks: Box<dyn ViewHooks>,
+    /// upstream: `getUID('viewComponent')` or `getUID('viewChart')`
+    pub uid: Str,
     pub isChart: bool,
     pub group: El,
 
@@ -134,10 +136,14 @@ pub struct View {
     inner: Inner,
 }
 
+thread_local!(static NEXT_UID: Cell<u32> = const { Cell::new(0) });
+
 impl View {
     pub fn new(hooks: Box<dyn ViewHooks>, isChart: bool) -> Rc<View> {
+        let uid = NEXT_UID.replace(NEXT_UID.get() + 1);
         Rc::new(View {
             hooks,
+            uid: format!("{}_{uid}", if isChart { "viewChart" } else { "viewComponent" }).into(),
             isChart,
             group: Group::new(),
             __alive: Cell::new(false),

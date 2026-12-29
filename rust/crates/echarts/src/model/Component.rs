@@ -126,6 +126,13 @@ pub trait ComponentHooks {
         None
     }
 
+    /// The dimension that the data shadow of a slider data zoom shows, instead of the one of the other axis.
+    ///
+    /// upstream: `SeriesModel['getShadowDim']`, which only candlestick has
+    fn getShadowDim(&self, this: &ComponentModel) -> Option<Str> {
+        None
+    }
+
     /// Get position for marker
     fn getMarkerPosition(
         &self,

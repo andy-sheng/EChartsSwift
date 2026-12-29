@@ -30,6 +30,7 @@ use super::{
 use crate::core::Api;
 use crate::data::helper::sourceHelper::DatasetRecord;
 use crate::util::cycleCache::CycleCache;
+use crate::util::innerStore::Inner;
 use crate::util::model::{
     convertOptionIdName, isComponentIdInternal, mappingToExists, normalizeToArray, MappingToExistsMode,
 };
@@ -87,6 +88,8 @@ pub struct GlobalModel {
 
     /// upstream: `innerGlobalModel(ecModel).datasetMap` of `sourceHelper.ts`. It is used to make default encode.
     pub(crate) datasetMap: RefCell<HashMap<String, DatasetRecord>>,
+
+    innerStore: Inner,
 }
 
 impl Deref for GlobalModel {
@@ -113,7 +116,13 @@ impl GlobalModel {
             palette: PaletteScope::default(),
             cycleCache: CycleCache::default(),
             datasetMap: RefCell::default(),
+            innerStore: Inner::default(),
         })
+    }
+
+    /// What a module keeps on the model. upstream: `makeInner()(ecModel)`
+    pub fn inner<T: Default + 'static>(&self) -> Rc<T> {
+        self.innerStore.get()
     }
 
     fn this(&self) -> Rc<GlobalModel> {

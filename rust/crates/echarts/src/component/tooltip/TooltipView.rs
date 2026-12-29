@@ -34,24 +34,15 @@ use crate::view::{View, ViewHooks};
 thread_local! {
     /// upstream: a module-level shared element.
     static PROXY_RECT: El = Path::new(RectShape { x: -1.0, y: -1.0, width: 2.0, height: 2.0, ..Default::default() });
-
-    /// upstream: `this.uid` of the view base class, from `getUID('viewComponent')`.
-    static NEXT_UID: Cell<usize> = const { Cell::new(0) };
-
-    /// upstream: `Math.random() + ''` — any value that differs from every other ticket does.
-    static NEXT_TICKET: Cell<usize> = const { Cell::new(0) };
 }
 
 fn proxyRect() -> El {
     PROXY_RECT.with(El::clone)
 }
 
+/// upstream: `Math.random() + ''`
 fn randomTicket() -> Str {
-    NEXT_TICKET.with(|next| {
-        let id = next.get();
-        next.set(id + 1);
-        format!("ticket_{id}").into()
-    })
+    jsvalue::num_to_string(platform::random()).into()
 }
 
 /// upstream: `TryShowParams`
@@ -81,11 +72,7 @@ impl TooltipView {
     pub fn new() -> TooltipView {
         let state = Rc::new(TooltipViewState {
             this: RefCell::new(Weak::new()),
-            uid: NEXT_UID.with(|next| {
-                let id = next.get();
-                next.set(id + 1);
-                Str::from(format!("ec_vc_{id}"))
-            }),
+            uid: RefCell::default(),
             _tooltipModel: RefCell::default(),
             _ecModel: RefCell::default(),
             _api: RefCell::default(),
@@ -104,7 +91,9 @@ impl TooltipView {
 }
 
 impl ViewHooks for TooltipView {
-    fn init(&self, _this: &Rc<View>, _ecModel: &Rc<GlobalModel>, api: &Api) {
+    fn init(&self, this: &Rc<View>, _ecModel: &Rc<GlobalModel>, api: &Api) {
+        self.state.uid.replace(this.uid.clone());
+
         // (upstream returns early in a node environment or without a DOM; a native host always renders.)
 
         // upstream: `getTooltipRenderMode(tooltipModel.get('renderMode'))` chooses between the HTML
@@ -173,7 +162,7 @@ struct TooltipViewState {
     /// The view knows itself for its timers and listeners.
     this: RefCell<Weak<TooltipViewState>>,
 
-    uid: Str,
+    uid: RefCell<Str>,
 
     // `_renderMode` is always 'richText', see `init`.
     _tooltipModel: RefCell<Option<Rc<ComponentModel>>>,
@@ -305,7 +294,7 @@ impl TooltipViewState {
     ///
     ///  TODO Batch
     fn manuallyShowTip(&self, tooltipModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value) {
-        if payload.get("from").is(&self.uid) {
+        if payload.get("from").is(&self.uid.borrow()) {
             return;
         }
 
@@ -434,7 +423,7 @@ impl TooltipViewState {
         self._lastDataByCoordSys.replace(Value::Null);
         self._cbParamsList.replace(None);
 
-        if !payload.get("from").is(&self.uid) {
+        if !payload.get("from").is(&self.uid.borrow()) {
             self._hide(&makeDispatchAction(payload, api));
         }
     }
@@ -816,7 +805,7 @@ impl TooltipViewState {
                 dataIndexInside: dataIndex,
                 dataIndex: data.getRawIndex(dataIndex),
                 seriesIndex: seriesIndex.map_or(Value::Undefined, Value::from),
-                from: self.uid.clone()
+                from: self.uid.borrow().clone()
             }
             .into(),
         );
@@ -898,7 +887,7 @@ impl TooltipViewState {
             dispatchAction,
             obj! {
                 type: "showTip",
-                from: self.uid.clone()
+                from: self.uid.borrow().clone()
             }
             .into(),
         );
@@ -1195,7 +1184,7 @@ impl TooltipViewState {
             dispatchAction,
             obj! {
                 type: "hideTip",
-                from: self.uid.clone()
+                from: self.uid.borrow().clone()
             }
             .into(),
         );

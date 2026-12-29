@@ -11,7 +11,8 @@
  *
  * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
- *     ['mouse', name, x, y], ['frame', milliseconds]
+ *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds]
+ * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true},
  * and every `frame` has a record of what is painted and of the events of the chart.
  */
 
@@ -21,6 +22,10 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const {load, clock} = require('./internals');
+
+// The random numbers are the same in every case, and in the test. The bundle keeps the function when it is loaded.
+let seed = 1;
+Math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
 
 const inside = load('echarts');
 const env = inside('env');
@@ -36,6 +41,11 @@ const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
     'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished'
 ];
+
+/** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
+const EVENT_KEYS = {
+    datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch']
+};
 
 class RecordingPainter {
     constructor(root, storage, opts) {
@@ -216,6 +226,7 @@ function record([el, painted]) {
 function runCase({name, width = 600, height = 400, theme, steps, script}) {
     inside('registerPainter')('canvas', RecordingPainter);
     clock.now = 1000000;
+    seed = 1;
     calls = [];
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
@@ -227,6 +238,11 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
         chart.on(event, params => {
             const about = argument(params || {});
             delete about.data;
+            for (const key of EVENT_KEYS[event] || []) {
+                if (params[key] != null) {
+                    about[key] = plain(params[key]);
+                }
+            }
             log.push([event, about]);
         });
     }
@@ -250,9 +266,15 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
             recorded.push(['setTheme', theme]);
             chart.setTheme(theme);
         },
-        mouse(event, x, y) {
-            recorded.push(['mouse', event, x, y]);
-            zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}});
+        mouse(event, x, y, more) {
+            recorded.push(more ? ['mouse', event, x, y, more] : ['mouse', event, x, y]);
+            zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}, ...more});
+        },
+        pinch(x, y, scale) {
+            recorded.push(['pinch', x, y, scale]);
+            zr.handler.dispatchToElement({target: zr.handler.findHover(x, y).target}, 'pinch', {
+                zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
+            });
         },
         frame(ms) {
             recorded.push(['frame', ms]);

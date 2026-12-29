@@ -119,6 +119,14 @@ const ARGUMENT_KEYS: [&str; 17] = [
     "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total",
 ];
 
+/// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`
+fn eventKeys(event: &str) -> &'static [&'static str] {
+    match event {
+        "datazoom" => &["start", "end", "startValue", "endValue", "dataZoomId", "batch"],
+        _ => &[],
+    }
+}
+
 /// What the fixture has of an argument of a callback
 fn argument(value: &Value, depth: usize) -> Value {
     match value {
@@ -248,7 +256,16 @@ fn compare((el, visible): &(El, bool), expected: &Value) -> Result<(), String> {
 fn run(case: &Value) -> Result<(), String> {
     let now = Rc::new(Cell::new(1_000_000.0));
     let clock = now.clone();
-    platform::setPlatformAPI(|p| p.getTime = Rc::new(move || clock.get()));
+    // The generator of `dump-charts.js`
+    let seed = Cell::new(1_u64);
+    let random = move || {
+        seed.set(seed.get() * 48271 % 2147483647);
+        seed.get() as f64 / 2147483647.0
+    };
+    platform::setPlatformAPI(|p| {
+        p.getTime = Rc::new(move || clock.get());
+        p.random = Rc::new(random);
+    });
 
     let size = [case.get("width").to_number(), case.get("height").to_number()];
     let painted = Rc::new(Painted { size: Cell::new(size), ..Default::default() });
@@ -265,6 +282,9 @@ fn run(case: &Value) -> Result<(), String> {
         chart.on(event, Value::Undefined, move |params| {
             let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
             about.remove("data");
+            for key in eventKeys(event) {
+                about.set(*key, params.get(key).clone());
+            }
             events.borrow_mut().push(vec![event.into(), Value::from(about)].into());
         });
     }
@@ -292,10 +312,24 @@ fn run(case: &Value) -> Result<(), String> {
             "dispatchAction" => chart.dispatchAction(step.at(1).clone(), DispatchActionOpt::default()),
             "setTheme" => chart.setTheme(step.at(1), None),
             "mouse" => {
-                let names = ["mousemove", "mousedown", "mouseup", "click", "mouseout"];
+                let names = ["mousemove", "mousedown", "mouseup", "click", "mouseout", "mousewheel", "dblclick"];
                 let name = names.into_iter().find(|name| step.at(1).is(name)).unwrap();
-                let event = ZRRawEvent { zrX: step.at(2).to_number(), zrY: step.at(3).to_number(), ..Default::default() };
+                let more = step.at(4);
+                let event = ZRRawEvent {
+                    zrX: step.at(2).to_number(),
+                    zrY: step.at(3).to_number(),
+                    zrDelta: more.get("zrDelta").clone().or(0.0).to_number(),
+                    shiftKey: more.get("shiftKey").truthy(),
+                    ctrlKey: more.get("ctrlKey").truthy(),
+                    altKey: more.get("altKey").truthy(),
+                    which: more.get("which").clone().or(0.0).to_number() as u32,
+                    ..Default::default()
+                };
                 zr.handler.dispatch(name, &event);
+            }
+            "pinch" => {
+                let event = ZRRawEvent { zrX: step.at(1).to_number(), zrY: step.at(2).to_number(), ..Default::default() };
+                zr.handler.pinch(&event, step.at(3).to_number());
             }
             "frame" => {
                 now.set(now.get() + step.at(1).to_number());
@@ -337,8 +371,9 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 1] = [
+const PENDING: [(&str, &str); 2] = [
     ("boxplot/boxTransform", "dataset transform"),
+    ("dataZoom/legend", "toolbox, on which the order of the components depends"),
 ];
 
 /// The recorded cases: the files of `CASES`, or all fixtures
