@@ -46,6 +46,8 @@ struct Inner {
     parentModel: Option<Model>,
     ecModel: Weak<GlobalModel>,
     resolveParentPath: Option<ResolveParentPath>,
+    /// The `resolveParentPath` of what `getModel` returns
+    resolveParentPathOfChildren: Option<ResolveParentPath>,
 }
 
 /// A part of the option, which refers to its parent for what it does not contain.
@@ -56,7 +58,13 @@ pub struct Model(Rc<Inner>);
 
 impl Model {
     pub fn new(option: Value, parentModel: Option<Model>, ecModel: Weak<GlobalModel>) -> Model {
-        Model(Rc::new(Inner { option: RefCell::new(option), parentModel, ecModel, resolveParentPath: None }))
+        Model(Rc::new(Inner {
+            option: RefCell::new(option),
+            parentModel,
+            ecModel,
+            resolveParentPath: None,
+            resolveParentPathOfChildren: None,
+        }))
     }
 
     /// A model whose parent is a component, like the model of a data item
@@ -71,6 +79,19 @@ impl Model {
             parentModel: self.0.parentModel.clone(),
             ecModel: self.0.ecModel.clone(),
             resolveParentPath: Some(Rc::new(resolve)),
+            resolveParentPathOfChildren: None,
+        }))
+    }
+
+    /// The same for this model and for the models that its `getModel` returns, but not for those of them. Upstream
+    /// assigns `model.resolveParentPath` and replaces `model.getModel` with a function that assigns it, too.
+    pub fn withResolveParentPathOfChildren(&self, resolve: ResolveParentPath) -> Model {
+        Model(Rc::new(Inner {
+            option: self.0.option.clone(),
+            parentModel: self.0.parentModel.clone(),
+            ecModel: self.0.ecModel.clone(),
+            resolveParentPath: Some(resolve.clone()),
+            resolveParentPathOfChildren: Some(resolve),
         }))
     }
 
@@ -81,6 +102,7 @@ impl Model {
             parentModel: Some(parentModel),
             ecModel: self.0.ecModel.clone(),
             resolveParentPath: self.0.resolveParentPath.clone(),
+            resolveParentPathOfChildren: self.0.resolveParentPathOfChildren.clone(),
         }))
     }
 
@@ -144,16 +166,24 @@ impl Model {
     pub fn getModel(&self, path: impl ModelPath) -> Model {
         let path = path.segments();
         let parentModel = self.parentModel().map(|parentModel| self._withParentPath(&path, |path| parentModel.getModel(path)));
-        Model::new(self._doGet(&path, true), parentModel, self.0.ecModel.clone())
+        self._child(self._doGet(&path, true), parentModel)
     }
 
     pub fn getModelWithParent(&self, path: impl ModelPath, parentModel: Option<&Model>) -> Model {
         match parentModel {
-            Some(parentModel) => {
-                Model::new(self.getIgnoreParent(path), Some(parentModel.clone()), self.0.ecModel.clone())
-            }
+            Some(parentModel) => self._child(self.getIgnoreParent(path), Some(parentModel.clone())),
             None => self.getModel(path),
         }
+    }
+
+    fn _child(&self, option: Value, parentModel: Option<Model>) -> Model {
+        Model(Rc::new(Inner {
+            option: RefCell::new(option),
+            parentModel,
+            ecModel: self.0.ecModel.clone(),
+            resolveParentPath: self.0.resolveParentPathOfChildren.clone(),
+            resolveParentPathOfChildren: None,
+        }))
     }
 
     /// If model has option

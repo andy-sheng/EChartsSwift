@@ -9,7 +9,7 @@ use crate::core::coordinateSystem::CoordinateSystemManager;
 use crate::data::helper::createDimensions::{prepareSeriesDataSchema, PrepareSeriesDataSchemaParams};
 use crate::data::helper::linkSeriesData::{linkSeriesData, LinkedStructOpt};
 use crate::data::{createSourceFromSeriesDataOption, Graph, SeriesData, SeriesDimensionDefine};
-use crate::model::SeriesModel;
+use crate::model::{ResolveParentPath, SeriesModel};
 use crate::util::model::convertOptionIdName;
 
 /// Returns the data of the nodes, which has the graph. (Upstream returns the graph, whose data keeps itself alive.)
@@ -95,4 +95,22 @@ pub fn createGraphFromNodeEdge(
     graph.update();
 
     nodeData
+}
+
+/// The part of `beforeLink` that `ChordSeries` and `GraphSeries` of upstream have in common: the labels of the edges
+/// inherit from `edgeLabel` of the series.
+pub fn inheritEdgeLabel(edgeData: &SeriesData) {
+    fn resolveParentPath(pathArr: &[&str]) -> Vec<String> {
+        let mut newPathArr: Vec<String> = pathArr.iter().map(|path| path.to_string()).collect();
+        if pathArr.first() == Some(&"label") {
+            newPathArr[0] = "edgeLabel".into();
+        } else if pathArr.get(1) == Some(&"label") {
+            newPathArr[1] = "edgeLabel".into();
+        }
+        newPathArr
+    }
+
+    // TODO Inherit resolveParentPath by default in Model#getModel?
+    let resolve: ResolveParentPath = Rc::new(resolveParentPath);
+    edgeData.wrapItemModel(move |model, _| model.withResolveParentPathOfChildren(resolve.clone()));
 }

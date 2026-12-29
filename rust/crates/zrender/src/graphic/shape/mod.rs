@@ -67,6 +67,16 @@ impl ShapeField for Value {
     }
 }
 
+impl ShapeField for VectorArray {
+    fn to_value(&self) -> Value {
+        vec![Value::Num(self[0]), Value::Num(self[1])].into()
+    }
+    fn from_value(value: &Value) -> Option<VectorArray> {
+        let number = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
+        value.as_array().map(|p| [0, 1].map(|i| p.get(i).map_or(f64::NAN, number)))
+    }
+}
+
 impl ShapeField for Points {
     fn to_value(&self) -> Value {
         self.iter().map(|p| Value::from(vec![Value::Num(p[0]), Value::Num(p[1])])).collect::<Vec<_>>().into()

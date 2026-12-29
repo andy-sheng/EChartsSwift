@@ -154,14 +154,14 @@ impl ComponentModel {
         self.baseMergeDefaultAndTheme(ecModel.getTheme().get([&*self.subType]), |option| {
             // Default label emphasis `show`
             defaultEmphasis(option, "label", &["show"]);
-            fillDataTextStyle(option);
+            fillDataTextStyle(option.get_mut("data"));
         });
     }
 
     pub(super) fn seriesMergeOption(self: &Rc<Self>, newSeriesOption: &Value, ecModel: &Rc<GlobalModel>) {
         self.model.mergeOption(newSeriesOption);
         self.updateOption(|option| {
-            fillDataTextStyle(option);
+            fillDataTextStyle(option.get_mut("data"));
             // (Upstream passes the merged option as the new one, too.)
             if let Some(layoutMode) = self.class.layoutMode {
                 let newSeriesOption = option.clone();
@@ -448,19 +448,16 @@ impl ComponentModel {
     }
 }
 
-fn fillDataTextStyle(option: &mut Object) {
+/// @param data The `data` of the series, or what else has labels, like the edges
+pub fn fillDataTextStyle(data: Option<&mut Value>) {
     // Default data label emphasis `show`
     // FIXME Tree structure data ?
     // FIXME Performance ?
     let hasLabel = |item: &Value| item.get("label").truthy();
-    if !option.at("data").as_array().is_some_and(|data| data.iter().any(hasLabel)) {
-        return;
-    }
-    if let Some(data) = option.get_mut("data").and_then(Value::array_mut) {
-        for item in data.iter_mut().filter(|item| hasLabel(item)) {
-            if let Some(item) = item.object_mut() {
-                defaultEmphasis(item, "label", &["show"]);
-            }
+    let Some(data) = data.filter(|data| data.as_array().is_some_and(|data| data.iter().any(hasLabel))) else { return };
+    for item in data.array_mut().into_iter().flatten().filter(|item| hasLabel(item)) {
+        if let Some(item) = item.object_mut() {
+            defaultEmphasis(item, "label", &["show"]);
         }
     }
 }

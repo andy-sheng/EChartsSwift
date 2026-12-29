@@ -20,7 +20,7 @@ pub use component::{
 pub use global::{ComponentQuery, GlobalModel, ResetOptionType};
 pub use model_::{Model, ModelPath, ResolveParentPath};
 pub use option_manager::{OptionManager, OptionPreprocessor};
-pub use series::{DrawType, PipelineContext, SeriesProps, SeriesState};
+pub use series::{fillDataTextStyle, DrawType, PipelineContext, SeriesProps, SeriesState};
 
 /// A series is a component.
 pub type SeriesModel = ComponentModel;
