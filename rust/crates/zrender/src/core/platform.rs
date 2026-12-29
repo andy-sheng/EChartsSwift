@@ -33,6 +33,15 @@ pub struct Platform {
     /// A random number in `[0, 1)`, like `Math.random` in JavaScript. The default is a Lehmer generator with a fixed
     /// seed, so a chart is the same every time it is rendered. A test can replace it.
     pub random: Rc<dyn Fn() -> f64>,
+    /// `scheduleTimer(id, delay)` asks the host to call `fireTimer(id)` once, after the delay in milliseconds.
+    /// The default never fires; a host without timers leaves the chart still, not broken.
+    ///
+    /// upstream: `setTimeout`
+    pub scheduleTimer: Rc<dyn Fn(f64, f64)>,
+    /// Takes back a scheduled timer that has not fired yet.
+    ///
+    /// upstream: `clearTimeout`
+    pub cancelTimer: Rc<dyn Fn(f64)>,
 }
 
 impl Default for Platform {
@@ -49,6 +58,8 @@ impl Default for Platform {
             log: Rc::new(|message| eprintln!("[ECharts] {message}")),
             openLink: Rc::new(|_, _| {}),
             random: Rc::new(lehmerRandom),
+            scheduleTimer: Rc::new(|_, _| {}),
+            cancelTimer: Rc::new(|_| {}),
         }
     }
 }
@@ -160,4 +171,37 @@ pub fn openLink(link: &str, target: &str) {
 pub fn random() -> f64 {
     let f = PLATFORM.with(|p| p.borrow().random.clone());
     f()
+}
+
+thread_local! {
+    static TIMERS: RefCell<std::collections::HashMap<u64, Box<dyn FnOnce()>>> = RefCell::default();
+    static NEXT_TIMER: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
+/// `setTimeout(callback, delay)`. The host calls `fireTimer` with the returned id after `delay` milliseconds.
+pub fn setTimeout(callback: impl FnOnce() + 'static, delay: f64) -> f64 {
+    let id = NEXT_TIMER.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    });
+    TIMERS.with(|t| t.borrow_mut().insert(id, Box::new(callback)));
+    let f = PLATFORM.with(|p| p.borrow().scheduleTimer.clone());
+    f(id as f64, delay);
+    id as f64
+}
+
+/// `clearTimeout(id)`
+pub fn clearTimeout(id: f64) {
+    if TIMERS.with(|t| t.borrow_mut().remove(&(id as u64))).is_some() {
+        let f = PLATFORM.with(|p| p.borrow().cancelTimer.clone());
+        f(id);
+    }
+}
+
+/// The host reports that the delay of `scheduleTimer` has passed. A cleared or unknown id does nothing.
+pub fn fireTimer(id: f64) {
+    if let Some(callback) = TIMERS.with(|t| t.borrow_mut().remove(&(id as u64))) {
+        callback();
+    }
 }

@@ -307,8 +307,13 @@ impl PointerInput {
 
     /// `sample` supplies the modifiers and the tap count; its position is not used. `which` is the
     /// button of an indirect pointer (trackpad or mouse of an iPad), else `LEFT`.
-    pub fn touches(&self, phase: TouchPhase, changed: &[TouchSample], sample: Sample, which: u32) {
-        let Some(first) = changed.first() else { return };
+    ///
+    /// Returns whether the chart used the touch: a listener prevented the default action, or the touch
+    /// began on an element. When it did not, the host should let an enclosing scroll view take over.
+    /// (The Swift original returns nothing; the hosts of the C interface need this to cooperate with
+    /// scroll views without a second hit test.)
+    pub fn touches(&self, phase: TouchPhase, changed: &[TouchSample], sample: Sample, which: u32) -> bool {
+        let Some(first) = changed.first() else { return false };
         self.input();
         self.flush_pending_move();
         let ending = phase == TouchPhase::Ended || phase == TouchPhase::Cancelled;
@@ -350,9 +355,11 @@ impl PointerInput {
                 if which == Button::RIGHT {
                     self.proxy.contextmenu(&event);
                 }
+                event.defaultPrevented.get() || self.proxy.hits(s.x, s.y)
             }
             TouchPhase::Moved => {
                 self.proxy.touchmove(&mut event);
+                event.defaultPrevented.get()
             }
             TouchPhase::Ended => {
                 if which == Button::RIGHT {
@@ -361,9 +368,11 @@ impl PointerInput {
                 } else if self.proxy.touchend(&mut event) && s.click_count == 2 {
                     self.proxy.dblclick(&event);
                 }
+                event.defaultPrevented.get()
             }
             TouchPhase::Cancelled => {
                 self.proxy.touchcancel(&mut event);
+                event.defaultPrevented.get()
             }
         }
     }

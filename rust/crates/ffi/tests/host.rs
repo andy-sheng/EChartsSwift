@@ -234,7 +234,7 @@ fn coalesced_move_keeps_its_place_in_the_sequence() {
 fn wheel_delta_is_normalized_like_in_a_browser() {
     let (input, zr, _) = make_scene(false);
     let log = EventLog::new(&zr, false);
-    let mut delta = |dx: f64, dy: f64, precise: bool| -> Option<f64> {
+    let delta = |dx: f64, dy: f64, precise: bool| -> Option<f64> {
         input.wheel(at(100.0, 100.0), dx, dy, precise);
         let sent = !log.take().is_empty();
         sent.then(|| log.last("mousewheel").wheelDelta)

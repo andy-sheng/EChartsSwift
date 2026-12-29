@@ -16,5 +16,8 @@ zrender = { path = "../zrender" }
 echarts = { path = "../echarts" }
 drawlist = { path = "../drawlist" }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
 [lints]
 workspace = true
