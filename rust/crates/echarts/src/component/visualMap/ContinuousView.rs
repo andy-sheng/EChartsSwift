@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
 use std::rc::Rc;
 
-use jsvalue::{obj, Str, Value};
+use jsvalue::{obj, Object, Str, Value};
 use zrender::contain::text::parsePercent;
 use zrender::core::jsMath;
 use zrender::core::{BoundingRect, BoundingRectIntersectOpt, HandlerId, Point};
@@ -333,9 +333,17 @@ fn _createIndicator(
         x: itemSize[0] / 2.0,
     });
     let indicatorStyle = visualMapModel.getModel("indicatorStyle").getItemStyle(&[], None);
-    // TODO: upstream keeps image, x, y, width and height of the style when the
-    // indicator is a ZRImage; image symbols are not supported by `createSymbol` yet.
-    indicator.useStyle(indicatorStyle);
+    if indicator.asPath().is_none() {
+        // TODO other properties like x, y ?
+        let mut style: Object = ["image", "x", "y", "width", "height"]
+            .into_iter()
+            .map(|key| (key, indicator.style().at(key).clone()))
+            .collect();
+        style.extend(&indicatorStyle);
+        indicator.useStyle(style);
+    } else {
+        indicator.useStyle(indicatorStyle);
+    }
 
     mainGroup.add(&indicator);
 

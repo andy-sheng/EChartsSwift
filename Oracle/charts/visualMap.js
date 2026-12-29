@@ -3,6 +3,7 @@
 const axes = {xAxis: {}, yAxis: {}};
 // Fixed axes so data points sit at computable pixel positions for the mouse steps.
 const fixedAxes = {xAxis: {min: 0, max: 100}, yAxis: {min: 0, max: 100}};
+const image = 'image://data:image/png;base64,iVBORw0KGgo=';
 const data = [
     [10, 95], [20, 60], [30, 12], [40, 78], [50, 33],
     [60, 99], [70, 5], [80, 44], [90, 70], [100, 22]
@@ -240,6 +241,18 @@ module.exports = {
             ['frame', 16],
             ['resize', 800, 300],
             ['frame', 16]
+        ]
+    },
+    vmContinuousImages: {
+        steps: [
+            ['setOption', {animation: false, ...fixedAxes,
+                visualMap: {min: 0, max: 100, calculable: true, left: 0, bottom: 0, padding: 0, itemWidth: 20, itemHeight: 200,
+                    indicatorIcon: image, indicatorSize: '80%', indicatorStyle: {opacity: 0.7, shadowBlur: 3}, handleIcon: 'diamond'},
+                series: [scatter({symbolSize: 20})]}],
+            ['frame', 16],
+            ['mouse', 'mousemove', 13, 250], ['frame', 16], ['frame', 400],
+            ['mouse', 'mousemove', 315, 236], ['frame', 16], ['frame', 400],
+            ['setOption', {visualMap: {handleIcon: image}}], ['frame', 16]
         ]
     }
 };
