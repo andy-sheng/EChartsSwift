@@ -1,4 +1,4 @@
-// Ported from echarts/src/component/grid/installSimple.ts — keep in sync with upstream
+// Ported from echarts/src/component/grid/install.ts and installSimple.ts — keep in sync with upstream
 
 use std::rc::Rc;
 
@@ -42,9 +42,11 @@ impl ViewHooks for GridView {
 }
 
 pub fn install() {
-    // upstream: `grid/install.ts` installs the axis pointer along with this `installSimple.ts`
-    crate::extension::install(&[crate::component::axisPointer::install]);
+    crate::extension::install(&[installSimple, crate::component::axisPointer::install]);
+}
 
+/// Without the axis pointer. The order in which the classes are registered decides the order of the components.
+pub fn installSimple() {
     registerComponentView("grid", || Box::new(GridView));
     registerClass(ComponentClass {
         type_: "grid".into(),

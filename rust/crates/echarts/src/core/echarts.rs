@@ -183,6 +183,8 @@ pub struct ECharts {
     _usingTHL: Cell<bool>,
 
     __pendingUpdate: RefCell<Option<PendingUpdate>>,
+    /// upstream: `scheduler.unfinished`. A series that is rendered progressively is done only in the next frame.
+    __unfinished: Cell<bool>,
     __flagInMainProcess: Cell<bool>,
     // Useful for detecting outdated rendering results for the following scenarios:
     //  - In EC_PARTIAL_UPDATE_CYCLE, some rendering may be skipped.
@@ -254,6 +256,7 @@ impl ECharts {
             _loadingFX: RefCell::default(),
             _usingTHL: Cell::new(false),
             __pendingUpdate: RefCell::default(),
+            __unfinished: Cell::new(false),
             __flagInMainProcess: Cell::new(false),
             __mainProcessVersion: Cell::new(1),
             __connectUpdateStatus: Cell::new(ConnectStatus::Updated),
@@ -308,6 +311,13 @@ impl ECharts {
 
             self.flushPendingActions(silent);
             self.triggerUpdatedEvent(silent);
+        }
+        // Avoid do both lazy update and progress in one frame.
+        else if self.__unfinished.take() {
+            // (Stream progress: upstream renders the remaining data here. All of it has been rendered already.)
+
+            // Call flush explicitly for trigger finished event.
+            self._zr.flush();
         }
     }
 
@@ -998,7 +1008,7 @@ impl ECharts {
         // Current stream render is not supported in data process. So we can update
         // stream modes after data processing, where the filtered data is used to
         // determine whether to use progressive rendering.
-        updateStreamModes(&ecModel);
+        self.updateStreamModes(&ecModel);
 
         // We update stream modes before coordinate system updated, then the modes info
         // can be fetched when coord sys updating (consider the barGrid extent fix). But
@@ -1230,6 +1240,28 @@ impl ECharts {
         }
     }
 
+    /// Data is always handled at once here, see `Scheduler.rs`: with `progressiveRender` a view only does without what
+    /// upstream does not do then, like animations.
+    ///
+    /// upstream: `scheduler.updateStreamModes`
+    fn updateStreamModes(&self, ecModel: &GlobalModel) {
+        ecModel.eachSeries(|seriesModel, _| {
+            let hooks = &seriesModel.hooks;
+            let dataLen = seriesModel.getData().count();
+            let progressiveRender = hooks.getProgressive(seriesModel) > 0.0
+                && self._chartsViews.ofModel(seriesModel).is_some_and(|view| view.hooks.hasIncrementalRender())
+                && dataLen as f64 >= hooks.getProgressiveThreshold(seriesModel);
+            let large =
+                seriesModel.get("large").truthy() && dataLen as f64 >= seriesModel.get("largeThreshold").to_number();
+
+            // TODO: modDataCount should not updated if `appendData`, otherwise cause whole repaint.
+            // see `test/candlestick-large3.html`
+            let modDataCount = seriesModel.get("progressiveChunkMode").is("mod").then_some(dataLen);
+
+            seriesModel.series.pipelineContext.set(PipelineContext { progressiveRender, large, modDataCount });
+        });
+    }
+
     fn triggerUpdatedEvent(&self, silent: bool) {
         if !silent {
             self.trigger("updated", Value::Undefined);
@@ -1259,6 +1291,7 @@ impl ECharts {
             // animation finished for robustness.
             this._zr.animation.isFinished()
                 && this.__pendingUpdate.borrow().is_none()
+                && !this.__unfinished.get()
                 && this._pendingActions.borrow().is_empty()
             {
                 this.trigger("finished", Value::Undefined);
@@ -1368,6 +1401,9 @@ impl ECharts {
                     ChartMethod::UpdateView => {
                         chartView.hooks.updateView(&chartView, &seriesModel, ecModel, api, payload);
                     }
+                }
+                if seriesModel.series.pipelineContext.get().progressiveRender {
+                    self.__unfinished.set(true);
                 }
             }
 
@@ -1499,24 +1535,6 @@ fn shownSeries(ecModel: &GlobalModel) -> Vec<Rc<SeriesModel>> {
     let mut list = Vec::new();
     ecModel.eachSeries(|seriesModel, _| list.push(seriesModel.clone()));
     list
-}
-
-/// Data is always handled at once here, see `Scheduler.rs`.
-///
-/// upstream: `scheduler.updateStreamModes`
-fn updateStreamModes(ecModel: &GlobalModel) {
-    ecModel.eachSeries(|seriesModel, _| {
-        let dataLen = seriesModel.getData().count();
-        let large =
-            seriesModel.get("large").truthy() && dataLen as f64 >= seriesModel.get("largeThreshold").to_number();
-
-        // TODO: modDataCount should not updated if `appendData`, otherwise cause whole repaint.
-        // see `test/candlestick-large3.html`
-        let modDataCount = seriesModel.get("progressiveChunkMode").is("mod").then_some(dataLen);
-
-        let context = PipelineContext { progressiveRender: false, large, modDataCount };
-        seriesModel.series.pipelineContext.set(context);
-    });
 }
 
 fn clearColorPalette(ecModel: &GlobalModel) {

@@ -359,7 +359,8 @@ function demoCase({name, width, height, source}) {
         script(run, chart) {
             const echarts = {
                 graphic: {LinearGradient: inside('LinearGradient'), RadialGradient: inside('RadialGradient')},
-                format: inside('format$1'), number: inside('number'), time: inside('time'), util: inside('util$1')
+                format: inside('format$1'), number: inside('number'), time: inside('time'), util: inside('util$1'),
+                color: inside('color')
             };
             // The time of an example does not matter, only that it is always the same.
             let seed = 1;

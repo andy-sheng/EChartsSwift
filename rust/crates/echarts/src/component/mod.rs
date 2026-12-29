@@ -5,6 +5,7 @@ pub mod dataset;
 pub mod grid;
 pub mod helper;
 pub mod legend;
+pub mod parallel;
 pub mod radar;
 pub mod title;
 pub mod tooltip;

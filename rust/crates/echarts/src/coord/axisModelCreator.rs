@@ -72,7 +72,10 @@ impl ComponentModel {
     /// Should be implemented by each axis model if necessary.
     /// @return coordinate system model
     pub fn getCoordSysModel(&self) -> Option<Rc<ComponentModel>> {
-        // TODO: polar, parallel. An axis of `single` is its own coordinate system.
+        // TODO: polar. An axis of `single` is its own coordinate system.
+        if !matches!(&*self.mainType, "xAxis" | "yAxis") {
+            return None;
+        }
         self.getReferringComponents("grid", SINGLE_REFERRING).models.into_iter().next()
     }
 }

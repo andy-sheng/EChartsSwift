@@ -7,6 +7,7 @@ pub mod gauge;
 pub mod helper;
 pub mod line;
 pub mod lines;
+pub mod parallel;
 pub mod pie;
 pub mod radar;
 pub mod scatter;

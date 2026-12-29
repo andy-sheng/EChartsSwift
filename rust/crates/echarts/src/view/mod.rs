@@ -70,6 +70,12 @@ pub trait ViewHooks {
     /// upstream: `ChartComponentRoamHostView['__updateOnOwnRoam']`, only on views that have it
     fn __updateOnOwnRoam(&self, this: &Rc<View>, payload: &Value, model: &Rc<ComponentModel>, api: &Api) {}
 
+    /// Whether upstream's view has `incrementalPrepareRender` and `incrementalRender`, and this one does in `render` what
+    /// they do if the series has `pipelineContext.progressiveRender`.
+    fn hasIncrementalRender(&self) -> bool {
+        false
+    }
+
     /// The other methods that an action can call, see `ActionInfo::update`: `manuallyShowTip`, `updateAxisPointer`, …
     fn callMethod(
         &self, this: &Rc<View>, method: &str, model: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api,

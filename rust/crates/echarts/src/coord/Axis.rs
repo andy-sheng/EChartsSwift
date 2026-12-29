@@ -45,7 +45,7 @@ pub enum AxisPosition {
 ///
 /// This type is the axis of all coordinate systems. (In upstream `Axis2D` and others extend `Axis`.)
 ///
-/// TODO: AngleAxis, RadiusAxis, SingleAxis, ParallelAxis, IndicatorAxis
+/// TODO: AngleAxis, RadiusAxis, SingleAxis
 pub struct Axis {
     /// Axis type
     ///  - 'category'

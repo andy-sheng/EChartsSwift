@@ -2,7 +2,7 @@
 //! Helper for model references.
 //! There are many manners to refer axis/coordSys.
 //!
-//! TODO: polar, parallel
+//! TODO: polar
 
 // TODO
 // merge relevant logic to this file?
@@ -13,6 +13,9 @@ use std::rc::Rc;
 use jsvalue::Str;
 
 use super::{ComponentModel, SeriesModel};
+use crate::coord::parallel::{
+    getDimensions, getParallelAxisIndex, COMPONENT_TYPE_PARALLEL, COORD_SYS_TYPE_PARALLEL,
+};
 use crate::util::model::SINGLE_REFERRING;
 
 /// For example:
@@ -57,6 +60,9 @@ impl SeriesModelCoordSysInfo {
 
 pub fn getCoordSysInfoBySeries(seriesModel: &SeriesModel) -> Option<SeriesModelCoordSysInfo> {
     let coordSysName = Str::new(seriesModel.get("coordinateSystem").as_str()?);
+    if coordSysName == *COORD_SYS_TYPE_PARALLEL {
+        return parallel(seriesModel, coordSysName);
+    }
     let dims = |dims: &[&'static str]| dims.iter().map(|dim| Str::from(*dim)).collect::<Vec<_>>();
     // TODO: refactor them to static member of each coord sys, rather than hard code here.
     let (coordSysDims, axisTypes): (_, &[&str]) = match &*coordSysName {
@@ -71,6 +77,21 @@ pub fn getCoordSysInfoBySeries(seriesModel: &SeriesModel) -> Option<SeriesModelC
         // (Upstream throws an error if there is no such axis.)
         let axis = seriesModel.getReferringComponents(axisType, SINGLE_REFERRING).models.into_iter().next()?;
         Some((dim.clone(), axis))
+    });
+    let axisMap = axisMap.collect();
+    Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })
+}
+
+/// upstream: `fetchers.parallel`
+fn parallel(seriesModel: &SeriesModel, coordSysName: Str) -> Option<SeriesModelCoordSysInfo> {
+    let ecModel = seriesModel.ecModel();
+    // (Upstream throws an error if there is no such component.)
+    let parallelIndex = seriesModel.get("parallelIndex").as_f64().map(|index| index as usize);
+    let parallelModel = ecModel.getComponent(COMPONENT_TYPE_PARALLEL, parallelIndex)?;
+    let coordSysDims = getDimensions(&parallelModel);
+
+    let axisMap = coordSysDims.iter().zip(getParallelAxisIndex(&parallelModel)).filter_map(|(axisDim, axisIndex)| {
+        Some((axisDim.clone(), ecModel.getComponent("parallelAxis", Some(axisIndex))?))
     });
     let axisMap = axisMap.collect();
     Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })

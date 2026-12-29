@@ -144,17 +144,15 @@ fn throttleWithMarkers(
 pub fn createOrUpdate(
     existing: Option<&Rc<ThrottledFunction>>,
     origin: ThrottleFunction,
-    rate: f64,
+    rate: Option<f64>,
     throttleType: ThrottleType,
 ) -> Option<Rc<ThrottledFunction>> {
     let originFn = existing.map(|fn_| fn_.originMethod.clone()).unwrap_or(origin);
     let lastThrottleType = existing.map(|fn_| fn_.throttleType);
     let lastRate = existing.map(|fn_| fn_.rate);
 
-    if lastRate != Some(rate) || lastThrottleType != Some(throttleType) {
-        if rate == 0.0 || rate.is_nan() {
-            return None;
-        }
+    if lastRate != rate || lastThrottleType != Some(throttleType) {
+        let rate = rate?;
         return Some(throttleWithMarkers(
             originFn.clone(),
             rate,

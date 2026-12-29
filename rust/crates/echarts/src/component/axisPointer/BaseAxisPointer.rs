@@ -350,7 +350,7 @@ impl BaseAxisPointer {
                     }
                 })
             },
-            handleModel.get("throttle").or_falsy(0.0).to_number(),
+            Some(handleModel.get("throttle").or_falsy(0.0).to_number()),
             ThrottleType::FixRate,
         );
         self._doDispatchAxisPointerThrottled.replace(updated);

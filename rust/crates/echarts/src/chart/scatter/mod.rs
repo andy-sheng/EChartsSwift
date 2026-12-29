@@ -13,7 +13,7 @@ use crate::view::registerChartView;
 
 pub fn install() {
     // In case developer forget to include grid component
-    crate::extension::install(&[crate::component::grid::install]);
+    crate::extension::install(&[crate::component::grid::installSimple]);
 
     scatter_series::register();
 

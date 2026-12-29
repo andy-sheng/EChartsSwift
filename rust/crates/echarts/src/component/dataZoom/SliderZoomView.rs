@@ -188,7 +188,7 @@ impl ViewHooks for SliderZoomView {
         let throttled = throttle::createOrUpdate(
             state._dispatchZoomActionThrottled.borrow().as_ref(),
             state.bind(|state| state._doDispatchZoomAction(state._dispatchRealtime.get())),
-            dataZoomModel.get("throttle").to_number(),
+            dataZoomModel.get("throttle").as_f64(),
             throttle::ThrottleType::FixRate,
         );
         state._dispatchZoomActionThrottled.replace(throttled);

@@ -396,8 +396,10 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 2] = [
+const PENDING: [(&str, &str); 4] = [
     ("boxplot/boxTransform", "dataset transform"),
+    ("parallel/parallelBrush", "component/helper/BrushController"),
+    ("parallel/parallelSelectCovers", "component/helper/BrushController"),
     ("dataZoom/legend", "toolbox, on which the order of the components depends"),
 ];
 

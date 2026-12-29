@@ -367,7 +367,7 @@ fn dataZoomRoamProcessor(ecModel: &Rc<GlobalModel>, api: &Api, _params: &UpdateL
         let updated = throttle::createOrUpdate(
             existing.as_ref(),
             coordSysRecord.dispatchActionOrigin.clone(),
-            firstDzInfo.model.getShallowIgnoreParent("throttle", true).to_number(),
+            firstDzInfo.model.getShallowIgnoreParent("throttle", true).as_f64(),
             throttle::ThrottleType::FixRate,
         );
         coordSysRecord.dispatchActionThrottled.replace(updated);

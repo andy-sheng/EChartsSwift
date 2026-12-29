@@ -20,7 +20,7 @@ pub fn installAll() {
         // TODO: chord
         chart::gauge::install,
         chart::funnel::install,
-        // TODO: parallel
+        chart::parallel::install,
         // TODO: sankey
         chart::boxplot::install,
         chart::candlestick::install,
@@ -38,7 +38,7 @@ pub fn installAll() {
         // TODO: polar
         // TODO: geo
         // TODO: singleAxis
-        // TODO: parallel
+        component::parallel::install,
         // TODO: calendar
         // TODO: matrix
         // TODO: graphic
