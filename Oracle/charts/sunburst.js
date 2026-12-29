@@ -27,6 +27,7 @@ const click = (x, y) => [
 module.exports = {
     sunburstBasic: animated({series: [sunburst()]}),
     sunburstStill: still({series: [sunburst({radius: [30, '80%'], center: ['40%', 160], startAngle: 30, clockwise: false})]}),
+    sunburstClockwiseOfANumber: still({series: [sunburst({clockwise: 0}, flat)]}),
     sunburstCenter: still({series: [sunburst({radius: 80, center: '30%'}, flat)]}),
     sunburstLevels: still({color: ['#c23531', '#2f4554', '#61a0a8'], series: [sunburst({
         sort: null, emphasis: {focus: 'ancestor'},

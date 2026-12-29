@@ -54,7 +54,8 @@ impl ShapeField for bool {
         Value::Bool(*self)
     }
     fn from_value(value: &Value) -> Option<bool> {
-        value.as_bool()
+        // (`clockwise: 0` is false.)
+        if value.is_nullish() { None } else { Some(value.truthy()) }
     }
 }
 

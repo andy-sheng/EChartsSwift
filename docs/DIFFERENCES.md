@@ -20,7 +20,9 @@ the CSS that tooltips use: texts, blocks, floats, inline blocks, lists, tables, 
 - `className`, `appendTo` and the elements that a formatter returns or a `position` function gets do not exist.
 - The place changes with every move of the pointer, and not at most every 50 ms.
 - An image of the chart has no tooltip, as in a browser, although it is painted in the chart (`core/echarts.rs`).
-- An explicit `renderMode: 'richText'` is exactly upstream's.
+- An explicit `renderMode: 'richText'` is upstream's, except for two things:
+  - The `tooltip` option of a calendar and of a matrix counts, like that of a grid (`component/tooltip/TooltipView.rs`).
+  - A `valueFormatter` without a result shows nothing (`component/tooltip/tooltipMarkup.rs`). Upstream writes "undefined".
 
 ## Images
 
@@ -67,7 +69,7 @@ throws), `leftOut.rs`, `brokenMaps.rs` and `malformed_options.rs` in `drawlist/t
 - A sankey diagram whose links form a cycle (`chart/sankey/sankeyLayout.rs`).
 - A node of a graph, a sankey or a chord diagram whose name or id is taken (`chart/helper/createGraphFromNodeEdge.rs`).
 - A `lines` series with a flat list that ends within a line (`chart/lines/LinesSeries.rs`).
-- A calendar with an invalid range (`coord/calendar/Calendar.rs`, `component/calendar/CalendarView.rs`).
+- A calendar with an invalid range or `firstDay` (`coord/calendar/Calendar.rs`, `component/calendar/CalendarView.rs`).
 - A map that is not registered, an SVG that is none, a geometry without coordinates and a projection without a result
   (`coord/geo/Geo.rs`, `GeoSVGResource.rs`, `parseGeoJson.rs`, `geoCreator.rs`).
 - Items of a mark line, and a `brush` action, `treeExpandAndCollapse`, `timelineChange` or `highlight` for something that
@@ -90,6 +92,8 @@ Upstream never ends with these, or paints NaN:
 - A `friction` that is not finite is 0.6 (`chart/graph/forceHelper.rs`); `squareRatio` or a gap of a treemap
   (`chart/treemap/treemapLayout.rs`); `zigzagMaxSpan` of an axis break (`component/axis/axisBreakHelperImpl.rs`); the dashes
   of a decal (`util/number.rs`).
+- An axis break whose start or end is no number, or that starts at -Infinity or at 0 on a log axis, is left out
+  (`scale/breakImpl.rs`). Upstream paints nothing of such an axis.
 - Labels of an axis break without a text stay where they are (`component/axis/axisBreakHelperImpl.rs`). Upstream moves them,
   and with them the grid, to NaN.
 - A curve that has no area or is not a number when shapes are divided for a universal transition

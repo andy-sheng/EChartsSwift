@@ -6,6 +6,15 @@ const contained = {containLabel: true, left: 10, right: 10, top: 10, bottom: 10,
 const still = option => ({steps: [['setOption', {animation: false, ...option}], ['frame', 16]]});
 
 module.exports = {
+    fractionsOfAMillisecond: still({
+        useUTC: true, xAxis: {type: 'time', axisLabel: {formatter: '{ss} {SSS}', hideOverlap: false, showMinLabel: true, showMaxLabel: true}},
+        yAxis: [{type: 'time', axisLabel: {formatter: '{ss} {SSS}', showMinLabel: true, showMaxLabel: true}}],
+        series: [{type: 'line', data: [[1577836800000.6, -3.6], [1577836804000.7, 4.3]]}]
+    }),
+    customValuesThatAreNoArray: still({
+        xAxis: {min: 0, max: 10, axisLabel: {customValues: '135'}, axisTick: {customValues: '24'}},
+        yAxis: {min: 0, max: 10, axisLabel: {customValues: {a: 2, b: 7}}}
+    }),
     category: still({xAxis: {type: 'category', data: days}, yAxis: {type: 'value', min: 0, max: 100}}),
     names: still({
         xAxis: {type: 'category', data: days, name: 'Day', nameLocation: 'middle', nameGap: 25, axisTick: {alignWithLabel: true}},

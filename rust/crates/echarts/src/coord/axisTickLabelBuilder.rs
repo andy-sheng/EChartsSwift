@@ -114,7 +114,13 @@ pub(super) fn createAxisTicks(axis: &Rc<Axis>, tickModel: &Model, opt: ScaleGetT
 
 fn parseTickLabelCustomValues(customValues: &Value, scale: &Scale) -> Vec<ScaleTick> {
     let extent = scale.getExtent();
-    let values = customValues.as_array().unwrap_or_default().iter().map(|val| scale.parse(val));
+    // (`zrUtil.each` also visits the characters of a string and the members of an object.)
+    let values: Vec<Value> = match customValues {
+        Value::Str(text) => text.chars().map(|char| char.to_string().into()).collect(),
+        Value::Object(members) => members.iter().map(|(_, val)| val.clone()).collect(),
+        _ => customValues.as_array().unwrap_or_default().to_vec(),
+    };
+    let values = values.iter().map(|val| scale.parse(val));
     let mut tickNumbers: Vec<f64> = values.filter(|val| *val >= extent[0] && *val <= extent[1]).collect();
     tickNumbers.sort_by(f64::total_cmp);
     tickNumbers.dedup();

@@ -136,7 +136,9 @@ pub fn calendarOf(model: &ComponentModel) -> Option<Rc<Calendar>> {
 impl Calendar {
     fn new(calendarModel: &Rc<ComponentModel>, api: &Api) -> Calendar {
         // upstream: `_update`
-        let _firstDayOfWeek = calendarModel.getModel("dayLabel").get("firstDay").to_number();
+        // (Upstream throws an error later if it is no number.)
+        let firstDay = calendarModel.getModel("dayLabel").get("firstDay").to_number();
+        let _firstDayOfWeek = if firstDay.is_finite() { firstDay } else { 0.0 };
         let _orient = LayoutOrient::parse(&calendarModel.get("orient"));
         let _lineWidth = calendarModel.getModel("itemStyle").getItemStyle(&[], None).at("lineWidth").clone();
 

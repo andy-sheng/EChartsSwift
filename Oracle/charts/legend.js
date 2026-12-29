@@ -108,5 +108,10 @@ module.exports = {
             ['dispatchAction', {type: 'legendToggleSelect', name: 'nobody'}], ['mouse', 'mousemove', 300, 200], ['frame', 16], ['frame', 400]
         ]
     },
+    // Only the string is a name of the data.
+    legendNumbers: still({
+        legend: {data: [2012, 2013, '2014']}, series: [{type: 'pie', data: [2012, 2013, 2014].map(name => ({name, value: 5}))}]
+    }),
+    legendNumbersOfSeries: still({...axes, legend: {data: [2012, '2013']}, series: [series('line', 2012, 3), series('bar', 2013, 5)]}),
     legendScrollFits: still({...axes, legend: {type: 'scroll', selector: [{type: 'all', title: 'everything'}]}, series: three})
 };

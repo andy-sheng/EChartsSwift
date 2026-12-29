@@ -358,7 +358,7 @@ pub fn leveledFormat(
         }
     };
 
-    format(Date(value), &template, isUTC, locale)
+    format(Date::from_time(value), &template, isUTC, locale)
 }
 
 pub fn getUnitFromValue(value: &Value, isUTC: bool) -> TimeUnit {

@@ -71,3 +71,19 @@ fn conversions() {
     assert!(!Value::Num(f64::NAN).truthy());
     assert!(parse("[]").unwrap().truthy());
 }
+
+#[test]
+fn merges_like_zrender() {
+    let merge = |target: &str, source: &str, overwrite: bool| {
+        parse(target).unwrap().merge(&parse(source).unwrap(), overwrite).to_json()
+    };
+    // Two arrays by index, but not those in an object or in an array
+    assert_eq!(merge(r#"["a","b","c"]"#, r#"["x"]"#, true), r#"["x","b","c"]"#);
+    assert_eq!(merge(r#"["a"]"#, r#"["x","y"]"#, false), r#"["a","y"]"#);
+    assert_eq!(merge(r#"[{"a":1,"b":[1,2]},[1,2]]"#, r#"[{"b":[3]},[3]]"#, true), r#"[{"a":1,"b":[3]},[3]]"#);
+    assert_eq!(merge(r#"{"a":[1,2],"b":{"c":1}}"#, r#"{"a":[3],"b":{"c":2,"d":3}}"#, true), r#"{"a":[3],"b":{"c":2,"d":3}}"#);
+    assert_eq!(merge(r#"{"a":[1,2],"b":{"c":1}}"#, r#"{"a":[3],"b":{"c":2,"d":3}}"#, false), r#"{"a":[1,2],"b":{"c":1,"d":3}}"#);
+    // And anything else as a whole
+    assert_eq!(merge(r#"["a","b"]"#, r#""x""#, true), r#""x""#);
+    assert_eq!(merge(r#"["a","b"]"#, r#""x""#, false), r#"["a","b"]"#);
+}

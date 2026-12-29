@@ -189,3 +189,48 @@ fn theVirtualRootOfATree() {
     chart.dispatchAction(action.into(), DispatchActionOpt { flush: true, ..Default::default() });
     assert_eq!(indicesOf(&chart, 0), before);
 }
+
+/// A break whose start or end is no finite number, or 0 on a log axis. Upstream goes on with NaN.
+#[test]
+fn aBreakWithoutAStart() {
+    let xOf = |axis: &str, breaks: Value| {
+        let mut option = parse(&format!(
+            r#"{{"xAxis": {{"type": "{axis}"}}, "yAxis": {{}}, "series": [{{"type": "line", "data": [[1, 1], [100, 2]]}}]}}"#
+        ))
+        .unwrap();
+        option.object_mut().unwrap().get_mut("xAxis").and_then(Value::object_mut).unwrap().set("breaks", breaks);
+        let chart = common::chart(400.0, 300.0);
+        chart.setOption(option, SetOptionOpts::default());
+        [1.0, 100.0].map(|x| chart.convertToPixel(&"xAxis".into(), &x.into(), &Value::Undefined).to_number())
+    };
+    for axis in ["value", "log", "time"] {
+        let expected = xOf(axis, Value::Null);
+        assert!(expected[0] < expected[1]);
+        let numbers = [Value::from(f64::NAN), f64::NEG_INFINITY.into(), "x".into(), Value::Null];
+        let mut starts = numbers.to_vec();
+        if axis == "log" {
+            starts.extend([Value::from(0.0), Value::from(-5.0)]);
+        }
+        for start in starts {
+            let breaks = Value::from(vec![Value::from(obj! { start: start.clone(), end: 60, gap: 0 })]);
+            assert_eq!(xOf(axis, breaks), expected, "{axis} from {start:?}");
+        }
+        for end in [Value::from(f64::NAN), "x".into(), Value::Null] {
+            let breaks = Value::from(vec![Value::from(obj! { start: 20, end: end.clone(), gap: 0 })]);
+            assert_eq!(xOf(axis, breaks), expected, "{axis} to {end:?}");
+        }
+    }
+}
+
+/// Upstream throws while it draws the lines between the months.
+#[test]
+fn aCalendarWithAnInvalidFirstDay() {
+    let pathsOf = |firstDay: &str| {
+        let chart = chartWith(&format!(r#"{{"calendar": {{"range": "2020-02", "dayLabel": {{"firstDay": {firstDay}}}}}}}"#));
+        let list = chart.getZr().storage.getDisplayList(true, false);
+        list.iter().map(|el| (el.getBoundingRect(), el.getComputedTransform())).collect::<Vec<_>>()
+    };
+    let expected = pathsOf("0");
+    assert!(expected.len() > 40);
+    assert_eq!(pathsOf("\"Monday\""), expected);
+}

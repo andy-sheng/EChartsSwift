@@ -177,14 +177,14 @@ fn _drawSplitline(points: Vec<[f64; 2]>, lineStyle: &Object, group: &El) {
 fn _getLinePointsOfOneWeek(coordSys: &Calendar, date: Date, orient: LayoutOrient) -> Vec<[f64; 2]> {
     let parsedDate = coordSys.getDateInfo(date);
 
-    let mut points = vec![[f64::NAN; 2]; 14];
+    let mut points = Vec::new();
 
     for i in 0..7 {
         let tmpD = coordSys.getNextNDay(parsedDate.date, i as f64);
         let point = coordSys.dataToCalendarLayout(tmpD.date, false);
 
         let day = tmpD.day as usize;
-        // (A `firstDay` of the option that is not from 0 to 6 has days out of the week.)
+        // (With a `firstDay` that is not from 0 to 6 there can be less or more than 7 days.)
         points.resize(points.len().max(2 * day + 2), [f64::NAN; 2]);
         points[2 * day] = point.tl;
         points[2 * day + 1] = if orient == LayoutOrient::Horizontal { point.bl } else { point.tr };
@@ -335,6 +335,11 @@ fn getLocaleTime(nameMap: &Value, localeModel: &Model, key: &str) -> Value {
     }
 }
 
+/// `nameMap[index]`, where `nameMap` can also be an object like `{0: 'Sunday'}`
+fn nameAt(nameMap: &Value, index: usize) -> Value {
+    if nameMap.is_object() { nameMap.get(&index.to_string()).clone() } else { nameMap.at(index).clone() }
+}
+
 // render month and year text
 fn _renderMonthText(
     calendarModel: &ComponentModel, lines: &Lines, localeModel: &Model, orient: LayoutOrient, group: &El,
@@ -374,7 +379,7 @@ fn _renderMonthText(
             tmp[axis] = (firstDayPoints[axis] + termPoints[0][i + 1][axis]) / 2.0;
         }
 
-        let name = nameMap.at(firstDay.m as usize - 1).clone();
+        let name = nameAt(&nameMap, firstDay.m as usize - 1);
         let yyyy = firstDay.yStr();
         let yy = yyyy.get(2..).unwrap_or("").to_string();
         let params = obj! {
@@ -454,7 +459,7 @@ fn _renderWeekText(
         let tmpD = coordSys.getNextNDay(start, i as f64);
         let point = coordSys.dataToCalendarLayout(tmpD.date, false).center;
         let day = ((i as f64 + firstDayOfWeek) % 7.0).abs();
-        let text = nameMap.at(day as usize).clone();
+        let text = nameAt(&nameMap, day as usize);
         let position = _weekTextPositionControl(point, orient, &pos, margin, cellSize);
         group.add(&createText(&dayLabel, text, position));
     }

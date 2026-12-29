@@ -18,7 +18,7 @@ use crate::coord::{downcast, Axis, CoordinateSystem};
 use crate::core::StageHandler;
 use crate::data::helper::dataStackHelper::isDimensionStacked;
 use crate::model::SeriesModel;
-use crate::util::model::createSimpleOverallStageHandler;
+use crate::util::model::{createSimpleOverallStageHandler, sortForIn};
 use crate::util::number::parsePercent;
 
 struct StackInfo {
@@ -214,6 +214,8 @@ fn calcRadialBar(axis: &Axis, seriesType: &str) -> BarWidthAndOffsetOnAxis {
             categoryGapOption = barCategoryGapOption;
         }
     });
+
+    sortForIn(&mut stacks, |(stackId, _)| stackId);
 
     let categoryGap = parsePercent(&categoryGapOption, bandWidth, 0.0);
     let barGapPercent = parsePercent(&gapOption, 1.0, 0.0);

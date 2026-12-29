@@ -116,10 +116,26 @@ impl Value {
         self.as_array().and_then(|a| a.get(index)).unwrap_or(&UNDEFINED)
     }
 
-    /// `merge(self, source, overwrite)`, see `Object::merge`
+    /// `merge(self, source, overwrite)`, see `Object::merge`. Two arrays are merged index by index as well, so after
+    /// `color: ['red', 'green']` a `color: ['blue']` leaves the green. (Arrays inside of objects are replaced.)
+    // TODO: an array and an object: JavaScript sets the indices of the array as members of the object, or the other way
+    // round. Here the source replaces the target.
     pub fn merge(mut self, source: &Value, overwrite: bool) -> Value {
         match (&mut self, source) {
             (Value::Object(target), Value::Object(source)) => Rc::make_mut(target).merge(source, overwrite),
+            (Value::Array(target), Value::Array(source)) => {
+                let target = Rc::make_mut(target);
+                for (index, value) in source.iter().enumerate() {
+                    match (target.get_mut(index), value) {
+                        (Some(Value::Object(target)), Value::Object(value)) => {
+                            Rc::make_mut(target).merge(value, overwrite);
+                        }
+                        (Some(target), _) if overwrite => *target = value.clone(),
+                        (Some(_), _) => {}
+                        (None, _) => target.push(value.clone()),
+                    }
+                }
+            }
             _ if overwrite => return source.clone(),
             _ => {}
         }

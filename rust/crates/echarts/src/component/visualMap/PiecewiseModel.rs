@@ -343,7 +343,7 @@ pub fn getVisualMeta(this: &ComponentModel, getColorVisual: &dyn Fn(f64, &str) -
 
 /// upstream: `resetMethods.splitNumber`
 fn resetSplitNumber(this: &Rc<ComponentModel>, outPieceList: &mut Vec<VisualMappingPiece>) {
-    let mut precision = jsMath::min(this.get("precision").to_number(), 20.0);
+    let mut precision = jsMath::min(this.option().get("precision").to_number(), 20.0);
     let dataExtent = visualMapModel::getExtent(this);
     // upstream: `Math.max(parseInt(splitNumber, 10), 1)`
     let splitNumber = jsMath::max(parse_float(&this.get("splitNumber").to_js_string()).trunc(), 1.0);

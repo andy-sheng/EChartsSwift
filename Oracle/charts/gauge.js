@@ -90,6 +90,9 @@ module.exports = {
             ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 300]
         ]
     },
+    // No ticks at all
+    gaugeSplitNumberNaN: still({series: [gauge([30], {splitNumber: 'many'})]}),
+    gaugeTickSplitNumberNaN: still({series: [gauge([30], {axisTick: {splitNumber: 'many'}})]}),
     /** Laid out in a cell of a matrix, and in one of a calendar */
     gaugeOnMatrix: {
         steps: [

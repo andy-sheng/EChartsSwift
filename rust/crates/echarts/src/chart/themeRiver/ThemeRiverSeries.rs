@@ -17,7 +17,7 @@ use crate::data::SeriesData;
 use crate::model::{
     registerClass, AxisTooltipData, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, SeriesModel,
 };
-use crate::util::model::{groupData, SINGLE_REFERRING};
+use crate::util::model::{groupData, sortForIn, SINGLE_REFERRING};
 use crate::util::types::DimensionType;
 use crate::visual::LegendVisualProvider;
 
@@ -133,14 +133,6 @@ fn nameKey(name: &Value) -> (bool, Str) {
     (name.as_str().is_some(), name.to_js_string().into())
 }
 
-/// The order in which `for in` visits the keys of an object: integers first
-fn forInOrder(mut keys: Vec<Str>) -> Vec<Str> {
-    let arrayIndex = |key: &Str| key.parse::<u32>().ok().filter(|index| *index != u32::MAX && *index.to_string() == **key);
-    // (The sort is stable.)
-    keys.sort_by_key(|key| arrayIndex(key).map_or((1, 0), |index| (0, index)));
-    keys
-}
-
 /// If there is no value of a certain point in the time for some event,set it value to 0.
 ///
 /// @param {Array} data  initial data in the option
@@ -159,7 +151,7 @@ fn fixData(mut data: Vec<Value>) -> Vec<Value> {
             timeValueKeys.push(timeValue);
         }
     }
-    let timeValueKeys = forInOrder(timeValueKeys);
+    sortForIn(&mut timeValueKeys, |key| key);
 
     for (_, dataList) in &groupResult {
         let name = dataList[0].at(DATA_NAME_INDEX);

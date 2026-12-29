@@ -12,6 +12,7 @@ use zrender::core::jsMath::{compare, max as mathMax, min as mathMin, sort};
 use super::break_::*;
 use super::scaleMapper::{Extent, LinearScaleMapper};
 use super::{ScaleExtentKind, ScaleMapperDepth, ScaleTick};
+use crate::util::log::log;
 use crate::util::model::isValidBoundsForExtent;
 
 struct BreakScaleMapperImpl {
@@ -364,6 +365,12 @@ fn parseAxisBreakOption(
         let mut vmax = parse(brkOption.get("end"));
         let mut gapParsed = GapParsed::TpAbs(0.0);
 
+        // Upstream goes on with NaN, and with it the whole axis. Here it is left out like a break without a start or an end.
+        if vmin.is_nan() || vmax.is_nan() {
+            log("The input axis breaks start/end can not be parsed.");
+            continue;
+        }
+
         let gap = brkOption.get("gap");
         if !gap.is_nullish() {
             let percent = gap.as_str().map(str::trim).filter(|gap| gap.ends_with('%'));
@@ -395,6 +402,12 @@ fn parseAxisBreakOption(
         // User are allowed to input desending vmin/vmax for simplifying the usage.
         if vmin > vmax {
             std::mem::swap(&mut vmin, &mut vmax);
+        }
+
+        // (The same for a break that starts at -Infinity, or at 0 on a log axis)
+        if vmin.is_infinite() || noNegative && vmin <= 0.0 {
+            log("The start of the input axis breaks must be finite, and positive on a log axis.");
+            continue;
         }
 
         let breakOption = brkOption.clone();

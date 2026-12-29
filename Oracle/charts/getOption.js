@@ -12,6 +12,15 @@ const steps = (...list) => ({steps: [...list, get, frame]});
 const bars = [{type: 'bar', name: 'a', data: [1, 4, 2, 5, 3]}, {type: 'bar', name: 'b', data: [3, 1, 4, 1, 5]}];
 
 module.exports = {
+    // The colors of the chart are merged one by one.
+    getOptionMergedColors: {
+        steps: [
+            ['setOption', {animation: false, color: ['#f00', '#0f0', {type: 'linear', x: 0, x2: 1, colorStops: [{offset: 0, color: '#00f'}, {offset: 1, color: '#0ff'}]}],
+                xAxis: {}, yAxis: {}, series: [{type: 'line', data: [1, 2]}, {type: 'line', data: [2, 3]}, {type: 'line', data: [3, 4]}]}],
+            ['frame', 16], ['setOption', {color: ['#880']}], get, ['frame', 16],
+            ['setOption', {color: [null, '#088', {x: 1, x2: 0}, '#808']}], get, ['frame', 16], ['setOption', {color: '#123'}], get, ['frame', 16]
+        ]
+    },
     getOptionBefore: {steps: [get, still({}), get, frame]},
     getOptionAxes: steps(still({
         ...axes, title: {text: 'T', subtext: 't'}, legend: {}, tooltip: {renderMode: 'richText'}, toolbox: {feature: {saveAsImage: {}, dataZoom: {}}},

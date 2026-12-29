@@ -25,6 +25,14 @@ const DUMMY_COMPONENT_NAME_PREFIX: &str = "series\0";
 
 const INTERNAL_COMPONENT_ID_PREFIX: &str = "\0_ec_\0";
 
+/// Sorts what upstream has in an object like `for in` visits its keys: integers first, and then the others in the order in
+/// which they were added.
+pub fn sortForIn<T>(list: &mut [T], getKey: impl Fn(&T) -> &Str) {
+    let arrayIndex = |key: &Str| key.parse::<u32>().ok().filter(|index| *index != u32::MAX && *index.to_string() == **key);
+    // (The sort is stable.)
+    list.sort_by_key(|item| arrayIndex(getKey(item)).map_or((1, 0), |index| (0, index)));
+}
+
 /// If value is not array, then translate it to array.
 pub fn normalizeToArray(value: &Value) -> Vec<Value> {
     match value {

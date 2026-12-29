@@ -54,7 +54,7 @@ pub fn visualMapEncodingHandlers() -> [StageHandler; 2] {
                     };
 
                     let dimIdx = visualMapModel::getDataDimensionIndex(visualMapModel, &data);
-                    if let Some(dimIdx) = dimIdx {
+                    if let Some(dimIdx) = dimIdx.filter(|dimIdx| *dimIdx != visualMapModel::UNKNOWN_DIMENSION) {
                         // visualMeta.dimension should be dimension index, but not concrete dimension.
                         visualMeta.object_mut().expect("an object either way").set("dimension", dimIdx);
                         visualMetaList.push(visualMeta);

@@ -11,6 +11,33 @@ const data = [
 const scatter = (extra) => ({type: 'scatter', symbolSize: 12, data, ...extra});
 
 module.exports = {
+    vmPrecisionNull: {
+        steps: [
+            ['setOption', {animation: false, ...axes, visualMap: [
+                {type: 'piecewise', min: 0, max: 100, precision: null, splitNumber: 3}, {min: 0, max: 100, precision: null, calculable: true, right: 0}
+            ], series: [scatter()]}],
+            ['frame', 16]
+        ]
+    },
+    vmUnknownDimension: {
+        steps: [
+            ['setOption', {animation: false, ...axes, visualMap: [
+                {min: 0, max: 100, dimension: 'nothing', seriesIndex: 0},
+                {type: 'piecewise', min: 0, max: 100, dimension: 'nothing', seriesIndex: 1, left: 200}, {min: 0, max: 100, dimension: 7, seriesIndex: 2, right: 0}
+            ], series: [scatter(), scatter({symbol: 'rect'}), {type: 'line', data}]}],
+            ['frame', 16], ['mouse', 'mousemove', 10, 200], ['frame', 16], ['mouse', 'mousemove', 210, 250], ['frame', 16]
+        ]
+    },
+    // Each of these options replaces all colors of the one before.
+    vmReplacedByColor: {
+        steps: [
+            ['setOption', {animation: false, ...axes, visualMap: {max: 100, inRange: {color: ['red', 'blue', 'yellow'], colorAlpha: [0.3, 0.5]}}, series: [scatter()]}],
+            ['frame', 16],
+            ['setOption', {visualMap: {inRange: {colorAlpha: [0.4, 0.6]}}}], ['frame', 16],
+            ['setOption', {visualMap: {color: ['red', 'blue', 'green']}}], ['frame', 16],
+            ['setOption', {visualMap: {controller: {outOfRange: {symbol: ['diamond']}}}}], ['frame', 16]
+        ]
+    },
     vmContinuousBasic: {
         steps: [
             ['setOption', {...axes, visualMap: {min: 0, max: 100}, series: [scatter()]}],

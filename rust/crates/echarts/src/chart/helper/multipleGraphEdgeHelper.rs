@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use jsvalue::Value;
+use zrender::core::jsMath;
 
 use crate::data::{GraphEdge, GraphNode};
 use crate::model::SeriesModel;
@@ -53,7 +54,7 @@ fn createCurveness(seriesModel: &SeriesModel, appendLength: Option<usize>) {
     // make sure the length is even
     let len = if length % 2.0 != 0.0 { length + 2.0 } else { length + 3.0 };
     // (Upstream has no limit. An `autoCurveness` is meant to be the number of the edges between two nodes.)
-    let len = len.min(1e5);
+    let len = jsMath::min(len, 1e5);
     let mut curvenessList = Vec::new();
 
     let mut i = 0;

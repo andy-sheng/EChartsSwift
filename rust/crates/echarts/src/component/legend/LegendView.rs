@@ -260,7 +260,8 @@ impl LegendView {
 
                     let provider = seriesModel.series.legendVisualProvider.borrow().clone();
                     if let Some(provider) = provider {
-                        if !provider.containName(&key) {
+                        // (Upstream compares the names of the data with `===`, so a number is none of them.)
+                        if name.as_str().is_none() || !provider.containName(&key) {
                             return;
                         }
 

@@ -81,7 +81,7 @@ pub fn createVisualMappings(
 }
 
 fn hasKeys(obj: &Value) -> bool {
-    obj.as_object().is_some_and(|obj| !obj.is_empty())
+    obj.as_object().is_some_and(|obj| !obj.is_empty()) || obj.as_array().is_some_and(|list| !list.is_empty())
 }
 
 pub fn replaceVisualOption(thisOption: &mut Object, newOption: &Value, keys: &[&str]) {

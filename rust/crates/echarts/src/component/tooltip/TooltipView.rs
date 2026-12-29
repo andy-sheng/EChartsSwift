@@ -747,6 +747,7 @@ impl TooltipViewState {
                 Some(TooltipModelOptionCascade::Model(dataModel.model.clone())),
                 seriesModel
                     .and_then(|seriesModel| seriesModel.coordinateSystem())
+                    // (Upstream has no `model` for a calendar and a matrix, and so ignores their `tooltip`.)
                     .and_then(|coordSys| coordSys.model())
                     .map(|model| TooltipModelOptionCascade::Model(model.model.clone())),
             ],

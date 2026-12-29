@@ -237,7 +237,7 @@ fn computeNodeDepths(
     resolveCollisions(&mut nodesByBreadth, nodeGap, height, width, orient, sort);
 
     // (Not limited upstream. After so many iterations `alpha` is too small to move a node.)
-    iterations = iterations.min(1e3);
+    iterations = jsMath::min(iterations, 1e3);
     let mut alpha = 1.0;
     while iterations > 0.0 {
         // 0.99 is a experience parameter, ensure that each iterations of

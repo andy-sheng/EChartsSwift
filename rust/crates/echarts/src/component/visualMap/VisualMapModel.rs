@@ -157,7 +157,7 @@ pub fn isTargetSeries(this: &ComponentModel, seriesModel: &Rc<SeriesModel>) -> b
 /// @param isCategory Only available when value is number.
 /// @param edgeSymbols Open-close symbol when value is interval. upstream default: `['<', '>']`.
 pub fn formatValueText(this: &ComponentModel, value: &Value, isCategory: bool, edgeSymbols: [&str; 2]) -> Str {
-    let precision = this.get("precision").to_number();
+    let precision = this.option().get("precision").to_number();
     let formatter = this.get("formatter");
     let isMinMax = value.is_array();
 
@@ -242,12 +242,16 @@ pub fn getDimension(this: &ComponentModel, seriesIndex: usize) -> Value {
     this.get("dimension")
 }
 
+/// The index of a dimension that does not exist, -1 in upstream. All its values are NaN.
+pub const UNKNOWN_DIMENSION: usize = usize::MAX;
+
+/// @return Concrete dimension. If null/undefined, no dimension used.
 pub fn getDataDimensionIndex(this: &ComponentModel, data: &Rc<SeriesData>) -> Option<usize> {
     let seriesIndex = data.hostModel.upgrade().map_or(0, |hostModel| hostModel.seriesIndex());
     let optDim = getDimension(this, seriesIndex);
 
     if !optDim.is_nullish() {
-        return data.getDimensionIndex(&optDim);
+        return Some(data.getDimensionIndex(&optDim).unwrap_or(UNKNOWN_DIMENSION));
     }
 
     let dimNames = data.dimensions.clone();

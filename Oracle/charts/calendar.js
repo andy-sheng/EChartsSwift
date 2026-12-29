@@ -25,6 +25,10 @@ module.exports = {
             monthLabel: {nameMap: 'ZH', show: true}, yearLabel: {show: true}, left: 'center', top: 'middle'},
         series: [scatter(days('2017-01-29', 40), {symbolSize: 10, label: {show: true, formatter: '{c}'}})]
     }),
+    calendarNamesInAnObject: still({calendar: {
+        range: ['2020-02', '2020-03'], cellSize: 20, monthLabel: {nameMap: {1: 'two'}}, dayLabel: {nameMap: {0: 'su', 3: 'we'}}
+    }}),
+    calendarFirstDayBeyondTheWeek: still({calendar: {range: '2020-02', cellSize: 20, dayLabel: {firstDay: 9}}}),
     calendarMonthWithSlash: still({calendar: {range: '2017/3', cellSize: 30, dayLabel: {firstDay: 6}}}),
     calendarDay: still({calendar: {range: '2017-03-12', cellSize: 60, left: 200, top: 100},
         series: [scatter([['2017-03-12', 900], ['2017-03-13', 900], ['2017-03-11', 900]])]}),

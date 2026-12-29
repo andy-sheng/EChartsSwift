@@ -288,6 +288,7 @@ fn buildNameValue(
     } else if let Value::Func(formatter) = &valueFormatter {
         let result = (formatter.0)(&[fragment.value.clone(), fragment.rawDataIndex.clone()]);
         match result.as_array() {
+            // (Without a result this is empty. Upstream writes "undefined" in a rich text.)
             Some(values) => values.iter().map(Value::to_js_string).collect(),
             None => vec![result.to_js_string()],
         }

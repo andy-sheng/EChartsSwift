@@ -27,6 +27,10 @@ const spiral = count => Array.from({length: count}, (_, i) => [i / count * 10, i
 const show = {show: true};
 
 module.exports = {
+    // The integers come first, as in an object.
+    polarBarNumericStacks: still({
+        ...radial, series: ['x', 5, '01', 1, 5].map((stack, i) => bar(values.map(value => value + i), {stack}))
+    }),
     polarAxes: still(
         {polar: {}, angleAxis: {max: 100}, radiusAxis: {max: 10}, series: [line([])]},
         {angleAxis: {startAngle: 30}, radiusAxis: {inverse: true}},

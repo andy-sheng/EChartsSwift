@@ -385,6 +385,23 @@ fn aShadowIsNotSeenThroughTheBackground() {
     assert!(around.contain(-1.0, height / 2.0) && !around.contain(width / 2.0, height / 2.0) && !around.contain(1.0, height / 2.0));
 }
 
+/// Upstream reads the tooltip option of a grid, a polar or a geo, but not that of a calendar or a matrix.
+#[test]
+fn everyCoordinateSystemHasATooltipOption() {
+    let shown = Shown::new("{}");
+    for option in [
+        r#"{"tooltip": {}, "calendar": {"range": "2017-01", "tooltip": {"formatter": "of {c}"}},
+            "series": [{"type": "scatter", "coordinateSystem": "calendar", "data": [["2017-01-10", 5]]}]}"#,
+        r#"{"tooltip": {}, "matrix": {"x": {"data": ["a"]}, "y": {"data": ["b"]}, "tooltip": {"formatter": "of {c}"}},
+            "series": [{"type": "scatter", "coordinateSystem": "matrix", "data": [["a", "b", 5]]}]}"#,
+    ] {
+        shown.chart.setOption(parse(option).unwrap(), SetOptionOpts { notMerge: true, ..Default::default() });
+        shown.chart.getZr().flush();
+        shown.showTip(0);
+        assert!(shown.lines().concat().starts_with("of "), "{:?}", shown.lines());
+    }
+}
+
 #[test]
 fn brokenContentsAreShownSomehow() {
     let deep = "<div>".repeat(500) + "deep";
