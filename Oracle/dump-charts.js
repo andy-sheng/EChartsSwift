@@ -165,7 +165,8 @@ function option(value, seen = new Map()) {
         const live = {};
         for (const key of Object.keys(value)) {
             const member = option(value[key], seen);
-            json[key] = member.json;
+            // (A member that is undefined keeps the default value away.)
+            json[key] = member.json === undefined ? {$undefined: true} : member.json;
             live[key] = member.live;
         }
         return {json, live};

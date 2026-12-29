@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Value};
-use zrender::core::jsMath::{compare, max as mathMax, min as mathMin};
+use zrender::core::jsMath::{self, max as mathMax, min as mathMin};
 use zrender::core::BoundingRect;
 
 use super::treemapAction::TARGET_PAYLOAD_TYPES;
@@ -342,11 +342,12 @@ fn filterByThreshold(
 }
 
 /// Sort
-fn sort(viewChildren: &mut [Rc<TreeNode>], orderBy: Option<OrderBy>) {
+fn sort(viewChildren: &mut Vec<Rc<TreeNode>>, orderBy: Option<OrderBy>) {
     if let Some(orderBy) = orderBy {
-        viewChildren.sort_by(|a, b| {
+        jsMath::sort(viewChildren, |a, b| {
             let (a, b) = if orderBy == OrderBy::Asc { (a, b) } else { (b, a) };
-            compare(a.getValue(None), b.getValue(None)).then(a.dataIndex.get().cmp(&b.dataIndex.get()))
+            let diff = a.getValue(None) - b.getValue(None);
+            if diff == 0.0 { (a.dataIndex.get() - b.dataIndex.get()) as f64 } else { diff }
         });
     }
 }

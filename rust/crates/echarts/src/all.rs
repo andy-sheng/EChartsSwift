@@ -29,7 +29,7 @@ pub fn installAll() {
         // TODO: heatmap
         // TODO: pictorialBar
         // TODO: themeRiver
-        // TODO: sunburst
+        chart::sunburst::install,
         // TODO: custom
     ]);
 

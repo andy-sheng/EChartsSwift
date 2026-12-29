@@ -170,6 +170,9 @@ fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
             if let Some(special) = object.get("$number") {
                 return number(special).into();
             }
+            if object.contains_key("$undefined") {
+                return Value::Undefined;
+            }
             if let Some(typed) = object.get("$typed") {
                 let values: Vec<f64> = typed.as_array().unwrap().iter().map(number).collect();
                 return Value::Native(Rc::new(values));

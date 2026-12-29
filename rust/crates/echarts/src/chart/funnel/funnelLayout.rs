@@ -1,10 +1,9 @@
 // Ported from echarts/src/chart/funnel/funnelLayout.ts — keep in sync with upstream
 
-use std::cmp::Ordering;
 use std::rc::Rc;
 
 use jsvalue::{obj, Str, Value};
-use zrender::core::jsMath::min as mathMin;
+use zrender::core::jsMath::{self, min as mathMin};
 
 use super::SERIES_TYPE_FUNNEL;
 use crate::core::{Api, StageHandler};
@@ -22,14 +21,12 @@ fn getSortedIndices(data: &SeriesData, sort: &Value) -> Vec<usize> {
     let mut indices: Vec<usize> = (0..data.count()).collect();
     let isAscending = sort.is("ascending");
 
-    // (What `Array.prototype.sort` does of a comparator that returns NaN.)
-    let order = |diff: f64| if diff.is_nan() { Ordering::Equal } else { diff.partial_cmp(&0.0).unwrap_or(Ordering::Equal) };
     // Add custom sortable function & none sortable opetion by "options.sort"
     if let Value::Func(sort) = sort {
-        indices.sort_by(|a, b| order((sort.0)(&[(*a as f64).into(), (*b as f64).into()]).to_number()));
+        jsMath::sort(&mut indices, |a, b| (sort.0)(&[(*a as f64).into(), (*b as f64).into()]).to_number());
     } else if !sort.is("none") {
-        indices.sort_by(|a, b| {
-            order(if isAscending { valueArr[*a] - valueArr[*b] } else { valueArr[*b] - valueArr[*a] })
+        jsMath::sort(&mut indices, |a, b| {
+            if isAscending { valueArr[*a] - valueArr[*b] } else { valueArr[*b] - valueArr[*a] }
         });
     }
     indices
