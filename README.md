@@ -1,5 +1,7 @@
 # EChartsSwift
 
+<img align="right" src="docs/images/echarts-swift-icon.svg" width="108" height="108" alt="EChartsSwift">
+
 English | [简体中文](README.zh-CN.md)
 
 [![Version](https://img.shields.io/badge/version-6.1.0-blue)](https://github.com/andy-sheng/EChartsSwift/tags)

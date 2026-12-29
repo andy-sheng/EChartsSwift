@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">EChartsSwift</title>
+  <defs>
+    <linearGradient id="flight" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ff7910"/>
+      <stop offset=".35" stop-color="#fa4020"/>
+      <stop offset=".68" stop-color="#d51a3d"/>
+      <stop offset="1" stop-color="#b60e40"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#flight)" fill-rule="evenodd" d="
+    M512 80a432 432 0 1 1 0 864a432 432 0 1 1 0-864Z
+    M728 608
+    C753 558 770 511 770 460
+    C770 316 653 206 512 206
+    C356 206 214 349 214 504
+    C214 675 391 818 544 738
+    C438 697 332 584 250 458
+    Q399 587 523 625
+    Q397 519 298 340
+    C429 488 644 619 738 640
+    Q783 650 795 682
+    A44 44 0 1 0 804 720
+    C817 665 814 621 889 630
+    Q875 615 854 606
+    C811 561 770 594 728 608Z"/>
+</svg>
