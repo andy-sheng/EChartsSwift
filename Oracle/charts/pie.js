@@ -52,6 +52,7 @@ module.exports = {
         {series: [{data: [...values, {value: 900, name: 'New', selected: true}], animationTypeUpdate: 'expansion'}]},
         {series: [{radius: [30, 60], center: ['30%', '40%']}]}, {series: [{data: [5, NaN, null, '-', 3]}]}),
     pieScale: animated({series: [pie(values, {animationType: 'scale', animationEasing: 'elasticOut', animationDelay: i => i * 50})]}),
+    pieSelected: animated({series: [pie(values.map((item, i) => ({...item, selected: i === 1})), {selectedMode: 'single'})]}),
     pieActions: {
         steps: [
             ['setOption', {animation: false, series: [pie(values, {name: 'a', selectedMode: 'single', selectedOffset: 20,

@@ -113,21 +113,17 @@ impl PiePiece {
 
         PiePiece::_updateLabel(sector, seriesModel, data, idx);
 
-        // The `cornerRadius` of a state, if it has one
-        let cornerRadiusOf = |state: &'static str| {
-            let mut shape = Object::new();
+        // Without a `cornerRadius` the state has no shape, so it leaves an animation of the shape alone.
+        let cornerRadiusOf = |state: &'static str| -> Option<Object> {
             let cornerRadius = getSectorCornerRadius(&itemModel.getModel([state, "itemStyle"]), [layoutR0, layoutR], false);
-            if !cornerRadius.is_nullish() {
-                shape.set("cornerRadius", cornerRadius);
-            }
-            shape
+            (!cornerRadius.is_nullish()).then(|| obj! { cornerRadius: cornerRadius })
         };
         let scale = if emphasisModel.get("scale").truthy() {
             emphasisModel.get("scaleSize").or_falsy(0.0).to_number()
         } else {
             0.0
         };
-        let mut emphasisShape = cornerRadiusOf("emphasis");
+        let mut emphasisShape = cornerRadiusOf("emphasis").unwrap_or_default();
         emphasisShape.set("r", layoutR + scale);
         sector.ensureState("emphasis", |state| state.set("shape", emphasisShape));
         sector.ensureState("select", |state| {
