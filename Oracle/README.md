@@ -139,11 +139,12 @@ re-check both formatters.
 
 `rust/crates` is tested in the same way, against more of upstream. These scripts write into the `tests/fixtures` folders of
 the crates. They run the pinned `dist/echarts.js` through `internals.js`, which gives access to every function inside of the
-bundle and to a clock that only moves when a script says so.
+bundle and to a clock that only moves when a script says so. It also applies the changes of the pinned commit that the bundle,
+which is the release, does not have yet and that a case has met. `dom.js` has the `DOMParser` for SVG (it runs `python3`).
 
 | script | records |
 |--------|---------|
-| `dump-zrender.js` | math, paths, text layout, scenes with states and animation → `crates/zrender` |
+| `dump-zrender.js` | math, paths, text layout, SVG, scenes with states and animation → `crates/zrender` |
 | `dump-echarts.js` | utilities, data, models, scales → `crates/echarts` |
 | `dump-charts.js`  | whole charts, `charts/*.js`: every element of every frame, and the events → `crates/echarts/tests/fixtures/charts` |
 | `dump-defaults.js`| the default options of all components and series → `crates/echarts/src/defaults` |

@@ -91,7 +91,7 @@ fn commands(data: &str) -> impl Iterator<Item = &str> {
 /// 'l-.5E1,54', '121-23-44-11' (no delimiter)
 ///
 /// upstream: `/-?([0-9]*\.)?[0-9]+([eE]-?[0-9]+)?/g`
-fn numbers(text: &str) -> Vec<f64> {
+pub(super) fn numbers(text: &str) -> Vec<f64> {
     let bytes = text.as_bytes();
     let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
     let minus = |at: usize| usize::from(bytes.get(at) == Some(&b'-'));
@@ -301,7 +301,11 @@ pub fn applyTransform(el: &Element, m: &MatrixArray) -> bool {
     true
 }
 
-// TODO: extendFromString, clonePath
+/// Create a Path class from path string data: what creates a path each time it is called.
+pub fn extendFromString(str: &str) -> impl Fn() -> El {
+    let path = createFromString(str);
+    move || Path::fromShape(path.asPath().expect("a path").shape.borrow().clone())
+}
 
 /// Merge multiple paths
 // TODO Apply transform
@@ -312,4 +316,33 @@ pub fn mergePath(pathEls: &[El]) -> El {
         pathProxy.appendPath(&pathEl.getUpdatedPathProxy());
     }
     Path::new(SVGPathShape { pathProxy })
+}
+
+/// Clone a path.
+///
+/// `toLocal`: Convert global transform to local.
+///
+/// The option `bakeTransform` is not here. Nothing uses it, and upstream throws with it, because the new path has no
+/// `PathProxy` yet that could be transformed.
+pub fn clonePath(sourcePath: &Element, toLocal: bool) -> El {
+    let path = match sourcePath.asPath() {
+        Some(source) => Path::fromShape(source.shape.borrow().clone()),
+        None => Path::new(SVGPathShape { pathProxy: PathProxy::new() }),
+    };
+    path.setStyle(&sourcePath.style.borrow());
+
+    // TODO Copy getLocalTransform, updateTransform since they can be changed.
+    if toLocal {
+        if let Some(m) = sourcePath.getComputedTransform() {
+            path.tfMut().setLocalTransform(&m);
+        }
+    } else {
+        path.tfMut().copyTransform(&sourcePath.tf());
+    }
+
+    path.z.set(sourcePath.z.get());
+    path.z2.set(sourcePath.z2.get());
+    path.zlevel.set(sourcePath.zlevel.get());
+
+    path
 }

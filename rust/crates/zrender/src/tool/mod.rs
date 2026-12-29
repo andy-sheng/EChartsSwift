@@ -1,5 +1,10 @@
 pub mod color;
+#[path = "parseSVG.rs"]
+pub mod parse_svg;
+#[path = "parseXML.rs"]
+mod parse_xml;
 pub mod path;
 mod transformPath;
 
+pub use parse_svg::parseSVG;
 pub use transformPath::transformPath;

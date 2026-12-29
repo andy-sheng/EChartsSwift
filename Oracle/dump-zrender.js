@@ -10,6 +10,8 @@ const fs = require('fs');
 const path = require('path');
 const {load, clock} = require('./internals');
 
+globalThis.DOMParser = require('./dom').DOMParser;
+
 const inside = load('zrender');
 const OUT = process.env.OUT || path.join(__dirname, '..', 'rust', 'crates', 'zrender', 'tests', 'fixtures');
 
@@ -570,8 +572,122 @@ function geometry() {
     return {paths, rects, shapes};
 }
 
+// ---------------------------------------------------------------------------
+// SVG
+
+function svg() {
+    const xml = [
+        '<svg/>', '<svg></svg>', '<SVG a="1"><b/></SVG>',
+        '<?xml version="1.0" encoding="UTF-8"?>\n<!-- a > < comment -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+            + '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg"\n\t a = \'x "y" z\' >\n</svg>\n',
+        '<!DOCTYPE svg [\n<!-- not " a > quote -->\n<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n\t<!ENTITY  two\n\'&ns_svg;#2&#x21;\'>'
+            + '\n<!ENTITY two "again">\n<!ENTITY far SYSTEM "far.xml">\n<!ELEMENT svg (#PCDATA)>\n]>\n<svg xmlns="&ns_svg;" a="&two;">&two; &ns_svg;</svg>',
+        '<svg a="&lt;&gt;&amp;&quot;&apos; &#65;&#x4e2D;&#128512;">&lt;b&gt; &amp;amp; 中文 &#x1F600;</svg>',
+        '<svg a="1\t2\n3\r\n4\r5&#10;6">1\t2\n3\r\n4\r5&#13;6</svg>',
+        '<svg>one<!-- c -->two<![CDATA[<three> & ]]>four<?pi some "data" > ?>five<g>six</g>seven</svg>',
+        '<svg><a:b x:y="1" xlink:href="#c" data-1.2="d"/><c   /><d e=""></d ></svg>',
+        '<svg><g><g><g/></g>\n<g>  </g></g></svg>'
+    ];
+    const dom = node => node.nodeType === 1
+        ? [node.nodeName, Object.entries(node.attributes),
+            // The port leaves out the others.
+            node.childNodes.filter(child => child.nodeType === 1 || child.nodeType === 3).map(dom)]
+        : node.textContent;
+
+    const shapes = `
+        <rect x="1" y="2" width="30" height="40.5" rx="4"/><rect width="1e1" height="20px"/><circle cx="10" cy="-5" r="3"/>
+        <ellipse cx="1" cy="2" rx="3" ry="4"/><line x1="1" y1="2" x2="3" y2="4"/><line x2="3" stroke="red" fill="none"/>
+        <polygon points="0,0 10,0 10-10.5,5"/><polygon/><polyline points=" 1 2,3 4 .5.5 "/>
+        <path d="M10 10h5v5l-5 5z"/><path d="M1.1,1.1 A 3 4 10 0 1 7.7 8.8 C 1 2 3 4 5 6 S 7 8 9 10"/><path/>
+        <image x="1" y="2" width="30" height="40" xlink:href="a.png" href="b.png"/><image href="b.png" width="3px"/><image/>
+        <Rect x="5"/><foo><rect/></foo><a><rect/></a>`;
+    const documents = [
+        ['<svg width="200" height="100"/>'], ['<svg viewBox="0 0 10 20"/>'], ['<svg width="50%" height="" viewBox="none"/>'],
+        ['<svg width="200" height="100" viewBox="10 20 50 50"><rect width="5" height="5"/></svg>'],
+        ['<svg width="200" height="100" viewBox="10,20,50,50"><rect width="5"/></svg>', {ignoreViewBox: true}],
+        ['<svg viewBox="-10-20 50 50"><rect width="5"/></svg>', {width: 300, height: 400, ignoreRootClip: true}],
+        ['<svg height="100"><rect width="5"/></svg>', {width: 300}],
+        ['<svg>' + shapes + '</svg>'],
+        [`<svg style="fill:blue;stroke : red ;opacity:0.5" fill="green" stroke-width="7">
+            <rect/><rect fill="none" stroke="none"/><rect style="fill: ; stroke:;stroke-width:3px;foo:bar" stroke="lime"/>
+            <g fill="yellow" opacity=".25" stroke-dasharray="3,4 5"><circle/><g style="fill:#123;visibility:hidden"><circle/>
+                <circle visibility="visible" stroke-dasharray=""/></g><path d="M0 0" display="none"/></g>
+            <g visibility="collapse" display="none"><rect display="inline" visibility="visible"/></g>
+            <line stroke-linecap="round" stroke-linejoin="bevel" stroke-miterlimit="5" stroke-dashoffset="2"
+                fill-opacity="0.1" stroke-opacity="20%" opacity="x"/>
+            <rect style="fill" /><rect style="a b:c fill:red:blue;;stroke::x"/></svg>`],
+        [`<svg>
+            ${['translate(10,20)', 'translate(10)', 'scale(2)', 'scale(2 -3)', 'rotate(30)', 'rotate(30 10,20)', 'skewX(20)', 'skewY(-10)',
+                'matrix(1 .5 -0.5 1 10 20)', 'translate(1e1-5) rotate(45),scale(.5)', 'scale(2)translate(10 5)skewX(5)', 'none', '',
+                'translate (3)', 'translate(3', 'scale()', 'matrix(1,2,3)', 'foo(1) translate(1,\n2)', 'translate(1px)'
+            ].map(transform => `<g transform="${transform}"><rect transform="${transform}" width="1" height="2"/></g>`).join('\n')}</svg>`],
+        [`<svg><text x="10" y="20">Hello</text><text x="1" y="2" dx="3" dy="4" font-size="20" font-family="Arial" text-anchor="middle">
+                a <tspan>b</tspan> c<tspan x="50" dy="5" font-weight="bold">d &amp; e</tspan><tspan y="7" style="font-style:italic;font-size:6px"
+                >small</tspan></text>
+            <text alignment-baseline="central">1<tspan alignment-baseline="hanging" text-anchor="end">2</tspan></text>
+            ${['auto', 'baseline', 'before-edge', 'text-before-edge', 'after-edge', 'text-after-edge', 'mathematical', 'middle'].map(value =>
+                `<text style="alignment-baseline:${value}">${value}</text>`).join('')}
+            <tspan x="3">outside</tspan><g>no text</g><text><g fill="red">in a group</g><rect/></text>
+            <text font-family="serif"/><text font-weight="700">1<!-- 2 -->3<![CDATA[4]]></text><text font-size="0">0</text></svg>`],
+        [`<svg><rect fill="url(#a)" stroke="url( #b )"/><rect style="fill:url(#missing);stroke:url(#c) red"/>
+            <defs><linearGradient id="a" x1="0%" y1="1.9" x2="100%" y2="0">
+                <stop offset="5%" stop-color="gold"/><stop offset="95%" style="stop-color:red" stop-color="blue" stop-opacity="0.5"/>
+                <stop stop-opacity=".25"/><stop offset=".5" stop-color="rgba(1,2,3,0)" stop-opacity="1"/><stop offset="1" stop-color="foo" stop-opacity="1"/>
+                <a:midPointStop offset="0"/></linearGradient>
+                <radialGradient id="b" cx="50" cy="-60" r="7.5" gradientUnits="userSpaceOnUse"/><rect id="r"/><g><rect/></g></defs>
+            <linearGradient id="c"/><linearGradient/><radialGradient id="a2" fx="1"/>
+            <pattern id="p"><rect/></pattern><circle fill="url(#p)" stroke="url(#a2)"/><g stroke="url(#a)"><circle/><line/></g></svg>`],
+        [`<svg><g name="one"><rect/><rect name="two"/><g><path name=""/><g name="three"><circle/></g></g><text>t<tspan name="four">u</tspan>v</text></g>
+            <switch><foreignObject/><g name="five"><g/></g></switch><defs name="six"><rect name="seven"/></defs><rect name="八"/></svg>`]
+    ];
+    const tree = el => {
+        const type = el.isGroup ? 'group' : el.type;
+        const style = {};
+        for (const key of [...STYLE_KEYS, 'fontSize', 'fontFamily', 'fontWeight', 'fontStyle', 'lineCap', 'lineJoin', 'miterLimit']) {
+            style[key] = el.style ? el.style[key] : undefined;
+        }
+        const node = {
+            type, style, transform: Array.from(el.getLocalTransform()), silent: el.silent, ignore: el.ignore, invisible: !!el.invisible,
+            clip: el.getClipPath() ? rectArray(el.getClipPath().shape) : null
+        };
+        if (el.isGroup) {
+            node.children = el.children().map(tree);
+        }
+        else if (el.path || el.shape) {
+            const proxy = el.getUpdatedPathProxy(true);
+            node.path = Array.from(proxy.data.slice(0, proxy.len()));
+        }
+        return node;
+    };
+    const parsed = documents.map(([text, opt]) => {
+        const result = inside('parseSVG')(text, opt);
+        return {
+            text, opt, root: tree(result.root), width: result.width, height: result.height, viewBoxRect: rectArray(result.viewBoxRect),
+            viewBoxTransform: result.viewBoxTransform,
+            named: result.named.map(item => [item.name, item.svgNodeTagLower, item.el.isGroup ? 'group' : item.el.type, result.named.indexOf(item.namedFrom)])
+        };
+    });
+
+    // `clonePath` of each path of the first document that has transforms
+    const clones = [false, true].map(toLocal => {
+        const paths = [];
+        const root = inside('parseSVG')('<svg><g transform="translate(5,6)rotate(10)"><path d="M1 2L3 4" fill="red" transform="scale(2 3)"/>'
+            + '<path d="M0 0H9" stroke="blue"/></g><path d="M1 1V9"/></svg>').root;
+        root.traverse(el => {
+            if (!el.isGroup) {
+                el.attr({z: 3, z2: 4, zlevel: 5});
+                const clone = inside('clonePath')(el, {toLocal});
+                paths.push([tree(clone), clone.z, clone.z2, clone.zlevel]);
+            }
+        });
+        return paths;
+    });
+    return {xml: xml.map(text => [text, dom(inside('parseXML')(text))]), parsed, clones};
+}
+
 fs.writeFileSync(path.join(OUT, 'scenes.json'), plain(scenes()).map(s => JSON.stringify(s)).join('\n') + '\n');
 write('core', {easing: easing(), color: color(), transform: transform(), animator: animator()});
+write('svg', svg());
 write('geometry', geometry());
 // A scene that has failed can have left a timer.
 process.exit();
