@@ -31,6 +31,7 @@ EChartsSwift 是 [Apache ECharts](https://echarts.apache.org/zh/index.html) 的�
 - [尺寸与生命周期](#尺寸与生命周期)
 - [已知限制](#已知限制)
 - [示例与开发](#示例与开发)
+- [Rust 内核](#rust-内核)
 - [许可证](#许可证)
 
 ## 安装
@@ -683,6 +684,70 @@ scripts/build-demo-gallery.sh
 - [开发指南](CLAUDE.md)
 - [移植规则](PORTING.md)
 - [Oracle 测试](Oracle/README.md)
+
+## Rust 内核
+
+图表内核正在用 Rust 重写，供所有平台共用：同样的 option，在 iOS、macOS 和 Android 上画出同样的图，每个平台只需要
+一个小小的绘图指令播放器。设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；在 Rust 内核完全替代之前，上面的
+Swift 引擎仍是基准实现。在 Android 上整个库只给安装包增加约 1.3 MB（压缩后）。尚未移植全部图表类型，
+已有的列表在 `rust/crates/echarts/src/all.rs`。
+
+### Swift
+
+先构建一次内核，`ECharts` 包目标就会出现在现有目标旁边（不构建时 `swift build` 和 `swift test` 一切照旧）：
+
+```bash
+scripts/build-rust-core.sh            # 本机内核 → ECharts 目标
+scripts/build-echarts-xcframework.sh  # 给应用工程用的 build/ECharts.xcframework
+```
+
+```swift
+import ECharts
+
+let view = EChartsView(frame: bounds)
+view.chart?.setOption([
+    "xAxis": ["type": "category", "data": ["Mon", "Tue", "Wed"]],
+    "yAxis": [:],
+    "series": [["type": "bar", "data": [120, 200, 150]]],
+])
+view.chart?.on("click") { params in print(params) }
+```
+
+`EChartsView` 在 iOS 上是 `UIView`、在 macOS 上是 `NSView`，负责转发触摸、鼠标、滚轮和捏合，并用 Core Graphics
+绘制内核产出的帧。`EChartsChart` 是不带视图的图表，可离屏渲染。option 里的函数（formatter 等）就是普通的 Swift 闭包。
+
+### Kotlin
+
+[android/](android) 是一个 Gradle 工程：库 `echarts-android`（普通 `View`，不依赖 AndroidX）、可选的
+`echarts-compose`，以及一个演示应用。
+
+```bash
+scripts/build-android-core.sh    # 内核 → android/echarts-android/src/main/jniLibs
+cd android && ./gradlew :demo:assembleDebug
+```
+
+```kotlin
+val view = EChartsView(context)   // 图表单位是 dp，对应 iOS 上的点
+view.chart.setOption(mapOf(
+    "xAxis" to mapOf("type" to "category", "data" to listOf("Mon", "Tue", "Wed")),
+    "yAxis" to emptyMap<String, Any?>(),
+    "series" to listOf(mapOf("type" to "bar", "data" to listOf(120, 200, 150))),
+))
+view.chart.on("click") { params -> Log.i("App", "$params") }
+```
+
+视图离开窗口只是暂停图表；图表用完时调用 `view.dispose()`。formatter 是 `EChartsFunction` 类型的 Kotlin lambda。
+
+### Compose
+
+```kotlin
+EChart(
+    option = mapOf("series" to listOf(mapOf("type" to "pie", "data" to data))),
+    modifier = Modifier.fillMaxWidth().height(300.dp),
+)
+```
+
+`option` 变化时像 `setOption` 一样合并进图表；离开组合时图表随之销毁。
 
 ## 许可证
 

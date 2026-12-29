@@ -31,17 +31,40 @@ commands, and pass on input and time.
 - **The port stays comparable with upstream.** Files and names are those of the TypeScript sources. The tests replay cases
   that were recorded from the real ECharts, element by element and frame by frame. See `rust/PORTING.md` and `Oracle/README.md`.
 
+## The border
+
+`rust/crates/ffi` is the C interface (`include/echarts.h`), a static library for Apple platforms and a `cdylib` with JNI
+for Android. The host installs a platform once per thread (text measuring, image sizes, timers, log, links, option
+callbacks) and gives each chart a host (a frame as one array of words, start and stop of the animation frames, cursor,
+events). Options cross as JSON; a function inside an option goes over as `{"$callback": id}` and is called back with its
+arguments as JSON. A panic in the core is caught at the border, logged, and does not kill the app.
+
+The hosts, from bottom to top:
+
+- **Swift**: the `ECharts` package target (with `Sources/CECharts` over the header) appears once
+  `scripts/build-rust-core.sh` has built the core; without it, the package builds and tests as before.
+  `EChartsChart` is a chart, `EChartsView` the UIKit/AppKit view over it; frames are replayed by the existing
+  `DrawListReader` with Core Graphics. `scripts/build-echarts-xcframework.sh` makes `build/ECharts.xcframework`
+  for app projects.
+- **Kotlin**: `android/echarts-android` (no AndroidX) with the same roles — `Native.kt` over JNI, `DrawListReader.kt`
+  on `android.graphics.Canvas`, `EChartsChart.kt`, `EChartsView.kt` in dp. `scripts/build-android-core.sh` builds the
+  `jniLibs`. `android/echarts-compose` wraps the view as `EChart(option = …)`; `android/demo` is a Compose demo app.
+- The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`, and
+  `Tests/EChartsTests` compares pictures of the gallery examples between the Swift core and the Rust core.
+
 ## Size
 
 The reason for one core in Rust is what a chart library adds to an Android download. `scripts/measure-android-size.sh`
 builds the release `cdylib` of `rust/crates/ffi` for `aarch64-linux-android` and prints the two numbers that matter;
 `--bloat` adds the largest symbols and the bytes of each crate.
 
-With grid, legend, title, line, bar and pie ported (December 2025):
+With the C interface and JNI, the components grid, legend, title, tooltip, axis pointer and dataset, and the series
+line, bar, pie, scatter, effect scatter, gauge, funnel, boxplot and candlestick (December 2026):
 
 | | stripped | zipped |
 | --- | ---: | ---: |
-| Rust core, release profile (`opt-level = "z"`, LTO, unwinding panics) | 2.17 MB | 1.00 MB |
+| Rust core, release profile (`opt-level = "z"`, LTO, unwinding panics) | 2.81 MB | 1.27 MB |
+| … the first measurement: line, bar and pie only, before the C interface | 2.17 MB | 1.00 MB |
 | … with `panic = "abort"` and `opt-level = "s"`, for comparison | 2.03 MB | 0.88 MB |
 | The Swift core on Android, for comparison: runtime with Foundation | | 23.4 MB |
 | … and the core itself on top | | ≈ 4 MB |

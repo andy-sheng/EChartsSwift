@@ -31,6 +31,7 @@ All of these charts are official ECharts examples, drawn by the Swift engine.
 - [Size and lifecycle](#size-and-lifecycle)
 - [Known limitations](#known-limitations)
 - [Examples and development](#examples-and-development)
+- [The Rust core](#the-rust-core)
 - [License](#license)
 
 ## Installation
@@ -684,6 +685,74 @@ These steps are only for developing this project. You do not need them to use th
 - [Development guide](CLAUDE.md)
 - [Porting rules](PORTING.md)
 - [Oracle tests](Oracle/README.md)
+
+## The Rust core
+
+The chart core is being rewritten in Rust for every platform: the same options and the same pictures on iOS, macOS
+and Android, with one small player of drawing commands per platform. The design is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the Swift engine above stays the reference until the Rust core replaces
+it. On Android the whole library adds about 1.3 MB (zipped) to a download. Not every chart type is ported yet — the
+list is in `rust/crates/echarts/src/all.rs`.
+
+### Swift
+
+Build the core once and the `ECharts` package target appears next to the existing ones (without it, `swift build` and
+`swift test` work as before):
+
+```bash
+scripts/build-rust-core.sh            # the core for this machine → the ECharts target
+scripts/build-echarts-xcframework.sh  # build/ECharts.xcframework for app projects
+```
+
+```swift
+import ECharts
+
+let view = EChartsView(frame: bounds)
+view.chart?.setOption([
+    "xAxis": ["type": "category", "data": ["Mon", "Tue", "Wed"]],
+    "yAxis": [:],
+    "series": [["type": "bar", "data": [120, 200, 150]]],
+])
+view.chart?.on("click") { params in print(params) }
+```
+
+`EChartsView` is a `UIView` on iOS and an `NSView` on macOS; it passes on touches, mouse, wheel and pinch, and draws
+the core's frames with Core Graphics. `EChartsChart` is the chart without a view, for off-screen rendering. Functions
+inside an option — formatters — are ordinary Swift closures.
+
+### Kotlin
+
+[android/](android) is a Gradle project: the library `echarts-android` (a plain `View`, no AndroidX dependency), the
+optional `echarts-compose`, and a demo app.
+
+```bash
+scripts/build-android-core.sh    # the core → android/echarts-android/src/main/jniLibs
+cd android && ./gradlew :demo:assembleDebug
+```
+
+```kotlin
+val view = EChartsView(context)   // chart units are dp, like points on iOS
+view.chart.setOption(mapOf(
+    "xAxis" to mapOf("type" to "category", "data" to listOf("Mon", "Tue", "Wed")),
+    "yAxis" to emptyMap<String, Any?>(),
+    "series" to listOf(mapOf("type" to "bar", "data" to listOf(120, 200, 150))),
+))
+view.chart.on("click") { params -> Log.i("App", "$params") }
+```
+
+A view that leaves the window only pauses its chart; call `view.dispose()` when the chart is over. Formatters are
+Kotlin lambdas of the type `EChartsFunction`.
+
+### Compose
+
+```kotlin
+EChart(
+    option = mapOf("series" to listOf(mapOf("type" to "pie", "data" to data))),
+    modifier = Modifier.fillMaxWidth().height(300.dp),
+)
+```
+
+A changed `option` merges into the chart like `setOption`; leaving the composition disposes it.
 
 ## License
 
