@@ -39,6 +39,10 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
 
     private var drawing: ArraySlice<UInt32> = []
 
+    /// The image of a source that a frame names. The host can take one here that it has loaded: the reader keeps it as long
+    /// as the draw list uses it.
+    public var imageOfURL: (String) -> ImageSource? = { .url($0) }
+
     private let makeCanvas: (_ width: Double, _ height: Double, _ dpr: Double) -> Canvas?
 
     /// `makeCanvas` returns a transparent bitmap for a surface or an image.
@@ -120,7 +124,7 @@ public final class DrawListReader<Canvas: ReplayCanvas> {
                 [float(a[$0]) - size / 2, float(a[$0 + 1]) - size / 2, size, size]
             }
         case .deleteRects: rects[id] = nil
-        case .defineImageURL: images[id] = .url(try readString(a))
+        case .defineImageURL: images[id] = imageOfURL(try readString(a))
         case .defineImagePixels:
             try need(2)
             let pixels = a[(s + 2)...].flatMap { word in

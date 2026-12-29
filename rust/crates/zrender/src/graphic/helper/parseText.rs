@@ -365,7 +365,7 @@ fn richStyle<'a>(style: &'a Object, styleName: Option<&str>, empty: &'a Object) 
 /// If styleName is undefined, it is plain text.
 pub fn parseRichText(
     rawText: &Value, style: &Object, defaultOuterWidth: Option<f64>, defaultOuterHeight: Option<f64>,
-    topTextAlign: Option<&Str>,
+    topTextAlign: Option<&Str>, hostEl: &Element,
 ) -> RichTextContentBlock {
     let mut contentBlock = RichTextContentBlock::default();
 
@@ -474,9 +474,11 @@ pub fn parseRichText(
                 // and it is too complicated.
             } else {
                 if tokenWidthNotSpecified {
-                    // FIXME: If image is not loaded and textWidth is not specified, calling
-                    // `getBoundingRect()` will not get correct result.
-                    if let Some([width, height]) = image::sizeOf(tokenStyle.at("backgroundColor").get("image")) {
+                    // If image is not loaded and textWidth is not specified, calling `getBoundingRect()` will not get
+                    // correct result. `hostEl` is laid out again then.
+                    let bgImg = tokenStyle.at("backgroundColor").get("image");
+                    let size = if bgImg.is_nullish() { None } else { image::sizeOfForLayout(bgImg, hostEl) };
+                    if let Some([width, height]) = size {
                         // Update token width from image size.
                         token.width = mathMax(token.width, width * tokenHeight / height);
                     }

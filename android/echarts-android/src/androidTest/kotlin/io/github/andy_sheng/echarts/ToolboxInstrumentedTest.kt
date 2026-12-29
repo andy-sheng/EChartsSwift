@@ -6,7 +6,6 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
@@ -16,7 +15,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -28,33 +26,7 @@ import org.junit.runner.RunWith
 class TestActivity : Activity()
 
 @RunWith(AndroidJUnit4::class)
-class ToolboxInstrumentedTest {
-
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
-
-    private fun onMain(body: () -> Unit) {
-        // (An exception on the main thread would end the app and not only the test.)
-        var failure: Throwable? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            try { body() } catch (e: Throwable) { failure = e }
-        }
-        failure?.let { throw it }
-    }
-
-    private fun runFrames(chart: EChartsChart) {
-        var frames = 0
-        while (chart.wantsFrames && frames < 300) {
-            chart.frame()
-            frames += 1
-        }
-    }
-
-    private fun make(option: Map<String, Any?>, width: Double = 400.0, height: Double = 300.0): EChartsChart {
-        val chart = EChartsChart(context, width, height, 1.0)
-        chart.setOption(mapOf("animation" to false) + option)
-        runFrames(chart)
-        return chart
-    }
+class ToolboxInstrumentedTest : ChartTest() {
 
     private fun rect(color: String, x: Int = 10, width: Int = 80) = mapOf(
         "type" to "rect", "shape" to mapOf("x" to x, "y" to 10, "width" to width, "height" to 80),
@@ -211,18 +183,6 @@ class ToolboxInstrumentedTest {
         type.isInstance(view) -> listOf(type.cast(view)!!)
         view is ViewGroup -> (0 until view.childCount).flatMap { all(type, view.getChildAt(it)) }
         else -> emptyList()
-    }
-
-    /** Waits until [body] has a result on the main thread. */
-    private fun <T : Any> wait(body: () -> T?): T {
-        val end = SystemClock.uptimeMillis() + 5000
-        while (true) {
-            var result: T? = null
-            onMain { result = body() }
-            result?.let { return it }
-            assertTrue("it did not happen in 5 s", SystemClock.uptimeMillis() < end)
-            SystemClock.sleep(50)
-        }
     }
 
     @Test

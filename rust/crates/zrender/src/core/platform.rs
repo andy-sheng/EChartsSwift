@@ -94,7 +94,8 @@ pub struct Platform {
     pub getTimezoneOffset: Rc<dyn Fn(f64) -> f64>,
     /// The width of a text in a CSS font.
     pub measureText: Rc<dyn Fn(&str, &str) -> f64>,
-    /// The width and the height of an image, once they are known. The host calls `imageLoaded` when it has them later.
+    /// The width and the height of an image, once the host has it. If it has to load the image first, it returns None and
+    /// calls `imageLoaded` later. An image is not painted before. Without this function no image from a URL is.
     ///
     /// upstream: `loadImage`
     pub imageSize: Rc<dyn Fn(&str) -> Option<[f64; 2]>>,

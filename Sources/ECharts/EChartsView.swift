@@ -136,12 +136,42 @@ public final class EChartsView: EChartsViewBase {
         #endif
     }
 
+    // MARK: Accessibility
+
+    // The description that the option asks for with `"aria": ["enabled": true]`, unless the app has set one of its own.
+    // It is read when somebody needs it, because each change of the data changes it.
+
+    #if canImport(UIKit)
+
+    public override var accessibilityLabel: String? {
+        get { return super.accessibilityLabel ?? chart?.ariaLabel }
+        set { super.accessibilityLabel = newValue }
+    }
+
+    public override var isAccessibilityElement: Bool {
+        get { return super.isAccessibilityElement || accessibilityLabel != nil }
+        set { super.isAccessibilityElement = newValue }
+    }
+
+    #else
+
+    public override func accessibilityLabel() -> String? {
+        return super.accessibilityLabel() ?? chart?.ariaLabel
+    }
+
+    public override func isAccessibilityElement() -> Bool {
+        return super.isAccessibilityElement() || accessibilityLabel() != nil
+    }
+
+    #endif
+
     // MARK: The view
 
     #if canImport(UIKit)
 
     private func setUp() {
         isMultipleTouchEnabled = true
+        accessibilityTraits = .image
         layer.contentsGravity = .resize
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinchChanged(_:))))
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hoverChanged(_:))))
@@ -235,6 +265,7 @@ public final class EChartsView: EChartsViewBase {
 
     private func setUp() {
         wantsLayer = true
+        setAccessibilityRole(.image)
         layer?.contentsGravity = .resize
         addGestureRecognizer(NSMagnificationGestureRecognizer(target: self, action: #selector(magnify(_:))))
         let tracking = NSTrackingArea(

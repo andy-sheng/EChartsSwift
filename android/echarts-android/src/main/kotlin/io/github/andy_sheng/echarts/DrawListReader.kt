@@ -34,19 +34,6 @@ import android.os.Build
 /** One line of text: the size is in the units of the chart, the typeface carries family and style. */
 internal class FontResource(val size: Float, val typeface: Typeface)
 
-/** An image of the resource section. A URL is loaded when it is first drawn. */
-internal sealed class ImageResource {
-    class Url(val src: String) : ImageResource() {
-        var loaded: Bitmap? = null
-    }
-    class Pixels(val bitmap: Bitmap) : ImageResource()
-
-    fun bitmap(): Bitmap? = when (this) {
-        is Pixels -> bitmap
-        is Url -> loaded ?: EChartsImages.load(src).also { loaded = it }
-    }
-}
-
 class DrawListReaderException(message: String) : Exception(message)
 
 /** Takes the frames of one chart and draws the last one. Surfaces keep pixels from frame to frame. */
@@ -63,7 +50,7 @@ class DrawListReader {
     private val texts = HashMap<Int, String>()
     private val fonts = HashMap<Int, FontResource>()
     private val rects = HashMap<Int, FloatArray>()
-    private val images = HashMap<Int, ImageResource>()
+    private val images = HashMap<Int, Bitmap>()
     private val surfaces = HashMap<Int, Bitmap>()
 
     private var drawing = IntArray(0)
@@ -163,14 +150,17 @@ class DrawListReader {
                 rects[id] = packed
             }
             DrawListFormat.DELETE_RECTS -> rects.remove(id)
-            DrawListFormat.DEFINE_IMAGE_URL -> images[id] = ImageResource.Url(readString(a, from, to))
+            DrawListFormat.DEFINE_IMAGE_URL -> {
+                val image = EChartsImages.image(readString(a, from, to))
+                if (image != null) images[id] = image else images.remove(id)
+            }
             DrawListFormat.DEFINE_IMAGE_PIXELS -> {
                 if (to - from < 2) fail(from)
                 val w = a[from]
                 val h = a[from + 1]
                 if (w < 1 || h < 1 || to - from < 2 + w * h) fail(from)
                 val colors = IntArray(w * h) { a[from + 2 + it] }
-                images[id] = ImageResource.Pixels(Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888))
+                images[id] = Bitmap.createBitmap(colors, w, h, Bitmap.Config.ARGB_8888)
             }
             DrawListFormat.DEFINE_IMAGE_SCENE -> {
                 if (to - from < 3) fail(from)
@@ -181,7 +171,7 @@ class DrawListReader {
                 val canvas = Canvas(bitmap)
                 canvas.scale(sceneDpr, sceneDpr)
                 replay(a, from + 3, to, canvas, ReplayState(canvas.matrix()))
-                images[id] = ImageResource.Pixels(bitmap)
+                images[id] = bitmap
             }
             DrawListFormat.DELETE_IMAGE -> images.remove(id)
             DrawListFormat.UPDATE_SURFACE -> {
@@ -434,7 +424,7 @@ class DrawListReader {
                 DrawListFormat.PAINT_PATTERN -> {
                     need(8)
                     paint.reset()
-                    val bitmap = images[a[s]]?.bitmap()
+                    val bitmap = images[a[s]]
                     if (bitmap != null) {
                         val repeat = a[s + 1]
                         val repeatX = repeat and 1 != 0
@@ -561,7 +551,7 @@ class DrawListReader {
                 DrawListFormat.DRAW_IMAGE -> {
                     need(9)
                     // Not there: the host has not loaded it.
-                    val bitmap = images[a[s]]?.bitmap()
+                    val bitmap = images[a[s]]
                     if (bitmap != null) {
                         val source = if (f(3) == 0f) null else Rect(
                             f(1).toInt(), f(2).toInt(), (f(1) + f(3)).toInt(), (f(2) + f(4)).toInt()

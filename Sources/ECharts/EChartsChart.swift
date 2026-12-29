@@ -19,7 +19,7 @@ public final class EChartsChart {
 
     private(set) var chart: OpaquePointer?
 
-    private let reader = DrawListReader<CGRenderer> { CGRenderer(width: $0, height: $1, dpr: $2) }
+    private let reader = makeReader()
 
     /// The picture of the chart after each painted frame.
     public var onImage: ((CGImage) -> Void)?

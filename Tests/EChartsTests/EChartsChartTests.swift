@@ -25,13 +25,41 @@ final class EChartsChartTests: CoreTestCase {
         return chart
     }
 
-    private func runFrames(_ chart: EChartsChart) {
-        var count = 0
-        while chart.wantsFrames && count < 300 {
-            chart.frame()
-            count += 1
+    func testAFunctionCanReturnUndefined() throws {
+        let log = EChartsPlatform.log
+        defer { EChartsPlatform.log = log }
+        var logs: [String] = []
+        EChartsPlatform.log = { logs.append($0) }
+        let renderItem: EChartsFunction = { arguments in
+            // (Nothing for the second item)
+            guard (arguments[0] as? [String: Any])?["dataIndex"] as? Double == 0 else { return EChartsUndefined() }
+            let shape: [String: Any] = ["x": 10, "y": 10, "width": 50, "height": 50, "r": EChartsUndefined()]
+            return ["type": "rect", "shape": shape, "style": ["fill": "#ff0000"], "name": EChartsUndefined()] as [String: Any]
         }
-        XCTAssertLessThan(count, 300, "the chart sleeps when nothing changes")
+        let chart = try make([
+            "xAxis": ["show": false], "yAxis": ["show": false],
+            "series": [["type": "custom", "data": [1, 2], "renderItem": renderItem] as [String: Any]]
+        ])
+        defer { chart.dispose() }
+        XCTAssertEqual(try color(chart.getImage(), 30, 30), [255, 0, 0, 255])
+        XCTAssertEqual(logs, [])
+    }
+
+    func testTheViewDescribesTheChart() throws {
+        let view = EChartsView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        defer { view.dispose() }
+        let chart = try XCTUnwrap(view.chart)
+        chart.setOption(bars)
+        XCTAssertFalse(view.isAccessibilityElement(), "there is nothing to say")
+        chart.setOption(["aria": ["enabled": true], "title": ["text": "Sales"]])
+        let label = try XCTUnwrap(view.accessibilityLabel())
+        XCTAssertTrue(label.contains("Sales"), label)
+        XCTAssertTrue(view.isAccessibilityElement())
+        XCTAssertEqual(view.accessibilityRole(), .image)
+        chart.setOption(["title": ["text": "Costs"]])
+        XCTAssertEqual(view.accessibilityLabel()?.contains("Costs"), true)
+        view.setAccessibilityLabel("Of the app")
+        XCTAssertEqual(view.accessibilityLabel(), "Of the app")
     }
 
     func testAChartDrawsAndSleeps() throws {

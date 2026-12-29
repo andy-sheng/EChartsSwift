@@ -7,13 +7,31 @@ import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class EChartsChartInstrumentedTest {
+class EChartsChartInstrumentedTest : ChartTest() {
+
+    @Test
+    fun theViewDescribesTheChart() = onMain {
+        val view = EChartsView(context)
+        view.chart.setOption(mapOf("series" to listOf(mapOf("type" to "pie", "data" to listOf(1, 2)))))
+        assertNull(view.contentDescription)
+        assertFalse(view.isImportantForAccessibility)
+        view.chart.setOption(mapOf("aria" to mapOf("enabled" to true), "title" to mapOf("text" to "Sales")))
+        val label = view.contentDescription!!
+        assertTrue("$label", "Sales" in label)
+        assertTrue(view.isImportantForAccessibility)
+        view.contentDescription = "Of the app"
+        assertEquals("Of the app", view.contentDescription)
+        view.dispose()
+    }
 
     @Test
     fun aChartDrawsAnswersTouchAndLetsGo() {

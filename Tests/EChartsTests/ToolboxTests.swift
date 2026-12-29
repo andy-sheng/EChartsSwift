@@ -8,32 +8,6 @@ import XCTest
 
 final class ToolboxTests: CoreTestCase {
 
-    private func make(_ option: [String: Any], width: Double = 400, height: Double = 300) throws -> EChartsChart {
-        let chart = try XCTUnwrap(EChartsChart(width: width, height: height, scale: 1))
-        chart.setOption(["animation": false].merging(option) { $1 })
-        runFrames(chart)
-        return chart
-    }
-
-    private func runFrames(_ chart: EChartsChart) {
-        var count = 0
-        while chart.wantsFrames && count < 300 {
-            chart.frame()
-            count += 1
-        }
-    }
-
-    private func color(_ image: CGImage?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let image = try XCTUnwrap(image)
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let context = try XCTUnwrap(CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
-        return pixel
-    }
-
     private func size(_ image: CGImage?) -> [Int] { return image.map { [$0.width, $0.height] } ?? [] }
 
     private func square(_ color: String) -> [String: Any] {
@@ -216,7 +190,10 @@ final class ToolboxTests: CoreTestCase {
     }
 
     func testAnAnimatedResizeAndASilentOne() throws {
-        let chart = try make(["animation": true, "xAxis": ["data": ["a", "b"]], "yAxis": [String: Any](), "series": [["type": "bar", "data": [3, 1]]]])
+        let chart = try make([
+            "animation": true, "animationDuration": 0, "xAxis": ["data": ["a", "b"]], "yAxis": [String: Any](),
+            "series": [["type": "bar", "data": [3, 1]]]
+        ])
         defer { chart.dispose() }
         var images = 0
         var updates = 0

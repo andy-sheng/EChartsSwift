@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use zrender::element::Kind;
 use zrender::graphic::constants::REDRAW_BIT;
+use zrender::graphic::helper::image::{sizeOf, sizeOfLoading};
 use zrender::graphic::SceneImage;
 use zrender::storage::Storage;
 use zrender::{El, Element};
@@ -417,7 +418,7 @@ impl Recorder {
         if !(width > 0.0 && height > 0.0) {
             return;
         }
-        let Some(image) = self.image(&style.get("image")) else { return };
+        let Some(image) = self.image(&style.get("image"), Some(style.el)) else { return };
         let number = |key: &str| style.number(key, 0.0);
         let [sx, sy, source_width, source_height] = ["sx", "sy", "sWidth", "sHeight"].map(number);
         let source = if source_width != 0.0 && source_height != 0.0 {
@@ -451,8 +452,13 @@ impl Recorder {
         }
     }
 
-    pub(crate) fn image(&mut self, image: &Value) -> Option<u32> {
-        let found = self.resources.borrow_mut().image(image);
+    /// The id of the image, or None as long as the host does not have it. `el` is painted again then.
+    pub(crate) fn image(&mut self, image: &Value, el: Option<&Element>) -> Option<u32> {
+        let has = || match el {
+            Some(el) => sizeOfLoading(image, el).is_some(),
+            None => sizeOf(image).is_some(),
+        };
+        let found = self.resources.borrow_mut().image(image, has);
         match found {
             Ok(id) => Some(id),
             Err(None) => None,

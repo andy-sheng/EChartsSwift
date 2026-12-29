@@ -336,7 +336,7 @@ impl Element {
 
         // TODO Only parse when text changed?
         let contentBlock =
-            parseRichText(style.at("text"), style, area.outerWidth, area.outerHeight, textAlign.as_ref());
+            parseRichText(style.at("text"), style, area.outerWidth, area.outerHeight, textAlign.as_ref(), self);
 
         let contentWidth = contentBlock.width;
         let outerWidth = contentBlock.outerWidth;

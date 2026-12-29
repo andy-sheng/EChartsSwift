@@ -128,6 +128,21 @@ class EChartsView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    // ------------------------------------------------------------------ Accessibility
+
+    /** The description that the option asks for with `aria: {enabled: true}`, unless the app has set one of its own. It is
+     * made when somebody needs it, because each change of the data changes it. */
+    override fun getContentDescription(): CharSequence? = super.getContentDescription() ?: ariaLabel()
+
+    override fun isImportantForAccessibility(): Boolean =
+        super.isImportantForAccessibility() ||
+            importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_AUTO && ariaLabel() != null
+
+    override fun getAccessibilityClassName(): CharSequence = "android.widget.ImageView"
+
+    /** (The constructor of [View] can ask before there is a chart.) */
+    private fun ariaLabel(): String? = (chart as EChartsChart?)?.ariaLabel
+
     // ------------------------------------------------------------------ Touch
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

@@ -4,6 +4,7 @@
 use crate::font::Font;
 use crate::format::{encode_string, float, resource};
 use jsvalue::Value;
+use std::borrow::Borrow;
 use std::cell::Cell;
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -27,7 +28,10 @@ impl<K> Default for Named<K> {
 }
 
 impl<K: Hash + Eq> Named<K> {
-    fn find(&mut self, key: &K, frame: u64) -> Option<u32> {
+    fn find<Q: Hash + Eq + ?Sized>(&mut self, key: &Q, frame: u64) -> Option<u32>
+    where
+        K: Borrow<Q>,
+    {
         let entry = self.entries.get_mut(key)?;
         entry.1 = frame;
         Some(entry.0)
@@ -318,7 +322,8 @@ impl Resources {
     }
 
     /// The id of an image that the host has, or what has to be drawn to define it.
-    pub fn image(&mut self, image: &Value) -> Result<u32, Option<Rc<SceneImage>>> {
+    /// `has` tells whether the host has loaded an image from a URL.
+    pub fn image(&mut self, image: &Value, has: impl FnOnce() -> bool) -> Result<u32, Option<Rc<SceneImage>>> {
         if let Some(scene) = image.native::<SceneImage>() {
             return self.drawn_image(&scene).ok_or(Some(scene));
         }
@@ -336,12 +341,15 @@ impl Resources {
             return Ok(id);
         }
         // A URL, or an object that has one
-        let url = image.as_str().or_else(|| image.get("src").as_str()).ok_or(None)?.to_string();
-        if let Some(id) = self.images.find(&url, self.frame) {
+        let url = image.as_str().or_else(|| image.get("src").as_str()).ok_or(None)?;
+        if let Some(id) = self.images.find(url, self.frame) {
             return Ok(id);
         }
-        let id = self.images.add(url.clone(), self.frame);
-        self.write_string(resource::DEFINE_IMAGE_URL, &[id], &url);
+        if !has() {
+            return Err(None);
+        }
+        let id = self.images.add(url.to_string(), self.frame);
+        self.write_string(resource::DEFINE_IMAGE_URL, &[id], url);
         Ok(id)
     }
 

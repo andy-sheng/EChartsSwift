@@ -5,19 +5,19 @@ package io.github.andy_sheng.echarts
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.Log
-import java.io.File
 
 /** The [Platform] of Android. [EChartsChart] installs one; give it a [Context] so links open. */
 open class EChartsPlatform(internal val context: Context? = null) : Platform {
+
+    init {
+        context?.let(EChartsImages::attach)
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val pending = HashMap<Double, Runnable>()
@@ -29,7 +29,7 @@ open class EChartsPlatform(internal val context: Context? = null) : Platform {
     }
 
     override fun imageSize(src: String): DoubleArray? {
-        val bitmap = EChartsImages.load(src) ?: return null
+        val bitmap = EChartsImages.image(src) ?: return null
         return doubleArrayOf(bitmap.width.toDouble(), bitmap.height.toDouble())
     }
 
@@ -135,40 +135,5 @@ internal object CssFont {
             else -> Typeface.NORMAL
         }
         return Parsed(size, Typeface.create(base, style))
-    }
-}
-
-/** The bitmaps behind image URLs. A data URI or a file decodes here; put anything you load yourself —
- * an HTTP download, an asset — with [put], then call [Native.imageLoaded] with the same source. */
-object EChartsImages {
-
-    private val cache = HashMap<String, Bitmap>()
-
-    /** Makes [src] drawable and known to [Platform.imageSize]. */
-    fun put(src: String, bitmap: Bitmap) {
-        cache[src] = bitmap
-    }
-
-    fun load(src: String): Bitmap? {
-        cache[src]?.let { return it }
-        val decoded = decode(src) ?: return null
-        cache[src] = decoded
-        return decoded
-    }
-
-    // TODO: remote URLs are not loaded here, as in the Apple host; the app downloads and `put`s them.
-    private fun decode(src: String): Bitmap? = try {
-        when {
-            src.startsWith("data:") -> {
-                val base64 = src.substringAfter("base64,", "")
-                if (base64.isEmpty()) null
-                else Base64.decode(base64, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            }
-            src.startsWith("file://") -> BitmapFactory.decodeFile(Uri.parse(src).path)
-            src.startsWith("/") && File(src).exists() -> BitmapFactory.decodeFile(src)
-            else -> null
-        }
-    } catch (_: Exception) {
-        null
     }
 }

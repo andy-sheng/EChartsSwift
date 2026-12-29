@@ -286,6 +286,8 @@ impl ECharts {
 
         chart._zr.animation.events.on("frame", chart.bind(|this, _| this._onframe()));
 
+        chart._zr.handler.events.on("imageloaded", chart.bind(|this, _| this._onImageLoaded()));
+
         chart.bindRenderedEvent();
 
         chart.bindMouseEvent();
@@ -301,6 +303,22 @@ impl ECharts {
                 handler(&this, event);
             }
         }
+    }
+
+    /// The layout depends on the size of an image that has arrived now, like the one of a label with an icon.
+    ///
+    /// upstream does not do this. An app has to call `resize` when its images are there.
+    fn _onImageLoaded(&self) {
+        // What is pending will do the layout.
+        if self.__flagInMainProcess.get() || self.__pendingUpdate.borrow().is_some() || self.getModel().is_none() {
+            return;
+        }
+        {
+            let _cycle = Cycle::begin(self);
+            self.update(&Value::Undefined, &UpdateLifecycleParams::default());
+        }
+        self.flushPendingActions(true);
+        self.triggerUpdatedEvent(true);
     }
 
     fn _onframe(&self) {

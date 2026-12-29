@@ -177,7 +177,7 @@ object Native {
     /** The delay of a [Platform.scheduleTimer] has passed. */
     external fun timerFired(id: Double)
 
-    /** The size of an image that [Platform.imageSize] could not give is known: the charts that show it
-     * lay out and paint again. Put the bitmap into [EChartsImages] first so the player finds it. */
+    /** An image that [Platform.imageSize] did not have is there: the charts that show it lay out and paint again.
+     * [EChartsImages] calls this. */
     external fun imageLoaded(src: String): Boolean
 }

@@ -42,7 +42,7 @@ impl Element {
             if !style[dim].is_nullish() {
                 return style[dim].to_number();
             }
-            let Some(source) = image::sizeOfLoading(&self.styleValue("image"), self) else { return 0.0 };
+            let Some(source) = image::sizeOfForLayout(&self.styleValue("image"), self) else { return 0.0 };
             let otherDimSize = &style[1 - dim];
             if otherDimSize.is_nullish() {
                 source[dim]

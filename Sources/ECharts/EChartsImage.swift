@@ -152,7 +152,7 @@ extension EChartsChart {
 
 /// The picture of a frame that has all its resources
 func drawImage(_ words: UnsafeBufferPointer<UInt32>) -> CGImage? {
-    let reader = DrawListReader<CGRenderer> { CGRenderer(width: $0, height: $1, dpr: $2) }
+    let reader = makeReader()
     do {
         try reader.load(ContiguousArray(words))
         return try reader.picture()
@@ -160,6 +160,12 @@ func drawImage(_ words: UnsafeBufferPointer<UInt32>) -> CGImage? {
         EChartsPlatform.log("An image could not be drawn: \(error)")
         return nil
     }
+}
+
+func makeReader() -> DrawListReader<CGRenderer> {
+    let reader = DrawListReader<CGRenderer> { CGRenderer(width: $0, height: $1, dpr: $2) }
+    reader.imageOfURL = { EChartsImages.image($0).map { .image($0) } }
+    return reader
 }
 
 extension DrawListReader where Canvas == CGRenderer {

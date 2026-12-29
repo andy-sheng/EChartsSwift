@@ -45,7 +45,7 @@ public enum EChartsPlatform {
                 return platformApi.measureText(string, font.map { String(cString: $0) }).width
             },
             image_size: { _, src, size in
-                guard let src, let size, let image = loadCGImage(String(cString: src)) else { return false }
+                guard let src, let size, let image = EChartsImages.image(String(cString: src)) else { return false }
                 size[0] = Double(image.width)
                 size[1] = Double(image.height)
                 return true

@@ -10,7 +10,8 @@ use jsvalue::{obj, Object, Str, Value};
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
 use zrender::core::matrix::{self, MatrixArray};
 use zrender::core::vector::{self, VectorArray};
-use zrender::core::{platform, BoundingRect, Transformable};
+use zrender::core::{BoundingRect, Transformable};
+use zrender::graphic::helper::image::onImageLoad;
 use zrender::graphic::helper::subPixelOptimize as subPixelOptimizeUtil;
 use zrender::graphic::{shape, Path, ZRImage};
 use zrender::tool::path as pathTool;
@@ -107,12 +108,17 @@ pub fn makePath(pathData: &str, rect: Option<&BoundingRect>, layout: GraphicLayo
 /// @param imageUrl image url
 /// @param rect constrain rect
 pub fn makeImage(imageUrl: &str, rect: &BoundingRect, layout: GraphicLayout) -> El {
-    // TODO: upstream centers it when the image is loaded. Here the size has to be known already.
-    let size = platform::imageSize(imageUrl).filter(|_| layout == GraphicLayout::Center);
-    let rect = size.map_or(*rect, |[width, height]| centerGraphic(rect, width, height));
-    let mut style = rectToObject(&rect);
-    style.set("image", Str::new(imageUrl));
-    ZRImage::new(style)
+    let mut style = rectToObject(rect);
+    let image: Value = Str::new(imageUrl).into();
+    style.set("image", image.clone());
+    let zrImg = ZRImage::new(style);
+    if layout == GraphicLayout::Center {
+        let rect = *rect;
+        onImageLoad(&image, &zrImg, move |zrImg, [width, height]| {
+            zrImg.setStyle(&rectToObject(&centerGraphic(&rect, width, height)));
+        });
+    }
+    zrImg
 }
 
 /// Get position of centered element in bounding box.

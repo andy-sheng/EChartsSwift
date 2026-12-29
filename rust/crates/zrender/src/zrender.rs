@@ -6,6 +6,7 @@ use crate::core::platform::getTime;
 use crate::core::BoundingRect;
 use crate::element::{El, ElementEvent};
 use crate::graphic::constants::DARK_MODE_THRESHOLD;
+use crate::graphic::helper::image::waitForBackground;
 use crate::handler::{Handler, HoveredResult};
 use crate::storage::Storage;
 use crate::tool::color::lum;
@@ -173,11 +174,15 @@ impl ZRender {
     }
 
     /// Set background color
-    pub fn setBackgroundColor(&self, backgroundColor: Value) {
+    pub fn setBackgroundColor(self: &Rc<Self>, backgroundColor: Value) {
         if self._disposed.get() {
             return;
         }
         self.painter.setBackgroundColor(&backgroundColor);
+        let image = backgroundColor.get("image");
+        if !image.is_nullish() {
+            waitForBackground(image, self);
+        }
         self.refresh();
         self._darkMode.set(isDarkMode(&backgroundColor));
         *self._backgroundColor.borrow_mut() = backgroundColor;

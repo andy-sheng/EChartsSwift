@@ -60,22 +60,7 @@ public func loadCGImage(_ src: String) -> CGImage? {
     if let cached = _cgImageDecodeCache.object(forKey: cacheKey) { return cached }
     var data: Data?
     if src.hasPrefix("data:") {
-        // data:[<mime>][;base64],<payload>
-        if let comma = src.firstIndex(of: ","), src.contains(";base64") {
-            // RFC 2397 payloads embedded by SVG exporters are commonly line-wrapped. Browsers
-            // ignore ASCII whitespace while decoding data URLs, so mirror that behavior instead
-            // of rejecting an otherwise valid image (the official Sicily SVG is one such asset).
-            data = Data(
-                base64Encoded: String(src[src.index(after: comma)...]),
-                options: .ignoreUnknownCharacters
-            )
-        }
-        else if let comma = src.firstIndex(of: ",") {
-            // Non-base64 (percent-encoded) data URI, e.g. `data:image/svg+xml,<svg .../>`.
-            // The payload is URL-encoded text; decode it, falling back to its raw UTF-8 bytes.
-            let payload = String(src[src.index(after: comma)...])
-            data = (payload.removingPercentEncoding ?? payload).data(using: .utf8)
-        }
+        data = imageData(ofDataURL: src)
     }
     else if let url = URL(string: src), url.isFileURL {
         data = try? Data(contentsOf: url)
@@ -83,13 +68,42 @@ public func loadCGImage(_ src: String) -> CGImage? {
     else {
         data = try? Data(contentsOf: URL(fileURLWithPath: src))
     }
-    guard let data = data,
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let img = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-        return nil
-    }
+    guard let img = data.flatMap(decodeCGImage) else { return nil }
     _cgImageDecodeCache.setObject(img, forKey: cacheKey)
     return img
+}
+
+/// The bytes in a `data:` URL
+public func imageData(ofDataURL src: String) -> Data? {
+    // data:[<mime>][;base64],<payload>
+    guard let comma = src.firstIndex(of: ",") else { return nil }
+    let payload = String(src[src.index(after: comma)...])
+    if src[..<comma].contains(";base64") {
+        // RFC 2397 payloads embedded by SVG exporters are commonly line-wrapped. Browsers
+        // ignore ASCII whitespace while decoding data URLs, so mirror that behavior instead
+        // of rejecting an otherwise valid image (the official Sicily SVG is one such asset).
+        return Data(base64Encoded: payload, options: .ignoreUnknownCharacters)
+    }
+    // Non-base64 (percent-encoded) data URI, e.g. `data:image/svg+xml,<svg .../>`.
+    // The payload is URL-encoded text; decode it, falling back to its raw UTF-8 bytes.
+    return (payload.removingPercentEncoding ?? payload).data(using: .utf8)
+}
+
+/// The size of an encoded image, from its header
+public func imageSize(of data: Data) -> CGSize? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Double,
+          let height = properties[kCGImagePropertyPixelHeight] as? Double else { return nil }
+    return CGSize(width: width, height: height)
+}
+
+/// Decodes the pixels on this thread, and not when the image is drawn for the first time.
+///
+/// TODO: the orientation of a photo (EXIF) is not applied, which browsers do.
+public func decodeCGImage(_ data: Data) -> CGImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
 }
 
 #endif

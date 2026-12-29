@@ -67,7 +67,9 @@ typedef struct ech_platform {
     /* The width of a text, given as UTF-16 units, in a CSS font like "12px sans-serif". */
     double (*measure_text)(void *ctx, const uint16_t *text, intptr_t length, const char *font);
     /* Writes the width and the height of the image into size[0], size[1] and returns true. When the
-     * host has to load the image first, it returns false and calls ech_image_loaded once it has it. */
+     * host has to load the image first, it returns false and calls ech_image_loaded once it has it. The
+     * image is in a draw list only after that, and the host is asked again about once in a second as long
+     * as something is painted that needs it. NULL: no image from a URL is painted. */
     bool (*image_size)(void *ctx, const char *src, double *size);
     /* A message for the developer, like a wrong option or a caught panic. */
     void (*log_message)(void *ctx, const char *message);
@@ -103,8 +105,9 @@ ech_value ech_function_call(double number, ech_value arguments);
 /* The delay of a schedule_timer has passed. A cancelled or unknown id does nothing. */
 void ech_timer_fired(double id);
 
-/* The size of an image that image_size could not give is known now: the charts that show it lay it out
- * and paint it again. Returns whether any chart of this thread was waiting for it. */
+/* The host has an image now that image_size did not have: what shows it is painted again, and a chart
+ * whose layout depends on its size is laid out again. Call it on this thread, and not from inside of a
+ * function of ech_platform. Returns whether any chart of this thread was waiting for the image. */
 bool ech_image_loaded(const char *src);
 
 /* ------------------------------------------------------------------ One chart */

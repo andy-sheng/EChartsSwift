@@ -10,8 +10,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use zrender::core::platform;
 use zrender::element::ElementHooks;
+use zrender::graphic::helper::image::imageLoaded;
 use zrender::graphic::shape::{CircleShape, RectShape};
-use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, PixelImage, SceneImage, TSpan, ZRImage};
+use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, PixelImage, SceneImage, TSpan, ZRImage, ZRText};
 use zrender::{El, ZRender, ZRenderInitOpt};
 
 struct Chart {
@@ -54,6 +55,7 @@ fn circle(r: f64, fill: &'static str) -> El {
 #[test]
 fn every_kind_of_element_and_state() {
     let mut chart = Chart::new();
+    hostWithImages().set(true);
     chart.zr.setBackgroundColor("#fafafa".into());
     let el = rect(10.0, 20.0, 30.0, 40.0, obj! {
         fill: "#ff0000", stroke: "rgba(0,0,255,0.5)", lineWidth: 3, lineDash: vec![4.0, 2.0, 1.0], lineDashOffset: 7,
@@ -442,7 +444,12 @@ fn a_background_can_be_a_gradient_or_a_pattern() {
     assert_eq!(log[0], "gradient 0 0 0 100 0:ffff0000 1:ff0000ff");
     assert_eq!(log[1], "rects 0 0 200 100");
 
+    let known = hostWithImages();
     chart.zr.setBackgroundColor(obj! { image: "bg.png", repeat: "repeat" }.into());
+    let log = chart.frame();
+    assert!(!log.iter().any(|line| line.starts_with("pattern")), "{log:?}");
+    known.set(true);
+    assert!(imageLoaded("bg.png"));
     let log = chart.frame();
     assert_eq!(log[0], "pattern bg.png repeat 3 1 0 0 0 1 1");
     assert_eq!(log[1], "rects 0 0 200 100");
@@ -493,12 +500,18 @@ fn a_path_of_many_symbols_says_so() {
     assert!(log.iter().any(|line| line.starts_with("fill ")) && !log.iter().any(|line| line.contains("shapes")), "{log:?}");
 }
 
-#[test]
-fn an_image_that_arrives_later_lays_out_and_paints_again() {
-    let mut chart = Chart::new();
+/// The images of this host have a size of 8 × 4 as soon as the flag is set.
+fn hostWithImages() -> Rc<Cell<bool>> {
     let known = Rc::new(Cell::new(false));
     let flag = known.clone();
     platform::setPlatformAPI(|p| p.imageSize = Rc::new(move |_| flag.get().then_some([8.0, 4.0])));
+    known
+}
+
+#[test]
+fn an_image_that_arrives_later_lays_out_and_paints_again() {
+    let mut chart = Chart::new();
+    let known = hostWithImages();
     let image = ZRImage::new(obj! { image: "photo.png", x: 1, y: 2 });
     chart.zr.add(&image);
     // The host does not have the image yet, so there is no size and nothing to draw.
@@ -506,8 +519,44 @@ fn an_image_that_arrives_later_lays_out_and_paints_again() {
     assert!(!log.iter().any(|line| line.starts_with("image")), "{log:?}");
 
     known.set(true);
-    assert!(zrender::graphic::helper::image::imageLoaded("photo.png"));
-    assert!(!zrender::graphic::helper::image::imageLoaded("photo.png"), "asks only once");
+    assert!(imageLoaded("photo.png"));
+    assert!(!imageLoaded("photo.png"), "asks only once");
     let log = chart.frame();
     assert!(log.iter().any(|line| line.starts_with("image photo.png 0 0 0 0 1 2 8 4")), "{log:?}");
+}
+
+#[test]
+fn what_is_painted_with_an_image_waits_for_it() {
+    let mut chart = Chart::new();
+    let known = hostWithImages();
+    // This one has a size of its own, and only its pixels are missing.
+    let image = ZRImage::new(obj! { image: "photo.png", x: 1, y: 2, width: 3, height: 3 });
+    let filled = rect(0.0, 0.0, 9.0, 9.0, obj! { fill: obj! { image: "tile.png", repeat: "repeat" } });
+    chart.zr.add(&image);
+    chart.zr.add(&filled);
+    let painted = |log: &[String]| log.iter().filter(|line| line.starts_with("image") || line.starts_with("pattern")).count();
+    assert_eq!(painted(&chart.frame()), 0);
+
+    let laidOut = Rc::new(Cell::new(0));
+    let count = laidOut.clone();
+    chart.zr.handler.events.on("imageloaded", move |_| count.set(count.get() + 1));
+    known.set(true);
+    assert!(imageLoaded("photo.png"));
+    assert_eq!(painted(&chart.frame()), 1);
+    assert!(imageLoaded("tile.png"));
+    assert_eq!(painted(&chart.frame()), 2);
+    assert_eq!(laidOut.get(), 0, "no size comes from them");
+
+    // The icon of a label is as wide as its image.
+    known.set(false);
+    let icon = obj! { height: 12, backgroundColor: obj! { image: "icon.png" } };
+    let text = ZRText::new(obj! { text: "{icon|}", rich: obj! { icon: icon } });
+    chart.zr.add(&text);
+    chart.frame();
+    assert_eq!(text.getBoundingRect().width, 0.0);
+    known.set(true);
+    assert!(imageLoaded("icon.png"));
+    assert_eq!(laidOut.get(), 1);
+    assert_eq!(text.getBoundingRect().width, 24.0);
+    assert_eq!(painted(&chart.frame()), 3);
 }

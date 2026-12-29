@@ -1,6 +1,7 @@
 //! The C interface, exercised through the C ABI: a test host made of extern "C" functions.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
@@ -33,6 +34,9 @@ struct Host {
     answer: RefCell<Option<Rc<dyn Fn(f64, &Value) -> Value>>>,
     released: RefCell<Vec<f64>>,
     timers: RefCell<Vec<(f64, f64)>>,
+    /// The size of the images that are there, and how often each image was asked for
+    images: RefCell<HashMap<String, [f64; 2]>>,
+    asked: RefCell<HashMap<String, usize>>,
     /// Where the chart is in its window
     place: Cell<[f64; 2]>,
     /// The name, the type and the words of each image that the user wanted
@@ -64,8 +68,14 @@ unsafe extern "C" fn measure_text(_ctx: *mut c_void, _text: *const u16, length: 
     length as f64 * 7.0
 }
 
-unsafe extern "C" fn image_size(_ctx: *mut c_void, _src: *const c_char, _size: *mut f64) -> bool {
-    false
+unsafe extern "C" fn image_size(ctx: *mut c_void, src: *const c_char, size: *mut f64) -> bool {
+    let (host, src) = (host_of(ctx), string_of(src));
+    let known = host.images.borrow().get(&src).copied();
+    *host.asked.borrow_mut().entry(src).or_default() += 1;
+    if let Some(known) = known {
+        unsafe { size.cast::<[f64; 2]>().write(known) };
+    }
+    known.is_some()
 }
 
 unsafe extern "C" fn log_message(ctx: *mut c_void, message: *const c_char) {
@@ -572,19 +582,23 @@ fn image_of(chart: *mut EchChart, opts: &str, connected: bool) -> Vec<u32> {
     if count == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(words, count) }.to_vec() }
 }
 
+/// The instructions of the drawing section with their arguments
+fn instructions(words: &[u32]) -> Vec<(u32, &[u32])> {
+    let mut rest = &words[drawlist::format::HEADER_WORDS + words[6] as usize..];
+    let mut found = Vec::new();
+    while let [head, after @ ..] = rest {
+        let (arguments, after) = after.split_at((head >> 8) as usize);
+        found.push((head & 0xff, arguments));
+        rest = after;
+    }
+    found
+}
+
 /// How many texts and paths are drawn
 fn drawn(words: &[u32]) -> [usize; 2] {
-    let mut at = drawlist::format::HEADER_WORDS + words[6] as usize;
-    let mut drawn = [0; 2];
-    while at < words.len() {
-        match words[at] & 0xff {
-            drawlist::format::op::DRAW_TEXT => drawn[0] += 1,
-            drawlist::format::op::FILL_PATH | drawlist::format::op::STROKE_PATH => drawn[1] += 1,
-            _ => {}
-        }
-        at += 1 + (words[at] >> 8) as usize;
-    }
-    drawn
+    use drawlist::format::op;
+    let count = |ops: &[u32]| instructions(words).iter().filter(|(op, _)| ops.contains(op)).count();
+    [count(&[op::DRAW_TEXT]), count(&[op::FILL_PATH, op::STROKE_PATH])]
 }
 
 #[test]
@@ -1423,4 +1437,49 @@ fn timers_go_out_and_come_back_and_a_panic_stays_inside() {
     );
 
     assert!(!unsafe { ech_image_loaded(c("nobody-waits.png").as_ptr()) });
+}
+
+#[test]
+fn images_arrive_later() {
+    let host = Host::default();
+    let chart = host.create(None);
+    let points: Vec<String> = (0..50).map(|i| format!("[{i}, {i}]")).collect();
+    let option = format!(
+        r#"{{
+            "animation": false,
+            "graphic": [{{ "type": "image", "right": 10, "top": 0, "style": {{ "image": "logo.png" }} }}],
+            "xAxis": {{ "axisLabel": {{ "formatter": "{{icon|}}", "rich": {{ "icon": {{
+                "height": 10, "backgroundColor": {{ "image": "icon.png" }} }} }} }} }},
+            "yAxis": {{ "show": false }}, "grid": {{ "containLabel": true }},
+            "series": [{{ "type": "scatter", "symbol": "image://dot.png", "data": [{}] }}]
+        }}"#,
+        points.join(",")
+    );
+    unsafe { ech_chart_set_option(chart, json(&option), 0, std::ptr::null()) };
+    host.run_frames(chart);
+    let of = |op: u32| -> Vec<Vec<f32>> {
+        let frame = host.frames.borrow().last().unwrap().clone();
+        let found = instructions(&frame).into_iter().filter(|(this, _)| *this == op);
+        found.map(|(_, arguments)| arguments.iter().map(|word| f32::from_bits(*word)).collect()).collect()
+    };
+    let images = || of(drawlist::format::op::DRAW_IMAGE);
+    assert_eq!(images().len(), 0);
+    let asked = host.asked.borrow().clone();
+    assert!(asked["dot.png"] < 10, "all points have the same image: {asked:?}");
+
+    let arrive = |src: &str, size: [f64; 2]| {
+        host.images.borrow_mut().insert(src.to_string(), size);
+        assert!(unsafe { ech_image_loaded(c(src).as_ptr()) });
+        host.run_frames(chart);
+        images()
+    };
+    assert_eq!(arrive("dot.png", [30.0, 30.0]).len(), 50);
+    assert_eq!(arrive("logo.png", [40.0, 20.0]).len(), 51);
+    // The logo has its place on the right now that its width is known.
+    let translations = of(drawlist::format::op::TRANSFORM);
+    assert!(translations.iter().any(|m| m[4] == 350.0), "{translations:?}");
+    let labels = arrive("icon.png", [40.0, 20.0]);
+    assert!(labels.len() > 53);
+    assert!(labels.iter().any(|image| image[7] == 20.0), "an icon is as wide as its image");
+    unsafe { ech_chart_destroy(chart) };
 }

@@ -50,7 +50,7 @@ pub fn paint(recorder: &mut Recorder, style: Style, key: &str, opacity_key: &str
             let rect = (!object.at("global").truthy()).then(|| style.el.getBoundingRect());
             gradient(rect, object, alpha)
         }
-        Value::Object(object) => pattern(recorder, object, alpha),
+        Value::Object(object) => pattern(recorder, object, alpha, Some(style.el)),
         _ => None,
     }
 }
@@ -61,7 +61,7 @@ pub fn background(recorder: &mut Recorder, value: &Value) -> Option<Vec<u32>> {
     if object.at("colorStops").is_array() {
         gradient(Some(BoundingRect::new(0.0, 0.0, recorder.width, recorder.height)), object, 1.0)
     } else {
-        pattern(recorder, object, 1.0)
+        pattern(recorder, object, 1.0, None)
     }
 }
 
@@ -99,8 +99,8 @@ fn gradient(rect: Option<BoundingRect>, object: &Object, alpha: f64) -> Option<V
 }
 
 /// `createCanvasPattern` in canvas/graphic.ts
-fn pattern(recorder: &mut Recorder, object: &Object, alpha: f64) -> Option<Vec<u32>> {
-    let image = recorder.image(object.at("image"))?;
+fn pattern(recorder: &mut Recorder, object: &Object, alpha: f64, el: Option<&Element>) -> Option<Vec<u32>> {
+    let image = recorder.image(object.at("image"), el)?;
     let repeat = match object.at("repeat").as_str() {
         None | Some("repeat") => 3,
         Some("repeat-x") => 1,

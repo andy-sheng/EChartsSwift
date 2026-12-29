@@ -41,7 +41,8 @@ pub mod resource {
     /// id, size (float), then the center x, y of each square, as floats. The same kind of resource as rects.
     pub const DEFINE_SQUARES: u32 = 8;
     pub const DELETE_RECTS: u32 = 9;
-    /// id, string: what the app has set as the image, a URL, a path or a data URI. The host loads it when it likes.
+    /// id, string: what the app has set as the image, a URL, a path or a data URI. The host has the image already: it gave
+    /// its size. It has to keep it until the id is deleted.
     pub const DEFINE_IMAGE_URL: u32 = 10;
     /// id, width, height (integers), then one color per pixel, row by row from the top
     pub const DEFINE_IMAGE_PIXELS: u32 = 11;
