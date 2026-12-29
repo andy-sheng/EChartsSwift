@@ -2,6 +2,8 @@
 //!
 //! One chart is a `*mut Chart` that the host owns; everything on it stays on the thread that created it.
 
+pub mod host;
+
 use std::ffi::{c_char, CStr};
 
 use echarts::core::{init, EChartsInitOpts, SetOptionOpts};

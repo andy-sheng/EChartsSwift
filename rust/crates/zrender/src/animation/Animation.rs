@@ -18,6 +18,11 @@ pub struct Animation {
     /// upstream: `stage.update`
     stageUpdate: RefCell<Option<Rc<dyn Fn()>>>,
 
+    /// The animation runs again: the host starts its frame clock. Set by the animation loop of the host.
+    ///
+    /// upstream: `_startLoop` calls `requestAnimationFrame` itself.
+    onStartLoop: RefCell<Option<Rc<dyn Fn()>>>,
+
     // Use linked list to store clip
     _head: RefCell<Option<Rc<Clip>>>,
     _tail: RefCell<Weak<Clip>>,
@@ -41,6 +46,10 @@ impl Animation {
 
     pub fn setStageUpdate(&self, update: impl Fn() + 'static) {
         *self.stageUpdate.borrow_mut() = Some(Rc::new(update));
+    }
+
+    pub fn setOnStartLoop(&self, onStartLoop: impl Fn() + 'static) {
+        *self.onStartLoop.borrow_mut() = Some(Rc::new(onStartLoop));
     }
 
     /// Add clip
@@ -151,6 +160,11 @@ impl Animation {
 
         self._time.set(platform::getTime());
         self._pausedTime.set(0.0);
+
+        let onStartLoop = self.onStartLoop.borrow().clone();
+        if let Some(onStartLoop) = onStartLoop {
+            onStartLoop();
+        }
     }
 
     /// Stop animation.

@@ -351,6 +351,21 @@ impl Handler {
         }
     }
 
+    /// A pinch that the platform recognized itself, with the scale since the last report. The zrender
+    /// recognizer (`processGesture`) must not see the second finger then, or every step comes twice.
+    ///
+    /// upstream: the commented-out `onMSGestureChange` of HandlerProxy.ts dispatches a `pinch` to the
+    /// hovered element.
+    pub fn pinch(&self, event: &ZRRawEvent, pinchScale: f64) {
+        let res = HoveredResult { target: self.findHover(event.zrX, event.zrY, None).target, ..Default::default() };
+        let mut packet = makeEventPacket("pinch".into(), &res, event);
+        packet.gestureEvent = Some("pinch".into());
+        packet.pinchScale = pinchScale;
+        packet.pinchX = event.zrX;
+        packet.pinchY = event.zrY;
+        self.dispatchGesture(res.target.clone(), &packet);
+    }
+
     /// `dispatchToElement` with an event that already exists.
     fn dispatchGesture(&self, mut el: Option<El>, eventPacket: &ElementEvent) {
         if el.as_ref().is_some_and(|el| el.silent.get()) {
