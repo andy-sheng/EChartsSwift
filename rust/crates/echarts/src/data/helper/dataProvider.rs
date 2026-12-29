@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use jsvalue::{undefined, Str, Value};
+use jsvalue::{undefined, Object, Str, Value};
 
 use crate::data::{SeriesData, Source};
 use crate::util::model::getDataItemValue;
@@ -99,6 +99,19 @@ impl DefaultDataProvider {
                 dims.iter().map(|dim| item(&dim.name)).collect::<Vec<_>>().into()
             }
             _ => data.at(idx).clone(),
+        }
+    }
+
+    /// Changes an item in place, if it is one of the option.
+    ///
+    /// upstream: `getItem(idx)`, whose result is the item itself
+    pub fn updateItem(&self, idx: usize, change: impl FnOnce(&mut Object)) {
+        if !matches!(self._source.sourceFormat, SourceFormat::Original | SourceFormat::ObjectRows) {
+            return;
+        }
+        let mut data = self._source.data.borrow_mut();
+        if let Some(item) = data.array_mut().and_then(|data| data.get_mut(idx)?.object_mut()) {
+            change(item);
         }
     }
 

@@ -381,7 +381,8 @@ pub fn createBoxLayoutReference(model: &ComponentModel, api: &Api, enableLayoutO
             boxCoordFrom = Some(from);
             refContainer = Some(result.contentRect.unwrap_or(result.rect));
         } else if enableLayoutOnlyByCenter {
-            let refPoint = boxCoordSys.dataToPoint(coord.as_array().unwrap_or(&[]), false);
+            // (It can also be one value, like the name of a region on a geo.)
+            let refPoint = boxCoordSys.dataToPoint(coord.as_array().unwrap_or(std::slice::from_ref(&coord)), false);
             return BoxLayoutReference::Point { refPoint, boxCoordFrom: Some(from) };
         }
         // (Else upstream logs that the layout based on this coordinate system is not supported.)

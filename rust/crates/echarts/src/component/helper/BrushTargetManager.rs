@@ -9,6 +9,8 @@ use zrender::core::BoundingRect;
 use super::brushController::{BrushAreaRange, BrushDimensionMinMax, BrushPanelConfig, BrushType};
 use super::brushHelper;
 use crate::coord::cartesian::{gridOfAxisModel, gridOfModel};
+use crate::coord::geo::geoOf;
+use crate::coord::view::{viewCoordSysCopyBoundingRect, viewCoordSysCopyOverallMatrix};
 use crate::coord::CoordinateSystem;
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
@@ -50,8 +52,11 @@ impl BrushTargetInfo {
         match self.key {
             // grid is not Transformable.
             BrushTargetBuilderKey::Grid => gridOfModel(&self.coordSysModel).map(|grid| grid.getRect()),
-            // TODO: `geo`: the bounding rect of the view of the geo, transformed by its overall matrix
-            BrushTargetBuilderKey::Geo => None,
+            BrushTargetBuilderKey::Geo => geoOf(&self.coordSysModel).map(|geo| {
+                let mut rect = viewCoordSysCopyBoundingRect(&geo.view);
+                rect.applyTransform(Some(&viewCoordSysCopyOverallMatrix(&geo.view)));
+                rect
+            }),
         }
         .unwrap_or_default()
     }

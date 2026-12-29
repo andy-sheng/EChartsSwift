@@ -11,6 +11,8 @@ mod brushController;
 mod brushTargetManager;
 #[path = "listComponent.rs"]
 mod listComponent;
+#[path = "MapDraw.rs"]
+mod mapDraw;
 #[path = "RoamController.rs"]
 mod roamController;
 
@@ -20,6 +22,7 @@ pub use brushController::{
 };
 pub use brushTargetManager::{BrushTargetBuilderKey, BrushTargetInfo, BrushTargetManager, FoundTargetInfo};
 pub use listComponent::makeBackground;
+pub use mapDraw::MapDraw;
 pub use roamController::{
     RoamBehaviorSettings, RoamController, RoamEventParams, RoamOption, RoamOptionTriggerInfo, RoamOptionZInfo,
     RoamPointerChecker,

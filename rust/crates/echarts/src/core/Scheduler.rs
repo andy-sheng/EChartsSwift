@@ -85,26 +85,27 @@ impl StageHandler {
         }
     }
 
-    fn perform(&self, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value, dirtyMap: Option<&HashSet<usize>>) {
+    /// Whether the pipeline of the series has a task of this stage
+    fn handles(&self, seriesModel: &SeriesModel) -> bool {
+        self.seriesType.is_none_or(|seriesType| seriesModel.subType == seriesType)
+    }
+
+    /// `dirtySeries`: If given, only the stages of these series are dirty.
+    fn perform(&self, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value, dirtySeries: Option<Vec<Rc<SeriesModel>>>) {
         let reset = match &self.reset {
             // An overall task is dirty if one of its series is.
-            Reset::Overall(_) if dirtyMap.is_some_and(HashSet::is_empty) => return,
+            Reset::Overall(_) if dirtySeries.as_ref().is_some_and(Vec::is_empty) => return,
             Reset::Overall(overallReset) => return overallReset(ecModel, api, payload),
             Reset::Series(reset) => reset,
         };
-        let mut seriesList = Vec::new();
-        let mut collect = |seriesModel: &Rc<SeriesModel>, _: usize| {
-            if self.seriesType.is_none_or(|seriesType| seriesModel.subType == seriesType)
-                && dirtyMap.is_none_or(|dirtyMap| dirtyMap.contains(&seriesModel.seriesIndex()))
-            {
-                seriesList.push(seriesModel.clone());
-            }
-        };
-        if self.performRawSeries {
-            ecModel.eachRawSeries(&mut collect);
-        } else {
-            ecModel.eachSeries(&mut collect);
-        }
+        let mut seriesList = dirtySeries.unwrap_or_else(|| {
+            let mut seriesList = Vec::new();
+            ecModel.eachRawSeries(|seriesModel, _| seriesList.push(seriesModel.clone()));
+            seriesList
+        });
+        seriesList.retain(|seriesModel| {
+            self.handles(seriesModel) && (self.performRawSeries || !ecModel.isSeriesFiltered(seriesModel))
+        });
         for seriesModel in &seriesList {
             reset(seriesModel, ecModel, api, payload);
         }
@@ -160,18 +161,38 @@ pub fn performDataProcessorTasks(ecModel: &Rc<GlobalModel>, api: &Api, payload: 
     }
 }
 
+/// The place of the task that renders a series in `SeriesState::dirtyStages`, which is the last one of its pipeline
+pub const RENDER_STAGE: usize = usize::MAX;
+
 /// upstream: `PerformStageTaskOpt`
 #[derive(Default)]
 pub struct PerformStageTaskOpt<'a> {
     pub visualType: Option<VisualType>,
-    /// The index of the series that are handled. Other series keep what they have.
+    /// The index of the series that are handled. Other series keep what they have, apart from the stages that an update
+    /// has left dirty: one with a `visualType` does not perform the layouts between and after the visual stages.
     pub dirtyMap: Option<&'a HashSet<usize>>,
 }
 
 pub fn performVisualTasks(ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value, opt: PerformStageTaskOpt) {
-    for (_, visualType, handler) in visualFuncs.with_borrow(Clone::clone) {
-        if opt.visualType.is_none() || opt.visualType == visualType {
-            handler.perform(ecModel, api, payload, opt.dirtyMap);
+    let handlers = visualFuncs.with_borrow(Clone::clone);
+    for (stage, (_, visualType, handler)) in handlers.iter().enumerate() {
+        if opt.visualType.is_some() && opt.visualType != *visualType {
+            continue;
         }
+        let mut dirtySeries = Vec::new();
+        ecModel.eachRawSeries(|seriesModel, _| {
+            if !handler.handles(seriesModel) {
+                return;
+            }
+            let isLeft = seriesModel.series.dirtyStages.borrow_mut().remove(&stage);
+            if isLeft || opt.dirtyMap.is_none_or(|dirtyMap| dirtyMap.contains(&seriesModel.seriesIndex())) {
+                // The reset of a task makes the next one in the pipeline of the series dirty.
+                let mut following = (stage + 1)..handlers.len();
+                let next = following.find(|next| handlers[*next].2.handles(seriesModel)).unwrap_or(RENDER_STAGE);
+                seriesModel.series.dirtyStages.borrow_mut().insert(next);
+                dirtySeries.push(seriesModel.clone());
+            }
+        });
+        handler.perform(ecModel, api, payload, opt.dirtyMap.map(|_| dirtySeries));
     }
 }

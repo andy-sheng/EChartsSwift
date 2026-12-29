@@ -70,7 +70,8 @@ pub struct SetLabelStyleOpt {
     //     opt.labelDataIndex, 'normal'/'emphasis', null, opt.labelDimIndex, opt.labelProp
     // )
     pub labelFetcher: Option<LabelFetcher>,
-    // TODO: In MapDraw case it can be string (region name)
+    // In MapDraw case it can be string (region name)
+    // (Here `MapDraw` has its own fetcher that knows the name.)
     pub labelDataIndex: usize,
     pub labelDimIndex: Option<usize>,
 

@@ -18,6 +18,7 @@ use crate::chart::helper::createClipPathFromCoordSys::createClipPath;
 use crate::chart::helper::labelHelper::getDefaultLabel;
 use crate::coord::calendar::prepareCustom::calendarPrepareCustom;
 use crate::coord::cartesian::prepareCustom::cartesianPrepareCustom;
+use crate::coord::geo::prepareCustom::geoPrepareCustom;
 use crate::coord::matrix::prepareCustom::matrixPrepareCustom;
 use crate::coord::polar::prepareCustom::polarPrepareCustom;
 use crate::coord::single::prepareCustom::singlePrepareCustom;
@@ -79,7 +80,6 @@ impl AttachedTxInfo {
 ///         coord: function (data, clamp) {}, // return point in global.
 ///         size: function (dataSize, dataItem) {} // return size of each axis in coordSys.
 ///     }`
-// TODO: `geo`, when this coordinate system is ported
 fn prepareCustoms(coordSys: &Rc<dyn CoordinateSystem>) -> Option<(Object, Object)> {
     // `coordSys.prepareCustoms` is used for external coord sys like bmap.
     if let Some(prepared) = coordSys.clone().prepareCustoms() {
@@ -88,6 +88,7 @@ fn prepareCustoms(coordSys: &Rc<dyn CoordinateSystem>) -> Option<(Object, Object
     // (Upstream throws if the coordinate system does not support custom series.)
     match coordSys.type_() {
         "cartesian2d" => downcast(coordSys.clone()).map(cartesianPrepareCustom),
+        "geo" => downcast(coordSys.clone()).map(geoPrepareCustom),
         "single" => downcast(coordSys.clone()).map(singlePrepareCustom),
         "polar" => downcast(coordSys.clone()).map(polarPrepareCustom),
         "calendar" => downcast(coordSys.clone()).map(calendarPrepareCustom),

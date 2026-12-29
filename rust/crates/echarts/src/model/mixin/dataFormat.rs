@@ -3,6 +3,7 @@
 use jsvalue::{obj, Object, Str, Value};
 
 use crate::data::helper::dataProvider::retrieveRawValue;
+use crate::data::indexToValue;
 use crate::model::ComponentModel;
 use crate::util::format::formatTpl;
 use crate::util::types::DimensionLoose;
@@ -25,7 +26,7 @@ impl ComponentModel {
     /// upstream: `DataFormatMixin['getDataParams']`. A component overrides it with `ComponentHooks`.
     pub fn baseDataParams(&self, dataIndex: usize, dataType: Option<&str>) -> Object {
         let data = self.getDataOf(dataType);
-        let rawValue = retrieveRawValue(&data, dataIndex, DimensionLoose::None);
+        let rawValue = self.getRawValue(dataIndex, dataType);
         let rawDataIndex = data.getRawIndex(dataIndex);
         let name = data.getName(dataIndex);
         let itemOpt = data.getRawDataItem(dataIndex);
@@ -44,7 +45,7 @@ impl ComponentModel {
             seriesId: ifSeries(&self.id),
             seriesName: ifSeries(&self.name()),
             name: name,
-            dataIndex: rawDataIndex,
+            dataIndex: indexToValue(rawDataIndex),
             data: itemOpt,
             dataType: dataType.map(Str::new),
             value: rawValue,
@@ -120,6 +121,11 @@ impl ComponentModel {
 
     /// Get raw value in option
     pub fn getRawValue(&self, idx: usize, dataType: Option<&str>) -> Value {
+        self.hooks.getRawValue(self, idx, dataType)
+    }
+
+    /// upstream: `DataFormatMixin['getRawValue']`. A series overrides it with `ComponentHooks`.
+    pub fn baseRawValue(&self, idx: usize, dataType: Option<&str>) -> Value {
         retrieveRawValue(&self.getDataOf(dataType), idx, DimensionLoose::None)
     }
 }

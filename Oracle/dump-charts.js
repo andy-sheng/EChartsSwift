@@ -10,14 +10,15 @@
  *                                                    the examples of the gallery whose names match
  *     EXAMPLES=/tmp/examples.jsonl DEMOS=calendar OUT=/tmp/x.jsonl node Oracle/dump-charts.js
  *                                                    the same with the sources of this file, for the examples whose data is
- *                                                    computed in Swift. A line of it is {name, width, height, source}, where
- *                                                    `source` is the `webOptionJS` of an `EChartsDemo`.
+ *                                                    computed in Swift. A line of it is {name, width, height, source, maps},
+ *                                                    where `source` is the `webOptionJS` of an `EChartsDemo`, and `maps` the
+ *                                                    maps that it needs by their names: a GeoJSON, or `{svg: '…'}`.
  *
  * A line of the output is one case: {name, width, height, steps, frames}, and {tiles} if there are decals. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
  *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
- *     ['convert', method, finder, value, opt]
+ *     ['convert', method, finder, value, opt], ['registerMap', name, definition, specialAreas]
  * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `timers` lets the time pass and
  * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
  * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
@@ -34,6 +35,9 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const {load, clock} = require('./internals');
+
+// For the maps that are an SVG
+global.DOMParser = require('./dom').DOMParser;
 
 // The random numbers are the same in every case, and in the test. The bundle keeps the function when it is loaded.
 let seed = 1;
@@ -69,7 +73,8 @@ const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
     'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished',
     'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged', 'brush', 'brushselected', 'brushend',
-    'timelinechanged', 'timelineplaychanged', 'axisbreakchanged'
+    'timelinechanged', 'timelineplaychanged', 'axisbreakchanged',
+    'geoselectchanged', 'geoselected', 'geounselected', 'georoam'
 ];
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
@@ -84,7 +89,11 @@ const EVENT_KEYS = {
     brushselected: ['batch'],
     timelinechanged: ['currentIndex'],
     timelineplaychanged: ['playState'],
-    axisbreakchanged: ['fromAction', 'breaks']
+    axisbreakchanged: ['fromAction', 'breaks'],
+    geoselectchanged: ['selected', 'allSelected'],
+    geoselected: ['selected', 'allSelected'],
+    geounselected: ['selected', 'allSelected'],
+    georoam: ['geoId', 'seriesId', 'dx', 'dy', 'zoom', 'originX', 'originY']
 };
 
 /** As much of an element of a page as the toolbox needs */
@@ -122,6 +131,110 @@ class TileCanvas {
         };
     }
 }
+/**
+ * As much of a canvas as the layer of a heatmap on a geo needs: images on it have only an alpha channel. A shadow is a
+ * Gaussian blur, computed like `HeatmapLayer.rs` does it, because every browser does it in another way. So the comparison
+ * is about where the points are and which opacity and color they have.
+ */
+class PixelCanvas {
+    set width(width) {
+        this.size = [Math.trunc(width), 0];
+        this.alphas = null;
+    }
+    get width() {
+        return this.size[0];
+    }
+    set height(height) {
+        this.size[1] = Math.trunc(height);
+        this.alphas = new Uint8Array(this.size[0] * this.size[1]);
+    }
+    get height() {
+        return this.size[1];
+    }
+    getContext() {
+        return this;
+    }
+    clearRect() {}
+    beginPath() {}
+    closePath() {}
+    arc(...arc) {
+        this.circle = arc;
+    }
+    fill() {
+        const [d] = this.size;
+        const [cx, cy, radius] = this.circle;
+        const r = cx + this.shadowOffsetX;
+        let alphas = Array.from({length: d * d}, (_, i) =>
+            Math.min(Math.max(radius + 0.5 - Math.hypot(i % d + 0.5 - r, Math.floor(i / d) + 0.5 - cy), 0), 1));
+        const deviation = this.shadowBlur / 2;
+        if (deviation > 0) {
+            const reach = Math.ceil(deviation * 3);
+            const weights = Array.from({length: reach + 1}, (_, i) => Math.exp(-(i * i) / (2 * deviation * deviation)));
+            const sum = weights[0] + 2 * weights.slice(1).reduce((all, weight) => all + weight, 0);
+            const kernel = weights.map(weight => weight / sum);
+            const blurRows = from => Array.from({length: d * d}, (_, i) => {
+                const [x, y] = [Math.floor(i / d), i % d];
+                let blurred = 0;
+                for (let k = Math.max(x - reach, 0); k <= Math.min(x + reach, d - 1); k++) {
+                    blurred += from[y * d + k] * kernel[Math.abs(k - x)];
+                }
+                return blurred;
+            });
+            alphas = blurRows(blurRows(alphas));
+        }
+        this.alphas = alphas;
+    }
+    set globalAlpha(alpha) {
+        if (alpha >= 0 && alpha <= 1) {
+            this.opacity = alpha;
+        }
+    }
+    drawImage(brush, x, y) {
+        const [width, height] = this.size;
+        const [d] = brush.size;
+        const [left, top] = [Math.floor(x), Math.floor(y)];
+        const [right, bottom] = [x - left, y - top];
+        const at = (bx, by) => (bx >= 0 && by >= 0 && bx < d && by < d ? brush.alphas[by * d + bx] : 0);
+        for (let py = Math.max(top, 0); py < Math.min(top + d + 1, height); py++) {
+            for (let px = Math.max(left, 0); px < Math.min(left + d + 1, width); px++) {
+                const [bx, by] = [px - left, py - top];
+                const alpha = Math.round(((at(bx, by) * (1 - right) + at(bx - 1, by) * right) * (1 - bottom)
+                    + (at(bx, by - 1) * (1 - right) + at(bx - 1, by - 1) * right) * bottom) * this.opacity * 255);
+                const i = py * width + px;
+                this.alphas[i] = Math.round(alpha + this.alphas[i] * (255 - alpha) / 255);
+            }
+        }
+    }
+    getImageData() {
+        const data = new Uint8ClampedArray(this.alphas.length * 4);
+        this.alphas.forEach((alpha, i) => (data[i * 4 + 3] = alpha));
+        return {data};
+    }
+    putImageData({data}) {
+        this.pixels = data;
+    }
+    /** The size, a checksum, and some of the pixels as `#rrggbbaa`, which tell more about a difference */
+    summary() {
+        const pixels = this.pixels || [];
+        const samples = [];
+        let hash = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+            hash = (Math.imul(hash, 31) + pixels.slice(i, i + 4).reduce((all, byte) => all * 256 + byte, 0)) >>> 0;
+            if (i / 4 % 1009 === 0) {
+                samples.push(Buffer.from(pixels.slice(i, i + 4)).toString('hex'));
+            }
+        }
+        return {width: this.width, height: this.height, hash: hash.toString(16), samples: samples.join(' ')};
+    }
+}
+const heatmapLayer = inside('HeatmapLayer').prototype;
+const updateLayer = heatmapLayer.update;
+heatmapLayer.update = function (...args) {
+    this.canvas = new PixelCanvas();
+    this._brushCanvas = new PixelCanvas();
+    return updateLayer.apply(this, args);
+};
+
 const brushSingle = inside('brushSingle');
 inside('(function (brush) { brushSingle = brush; })')((ctx, el) => {
     if (!ctx.brush) {
@@ -283,6 +396,15 @@ function color(value) {
     return {tile: tiles.indexOf(tile), repeat, rotation: number(rotation), scaleX, scaleY};
 }
 
+/**
+ * Marks a callback that the test has, too, as `natives` in `rust/crates/echarts/tests/common/natives.rs`. It is for one
+ * that is called too often for a table, or with functions.
+ */
+function native(name, callback) {
+    callback.$native = name;
+    return callback;
+}
+
 function argument(value, depth = 0) {
     if (value instanceof Date) {
         return value.getTime();
@@ -347,6 +469,9 @@ function session(func) {
 function option(value, name) {
     if (typeof value === 'function' && SESSION.includes(name)) {
         return session(value);
+    }
+    if (typeof value === 'function' && value.$native) {
+        return {json: {$native: value.$native}, live: value};
     }
     if (typeof value === 'function') {
         const id = calls.length;
@@ -425,7 +550,8 @@ function record([el, painted]) {
     const style = {};
     for (const key of STYLE_KEYS) {
         if (el.style[key] != null && el.style[key] !== defaults[key]) {
-            style[key] = key === 'image' ? 'image' : color(el.style[key]);
+            const value = el.style[key];
+            style[key] = key !== 'image' ? color(value) : value instanceof PixelCanvas ? value.summary() : 'image';
         }
         else if (el.style[key] == null && defaults[key] != null) {
             style[key] = null;
@@ -587,6 +713,10 @@ function runCase({
             recorded.push(['convert', method, finder, value, opt === undefined ? null : opt]);
             log.push([method, plain(chart[method](structuredClone(finder), structuredClone(value), opt))]);
         },
+        registerMap(name, definition, specialAreas) {
+            recorded.push(['registerMap', name, definition, specialAreas || null]);
+            inside('geoSourceManager').registerMap(name, structuredClone(definition), specialAreas && structuredClone(specialAreas));
+        },
         frame(ms) {
             recorded.push(['frame', ms]);
             clock.now += ms;
@@ -678,7 +808,7 @@ function local(value) {
     return value;
 }
 
-function demoCase({name, width, height, source}) {
+function demoCase({name, width, height, source, maps}) {
     return {
         name, width, height,
         script(run, chart) {
@@ -691,8 +821,10 @@ function demoCase({name, width, height, source}) {
                 color: inside('color'), throttle: inside('throttle'),
                 registerTransform: external => run.registerTransform({
                     ...external, transform: params => local(external.transform(params))
-                })
+                }),
+                registerMap: run.registerMap, version: inside('version$1')
             };
+            Object.entries(maps || {}).forEach(([map, definition]) => run.registerMap(map, definition));
             // The time of an example does not matter, only that it is always the same.
             let seed = 1;
             const math = Object.create(Math, Object.getOwnPropertyDescriptors(Math));
@@ -712,7 +844,9 @@ function demoCase({name, width, height, source}) {
             });
             const context = vm.createContext({
                 echarts, myChart, structuredClone, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
-                setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {}
+                setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {},
+                // Some examples look whether they are in a page that takes pictures.
+                __snapshot: false, window: {}
             });
             vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});
             if (!context.option) {
@@ -758,7 +892,8 @@ else {
     for (const file of fs.readdirSync(folder).filter(f => f.endsWith('.js')).sort()) {
         const base = path.basename(file, '.js');
         if (!names.length || names.includes(base)) {
-            const own = require(path.join(folder, file));
+            let own = require(path.join(folder, file));
+            own = typeof own === 'function' ? own({native}) : own;
             const cases = Object.keys(own).map(name => ({name: `${base}/${name}`, ...own[name]}));
             failed += write(path.join(fixtures, base + '.jsonl'), cases);
         }

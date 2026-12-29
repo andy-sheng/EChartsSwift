@@ -18,7 +18,7 @@ mod source;
 mod tree;
 
 pub use data_differ::{DataDiffMode, DataDiffer, DiffOp};
-pub use data_store::{DataStore, DataStoreDimensionDefine, DimValueGetter, INVALID_INDEX};
+pub use data_store::{DataStore, DataStoreDimensionDefine, DimValueGetter, indexToValue, INVALID_INDEX};
 pub use graph::{Graph, GraphDataIndices, GraphEdge, GraphNode, GraphNodeArg};
 pub use ordinal_meta::OrdinalMeta;
 pub use series_data::{DataCalculationInfo, InitData, SeriesData};

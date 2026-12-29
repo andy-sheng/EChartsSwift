@@ -13,7 +13,7 @@ pub fn installAll() {
         chart::pie::install,
         chart::scatter::install,
         chart::radar::install,
-        // TODO: map
+        chart::map::install,
         chart::tree::install,
         chart::treemap::install,
         chart::graph::install,
@@ -36,7 +36,7 @@ pub fn installAll() {
     crate::extension::install(&[
         component::grid::install,
         component::polar::install,
-        // TODO: geo
+        component::geo::install,
         component::singleAxis::install,
         component::parallel::install,
         component::calendar::install,

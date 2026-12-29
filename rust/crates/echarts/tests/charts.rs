@@ -9,12 +9,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use echarts::chart::custom::registerCustomSeries;
-use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
+use echarts::core::{init, registerMap, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
 use echarts::data::helper::transform::registerExternalTransform;
+use echarts::data::indexToValue;
 use echarts::util::innerStore::getECData;
+use common::natives::native;
 use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
 use zrender::core::platform::{self, DataView, DataViewContent};
-use zrender::graphic::{Path, SceneImage, TSpan, ZRImage};
+use zrender::graphic::{Path, PixelImage, SceneImage, TSpan, ZRImage};
 use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
 use zrender::{El, PainterBase};
@@ -152,6 +154,8 @@ fn eventKeys(event: &str) -> &'static [&'static str] {
         "timelinechanged" => &["currentIndex"],
         "timelineplaychanged" => &["playState"],
         "axisbreakchanged" => &["fromAction", "breaks"],
+        "geoselectchanged" | "geoselected" | "geounselected" => &["selected", "allSelected"],
+        "georoam" => &["geoId", "seriesId", "dx", "dy", "zoom", "originX", "originY"],
         _ => &[],
     }
 }
@@ -261,6 +265,9 @@ fn option(value: &Value, callbacks: &Rc<Callbacks>) -> Value {
             if object.contains_key("$undefined") {
                 return Value::Undefined;
             }
+            if let Some(name) = object.get("$native") {
+                return native(name.as_str().unwrap());
+            }
             if let Some(typed) = object.get("$typed") {
                 let values: Vec<f64> = typed.as_array().unwrap().iter().map(number).collect();
                 return Value::Native(Rc::new(values));
@@ -337,6 +344,20 @@ fn decal(fill: &Value) -> Option<Object> {
     Some(decal)
 }
 
+/// `PixelCanvas.summary` of `dump-charts.js`
+fn pixelSummary(image: &PixelImage) -> Value {
+    let rgba = || image.pixels.iter().map(|pixel| pixel.rotate_left(8));
+    let hash = rgba().fold(0_u32, |hash, pixel| hash.wrapping_mul(31).wrapping_add(pixel));
+    let samples: Vec<String> = rgba().step_by(1009).map(|pixel| format!("{pixel:08x}")).collect();
+    obj! {
+        width: image.width,
+        height: image.height,
+        hash: format!("{hash:x}"),
+        samples: samples.join(" ")
+    }
+    .into()
+}
+
 fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Result<(), String> {
     let check = |what: &str, actual: Value, expected: &Value| {
         if same(&actual, expected) {
@@ -377,7 +398,12 @@ fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Resul
             check(key, own.into(), &expected.into())?;
             continue;
         }
-        check(key, if key == "image" && !own.is_nullish() { "image".into() } else { own }, &expected)?;
+        let own = match own.native::<PixelImage>() {
+            Some(image) => pixelSummary(&image),
+            None if key == "image" && !own.is_nullish() => "image".into(),
+            None => own,
+        };
+        check(key, own, &expected)?;
     }
     let own = |yes: bool| if yes { Value::Num(1.0) } else { Value::Null };
     check("silent", own(el.silent.get()), expected.get("silent"))?;
@@ -391,7 +417,7 @@ fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Resul
     check("clips", list(el.__clipPaths.borrow().iter().map(clip).collect()), expected.get("clips"))?;
     let ecData = getECData(el);
     let ecData = ecData.borrow();
-    let data = ecData.dataIndex.map(|dataIndex| vec![Value::from(ecData.seriesIndex), dataIndex.into()]);
+    let data = ecData.dataIndex.map(|dataIndex| vec![Value::from(ecData.seriesIndex), indexToValue(dataIndex)]);
     check("data", data.map(Value::from).into(), expected.get("data"))
 }
 
@@ -477,6 +503,7 @@ fn run(case: &Value) -> Result<(), String> {
         "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
         "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
         "timelinechanged", "timelineplaychanged", "axisbreakchanged",
+        "geoselectchanged", "geoselected", "geounselected", "georoam",
     ] {
         let events = events.clone();
         chart.on(event, Value::Undefined, move |params| {
@@ -599,6 +626,7 @@ fn run(case: &Value) -> Result<(), String> {
                 };
                 events.borrow_mut().push(vec![method.clone(), result].into());
             }
+            "registerMap" => registerMap(&step.at(1).to_js_string(), step.at(2), step.at(3)),
             "frame" => {
                 now.set(now.get() + step.at(1).to_number());
                 zr.animation.update(false);

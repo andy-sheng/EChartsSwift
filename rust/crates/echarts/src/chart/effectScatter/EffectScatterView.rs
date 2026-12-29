@@ -43,7 +43,7 @@ impl ViewHooks for EffectScatterView {
         Some(false)
     }
 
-    // TODO: `_updateGroupTransform` (roaming of a geo coordinate system; nothing calls it in upstream)
+    // (`_updateGroupTransform`: nothing calls it in upstream.)
 
     fn remove(&self, _: &Rc<View>, _: &Rc<GlobalModel>, _: &Api) {
         self._symbolDraw.remove(true);

@@ -8,6 +8,7 @@ mod axisStatisticsMetricsImpl;
 pub mod axisTickLabelBuilder;
 pub mod calendar;
 pub mod cartesian;
+pub mod geo;
 pub mod matrix;
 pub mod parallel;
 pub mod polar;

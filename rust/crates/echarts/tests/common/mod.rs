@@ -1,6 +1,8 @@
 //! Shared by the tests that compare with the real ECharts.
 #![allow(dead_code)]
 
+pub mod natives;
+
 use jsvalue::{num_to_string, parse, Value};
 
 pub fn fixture(name: &str) -> Value {

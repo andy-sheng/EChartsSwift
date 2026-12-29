@@ -14,7 +14,7 @@ use super::helper::linkSeriesData::{changeInjection, cloneShallowInjection, tran
 use super::helper::SeriesDataSchema;
 use super::{
     createSourceFromSeriesDataOption, DataDiffMode, DataDiffer, DataStore, DataStoreDimensionDefine, DimValueGetter,
-    OrdinalMeta, SeriesDimensionDefine, Source,
+    OrdinalMeta, SeriesDimensionDefine, Source, INVALID_INDEX,
 };
 use crate::model::{ComponentModel, Model};
 use crate::util::innerStore::setCommonECData;
@@ -713,6 +713,11 @@ impl SeriesData {
         self.getStore().getRawDataItem(idx)
     }
 
+    /// Changes a raw data item in place, if it is one of the option. See `getRawDataItem`.
+    pub fn updateRawDataItem(&self, idx: usize, change: impl FnOnce(&mut Object)) {
+        self.getStore().updateRawDataItem(idx, change);
+    }
+
     /// Get model of one data item.
     // TODO: Type of data item
     pub fn getItemModel(&self, idx: usize) -> Model {
@@ -842,6 +847,10 @@ impl SeriesData {
         if let Some(el) = el {
             let seriesIndex = self.hostModel.upgrade().map_or(0, |hostModel| hostModel.seriesIndex());
             setCommonECData(seriesIndex, self.dataType.borrow().clone(), idx, el);
+        }
+        // (It is a member named "-1" in upstream, so that a `highlight` with an unknown name finds it by accident.)
+        if idx == INVALID_INDEX {
+            return;
         }
         let mut graphicEls = self._graphicEls.borrow_mut();
         if graphicEls.len() <= idx {

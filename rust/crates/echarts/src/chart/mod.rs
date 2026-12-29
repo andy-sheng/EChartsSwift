@@ -11,6 +11,7 @@ pub mod heatmap;
 pub mod helper;
 pub mod line;
 pub mod lines;
+pub mod map;
 pub mod parallel;
 pub mod pie;
 pub mod radar;

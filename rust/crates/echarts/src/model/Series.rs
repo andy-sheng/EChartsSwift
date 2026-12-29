@@ -5,6 +5,7 @@
 //! progressive rendering: `getData` always returns the data as the last stage has left it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use jsvalue::{Object, Str, Value};
@@ -85,6 +86,10 @@ pub struct SeriesState {
     // Injected outside
     // CAUTION: Can read from it; but never write to it!
     pub pipelineContext: Cell<PipelineContext>,
+
+    /// The stages that the last update has made dirty and not performed, see `performVisualTasks` (upstream: `_dirty` of
+    /// the tasks in the pipeline of the series)
+    pub(crate) dirtyStages: RefCell<BTreeSet<usize>>,
 
     // legend visual provider to the legend component
     pub legendVisualProvider: RefCell<Option<Rc<LegendVisualProvider>>>,

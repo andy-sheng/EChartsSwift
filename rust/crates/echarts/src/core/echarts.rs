@@ -19,9 +19,10 @@ use super::action::{connectionEventTypes, getAction, publicEventTypes};
 use super::coordinateSystem::{CoordinateSystemCreator, CoordinateSystemManager};
 use super::lifecycle::{trigger as triggerLifecycle, triggerAfterInit, LifecycleEvent, UpdateLifecycleParams};
 use super::locale::{createLocaleObject, SYSTEM_LANG};
-use super::scheduler::{performDataProcessorTasks, performVisualTasks, PerformStageTaskOpt, VisualType};
+use super::scheduler::{performDataProcessorTasks, performVisualTasks, PerformStageTaskOpt, VisualType, RENDER_STAGE};
 use super::{Api, ExtensionAPI};
 use crate::animation::basicTransition::{isElementRemoved, parseEasing};
+use crate::coord::geo::geoSourceManager;
 use crate::coord::CoordinateSystemMaster;
 use crate::extension::{getPreprocessors, installBuiltins};
 use crate::legacy::dataSelectAction::handleLegacySelectEvents;
@@ -1444,7 +1445,9 @@ impl ECharts {
             // TODO states on marker.
             clearStates(&chartView);
 
-            if dirtyMap.is_none_or(|dirtyMap| dirtyMap.contains(&seriesModel.seriesIndex())) {
+            // (upstream: the render task is dirty)
+            let isLeft = seriesModel.series.dirtyStages.borrow_mut().remove(&RENDER_STAGE);
+            if isLeft || dirtyMap.is_none_or(|dirtyMap| dirtyMap.contains(&seriesModel.seriesIndex())) {
                 match method {
                     ChartMethod::Render => chartView.hooks.render(&chartView, &seriesModel, ecModel, api, payload),
                     ChartMethod::UpdateView => {
@@ -1945,6 +1948,17 @@ pub fn getInstanceById(key: &str) -> Option<Rc<ECharts>> {
 /// Register theme
 pub fn registerTheme(name: &str, theme: Value) {
     themeStorage.with_borrow_mut(|themes| themes.insert(Str::new(name), theme));
+}
+
+/// The parameters and usage: see `geoSourceManager::registerMap`.
+/// Compatible with previous `echarts.registerMap`.
+pub fn registerMap(mapName: &str, geoJson: &Value, specialAreas: &Value) {
+    geoSourceManager::registerMap(mapName, geoJson, specialAreas);
+}
+
+/// @return `{geoJson, geoJSON, specialAreas}`
+pub fn getMap(mapName: &str) -> Option<Object> {
+    geoSourceManager::getMapForUser(mapName)
 }
 
 pub fn registerCoordinateSystem(type_: &'static str, coordSysCreator: CoordinateSystemCreator) {

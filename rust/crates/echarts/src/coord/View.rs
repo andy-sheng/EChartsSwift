@@ -131,7 +131,7 @@ pub struct View {
 
     /// @see useLegacyViewCoordSysCenterBase. `[w, h]`
     lgCt: Cell<Option<[f64; 2]>>,
-    // TODO: `lgGeo` (the geo coordinate system is not ported)
+    // (`lgGeo`: a `Geo` is no `Transformable` here, so nobody can have read the overall transform from it.)
     invertY: bool,
 
     /// @see VIEW_COORD_SYS_CENTER_ZOOM_DEFINITION
@@ -452,7 +452,6 @@ fn viewCoordSysUpdateOverallTrans(viewInner: &View) {
     viewInner.mtOverallInv.set(mtOverallInv);
 
     legacyCopyOverallTrans(&viewInner.transformable, &overallTrans, mtOverall, mtOverallInv);
-    // TODO: legacyCopyOverallTrans(viewInner.lgGeo, …) (the geo coordinate system is not ported)
 
     *trans[VIEW_COORD_SYS_TRANS_OVERALL].borrow_mut() = overallTrans;
 }

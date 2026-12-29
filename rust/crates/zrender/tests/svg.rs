@@ -35,7 +35,8 @@ fn dom(node: &XMLElement) -> Value {
         XMLNode::Element(child) => dom(child),
         XMLNode::Text(text) => Value::str(text),
     });
-    vec![Value::str(node.nodeName), attributes.collect::<Vec<Value>>().into(), children.collect::<Vec<Value>>().into()].into()
+    let (attributes, children): (Vec<Value>, Vec<Value>) = (attributes.collect(), children.collect());
+    vec![Value::str(node.nodeName), attributes.into(), children.into()].into()
 }
 
 const STYLE_KEYS: [&str; 30] = [
@@ -82,7 +83,10 @@ fn xml() {
 #[test]
 fn wrongXML() {
     let nodes = |text: &str| parseXML(text).map(|svg| dom(&svg).to_json());
-    for text in ["", "text", "<", "<svg", "<svg a", "<svg a=", "<svg a='", "<html/>", "<!DOCTYPE svg [", "<!--", "</svg>", "<>"] {
+    let without_svg = [
+        "", "text", "<", "<svg", "<svg a", "<svg a=", "<svg a='", "<html/>", "<!DOCTYPE svg [", "<!--", "</svg>", "<>",
+    ];
+    for text in without_svg {
         assert_eq!(nodes(text), None, "{text}");
     }
     for (text, expected) in [
@@ -131,7 +135,9 @@ fn parsed() {
             width: number(result.width),
             height: number(result.height),
             viewBoxRect: result.viewBoxRect.map_or(Value::Null, |rect| vec![rect.x, rect.y, rect.width, rect.height].into()),
-            viewBoxTransform: result.viewBoxTransform.map_or(Value::Null, |t| obj! { x: t.x, y: t.y, scale: t.scale }.into()),
+            viewBoxTransform: result
+                .viewBoxTransform
+                .map_or(Value::Null, |t| obj! { x: t.x, y: t.y, scale: t.scale }.into()),
             named: named.collect::<Vec<_>>()
         };
         let difference = difference(&actual.into(), &case, "");

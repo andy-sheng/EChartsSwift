@@ -52,7 +52,8 @@ impl CompoundPath {
 
 impl Element {
     /// upstream: `CompoundPath.beforeBrush`
-    // TODO: upstream gives the scale to the paths, which only matters with a `segmentIgnoreThreshold`.
+    // (Upstream gives the scale to the paths here, too. It only matters for a `segmentIgnoreThreshold` of theirs, which
+    // nothing sets; the painter applies the one of the compound path itself.)
     pub(crate) fn _compoundBeforeBrush(&self) {
         if let Some(path) = self.asPath() {
             self._updateCompoundDirty(path);

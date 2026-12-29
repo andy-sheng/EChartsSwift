@@ -89,6 +89,11 @@ pub trait ComponentHooks {
     /// upstream: the parameter `el` of `getDataParams`, which only the custom series uses
     fn addDataParamsOfElement(&self, params: &mut Object, el: &El) {}
 
+    /// Get raw value in option
+    fn getRawValue(&self, this: &ComponentModel, dataIndex: usize, dataType: Option<&str>) -> Value {
+        this.baseRawValue(dataIndex, dataType)
+    }
+
     fn getFormattedLabel(&self, this: &ComponentModel, dataIndex: usize, status: &str, opt: DataParamsOpt) -> Value {
         this.baseFormattedLabel(dataIndex, status, opt)
     }

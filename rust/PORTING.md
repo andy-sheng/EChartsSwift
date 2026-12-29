@@ -59,6 +59,10 @@ The real ECharts is the reference. Never write an expected value by hand.
 
 1. Write cases in `Oracle/charts/<name>.js`: the option types that matter, updates with animation, actions, mouse, resize,
    empty and wrong data (`-`, null, NaN). `bar.js`, `pie.js` and `legend.js` show how.
+   A step can also be `['registerMap', name, geoJSONOrSVG]`, `['convert', 'convertToPixel', finder, value]` (its result is
+   recorded with the next frame) and others, see the head of `dump-charts.js`. The maps for the cases are in `Oracle/maps.js`.
+   A callback that gets functions, like the `stream` of a projection, is written twice: a cases file exports a function
+   `({native}) => cases`, and `native(name, callback)` is `tests/common/natives.rs` in the test.
 2. `node Oracle/dump-charts.js <name>` runs them in the pinned upstream and writes `tests/fixtures/charts/<name>.jsonl`:
    every element of every frame, and the events. Keep a file below about 3 MB: small data, few frames.
 3. `ONLY=<name>/ SHOW=20 cargo test -p echarts --test charts` compares. `CASES=file.jsonl` reads another file.

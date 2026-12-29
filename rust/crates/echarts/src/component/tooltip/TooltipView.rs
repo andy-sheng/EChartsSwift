@@ -18,6 +18,7 @@ use crate::component::axisPointer::modelHelper::CoordSysAxesInfoStore;
 use crate::component::axisPointer::{globalListener, viewHelper as axisPointerViewHelper};
 use crate::coord::axisHelper;
 use crate::core::{Api, ExtensionAPI};
+use crate::data::indexToValue;
 use crate::model::mixin::normalizeTooltipFormatResult;
 use crate::model::{ComponentModel, GlobalModel, Model};
 use crate::scale::ScaleTick;
@@ -802,8 +803,8 @@ impl TooltipViewState {
             dispatchAction,
             obj! {
                 type: "showTip",
-                dataIndexInside: dataIndex,
-                dataIndex: data.getRawIndex(dataIndex),
+                dataIndexInside: indexToValue(dataIndex),
+                dataIndex: indexToValue(data.getRawIndex(dataIndex)),
                 seriesIndex: seriesIndex.map_or(Value::Undefined, Value::from),
                 from: self.uid.borrow().clone()
             }

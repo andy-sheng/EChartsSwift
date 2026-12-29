@@ -5,6 +5,7 @@ pub mod brush;
 pub mod calendar;
 pub mod dataZoom;
 pub mod dataset;
+pub mod geo;
 pub mod grid;
 pub mod helper;
 pub mod legend;

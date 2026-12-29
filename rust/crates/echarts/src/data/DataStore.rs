@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use jsvalue::{Str, Value};
+use jsvalue::{Object, Str, Value};
 
 use super::helper::dataProvider::DefaultDataProvider;
 use super::helper::dataValueHelper::{parseDataValue, DataSanitizationFilter};
@@ -15,6 +15,11 @@ use crate::util::types::{DimensionType, SourceFormat};
 
 /// The raw index of an index that is out of range (-1 in upstream)
 pub const INVALID_INDEX: usize = usize::MAX;
+
+/// An index for a callback or an event, where `INVALID_INDEX` is -1
+pub fn indexToValue(index: usize) -> Value {
+    if index == INVALID_INDEX { Value::Num(-1.0) } else { index.into() }
+}
 
 /// Multi dimensional data store
 #[derive(Clone)]
@@ -796,6 +801,14 @@ impl DataStore {
             return self._chunks.borrow().iter().map(|chunk| chunk.borrow().getValue(rawIdx)).collect::<Vec<_>>().into();
         }
         if rawIdx == INVALID_INDEX { Value::Undefined } else { self._provider.getItem(rawIdx) }
+    }
+
+    /// Changes a raw data item in place, if it is one of the option. See `getRawDataItem`.
+    pub fn updateRawDataItem(&self, idx: usize, change: impl FnOnce(&mut Object)) {
+        let rawIdx = self.getRawIndex(idx);
+        if rawIdx != INVALID_INDEX {
+            self._provider.updateItem(rawIdx, change);
+        }
     }
 
     /// Clone shallow. (upstream: `clone`)
