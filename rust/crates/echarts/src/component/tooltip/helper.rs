@@ -8,8 +8,7 @@ pub fn shouldTooltipConfine(tooltipModel: &Model) -> bool {
         confineOption.truthy()
     } else {
         // In richText mode, the outside part can not be visible.
-        // (In html mode it cannot be visible here either, but `auto` is not `richText` for upstream, and with another default the
-        // tooltip would have another place than on the page.)
+        // (In html mode it cannot be visible here either, see `_updatePosition` of `TooltipView`.)
         tooltipModel.get("renderMode").is("richText")
     }
 }

@@ -11,8 +11,8 @@ no DOM, so the core places the HTML itself and paints it in the chart (`componen
 the CSS that tooltips use: texts, blocks, floats, inline blocks, lists, tables, rows of `display: flex`, links and images.
 `tests/tooltipHTML.rs` compares it with Chrome.
 
-- The tooltip ends at the edge of the chart, where a page shows it above its surroundings. `confine` is still false by
-  default.
+- The tooltip stays inside the chart, unless `confine` is `false`. On a page it may leave the chart, because it is above it;
+  here it would be cut off at the edge. If it has to move for that, it has no arrow (`component/tooltip/TooltipView.rs`).
 - A content without any tag is a plain text and keeps its line breaks and spaces. A browser makes one line of it.
 - Only the names of HTML elements are tags. `<unknown>` and `<5` are shown; a browser would swallow them.
 - `{name|text}` has the style `tooltip.textStyle.rich.name` if there is one. Upstream has this only for `richText`.

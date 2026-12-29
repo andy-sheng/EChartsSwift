@@ -48,6 +48,8 @@ pub trait TooltipContent {
     );
     fn setEnterable(&self, enterable: bool);
     fn getSize(&self) -> [f64; 2];
+    /// The arrow would not point at the element any more. Not in upstream, which has no arrow if it confines the tooltip.
+    fn removeArrow(&self) {}
     fn moveTo(&self, x: f64, y: f64);
     fn hideLater(&self, time: f64);
     fn isShow(&self) -> bool;

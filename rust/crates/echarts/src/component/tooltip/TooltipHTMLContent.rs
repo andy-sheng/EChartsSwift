@@ -527,6 +527,13 @@ impl TooltipContent for TooltipHTMLContent {
         self.size.get()
     }
 
+    fn removeArrow(&self) {
+        if self.arrow.take().is_some() {
+            self.isStale.set(true);
+            self._updateLayout();
+        }
+    }
+
     fn moveTo(&self, zrX: f64, zrY: f64) {
         let styleCoord = makeStyleCoord(&self._zr, zrX, zrY);
         self._styleCoord.set(styleCoord);

@@ -79,7 +79,13 @@ fn isPlacedAsInABrowser() {
 
 fn compare(case: &Value) -> Vec<String> {
     let chart = common::chart(case.get("width").to_number(), case.get("height").to_number());
-    chart.setOption(case.get("option").clone(), SetOptionOpts::default());
+    let mut option = case.get("option").clone();
+    let tooltip = option.object_mut().and_then(|option| option.get_mut("tooltip")?.object_mut()).unwrap();
+    if tooltip.at("confine").is_nullish() {
+        // The default of a page. `staysInTheChart` tests that of this core.
+        tooltip.set("confine", false);
+    }
+    chart.setOption(option, SetOptionOpts::default());
     chart.dispatchAction(case.get("action").clone(), DispatchActionOpt::default());
     let el = tooltipOf(&chart);
     let mut differences = Vec::new();
@@ -311,6 +317,36 @@ fn movesAndFadesLikeTheTransitionsOfCSS() {
     assert!(shown.opacity() < 1.0);
     shown.wait(300.0);
     assert_eq!(shown.opacity(), 1.0);
+}
+
+/// The tooltip of a page is above the chart and may leave it. This one is painted in the chart and would be cut off.
+#[test]
+fn staysInTheChart() {
+    let shown = |confine: &str, position: &str, dataIndex: usize| {
+        let shown = Shown::new(&format!(
+            r#"{{"transitionDuration": 0, "formatter": "a rather long text for a tooltip", "position": {position}, "confine": {confine}}}"#
+        ));
+        shown.showTip(dataIndex);
+        let [_, _, width, height] = rectOf(&tooltipOf(&shown.chart).children()[0]);
+        let hasArrow = tooltipOf(&shown.chart).children().iter().any(|el| el.tf().rotation != 0.0);
+        (shown.place(), [600.0 - width, 400.0 - height], hasArrow)
+    };
+    // Above the top
+    let (place, _, _) = shown("false", "[50, -30]", 1);
+    assert_eq!(place, [50.0, -30.0]);
+    let (place, _, _) = shown("null", "[50, -30]", 1);
+    assert_eq!(place, [50.0, 0.0]);
+    // Beyond the right and the bottom
+    let (place, last, _) = shown("null", "[590, 390]", 1);
+    assert_eq!(place, last);
+    // Inside, nothing changes.
+    let (place, _, hasArrow) = shown("null", "\"top\"", 1);
+    assert_eq!((place, hasArrow), (shown("false", "\"top\"", 1).0, true));
+    // An arrow would not point at the bar any more.
+    let (place, _, hasArrow) = shown("false", "\"left\"", 0);
+    assert!(place[0] < 0.0 && hasArrow);
+    let (place, _, hasArrow) = shown("null", "\"left\"", 0);
+    assert!(place[0] == 0.0 && !hasArrow);
 }
 
 #[test]
