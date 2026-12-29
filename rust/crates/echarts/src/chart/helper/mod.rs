@@ -5,6 +5,8 @@ pub mod createSeriesDataSimply;
 pub mod labelHelper;
 pub mod sectorHelper;
 
+#[path = "EffectSymbol.rs"]
+mod effect_symbol;
 #[path = "LargeSymbolDraw.rs"]
 mod large_symbol_draw;
 #[path = "Symbol.rs"]
@@ -12,6 +14,7 @@ mod symbol;
 #[path = "SymbolDraw.rs"]
 mod symbol_draw;
 
+pub use effect_symbol::EffectSymbol;
 pub use large_symbol_draw::LargeSymbolDraw;
 pub use symbol::{FadeOutOpt, Symbol, SymbolOpts};
 pub use symbol_draw::{

@@ -24,7 +24,7 @@ pub fn installAll() {
         // TODO: sankey
         // TODO: boxplot
         // TODO: candlestick
-        // TODO: effectScatter
+        chart::effectScatter::install,
         // TODO: lines
         // TODO: heatmap
         // TODO: pictorialBar
