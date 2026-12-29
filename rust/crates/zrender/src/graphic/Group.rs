@@ -31,11 +31,12 @@ impl Element {
         self.groupChildren()?.borrow().get(idx).cloned()
     }
 
-    /// upstream: `childrenRef()[idx]`, which a text has, too.
+    /// upstream: `childrenRef()[idx]`, which a text and a path that is being combined have, too.
     pub(crate) fn childRefAt(&self, idx: usize) -> Option<El> {
         match &self.kind {
             Kind::Group(children) => children.borrow().get(idx).cloned(),
             Kind::Text(text) => text._children.borrow().get(idx).cloned(),
+            Kind::Path(_) => self._combineMorphingChildren()?.get(idx).cloned(),
             _ => None,
         }
     }

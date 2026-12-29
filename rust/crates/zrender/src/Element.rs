@@ -13,6 +13,7 @@ use crate::graphic::constants::*;
 use crate::graphic::{ImageData, IncrementalData, PathData, TextData};
 use crate::handler::ZRRawEvent;
 use crate::tool::color;
+use crate::tool::morphPath::addToSubPathListToZr;
 use crate::zrender::ZRender;
 use jsvalue::{Object, Str, Value};
 use std::any::Any;
@@ -451,6 +452,10 @@ impl Element {
                 return;
             }
         }
+        if self._hasIdentityTransform() {
+            self.transformable.borrow_mut().transform = None;
+            return;
+        }
         let parentTransform = self.parent().and_then(|p| p.transform());
         self.transformable.borrow_mut().updateTransform(parentTransform.as_ref());
     }
@@ -763,6 +768,7 @@ impl Element {
             "style" => self.style.borrow().clone().into(),
             "textConfig" => self.textConfig.borrow().clone().into(),
             "extra" if self.hasExtra() => self.extra.borrow().clone().into(),
+            "__morphT" => self.getMorphT().into(),
             _ => self.extra.borrow().at(key).clone(),
         }
     }
@@ -794,6 +800,7 @@ impl Element {
             "cursor" => *self.cursor.borrow_mut() = string(value),
             "textConfig" => *self.textConfig.borrow_mut() = value.as_object().cloned(),
             "extra" => self.extra.borrow_mut().extend(value.as_object().unwrap_or(&Object::new())),
+            "__morphT" => self.setMorphT(value.to_number()),
             _ => self.extra.borrow_mut().set(Str::new(key), value),
         }
     }
@@ -1472,6 +1479,11 @@ impl Element {
             // scaled and label Y position lifts a bit so that out of the
             // pointer, then mouse move should be able to trigger "mouseout".
             Kind::Text(text) => text._children.borrow().iter().for_each(|child| child.setZr(Some(zr))),
+            Kind::Path(_) => {
+                if let Some(toSubPathList) = self._combineMorphingChildren() {
+                    addToSubPathListToZr(&toSubPathList, zr);
+                }
+            }
             _ => {}
         }
     }
@@ -1494,6 +1506,11 @@ impl Element {
         match &self.kind {
             Kind::Group(children) => children.borrow().iter().for_each(|child| child.removeSelfFromZr(zr)),
             Kind::Text(text) => text._children.borrow().iter().for_each(|child| child.setZr(None)),
+            Kind::Path(_) => {
+                for toSubPath in self._combineMorphingChildren().iter().flat_map(|children| children.iter()) {
+                    toSubPath.removeSelfFromZr(zr);
+                }
+            }
             _ => {}
         }
     }

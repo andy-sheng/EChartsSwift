@@ -9,8 +9,9 @@ use crate::core::jsMath::max as mathMax;
 use crate::core::{BoundingRect, PathProxy};
 use crate::element::{El, Element, Kind, StateChange};
 use crate::tool::color::lum;
+use crate::tool::morphPath::MorphingPath;
 use jsvalue::{obj, Object, Str, Value};
-use std::cell::{Cell, Ref, RefCell, RefMut};
+use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
 
 /// upstream: `DEFAULT_PATH_STYLE`
 pub fn pathDefaultStyle(key: &str) -> Option<Value> {
@@ -53,9 +54,15 @@ pub struct PathData {
 
     _rectStroke: Cell<Option<BoundingRect>>,
     pub(crate) _decalEl: RefCell<Option<El>>,
+    /// What `morphPath` adds to a path
+    pub(crate) morphing: OnceCell<Box<MorphingPath>>,
 }
 
 impl PathData {
+    pub(crate) fn createPathProxy(&self) {
+        *self.path.borrow_mut() = Some(PathProxy::new());
+    }
+
     /// All members of the shape.
     pub(crate) fn shapeObject(&self) -> Object {
         let shape = self.shape.borrow();
@@ -74,6 +81,16 @@ impl Path {
     pub fn fromShape(shape: Box<dyn Shape>) -> El {
         let type_ = shape.type_name();
         let stroked = shape.strokedByDefault();
+        let el = Path::ofType(type_, shape);
+        if stroked {
+            // upstream: `getDefaultStyle`
+            *el.style.borrow_mut() = obj! { stroke: "#000", fill: Value::Null };
+        }
+        el
+    }
+
+    /// A path that is not of the class that its shape belongs to
+    pub(crate) fn ofType(type_: &'static str, shape: Box<dyn Shape>) -> El {
         let data = PathData {
             shape: RefCell::new(shape),
             path: RefCell::new(None),
@@ -83,13 +100,9 @@ impl Path {
             autoBatch: Cell::new(false),
             _rectStroke: Cell::new(None),
             _decalEl: RefCell::new(None),
+            morphing: OnceCell::new(),
         };
-        let el = Element::create(type_, Kind::Path(data), REDRAW_BIT | STYLE_CHANGED_BIT | SHAPE_CHANGED_BIT);
-        if stroked {
-            // upstream: `getDefaultStyle`
-            *el.style.borrow_mut() = obj! { stroke: "#000", fill: Value::Null };
-        }
-        el
+        Element::create(type_, Kind::Path(data), REDRAW_BIT | STYLE_CHANGED_BIT | SHAPE_CHANGED_BIT)
     }
 }
 
@@ -130,13 +143,14 @@ impl Element {
             path._decalEl.borrow_mut().take();
             return;
         }
-        let decalEl = path._decalEl.borrow().clone().unwrap_or_else(|| Path::fromShape(path.shape.borrow().clone()));
+        let decalEl = path._decalEl.borrow().clone().unwrap_or_else(|| Path::ofType("path", path.shape.borrow().clone()));
         *path._decalEl.borrow_mut() = Some(decalEl.clone());
 
         // upstream: the `buildPath` of the decal calls that of this element.
         if let (true, Some(decalPath)) = (decalEl.shapeChanged(), decalEl.asPath()) {
             *decalPath.shape.borrow_mut() = path.shape.borrow().clone();
             decalPath.subPixelOptimize.set(path.subPixelOptimize.get());
+            decalEl._copyMorphBuildPath(self);
         }
 
         decalEl.silent.set(true);
@@ -200,6 +214,9 @@ impl Element {
     }
 
     pub fn buildPath(&self, ctx: &mut PathProxy) {
+        if self._morphBuildPath(ctx) {
+            return;
+        }
         if let Some(path) = self.asPath() {
             let options = BuildOptions {
                 subPixelOptimize: path.subPixelOptimize.get(),

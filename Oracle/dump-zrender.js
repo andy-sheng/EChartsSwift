@@ -262,7 +262,14 @@ function withOwnPoints(owner, method, shapeOf) {
 withOwnPoints(inside('Path'), '_innerSaveToNormal', el => el._normalState.shape);
 withOwnPoints(inside('Path'), '_applyStateObj', el => el.shape);
 
-function runScene(ops) {
+/** The path of an element, as it is painted */
+function pathData(el) {
+    const proxy = el.getUpdatedPathProxy();
+    return Array.from(proxy.data.slice(0, proxy.len()), value => Math.round(value * 1e8) / 1e8);
+}
+
+/** `withPaths`: also what is in the path of an element, while the shape does not say it */
+function runScene(ops, withPaths) {
     const zrender = {
         group: inside('Group'), rect: inside('Rect'), circle: inside('Circle'), polyline: inside('Polyline'),
         polygon: inside('Polygon'), sector: inside('Sector'), line: inside('Line'), text: inside('ZRText'),
@@ -286,9 +293,26 @@ function runScene(ops) {
     const animation = (cfg, id) => Object.assign({
         done: () => log.push(`${id} done`), aborted: () => log.push(`${id} aborted`)
     }, cfg);
+    // `each` is the delay of the next path, `clone` how the paths are divided, and `style` that the styles are animated, too.
+    const morphing = (morph, {each, clone, style, ...cfg}, id) => {
+        const opts = animation(cfg, id);
+        if (each) {
+            opts.individualDelay = (index, count) => (count - index) * each;
+        }
+        if (clone) {
+            opts.dividePath = ({path, count}) => Array.from({length: count}, () => inside('clonePath')(path));
+        }
+        const {fromIndividuals, toIndividuals, count} = morph(opts);
+        const list = els => els.map(el => names.get(el) || '-');
+        log.push(`${id} ${count} ${list(fromIndividuals)} ${list(toIndividuals)}`);
+        if (style) {
+            toIndividuals.forEach((to, index) => to.animateFrom({style: fromIndividuals[index].style}, cfg));
+        }
+    };
     const run = {
         new(id, type, props) {
-            els[id] = new zrender[type](structuredClone(props));
+            els[id] = type === 'path' ? inside('createFromString')(props.d, structuredClone(props))
+                : new zrender[type](structuredClone(props));
             names.set(els[id], id);
             listen(els[id], id);
         },
@@ -314,6 +338,11 @@ function runScene(ops) {
         animateTo: (id, target, cfg) => els[id].animateTo(structuredClone(target), animation(cfg, id)),
         animateFrom: (id, target, cfg) => els[id].animateFrom(structuredClone(target), animation(cfg, id)),
         stopAnimation: (id, forward) => els[id].stopAnimation(null, forward),
+        morph: (from, to, cfg) => inside('morphPath')(els[from], els[to], animation(cfg, to)),
+        combine: (from, to, cfg) =>
+            morphing(opts => inside('combineMorph')(from.map(id => els[id]), els[to], opts), cfg, to),
+        separate: (from, to, cfg) =>
+            morphing(opts => inside('separateMorph')(els[from], to.map(id => els[id]), opts), cfg, from),
         background: color => zr.setBackgroundColor(color),
         mouse: (name, x, y) => zr.handler.dispatch(name, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}})
     };
@@ -339,6 +368,7 @@ function runScene(ops) {
             }
             const shape = el.shape && Object.fromEntries(Object.entries(el.shape).filter(([k, v]) => v != null));
             return {
+                ...(withPaths && {path: pathData(el)}),
                 name: names.get(el) || '', type: el.type, painted, z: [el.zlevel, el.z, el.z2],
                 transform: el.transform && Array.from(el.transform), style, shape,
                 rect: rectArray(el.getBoundingRect()), paintRect: rectArray(paintRect), clips: (el.__clipPaths || []).length
@@ -503,11 +533,146 @@ function scenes() {
     return results.filter(Boolean);
 }
 
+/**
+ * Whether a result stays the same when the last bit of a trigonometric function is another one, as it is on another
+ * processor. When a curve can start at several points that are equally near, or an area is almost zero, this bit decides
+ * how a path is morphed.
+ */
+function isStable(result, compute) {
+    const names = ['sin', 'cos', 'tan', 'atan2'];
+    const original = names.map(name => Math[name]);
+    const same = (a, b) => typeof a === 'number' && typeof b === 'number'
+        ? Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)) || Object.is(a, b)
+        // (The rect to paint has whole numbers.)
+        : a && b && typeof a === 'object' ? Object.keys({...a, ...b}).every(key => key === 'paintRect' || same(a[key], b[key]))
+        : a === b;
+    try {
+        return [() => 1, () => -1, ...Array(6).fill(() => random(-1, 1))].every(sign => {
+            names.forEach((name, i) => {
+                Math[name] = (...args) => {
+                    const value = original[i](...args);
+                    return Math.abs(value) === 1 ? value : value * (1 + Math.sign(sign()) * 2 ** -52);
+                };
+            });
+            return same(result, compute());
+        });
+    }
+    finally {
+        names.forEach((name, i) => {
+            Math[name] = original[i];
+        });
+    }
+}
+
+/** Paths that become other paths, in random order: one to one, many to one, one to many, and again while they still move */
+function morphScenes() {
+    const pick = list => list[Math.floor(random(0, list.length - 1e-6))];
+    const round = (min, max) => Math.round(random(min, max));
+    const maybe = (probability, value) => (random(0, 1) < probability ? value() : {});
+    const shapes = {
+        rect: () => ({x: round(0, 200), y: round(0, 200), width: round(-20, 99), height: round(1, 99), ...maybe(0.2, () => ({r: 5}))}),
+        circle: () => ({cx: round(0, 200), cy: round(0, 200), r: round(1, 50)}),
+        sector: () => ({cx: round(0, 200), cy: round(0, 200), r0: round(0, 20), r: round(30, 60), startAngle: round(-3, 0),
+            endAngle: round(1, 3), clockwise: random(0, 1) < 0.8}),
+        polygon: () => ({points: Array.from({length: round(3, 6)}, () => [round(0, 200), round(0, 200)]), ...maybe(0.2, () => ({smooth: 0.5}))}),
+        polyline: () => ({points: Array.from({length: round(2, 5)}, () => [round(0, 200), round(0, 200)])}),
+        line: () => ({x1: round(0, 200), y1: round(0, 200), x2: round(0, 200), y2: round(0, 200)})
+    };
+    const strings = [
+        'M0 0H50V30H0ZM60 0h20v40h-20zM10 60l30 10l-20 20z', 'M10 10C20 20 40 20 50 10Q70 40 50 60T10 90z', 'M0 0A30 20 0 1 1 40 40L10 60',
+        'M0,0L100,0L100,100L0,100ZM20,20L20,80L80,80L80,20Z', 'M0 0', 'M0 0L10 0M20 0L30 0'
+    ];
+    const add = (ops, id, parent) => {
+        const type = pick([...Object.keys(shapes), 'rect', 'path']);
+        const props = {
+            z: round(0, 3), z2: round(0, 3),
+            style: {fill: pick(['red', '#00f', 'none', 'rgba(0,255,0,0.5)']), ...maybe(0.5, () => ({stroke: '#123', lineWidth: round(1, 5)})),
+                ...maybe(0.3, () => ({opacity: 0.6})), ...maybe(0.1, () => ({decal: '#111'}))},
+            ...maybe(0.4, () => ({x: round(0, 99), y: round(0, 99)})), ...maybe(0.2, () => ({rotation: round(-3, 3), scaleX: round(1, 3)})),
+            ...(type === 'path' ? {d: pick(strings)} : {shape: shapes[type]()})
+        };
+        ops.push(['new', id, type, props], ['add', parent, id]);
+    };
+    const cfg = () => ({
+        duration: round(50, 200), ...maybe(0.3, () => ({delay: round(0, 60)})), ...maybe(0.5, () => ({easing: 'cubicOut'})),
+        ...maybe(0.6, () => ({setToFinal: true}))
+    });
+    const many = () => ({...cfg(), ...maybe(0.4, () => ({each: round(5, 30)})), ...maybe(0.3, () => ({clone: true})), ...maybe(0.5, () => ({style: true}))});
+    const scenes = [];
+    for (let i = 0; i < (process.env.SCENES || 320); i++) {
+        const ops = [['new', 'g', 'group', {x: round(0, 30), ...maybe(0.5, () => ({rotation: 0.2, scaleY: 1.5}))}], ['add', null, 'g']];
+        let count = 0;
+        let present = [];
+        const create = number => Array.from({length: number}, () => {
+            add(ops, 'p' + count, random(0, 1) < 0.5 ? 'g' : null);
+            return 'p' + count++;
+        });
+        present = create(round(1, 4));
+        ops.push(['frame', 0]);
+        for (let step = 0; step < 3; step++) {
+            const old = present;
+            const single = random(0, 1) < 0.5 || old.length === 1;
+            // Together with some that keep their place, which are left or reached for the second time
+            present = create(single ? round(2, 5) : 1);
+            if (old.length === 1 && random(0, 1) < 0.4) {
+                present.length = 1;
+                ops.push(['morph', old[0], present[0], cfg()]);
+            }
+            else if (single) {
+                const from = pick(old);
+                ops.push(['separate', from, present, many()]);
+            }
+            else {
+                ops.push(['combine', old, present[0], many()]);
+            }
+            old.forEach(id => ops.push(['remove', ops.find(op => op[0] === 'add' && op[2] === id)[1], id]));
+            const id = pick(present);
+            if (random(0, 1) < 0.2) {
+                ops.push(pick([
+                    () => ['attr', id, {style: {fill: 'yellow'}, x: 5}], () => ['stopAnimation', id, true], () => ['stopAnimation', id, false],
+                    () => ['animateTo', id, {x: 50, style: {lineWidth: 9}}, cfg()], () => ['clipPath', id, old[0]]
+                ])());
+            }
+            ops.push(['frame', 0], ['mouse', 'mousemove', round(0, 200), round(0, 200)], ['frame', round(10, 90)]);
+            random(0, 1) < 0.4 && ops.push(['frame', 300]);
+        }
+        ops.push(['frame', 60], ['frame', 500]);
+        scenes.push(ops);
+    }
+    let failed = 0;
+    let unstable = 0;
+    const results = scenes.map(ops => {
+        try {
+            const result = runScene(ops, true);
+            if (isStable(result, () => runScene(ops, true))) {
+                return result;
+            }
+            unstable++;
+            return null;
+        }
+        catch (error) {
+            // Upstream cannot divide a path without an area, for example.
+            failed++;
+            return process.env.ERRORS ? console.log(error.message, JSON.stringify(ops)) : null;
+        }
+    });
+    console.log(`${results.length} scenes with morphing, ${failed} of them fail in upstream, ${unstable} depend on the processor`);
+    return results.filter(Boolean);
+}
+
+/** In double precision, unlike upstream */
+function inDoubles(compute) {
+    const PathProxy = inside('PathProxy');
+    const {toStatic} = PathProxy.prototype;
+    PathProxy.prototype.toStatic = function () {};
+    const result = compute();
+    PathProxy.prototype.toStatic = toStatic;
+    return result;
+}
+
 /** Path strings, transformed paths, oriented rects and the less common shapes. */
 function geometry() {
-    // In double precision, unlike upstream.
     const PathProxy = inside('PathProxy');
-    PathProxy.prototype.toStatic = function () {};
     const n = (min, max) => Math.round(random(min, max) * 100) / 100;
     const list = (length, min, max) => Array.from({length}, () => n(min, max));
     const matrix = () => {
@@ -570,6 +735,57 @@ function geometry() {
         return [el.type, shape, Array.from(proxy.data.slice(0, proxy.len()))];
     });
     return {paths, rects, shapes};
+}
+
+/** Paths as curves and polygons, and the parts into which a shape is divided. The scenes with morphing have the rest. */
+function morph() {
+    const n = (min, max) => Math.round(random(min, max) * 100) / 100;
+    const counts = {m: 2, l: 2, c: 6, q: 4, a: 7, z: 0};
+    const curves = Array.from({length: 60}, (_, i) => {
+        let string = i % 7 ? 'M' + [n(-50, 50), n(-50, 50)] : '';
+        for (let k = 0; k < 5; k++) {
+            const name = 'mlcqaz'[Math.floor(random(0, 6))];
+            let numbers = Array.from({length: counts[name]}, () => n(-50, 50));
+            if (name === 'a') {
+                numbers = numbers.map((v, i) => i < 2 ? Math.abs(v) + 1 : i === 3 || i === 4 ? +(v > 0) : v);
+            }
+            string += name + numbers.join(',');
+        }
+        // (upstream cannot close a path that has not begun.)
+        string = string.replace(/^z+/, '');
+        const proxy = inside('createPathProxyFromString')(string);
+        const scale = pick([1, 0.3, 4]);
+        return [string, inside('pathToBezierCurves')(proxy), scale, inside('pathToPolygons')(proxy, scale)];
+    });
+    function pick(list) {
+        return list[Math.floor(random(0, list.length - 1e-6))];
+    }
+    const shapes = [
+        ['rect', {x: 1, y: 2, width: 100, height: 30}], ['rect', {x: 1, y: 2, width: -10, height: 90, r: 4}], ['rect', {x: 1, y: 2, width: 0, height: 9}],
+        ['rect', {x: 1, y: 2, width: 0, height: 0}], ['sector', {cx: 5, cy: 6, r0: 10, r: 50, startAngle: 1, endAngle: 6, clockwise: true}],
+        ['sector', {cx: 5, cy: 6, r0: 0, r: 50, startAngle: 3, endAngle: 2.5, clockwise: false, cornerRadius: 5}],
+        ['circle', {cx: 5, cy: 6, r: 50}], ['polygon', {points: [[0, 0], [100, 10], [80, 60], [-10, 90], [30, 40]]}],
+        ['polygon', {points: [[0, 0], [10, 90]]}], ['polyline', {points: [[0, 0], [50, 0], [50, 50]]}], ['line', {x1: 1, y1: 2, x2: 30, y2: 5}],
+        ['ellipse', {cx: 5, cy: 6, rx: 40, ry: 20}],
+        ['path', 'M0 0H50V30H0ZM60 0h20v40h-20zM10 60l30 10l-20 20z'], ['path', 'M0 0h10v10h-10zM20 0h20v20zM50 0L60 0'], ['path', '']
+    ];
+    const classes = {rect: 'Rect', sector: 'Sector', circle: 'Circle', polygon: 'Polygon', polyline: 'Polyline', line: 'Line', ellipse: 'Ellipse'};
+    const divided = [];
+    for (const [type, shape] of shapes) {
+        for (const count of [1, 2, 3, 5, 12]) {
+            const props = {style: {fill: 'red', stroke: 'blue'}, z: 1, z2: 2, zlevel: 3, x: 50, scaleX: 2, scaleY: 3};
+            const el = type === 'path' ? inside('createFromString')(shape, props) : new (inside(classes[type]))({shape, ...props});
+            try {
+                const parts = inside('split')(el, count).map(part =>
+                    [part.type, part.shape, part.style.fill, part.style.stroke, part.z, part.z2, part.zlevel, part.x, pathData(part)]);
+                divided.push([type, shape, count, parts]);
+            }
+            catch (error) {
+                // Divided until the stack is full, or without points
+            }
+        }
+    }
+    return {curves, divided};
 }
 
 // ---------------------------------------------------------------------------
@@ -688,6 +904,8 @@ function svg() {
 fs.writeFileSync(path.join(OUT, 'scenes.json'), plain(scenes()).map(s => JSON.stringify(s)).join('\n') + '\n');
 write('core', {easing: easing(), color: color(), transform: transform(), animator: animator()});
 write('svg', svg());
-write('geometry', geometry());
+write('geometry', inDoubles(geometry));
+fs.writeFileSync(path.join(OUT, 'morphScenes.json'), plain(morphScenes()).map(s => JSON.stringify(s)).join('\n') + '\n');
+fs.writeFileSync(path.join(OUT, 'morph.json'), JSON.stringify(plain(inDoubles(morph))) + '\n');
 // A scene that has failed can have left a timer.
 process.exit();

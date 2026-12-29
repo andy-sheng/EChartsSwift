@@ -11,6 +11,8 @@ use zrender::graphic::shape::{self, Points, PolygonShape, PolylineShape};
 use zrender::graphic::{Group, Path, TSpan, ZRImage, ZRText};
 use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
+use zrender::tool::morphPath::{combineMorph, morphPath, separateMorph, CombineConfig, MorphIndividuals};
+use zrender::tool::path::{clonePath, createFromString};
 use zrender::{El, ElementAnimateConfig, ElementEvent, PainterBase, ZRender, ZRenderInitOpt};
 
 type Painted = Rc<RefCell<Vec<(El, bool, BoundingRect)>>>;
@@ -88,6 +90,7 @@ fn create(type_name: &str, props: &Object) -> El {
         "text" => ZRText::new(Object::new()),
         "image" => ZRImage::new(Object::new()),
         "tspan" => TSpan::new(Object::new()),
+        "path" => createFromString(props.at("d").as_str().unwrap()),
         _ => Path::fromShape(shape::create(type_name).unwrap()),
     };
     el.attr(props);
@@ -125,6 +128,35 @@ impl Scene {
             ..Default::default()
         }
     }
+
+    /// The options of `combineMorph` and `separateMorph`
+    fn morphing(&self, cfg: &Value, id: &str) -> CombineConfig {
+        let mut opts = CombineConfig { animation: self.animation(cfg, id), ..Default::default() };
+        if let Some(each) = cfg.get("each").as_f64() {
+            opts.individualDelay = Some(Rc::new(move |index, count, _, _| (count - index) as f64 * each));
+        }
+        if cfg.get("clone").truthy() {
+            opts.dividePath = Some(Rc::new(|params| (0..params.count).map(|_| clonePath(params.path, false)).collect()));
+        }
+        opts
+    }
+
+    fn morphed(&self, individuals: MorphIndividuals, cfg: &Value, id: &str) {
+        let names = |els: &[El]| {
+            let name = |el: &El| el.extra.borrow().at("id").as_str().unwrap_or("-").to_string();
+            els.iter().map(name).collect::<Vec<_>>().join(",")
+        };
+        let MorphIndividuals { fromIndividuals, toIndividuals, count } = individuals;
+        self.log.borrow_mut().push(format!("{id} {count} {} {}", names(&fromIndividuals), names(&toIndividuals)));
+        if cfg.get("style").truthy() {
+            let cfg = ElementAnimateConfig { done: None, aborted: None, ..self.animation(cfg, id) };
+            for (from, to) in fromIndividuals.iter().zip(&toIndividuals) {
+                let mut target = Object::new();
+                target.set("style", from.style().clone());
+                to.animateFrom(&target, &cfg, None);
+            }
+        }
+    }
 }
 
 const STYLE_KEYS: [&str; 23] = [
@@ -153,6 +185,9 @@ fn compare(painted: &(El, bool, BoundingRect), expected: &Value) -> Result<(), S
     for key in STYLE_KEYS {
         let expected = expected.get("style").as_object().unwrap().get(key).cloned();
         check(key, el.styleValue(key), &expected.unwrap_or_else(|| default.styleValue(key)))?;
+    }
+    if !expected.get("path").is_nullish() {
+        check("path", numbers(el.getUpdatedPathProxy().data.iter().copied()), expected.get("path"))?;
     }
     if let Some(shape) = expected.get("shape").as_object() {
         for (key, value) in shape.iter() {
@@ -221,6 +256,18 @@ fn run(scene: &Value) -> Result<(), String> {
             "stopAnimation" => {
                 el().stopAnimation(None, flag(2));
             }
+            "morph" => morphPath(&el(), &s.els[&*string(2)], &s.animation(op.at(3), &string(2))),
+            "combine" => {
+                let from: Vec<El> =
+                    op.at(1).as_array().unwrap().iter().map(|id| s.els[id.as_str().unwrap()].clone()).collect();
+                let (id, cfg) = (string(2), op.at(3));
+                s.morphed(combineMorph(&from, &s.els[&*id], &s.morphing(cfg, &id)), cfg, &id);
+            }
+            "separate" => {
+                let to = op.at(2).as_array().unwrap().iter().map(|id| s.els[id.as_str().unwrap()].clone()).collect();
+                let cfg = op.at(3);
+                s.morphed(separateMorph(&el(), to, &s.morphing(cfg, &id)), cfg, &id);
+            }
             "background" => zr.setBackgroundColor(op.at(1).clone()),
             "mouse" => {
                 let name = ["mousemove", "mousedown", "mouseup", "click", "mouseout"].into_iter().find(|n| id == *n);
@@ -271,13 +318,10 @@ fn run(scene: &Value) -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn scenes() {
-    // Used by the shapes of the scenes
-    let _: (Option<Points>, Option<Points>) = (PolygonShape::default().points, PolylineShape::default().points);
-    // `SCENES` is the output of a run with other scenes, for example `SCENES=3000 OUT=/tmp node Oracle/dump-zrender.js`.
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scenes.json");
-    let text = std::fs::read_to_string(std::env::var("SCENES").unwrap_or(path.into())).unwrap();
+/// `variable` can name the output of a run with other scenes, for example `SCENES=3000 OUT=/tmp node Oracle/dump-zrender.js`.
+fn runScenes(file: &str, variable: &str) {
+    let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(std::env::var(variable).unwrap_or(path)).unwrap();
     let mut errors: Vec<_> = text
         .lines()
         .enumerate()
@@ -289,5 +333,18 @@ fn scenes() {
     if std::env::var("KINDS").is_ok() {
         errors.iter().for_each(|error| println!("KIND {}", error.lines().last().unwrap()));
     }
-    assert!(errors.is_empty(), "{} scenes differ\n\n{}", errors.len(), errors[..errors.len().min(std::env::var("SHOW").map_or(3, |n| n.parse().unwrap()))].join("\n\n"));
+    let show = std::env::var("SHOW").map_or(3, |n| n.parse().unwrap());
+    assert!(errors.is_empty(), "{} scenes differ\n\n{}", errors.len(), errors[..errors.len().min(show)].join("\n\n"));
+}
+
+#[test]
+fn scenes() {
+    // Used by the shapes of the scenes
+    let _: (Option<Points>, Option<Points>) = (PolygonShape::default().points, PolylineShape::default().points);
+    runScenes("scenes.json", "SCENES");
+}
+
+#[test]
+fn morphScenes() {
+    runScenes("morphScenes.json", "MORPH_SCENES");
 }

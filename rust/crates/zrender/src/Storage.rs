@@ -2,6 +2,7 @@
 
 use crate::element::{El, Element, Kind};
 use crate::graphic::constants::REDRAW_BIT;
+use crate::tool::morphPath::isCombineMorphing;
 use std::cell::{Cell, Ref, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -113,8 +114,7 @@ fn _updateAndAddDisplayable(displayList: &mut Vec<El>, el: &El, parentClipPaths:
     }
 
     // ZRText and Group and combining morphing Path may use children
-    // TODO: combining morphing Path
-    if matches!(el.kind, Kind::Group(_) | Kind::Text(_)) {
+    if matches!(el.kind, Kind::Group(_) | Kind::Text(_)) || isCombineMorphing(el) {
         let mut i = 0;
         while let Some(child) = el.childRefAt(i) {
             // Force to mark as dirty if group is dirty

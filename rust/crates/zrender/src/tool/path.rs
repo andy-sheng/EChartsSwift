@@ -331,10 +331,9 @@ pub fn mergePath(pathEls: &[El]) -> El {
 /// The option `bakeTransform` is not here. Nothing uses it, and upstream throws with it, because the new path has no
 /// `PathProxy` yet that could be transformed.
 pub fn clonePath(sourcePath: &Element, toLocal: bool) -> El {
-    let path = match sourcePath.asPath() {
-        Some(source) => Path::fromShape(source.shape.borrow().clone()),
-        None => Path::new(SVGPathShape { pathProxy: PathProxy::new(), props: Object::new() }),
-    };
+    let shape = sourcePath.cloneShape();
+    let path =
+        Path::ofType("path", shape.unwrap_or_else(|| Box::new(SVGPathShape { pathProxy: PathProxy::new(), props: Object::new() })));
     path.setStyle(&sourcePath.style.borrow());
 
     // TODO Copy getLocalTransform, updateTransform since they can be changed.
@@ -345,6 +344,9 @@ pub fn clonePath(sourcePath: &Element, toLocal: bool) -> El {
     } else {
         path.tfMut().copyTransform(&sourcePath.tf());
     }
+
+    // These methods may be overridden
+    path._copyMorphBuildPath(sourcePath);
 
     path.z.set(sourcePath.z.get());
     path.z2.set(sourcePath.z2.get());
