@@ -1,7 +1,7 @@
 // Ported from echarts/src/model/Series.ts — keep in sync with upstream
 //! A series is a `ComponentModel`, whose members that only series have are in `SeriesState`.
 //!
-//! TODO: `appendData`, `indicesOfNearest`, `formatTooltip`, `getLinkedData` (`dataType`), and the tasks of
+//! TODO: `appendData`, `getLinkedData` (`dataType`), and the tasks of
 //! progressive rendering: `getData` always returns the data as the last stage has left it.
 
 use std::cell::{Cell, RefCell};
@@ -16,6 +16,7 @@ use crate::data::helper::sourceManager::SourceManager;
 use crate::data::{SeriesData, Source};
 use crate::util::layout::mergeLayoutParam;
 use crate::util::model::{defaultEmphasis, isNameSpecified};
+use crate::util::types::DimensionLoose;
 use crate::visual::LegendVisualProvider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -230,6 +231,58 @@ impl ComponentModel {
 
     pub fn superGetBaseAxis(&self) -> Option<Rc<Axis>> {
         self.coordinateSystem()?.getBaseAxis()
+    }
+
+    /// Retrieve the index of nearest value in the view coordinate.
+    /// Data position is compared with each axis's dataToCoord.
+    ///
+    /// @param axisDim axis dimension
+    /// @param dim data dimension
+    /// @param value
+    /// @param maxDistance `INFINITY` by default: The maximum distance in view coordinate space
+    /// @return If and only if multiple indices has
+    ///         the same value, they are put to the result.
+    pub fn indicesOfNearest(&self, axisDim: &str, dim: impl Into<DimensionLoose>, value: f64, maxDistance: Option<f64>) -> Vec<usize> {
+        let data = self.getData();
+        let coordSys = self.coordinateSystem();
+        let Some(axis) = coordSys.and_then(|coordSys| coordSys.getAxis(axisDim)) else {
+            return Vec::new();
+        };
+        let targetCoord = axis.dataToCoord(value, false);
+
+        let maxDistance = maxDistance.unwrap_or(f64::INFINITY);
+
+        let mut nearestIndices: Vec<usize> = Vec::new();
+        let mut minDist = f64::INFINITY;
+        let mut minDiff = -1.0;
+
+        // Performance-sensitive on large data (triggered by `tooltip`/`axisPointer` frequently).
+        let Some(dimIdx) = data.getDimensionIndex(dim) else { return Vec::new() };
+        let store = data.getStore();
+        for idx in 0..store.count() {
+            let dimValue = store.get(dimIdx, idx);
+            let dataCoord = axis.dataToCoord(dimValue, false);
+            let diff = targetCoord - dataCoord;
+            let dist = diff.abs();
+            if dist <= maxDistance {
+                // When the `value` is at the middle of `this.get(dim, i)` and `this.get(dim, i+1)`,
+                // we'd better not push both of them to `nearestIndices`, otherwise it is easy to
+                // get more than one item in `nearestIndices` (more specifically, in `tooltip`).
+                // So we choose the one that `diff >= 0` in this case.
+                // But if `this.get(dim, i)` and `this.get(dim, j)` get the same value, both of them
+                // should be push to `nearestIndices`.
+                if dist < minDist || (dist == minDist && diff >= 0.0 && minDiff < 0.0) {
+                    minDist = dist;
+                    minDiff = diff;
+                    nearestIndices.clear();
+                }
+                if diff == minDiff {
+                    nearestIndices.push(idx);
+                }
+            }
+        }
+
+        nearestIndices
     }
 
     pub(super) fn seriesIsAnimationEnabled(&self) -> bool {

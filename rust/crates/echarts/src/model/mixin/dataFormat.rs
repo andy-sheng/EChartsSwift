@@ -1,5 +1,4 @@
 // Ported from echarts/src/model/mixin/dataFormat.ts — keep in sync with upstream
-// TODO: `normalizeTooltipFormatResult`
 
 use jsvalue::{obj, Object, Str, Value};
 
@@ -122,6 +121,30 @@ impl ComponentModel {
     /// Get raw value in option
     pub fn getRawValue(&self, idx: usize, dataType: Option<&str>) -> Value {
         retrieveRawValue(&self.getDataOf(dataType), idx, DimensionLoose::None)
+    }
+}
+
+/// What `formatTooltip` returns: a markup fragment, or a string for legacy formatters.
+///
+/// upstream: `TooltipFormatResult`
+pub enum TooltipFormatResult {
+    None,
+    Text(Str),
+    Fragment(crate::component::tooltip::TooltipMarkupFragment),
+}
+
+pub struct NormalizedTooltipFormatResult {
+    // If `frag` exists, `text` should be ignored.
+    pub frag: Option<crate::component::tooltip::TooltipMarkupFragment>,
+    // Can be `None`, means no tooltip.
+    pub text: Option<Str>,
+}
+
+pub fn normalizeTooltipFormatResult(result: TooltipFormatResult) -> NormalizedTooltipFormatResult {
+    match result {
+        TooltipFormatResult::Fragment(frag) => NormalizedTooltipFormatResult { frag: Some(frag), text: None },
+        TooltipFormatResult::Text(text) => NormalizedTooltipFormatResult { frag: None, text: Some(text) },
+        TooltipFormatResult::None => NormalizedTooltipFormatResult { frag: None, text: None },
     }
 }
 

@@ -42,6 +42,9 @@ impl ViewHooks for GridView {
 }
 
 pub fn install() {
+    // upstream: `grid/install.ts` installs the axis pointer along with this `installSimple.ts`
+    crate::extension::install(&[crate::component::axisPointer::install]);
+
     registerComponentView("grid", || Box::new(GridView));
     registerClass(ComponentClass {
         type_: "grid".into(),

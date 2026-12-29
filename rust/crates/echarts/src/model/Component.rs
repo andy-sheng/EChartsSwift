@@ -137,6 +137,33 @@ pub trait ComponentHooks {
         None
     }
 
+    /// Default tooltip formatter
+    ///
+    /// @param dataIndex
+    /// @param multipleSeries
+    /// @param dataType
+    fn formatTooltip(
+        &self,
+        this: &Rc<ComponentModel>,
+        dataIndex: usize,
+        multipleSeries: bool,
+        dataType: Option<&str>,
+    ) -> super::mixin::TooltipFormatResult {
+        use crate::component::tooltip::{defaultSeriesFormatTooltip, TooltipMarkupFragment};
+        super::mixin::TooltipFormatResult::Fragment(TooltipMarkupFragment::Section(defaultSeriesFormatTooltip(
+            this,
+            dataIndex,
+            multipleSeries,
+        )))
+    }
+
+    /// Where the tooltip of a data item is shown. `None` if the series does not have this method.
+    ///
+    /// upstream: `SeriesModel['getTooltipPosition']`, which only some series have (map, radar, …)
+    fn getTooltipPosition(&self, this: &ComponentModel, dataIndex: usize) -> Option<Vec<f64>> {
+        None
+    }
+
     /// Get legend icon symbol according to each series type
     fn getLegendIcon(&self, this: &ComponentModel, opt: &crate::component::legend::LegendIconParams) -> Option<zrender::El> {
         None
@@ -287,6 +314,19 @@ impl ComponentModel {
 
     pub fn getFormattedLabel(&self, dataIndex: usize, status: &str, opt: DataParamsOpt) -> Value {
         self.hooks.getFormattedLabel(self, dataIndex, status, opt)
+    }
+
+    pub fn formatTooltip(
+        self: &Rc<Self>,
+        dataIndex: usize,
+        multipleSeries: bool,
+        dataType: Option<&str>,
+    ) -> super::mixin::TooltipFormatResult {
+        self.hooks.formatTooltip(self, dataIndex, multipleSeries, dataType)
+    }
+
+    pub fn getTooltipPosition(&self, dataIndex: usize) -> Option<Vec<f64>> {
+        self.hooks.getTooltipPosition(self, dataIndex)
     }
 
     pub fn isAnimationEnabled(&self) -> bool {

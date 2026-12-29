@@ -12,6 +12,7 @@ pub mod number;
 pub mod shape;
 pub mod states;
 pub mod symbol;
+pub mod throttle;
 pub mod time;
 pub mod types;
 pub mod vendor;

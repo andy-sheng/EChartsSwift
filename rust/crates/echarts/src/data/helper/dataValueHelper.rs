@@ -66,3 +66,66 @@ impl DataSanitizationFilter {
 }
 
 // --------- END: Data store sanitization filters ---------
+
+pub struct SortOrderComparator {
+    _incomparable: f64,
+    _resultLT: f64,
+}
+
+impl SortOrderComparator {
+    /// @param order by default: 'asc'
+    /// @param incomparable by default: Always on the tail.
+    ///        That is, if 'asc' => 'max', if 'desc' => 'min'
+    ///        See the definition of "incomparable" in \[SORT_COMPARISON_RULE].
+    pub fn new(order: &str, incomparable: Option<&str>) -> SortOrderComparator {
+        let isDesc = order == "desc";
+        let incomparable = incomparable.unwrap_or(if isDesc { "min" } else { "max" });
+        SortOrderComparator {
+            _resultLT: if isDesc { 1.0 } else { -1.0 },
+            _incomparable: if incomparable == "min" { -f64::INFINITY } else { f64::INFINITY },
+        }
+    }
+
+    // See [SORT_COMPARISON_RULE].
+    // Performance sensitive.
+    pub fn evaluate(&self, lval: &Value, rval: &Value) -> std::cmp::Ordering {
+        let mut lvalFloat = crate::util::number::numericToNumber(lval);
+        let mut rvalFloat = crate::util::number::numericToNumber(rval);
+        let lvalNotNumeric = lvalFloat.is_nan();
+        let rvalNotNumeric = rvalFloat.is_nan();
+        if lvalNotNumeric {
+            lvalFloat = self._incomparable;
+        }
+        if rvalNotNumeric {
+            rvalFloat = self._incomparable;
+        }
+        if lvalNotNumeric && rvalNotNumeric {
+            // (Upstream compares the values as strings when both are strings, and as `0` when only one is.)
+            if let (Value::Str(lval), Value::Str(rval)) = (lval, rval) {
+                let less = if self._resultLT < 0.0 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+                return match lval.cmp(rval) {
+                    std::cmp::Ordering::Less => less,
+                    std::cmp::Ordering::Greater => less.reverse(),
+                    std::cmp::Ordering::Equal => std::cmp::Ordering::Equal,
+                };
+            }
+            if matches!(lval, Value::Str(_)) != matches!(rval, Value::Str(_)) {
+                return std::cmp::Ordering::Equal;
+            }
+        }
+        let result = if lvalFloat < rvalFloat {
+            self._resultLT
+        } else if lvalFloat > rvalFloat {
+            -self._resultLT
+        } else {
+            0.0
+        };
+        if result < 0.0 {
+            std::cmp::Ordering::Less
+        } else if result > 0.0 {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    }
+}

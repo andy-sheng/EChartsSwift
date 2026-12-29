@@ -51,21 +51,52 @@ impl PainterBase for RecordingPainter {
     }
 }
 
+/// The rich-text styles of the tooltip markers are named `__EC_aUTo_<n>`, counted from `Math.random()` so that nobody
+/// can depend on the names. Both sides are renumbered by their first appearance before comparing, which checks
+/// everything but the deliberately random start.
+fn canonicalMarkerIds(text: &str) -> String {
+    const NAME: &str = "__EC_aUTo_";
+    let mut result = String::with_capacity(text.len());
+    let mut ids: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(found) = rest.find(NAME) {
+        let start = found + NAME.len();
+        let digits = rest[start..].find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len() - start);
+        result.push_str(&rest[..start]);
+        let id = &rest[start..start + digits];
+        let index = ids.iter().position(|known| known == &id).unwrap_or_else(|| {
+            ids.push(id);
+            ids.len() - 1
+        });
+        result.push_str(&index.to_string());
+        rest = &rest[start + digits..];
+    }
+    result.push_str(rest);
+    result
+}
+
 /// Whether two values are the same, with a small tolerance for numbers, also for those in a color.
 fn same(actual: &Value, expected: &Value) -> bool {
     let close = |a: f64, b: f64| (a - b).abs() <= 2e-5 + 1e-7 * b.abs();
+    let sameStr = |a: &str, b: &str| {
+        a == b || {
+            let (a, b): (Vec<_>, Vec<_>) = (a.split([',', '(']).collect(), b.split([',', '(']).collect());
+            a.len() == b.len()
+                && a.iter().zip(&b).all(|(a, b)| {
+                    let number = |s: &str| s.trim_end_matches(')').parse::<f64>();
+                    a == b || matches!((number(a), number(b)), (Ok(a), Ok(b)) if close(a, b))
+                })
+        }
+    };
     match (actual, expected) {
         (Value::Num(a), Value::Num(b)) => close(*a, *b),
         // The fixture has a string for a number that JSON does not have.
         (Value::Num(a), Value::Str(b)) => num_to_string(*a) == **b,
         (Value::Str(a), Value::Str(b)) => {
-            a == b || {
-                let (a, b): (Vec<_>, Vec<_>) = (a.split([',', '(']).collect(), b.split([',', '(']).collect());
-                a.len() == b.len()
-                    && a.iter().zip(&b).all(|(a, b)| {
-                        let number = |s: &str| s.trim_end_matches(')').parse::<f64>();
-                        a == b || matches!((number(a), number(b)), (Ok(a), Ok(b)) if close(a, b))
-                    })
+            if a.contains("__EC_aUTo_") || b.contains("__EC_aUTo_") {
+                sameStr(&canonicalMarkerIds(a), &canonicalMarkerIds(b))
+            } else {
+                sameStr(a, b)
             }
         }
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(&**b).all(|(a, b)| same(a, b)),
@@ -306,14 +337,8 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 7] = [
-    ("bar/barActions", "tooltip"),
+const PENDING: [(&str, &str); 1] = [
     ("boxplot/boxTransform", "dataset transform"),
-    ("legend/legendMouse", "tooltip"),
-    ("legend/legendScrollMouse", "tooltip"),
-    ("scatter/scatterLargeMouse", "tooltip"),
-    ("scatter/scatterMouse", "tooltip"),
-    ("title/titleEvents", "tooltip"),
 ];
 
 /// The recorded cases: the files of `CASES`, or all fixtures

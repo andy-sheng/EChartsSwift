@@ -1,6 +1,4 @@
 // Ported from echarts/src/component/axis/CartesianAxisView.ts and AxisView.ts — keep in sync with upstream
-//!
-//! TODO: axisPointer: `fixValue`, `_doUpdateAxisPointerClass`, `updateAxisPointer`, and to dispose of it
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,7 +9,7 @@ use zrender::graphic::Group;
 use zrender::El;
 
 use super::axisSplitHelper::{rectCoordAxisBuildSplitArea, rectCoordAxisHandleRemove};
-use super::createLine;
+use super::{createLine, AxisView};
 use crate::coord::axisHelper::shouldAxisShow;
 use crate::coord::cartesian::gridOfAxisModel;
 use crate::coord::Axis;
@@ -21,9 +19,20 @@ use crate::util::graphic::groupTransition;
 use crate::view::{View, ViewHooks};
 
 /// The view of an x axis or a y axis
-#[derive(Default)]
 pub struct CartesianAxisView {
+    /// The embedded base class, see `AxisView`
+    axisView: AxisView,
     _axisGroup: RefCell<Option<El>>,
+}
+
+impl Default for CartesianAxisView {
+    fn default() -> Self {
+        CartesianAxisView {
+            // upstream: `axisPointerClass = 'CartesianAxisPointer'`
+            axisView: AxisView::new("CartesianAxisPointer"),
+            _axisGroup: RefCell::default(),
+        }
+    }
 }
 
 impl ViewHooks for CartesianAxisView {
@@ -32,7 +41,7 @@ impl ViewHooks for CartesianAxisView {
         this: &Rc<View>,
         axisModel: &Rc<ComponentModel>,
         _ecModel: &Rc<GlobalModel>,
-        _api: &Api,
+        api: &Api,
         payload: &Value,
     ) {
         this.group.removeAll();
@@ -74,10 +83,34 @@ impl ViewHooks for CartesianAxisView {
         if !isInitialSortFromBarRacing {
             groupTransition(oldAxisGroup.as_ref(), Some(&axisGroup), &**axisModel);
         }
+
+        // upstream: `super.render(axisModel, ecModel, api, payload)`, the axis pointer part
+        self.axisView.render(axisModel, api);
     }
 
+    /// The methods that actions can call: `updateAxisPointer` renders the axis pointer of this axis.
+    fn callMethod(
+        &self,
+        _this: &Rc<View>,
+        method: &str,
+        axisModel: &Rc<ComponentModel>,
+        _ecModel: &Rc<GlobalModel>,
+        api: &Api,
+        _payload: &Value,
+    ) {
+        if method == "updateAxisPointer" {
+            self.axisView.updateAxisPointer(axisModel, api);
+        }
+    }
+
+    // upstream: `CartesianAxisView['remove']` overrides `AxisView['remove']` without calling it,
+    // so the axis pointer is not removed here.
     fn remove(&self, this: &Rc<View>, _ecModel: &Rc<GlobalModel>, _api: &Api) {
         rectCoordAxisHandleRemove(this);
+    }
+
+    fn dispose(&self, _this: &Rc<View>, _ecModel: &Rc<GlobalModel>, api: &Api) {
+        self.axisView.dispose(api);
     }
 }
 

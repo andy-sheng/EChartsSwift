@@ -43,8 +43,8 @@ pub fn installAll() {
         // TODO: matrix
         // TODO: graphic
         // TODO: toolbox
-        // TODO: tooltip
-        // TODO: axisPointer
+        component::tooltip::install,
+        component::axisPointer::install,
         // TODO: brush
         component::title::install,
         // TODO: timeline

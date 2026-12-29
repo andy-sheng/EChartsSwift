@@ -537,6 +537,34 @@ pub fn isNumeric(val: &Value) -> bool {
     !numericToNumber(val).is_nan()
 }
 
+/// `val != null && isFinite(val)`, where `val` is a number or null/undefined
+pub fn isNullableNumberFinite(val: &Value) -> bool {
+    !val.is_nullish() && val.to_number().is_finite()
+}
+
+/// Use random base to prevent users hard code depending on
+/// this auto generated marker id.
+/// @return An positive integer.
+pub fn getRandomIdBase() -> f64 {
+    zrender::core::jsMath::round(mathRandom() * 9.0)
+}
+
+/// upstream: `Math.random()`. A small xorshift generator, seeded once per thread from the time.
+fn mathRandom() -> f64 {
+    thread_local!(static STATE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    STATE.with(|state| {
+        let mut x = state.get();
+        if x == 0 {
+            x = zrender::core::platform::getTime().to_bits() | 1;
+        }
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        state.set(x);
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    })
+}
+
 /// Get the greatest common divisor.
 pub fn getGreatestCommonDividor(a: f64, b: f64) -> f64 {
     if b == 0.0 { a } else { getGreatestCommonDividor(b, a % b) }

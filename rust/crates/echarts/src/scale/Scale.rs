@@ -162,9 +162,15 @@ impl Scale {
 
     /// @return label of the tick.
     pub fn getLabel(&self, tick: &ScaleTick) -> Str {
+        self.getLabelWithPrecision(tick, &Value::Undefined)
+    }
+
+    /// @return label of the tick. Only the interval-like scales use the precision,
+    /// like the optional `opt.precision` of upstream `getLabel`.
+    pub fn getLabelWithPrecision(&self, tick: &ScaleTick, precision: &Value) -> Str {
         match &self.kind {
-            ScaleKind::Interval(scale) => scale.getLabel(tick.value, &Value::Undefined).into(),
-            ScaleKind::Log(scale) => scale.intervalStub.getLabel(tick.value, &Value::Undefined).into(),
+            ScaleKind::Interval(scale) => scale.getLabel(tick.value, precision).into(),
+            ScaleKind::Log(scale) => scale.intervalStub.getLabel(tick.value, precision).into(),
             ScaleKind::Time(scale) => scale.getLabel(tick).into(),
             ScaleKind::Ordinal(_) if self.isBlank() => Str::default(),
             ScaleKind::Ordinal(scale) => scale.getLabel(tick),
