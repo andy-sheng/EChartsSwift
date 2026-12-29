@@ -53,7 +53,8 @@ impl Polar {
 
     /// If contain data
     pub fn containData(&self, data: &[Value]) -> bool {
-        [&self._radiusAxis, &self._angleAxis].iter().zip(data).all(|(axis, value)| axis.containData(value))
+        let at = |index: usize| data.get(index).unwrap_or(jsvalue::undefined());
+        self._radiusAxis.containData(at(0)) && self._angleAxis.containData(at(1))
     }
 
     pub fn getAngleAxis(&self) -> &Rc<Axis> {
@@ -269,6 +270,10 @@ impl CoordinateSystem for Polar {
             self._radiusAxis.dataToCoord(at(0), clamp),
             self._angleAxis.dataToCoord(at(1), clamp),
         ])
+    }
+
+    fn containData(&self, data: &[Value]) -> Option<bool> {
+        Some(Polar::containData(self, data))
     }
 
     /// Convert a (x, y) point to data

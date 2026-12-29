@@ -324,6 +324,24 @@ impl ComponentModel {
         ComponentModel::fromModel(Rc::new(class), model, owner.componentIndex, keyInfo, getUID(uidType))
     }
 
+    /// A model that is not in the global model, with a component as its parent. It has the class of that component, and
+    /// `init` is not called.
+    ///
+    /// upstream: `new MarkPointModel(option, masterMarkerModel, ecModel)`, which then gets `mainType`, `seriesIndex`
+    /// (here `componentIndex`) and `name`
+    pub fn newWithParent(
+        class: Rc<ComponentClass>, option: Value, parentModel: &ComponentModel, componentIndex: usize, name: Str,
+    ) -> Rc<ComponentModel> {
+        let model = Model::child(option, parentModel);
+        let keyInfo = KeyInfo {
+            name,
+            id: Str::default(),
+            mainType: parentModel.mainType.clone(),
+            subType: parentModel.subType.clone(),
+        };
+        ComponentModel::fromModel(class, model, componentIndex, keyInfo, getUID("ec_cpt_model"))
+    }
+
     pub fn type_(&self) -> &Str {
         &self.class.type_
     }

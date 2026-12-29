@@ -117,7 +117,8 @@ impl Cartesian2D {
     }
 
     pub fn containData(&self, data: &[Value]) -> bool {
-        self._axes.iter().zip(data).all(|(axis, value)| axis.containData(value))
+        let at = |index: usize| data.get(index).unwrap_or(jsvalue::undefined());
+        self.xAxis().containData(at(0)) && self.yAxis().containData(at(1))
     }
 
     pub fn containZone(&self, data1: &[Value], data2: &[Value]) -> bool {
@@ -181,6 +182,14 @@ impl CoordinateSystem for Cartesian2D {
             mathMin(mathMax(mathMin(extent[0], extent[1]), value), mathMax(extent[0], extent[1]))
         };
         self._axes.iter().zip(data).map(clamp).collect()
+    }
+
+    fn containData(&self, data: &[Value]) -> Option<bool> {
+        Some(Cartesian2D::containData(self, data))
+    }
+
+    fn containZone(&self, data1: &[Value], data2: &[Value]) -> Option<bool> {
+        Some(Cartesian2D::containZone(self, data1, data2))
     }
 
     fn pointToData(&self, point: [f64; 2], clamp: bool) -> Vec<f64> {

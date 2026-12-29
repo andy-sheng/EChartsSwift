@@ -58,6 +58,16 @@ impl CoordinateSystemClipArea {
             CoordinateSystemClipArea::Polar(_) => None,
         }
     }
+
+    /// upstream: the members `x`, `y`, `width` and `height`, which every area has
+    pub fn boundingBox(&self) -> BoundingRect {
+        match self {
+            CoordinateSystemClipArea::Rect(rect) => *rect,
+            CoordinateSystemClipArea::Polar(area) => {
+                BoundingRect::new(area.cx - area.r, area.cy - area.r, area.r * 2.0, area.r * 2.0)
+            }
+        }
+    }
 }
 
 /// The instance get from `CoordinateSystemManger` is `CoordinateSystemMaster`.
@@ -197,6 +207,16 @@ pub trait CoordinateSystem: Any {
 
     fn clampData(&self, data: &[Value]) -> Vec<f64> {
         data.iter().map(Value::to_number).collect()
+    }
+
+    /// `None` if this coordinate system does not have this method. (Only polar and cartesian have it.)
+    fn containData(&self, data: &[Value]) -> Option<bool> {
+        None
+    }
+
+    /// `None` if this coordinate system does not have this method. (Only cartesian has it.)
+    fn containZone(&self, data1: &[Value], data2: &[Value]) -> Option<bool> {
+        None
     }
 
     /// Clip area will be returned by getArea of CoordinateSystem.

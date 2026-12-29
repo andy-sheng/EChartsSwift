@@ -48,9 +48,9 @@ pub fn installAll() {
         component::brush::install,
         component::title::install,
         // TODO: timeline
-        // TODO: markPoint
-        // TODO: markLine
-        // TODO: markArea
+        component::marker::installMarkPoint,
+        component::marker::installMarkLine,
+        component::marker::installMarkArea,
         component::legend::install,
         component::dataZoom::install,
         component::visualMap::install,

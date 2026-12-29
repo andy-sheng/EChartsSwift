@@ -7,6 +7,7 @@ pub mod dataset;
 pub mod grid;
 pub mod helper;
 pub mod legend;
+pub mod marker;
 pub mod matrix;
 pub mod parallel;
 pub mod polar;
