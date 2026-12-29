@@ -71,6 +71,9 @@ object Native {
     ): Long
 
     external fun destroy(chart: Long)
+
+    /** How large a pointer is that hits nothing exactly. 0 is a point. */
+    external fun setPointerSize(chart: Long, size: Double)
     external fun setOption(chart: Long, option: ByteArray?, flags: Int, replaceMerge: String?)
     external fun appendData(chart: Long, seriesIndex: Int, data: ByteArray?)
 
@@ -115,6 +118,7 @@ object Native {
     external fun convertToLayout(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?
     external fun convertFromPixel(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?
     external fun getVisual(chart: Long, finder: ByteArray, visualType: String): ByteArray?
+    external fun makeActionFromEvent(chart: Long, event: ByteArray): ByteArray?
     external fun containPixel(chart: Long, finder: ByteArray, x: Double, y: Double): Boolean
     external fun showLoading(chart: Long, cfg: ByteArray?)
     external fun hideLoading(chart: Long)
@@ -131,6 +135,15 @@ object Native {
 
     /** A GeoJSON, or `{"svg": "<svg …"}`. */
     external fun registerMap(name: String, map: ByteArray)
+
+    /** The `renderItem` is the function [id] of the [Platform]. */
+    external fun registerCustomSeries(type: String, id: Double)
+
+    /** The function [id] of the [Platform] returns the path of a shape, see `ech_register_shape`. */
+    external fun registerShape(name: String, shape: ByteArray, id: Double)
+
+    /** Calls a global function of ECharts, like `format.addCommas`. */
+    external fun call(name: String, arguments: ByteArray): ByteArray?
 
     /** Calls a function of the core that was in a value, by its [number]. It works until the outermost call of
      * this object that led to the value returns. */

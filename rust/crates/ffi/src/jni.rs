@@ -15,6 +15,7 @@ use jni::signature::ReturnType;
 use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 
+use crate::api::*;
 use crate::chart::*;
 use crate::platform::{ech_function_call, ech_image_loaded, ech_return_value, ech_set_platform, ech_timer_fired, EchPlatform};
 use crate::value::EchValue;
@@ -600,6 +601,33 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getVisual(
     })
 }
 
+/// `Native.makeActionFromEvent(chart: Long, event: ByteArray): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_makeActionFromEvent(
+    env: JNIEnv, _class: JClass, chart: jlong, event: JByteArray,
+) -> jbyteArray {
+    let event = bytes_of(&env, &event);
+    return_value(&env, unsafe { ech_chart_make_action_from_event(chart as *mut EchChart, EchValue::of(&event)) })
+}
+
+/// `Native.call(name: String, arguments: ByteArray): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_call(
+    mut env: JNIEnv, _class: JClass, name: JString, arguments: JByteArray,
+) -> jbyteArray {
+    let Some(name) = c_string(&mut env, &name) else { return std::ptr::null_mut() };
+    let arguments = bytes_of(&env, &arguments);
+    return_value(&env, unsafe { ech_call(name.as_ptr(), EchValue::of(&arguments)) })
+}
+
+/// `Native.setPointerSize(chart: Long, size: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setPointerSize(
+    _env: JNIEnv, _class: JClass, chart: jlong, size: jdouble,
+) {
+    unsafe { ech_chart_set_pointer_size(chart as *mut EchChart, size) };
+}
+
 /// `Native.callFunction(number: Double, arguments: ByteArray): ByteArray?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_callFunction(
@@ -713,6 +741,29 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTransfo
     guarded((), || {
         let Some(type_) = c_string(&mut env, &type_) else { return };
         unsafe { ech_register_transform(type_.as_ptr(), id) };
+    })
+}
+
+/// `Native.registerCustomSeries(type: String, id: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerCustomSeries(
+    mut env: JNIEnv, _class: JClass, type_: JString, id: jdouble,
+) {
+    guarded((), || {
+        let Some(type_) = c_string(&mut env, &type_) else { return };
+        unsafe { ech_register_custom_series(type_.as_ptr(), id) };
+    })
+}
+
+/// `Native.registerShape(name: String, shape: ByteArray, id: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerShape(
+    mut env: JNIEnv, _class: JClass, name: JString, shape: JByteArray, id: jdouble,
+) {
+    guarded((), || {
+        let Some(name) = c_string(&mut env, &name) else { return };
+        let shape = bytes_of(&env, &shape);
+        unsafe { ech_register_shape(name.as_ptr(), EchValue::of(&shape), id) };
     })
 }
 

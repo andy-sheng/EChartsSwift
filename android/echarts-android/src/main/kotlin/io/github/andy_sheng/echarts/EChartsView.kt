@@ -6,6 +6,8 @@ package io.github.andy_sheng.echarts
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -23,6 +25,17 @@ class EChartsView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density.toDouble()
 
     val chart = EChartsChart(context, 1.0, 1.0, density)
+
+    /** The pixels per dp of the picture. null is the one of the screen. A view that is shown scaled can take more, to be
+     * sharp, or less, to need less memory. */
+    var devicePixelRatio: Double? = null
+        set(value) {
+            field = value
+            sizeChart(width, height)
+        }
+
+    private val onView = RectF()
+    private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
 
     private var framesPosted = false
     private val frameCallback = Choreographer.FrameCallback {
@@ -74,11 +87,21 @@ class EChartsView @JvmOverloads constructor(
     // ------------------------------------------------------------------ View
 
     override fun onDraw(canvas: Canvas) {
-        chart.bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        val bitmap = chart.bitmap ?: return
+        if (devicePixelRatio == null) {
+            canvas.drawBitmap(bitmap, 0f, 0f, null)
+        } else {
+            onView.set(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.drawBitmap(bitmap, null, onView, smooth)
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        if (w > 0 && h > 0) chart.resize(w / density, h / density, density)
+        sizeChart(w, h)
+    }
+
+    private fun sizeChart(w: Int, h: Int) {
+        if (w > 0 && h > 0) chart.resize(w / density, h / density, devicePixelRatio ?: density)
     }
 
     override fun onAttachedToWindow() {

@@ -5,6 +5,7 @@ install-name:    '@rpath/libecharts_ffi.dylib'
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
     symbols:
+      - _ech_call
       - _ech_chart_append_data
       - _ech_chart_append_numbers
       - _ech_chart_clear
@@ -23,6 +24,7 @@ exports:
       - _ech_chart_get_visual
       - _ech_chart_get_width
       - _ech_chart_hide_loading
+      - _ech_chart_make_action_from_event
       - _ech_chart_mouse_down
       - _ech_chart_mouse_exit
       - _ech_chart_mouse_move
@@ -34,6 +36,7 @@ exports:
       - _ech_chart_set_group
       - _ech_chart_set_host_recognizes_pinches
       - _ech_chart_set_option
+      - _ech_chart_set_pointer_size
       - _ech_chart_set_theme
       - _ech_chart_set_visible
       - _ech_chart_show_loading
@@ -45,8 +48,10 @@ exports:
       - _ech_disconnect
       - _ech_function_call
       - _ech_image_loaded
+      - _ech_register_custom_series
       - _ech_register_locale
       - _ech_register_map
+      - _ech_register_shape
       - _ech_register_theme
       - _ech_register_transform
       - _ech_return_value

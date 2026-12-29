@@ -1,12 +1,16 @@
 // Between Kotlin values and the binary form of the border. rust/crates/ffi/include/echarts.h describes the form at
 // `ech_value`, and rust/crates/ffi/src/value.rs is the other side. An option is an ordinary Map. Functions inside it
-// ([EChartsFunction]) stay here under a number, dates become milliseconds.
+// ([EChartsFunction]) stay here under a number, dates become milliseconds. The order of the keys counts in some places, like
+// the rows of a dataset, and the maps of mapOf and a JSONObject keep it.
 
 package io.github.andy_sheng.echarts
 
+import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Date
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * A function between the app and ECharts, in both directions: a `formatter` or a `renderItem` in an option, and what
@@ -167,13 +171,28 @@ internal class ValueWriter private constructor() {
                 @Suppress("UNCHECKED_CAST")
                 number(Tag.FUNCTION_OF_HOST, CallbackRegistry.register(value as EChartsFunction))
             }
+            is JSONObject -> {
+                count(Tag.OBJECT, value.length())
+                for (key in value.keys()) {
+                    text(key)
+                    write(value.get(key))
+                }
+            }
+            is JSONArray -> {
+                count(Tag.ARRAY, value.length())
+                for (i in 0 until value.length()) write(value.get(i))
+            }
             // A lambda that does not need its arguments
             is Function0<*> -> number(Tag.FUNCTION_OF_HOST, CallbackRegistry.register { value() })
             is Date -> number(Tag.NUMBER, value.time.toDouble())
             is CharSequence -> write(value.toString())
             is Char -> write(value.toString())
             Unit -> tag(Tag.UNDEFINED)
-            else -> tag(Tag.UNDEFINED)
+            JSONObject.NULL -> tag(Tag.NULL)
+            else -> {
+                Log.i("ECharts", "${value.javaClass.name} cannot go into an option; it was left out.")
+                tag(Tag.UNDEFINED)
+            }
         }
     }
 

@@ -17,7 +17,7 @@ import android.util.Log
 import java.io.File
 
 /** The [Platform] of Android. [EChartsChart] installs one; give it a [Context] so links open. */
-open class EChartsPlatform(private val context: Context? = null) : Platform {
+open class EChartsPlatform(internal val context: Context? = null) : Platform {
 
     private val handler = Handler(Looper.getMainLooper())
     private val pending = HashMap<Double, Runnable>()
@@ -66,6 +66,17 @@ open class EChartsPlatform(private val context: Context? = null) : Platform {
     }
 
     override fun release(id: Double) = CallbackRegistry.remove(id)
+
+    companion object {
+        /** The platform of each thread */
+        internal val installed = ThreadLocal<EChartsPlatform>()
+
+        /** The width of one line of text as a chart measures it, in dp. [font] is a CSS font like `"bold 14px sans-serif"`. */
+        fun measureText(text: String, font: String): Double {
+            EChartsChart.installPlatform(null)
+            return installed.get()!!.measureText(text, font)
+        }
+    }
 }
 
 /** `"italic bold 12px sans-serif"` onto a [Paint]: size in the units of the chart, family and style. */

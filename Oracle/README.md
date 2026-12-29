@@ -149,5 +149,6 @@ which is the release, does not have yet and that a case has met. `dom.js` has th
 | `dump-charts.js`  | whole charts, `charts/*.js`: every element of every frame, and the events → `crates/echarts/tests/fixtures/charts` |
 | `maps.js`         | the small maps of the cases with a geo, and where their regions are |
 | `dump-defaults.js`| the default options of all components and series → `crates/echarts/src/defaults` |
+| `dump-helpers.js` | results of `echarts.format`, `time`, `number`, `graphic` and `color` → `crates/ffi/tests/fixtures/helpers.json` |
 
 `rust/PORTING.md` tells how to add a case and how to compare the examples of the gallery.

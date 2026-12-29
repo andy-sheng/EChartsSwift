@@ -1,6 +1,6 @@
 // Ported from echarts/src/util/format.ts — keep in sync with upstream
 
-// TODO: `formatTime`, which is deprecated. (`windowOpen` is `platform::openLink`.)
+// (`windowOpen` is `platform::openLink`.)
 
 use super::number::{isNumeric, numericToNumber, parseDate};
 use super::time;
@@ -184,6 +184,38 @@ pub fn getTooltipMarker(opt: &TooltipMarkerOpt) -> Value {
         style: obj! { width: size, height: size, borderRadius: size / 2, backgroundColor: Value::str(color) }
     }
     .into()
+}
+
+/// ISO Date format, deprecated: use `time::format`
+///
+/// Each part is replaced once. The one of a single letter also finds a letter of `tpl` that is not a part.
+pub fn formatTime(tpl: &str, value: &Value, isUTC: bool) -> String {
+    let tpl = match tpl {
+        "week" | "month" | "quarter" | "half-year" | "year" => "MM-dd\nyyyy",
+        _ => tpl,
+    };
+
+    let [y, M, d, h, m, s, S] = parseDate(value).fields(isUTC);
+    let M = M + 1.0;
+    let text = |n: f64| Value::Num(n).to_js_string();
+
+    [
+        ("MM", time::pad(M, 2)),
+        ("M", text(M)),
+        ("yyyy", text(y)),
+        ("yy", time::pad(y % 100.0, 2)),
+        ("dd", time::pad(d, 2)),
+        ("d", text(d)),
+        ("hh", time::pad(h, 2)),
+        ("h", text(h)),
+        ("mm", time::pad(m, 2)),
+        ("m", text(m)),
+        ("ss", time::pad(s, 2)),
+        ("s", text(s)),
+        ("SSS", time::pad(S, 3)),
+    ]
+    .iter()
+    .fold(tpl.to_string(), |tpl, (part, value)| tpl.replacen(part, value, 1))
 }
 
 /// Capital first

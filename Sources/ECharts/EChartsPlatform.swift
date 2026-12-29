@@ -23,6 +23,12 @@ public enum EChartsPlatform {
     /// Where the messages of the core go. The Xcode console by default.
     public static var log: (String) -> Void = { print("[ECharts] \($0)") }
 
+    /// The width of one line of text as a chart measures it. `font` is a CSS font like `"bold 14px sans-serif"`.
+    public static func measureText(_ text: String, font: String) -> Double {
+        install()
+        return platformApi.measureText(text, font).width
+    }
+
     /// Installs the platform of the main thread. Idempotent; every chart creation calls it.
     public static func install() {
         _ = installed

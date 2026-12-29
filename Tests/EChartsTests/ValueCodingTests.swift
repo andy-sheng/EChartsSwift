@@ -67,6 +67,13 @@ final class ValueCodingTests: XCTestCase {
         }
         let object: KeyValuePairs<String, Any> = ["z": 1, "a": 2]
         XCTAssertEqual(bytes(object)[9], UInt8(ascii: "z"))
+        var made = EChartsObject([("z", 1), ("m", "x")])
+        made["a"] = 2
+        made["z"] = nil
+        made["m"] = [1]
+        XCTAssertEqual(made.members.map(\.key), ["m", "a"], "a changed key stays where it is")
+        XCTAssertEqual(made["a"] as? Int, 2)
+        XCTAssertEqual(bytes(["o": made])[19], UInt8(ascii: "m"), "an order that is known at run time")
         XCTAssertEqual(bytes(["z": 1, "a": 2] as [String: Any])[9], UInt8(ascii: "a"), "sorted, not random")
         XCTAssertEqual(bytes(["z": 1, "a": 2])[9], UInt8(ascii: "a"))
     }

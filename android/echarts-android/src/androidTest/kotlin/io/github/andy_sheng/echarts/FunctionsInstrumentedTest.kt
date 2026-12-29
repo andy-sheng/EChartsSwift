@@ -3,9 +3,13 @@
 
 package io.github.andy_sheng.echarts
 
+import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.lang.ref.WeakReference
+import java.util.Date
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -90,6 +94,154 @@ class FunctionsInstrumentedTest {
         on("click") { clicks += 1 }
         click(boxes[0][0], boxes[0][1] + 5)
         assertEquals("the rectangle is where it was put", 1, clicks)
+    }
+
+    /** rust/crates/ffi/tests/api.rs compares the results with those of ECharts. Here it is that Kotlin gets them. */
+    @Test
+    fun theGlobalFunctions() = withChart {
+        assertEquals("6.1.0", EChartsChart.version)
+        assertEquals("12,345.6", EChartsFormat.addCommas(12345.6))
+        assertEquals("TopLeft", EChartsFormat.toCamelCase("top-left", upperCaseFirst = true))
+        assertEquals(listOf(5, 10, 5, 10), EChartsFormat.normalizeCssArray(listOf(5, 10)))
+        assertEquals("one: 2", EChartsFormat.formatTpl("{a}: {b}", mapOf("\$vars" to listOf("x", "y"), "x" to "one", "y" to 2)))
+        assertTrue(EChartsFormat.getTooltipMarker("#f00").contains("background-color:#f00"))
+        assertTrue(EChartsFormat.getTooltipMarker(mapOf("color" to "#f00", "renderMode" to "richText")) is Map<*, *>)
+
+        val date = Date(1_600_000_000_123)
+        assertEquals("2020-09-13", EChartsFormat.formatTime("yyyy-MM-dd", date, isUTC = true))
+        assertEquals("12:26 September", EChartsTime.format(date, "{HH}:{mm} {MMMM}", isUTC = true, lang = "EN"))
+        assertEquals(Date(1_600_000_000_000), EChartsTime.parse("2020-09-13T12:26:40Z"))
+        assertNull(EChartsTime.parse("no date"))
+        assertEquals(Date(1_599_998_400_000), EChartsTime.roundTime(date, "hour", isUTC = true))
+
+        assertEquals(150.0, EChartsNumber.linearMap(5.0, listOf(0, 10), listOf(100, 200)), 0.0)
+        assertEquals("1.500", EChartsNumber.roundToString(1.5, 3))
+        assertEquals(listOf(1.0, 2.0, 3.0), EChartsNumber.asc(listOf(3, 1, 2)))
+        assertEquals(33.34, EChartsNumber.getPercentWithPrecision(listOf(1, 1, 1), 0, 2), 0.0)
+        assertEquals(10.0, EChartsNumber.parsePercent("20%", 50.0), 0.0)
+        assertTrue(EChartsNumber.isNumeric("12") && EChartsNumber.numericToNumber("12px").isNaN())
+
+        assertEquals(listOf(1.0, 2.0, 3.0, 0.5), EChartsColor.parse("rgba(1,2,3,0.5)"))
+        assertNull(EChartsColor.lift("no color", 0.1))
+        val turn: EChartsFunction = { (it[0] as Number).toDouble() + 180 }
+        assertEquals("rgba(0,255,255,1)", EChartsColor.modifyHSL("#f00", h = turn))
+
+        val rect = mapOf("x" to 0, "y" to 0, "width" to 10, "height" to 10)
+        assertEquals(
+            mapOf("x" to 0.0, "y" to 2.0, "width" to 10.0, "height" to 8.0),
+            EChartsGraphic.clipRectByRect(mapOf("x" to -5, "y" to 2, "width" to 20, "height" to 20), rect),
+        )
+        assertNull(EChartsGraphic.clipRectByRect(mapOf("x" to 50, "y" to 2, "width" to 20, "height" to 20), rect))
+        assertEquals(
+            listOf(listOf(5.0, 5.0), listOf(10.0, 0.0)),
+            EChartsGraphic.clipPointsByRect(listOf(listOf(5, 5), listOf(30, -4)), rect),
+        )
+
+        val font = "20px sans-serif"
+        val width = EChartsPlatform.measureText("some text", font)
+        assertTrue(width > 50)
+        assertEquals(width, EChartsFormat.getTextRect("some text", font)["width"]!!, 1e-6)
+        val cut = EChartsFormat.truncateText("some text", width / 2, font)
+        assertTrue(cut, cut.startsWith("so") && cut.endsWith("..."))
+        assertTrue(EChartsPlatform.measureText(cut, font) <= width / 2)
+    }
+
+    @Test
+    fun aShapeAndACustomSeriesAreRegistered() = withChart {
+        EChartsGraphic.registerShape("testTriangle", mapOf("x" to 0, "y" to 0, "size" to 40)) { path, shape ->
+            val (x, y, size) = listOf("x", "y", "size").map { (shape[it] as Number).toDouble() }
+            path.moveTo(x, y)
+            path.lineTo(x + size, y + size)
+            path.lineTo(x - size, y + size)
+            path.closePath()
+        }
+        EChartsChart.registerCustomSeries("testTriangles") { arguments ->
+            val api = arguments[1] as Map<*, *>
+            val (x, y) = api.call("coord", listOf(api.call("value", 0), api.call("value", 1))) as List<*>
+            mapOf(
+                "type" to "testTriangle", "shape" to mapOf("x" to x, "y" to y),
+                "style" to mapOf("fill" to EChartsGraphic.linearGradient(0.0, 0.0, 0.0, 1.0, 0.0 to "#ff0000", 1.0 to "#ff0000")),
+            )
+        }
+        setOption(bars("series" to listOf(mapOf("type" to "custom", "data" to listOf(3, 1, 2), "renderItem" to "testTriangles"))))
+        runFrames()
+        val (x, y) = pixel(0, 3)
+        assertEquals(Color.RED, bitmap!!.getPixel(x.toInt(), y.toInt() + 30))
+        assertFalse(Color.RED == bitmap!!.getPixel(x.toInt() - 30, y.toInt() + 5))
+    }
+
+    @Test
+    fun aFingerHitsASmallSymbol() = withChart {
+        setOption(
+            mapOf(
+                "animation" to false, "xAxis" to mapOf("min" to 0, "max" to 10), "yAxis" to mapOf("min" to 0, "max" to 10),
+                "series" to listOf(mapOf("type" to "scatter", "symbolSize" to 4, "data" to listOf(listOf(5, 5)))),
+            )
+        )
+        runFrames()
+        var clicks = 0
+        on("click") { clicks += 1 }
+        val (x, y) = pixel(5, 5)
+        fun tap() {
+            touch(TouchPhase.BEGAN, doubleArrayOf(1.0, x + 12, y))
+            touch(TouchPhase.ENDED, doubleArrayOf(1.0, x + 12, y))
+            runFrames()
+        }
+        tap()
+        assertEquals("by default", 1, clicks)
+        pointerSize = 10.0
+        tap()
+        assertEquals("too far for this size", 1, clicks)
+        pointerSize = 44.0
+        useCoarsePointer = false
+        tap()
+        assertEquals("a point", 1, clicks)
+    }
+
+    @Test
+    fun aFeatureOfTheToolboxMarksItsButton() = withChart {
+        val onclick: EChartsFunction = { arguments ->
+            val model = (arguments[3] as Map<*, *>)["model"] as Map<*, *>
+            model.call("setIconStatus", arguments[2], "emphasis")
+        }
+        val tool = mapOf("show" to true, "title" to "Tool", "icon" to "M0,0L10,0L10,10L0,10Z", "onclick" to onclick)
+        setOption(
+            mapOf(
+                "animation" to false,
+                "toolbox" to mapOf("left" to 0, "top" to 0, "itemSize" to 20, "padding" to 0, "feature" to mapOf("myTool" to tool)),
+            )
+        )
+        runFrames()
+        click(10.0, 10.0)
+        val toolbox = (option!!["toolbox"] as List<*>)[0] as Map<*, *>
+        val status = ((toolbox["feature"] as Map<*, *>)["myTool"] as Map<*, *>)["iconStatus"] as Map<*, *>
+        assertEquals("emphasis", status["myTool"])
+    }
+
+    @Test
+    fun anEventBecomesAnAction() = withChart {
+        val action = makeActionFromEvent(mapOf("type" to "legendselectchanged", "name" to "a"))
+        assertEquals(mapOf("type" to "legendToggleSelect", "name" to "a"), action)
+    }
+
+    /** The columns of a dataset of objects come from the order of the keys of its rows. */
+    @Test
+    fun theKeysOfAnObjectKeepTheirOrder() = withChart {
+        fun categories(row: Any): Any? {
+            setOption(
+                mapOf(
+                    "dataset" to mapOf("source" to listOf(row)), "xAxis" to mapOf("type" to "category"),
+                    "yAxis" to emptyMap<String, Any>(), "series" to listOf(mapOf("type" to "bar", "encode" to mapOf("tooltip" to 0))),
+                ),
+                notMerge = true,
+            )
+            return convertToPixel(mapOf("xAxisIndex" to 0), "zebra")
+        }
+        val expected = categories(linkedMapOf("name" to "zebra", "value" to 3, "a" to 1))
+        assertNotNull(expected)
+        assertEquals(expected, categories(JSONObject("""{"name": "zebra", "value": 3, "a": 1}""")))
+        assertEquals(listOf("z", "m", "a"), (ValueReader.decode(ValueWriter.encode(JSONObject("""{"z": 1, "m": [null], "a": 2}"""))) as Map<*, *>).keys.toList())
+        assertEquals(listOf(1, null, mapOf("b" to 2.5)), ValueReader.decode(ValueWriter.encode(JSONArray("""[1, null, {"b": 2.5}]"""))))
     }
 
     @Test

@@ -68,7 +68,7 @@ pub struct Handler {
     zr: Weak<ZRender>,
 
     _hovered: RefCell<HoveredResult>,
-    _pointerSize: f64,
+    _pointerSize: Cell<f64>,
 
     _downEl: RefCell<Option<El>>,
     _upEl: RefCell<Option<El>>,
@@ -93,7 +93,12 @@ fn sameEl(a: &Option<El>, b: &Option<El>) -> bool {
 impl Handler {
     /// `pointerSize`: 0 if a pointer is a point.
     pub(crate) fn new(zr: Weak<ZRender>, pointerSize: f64) -> Handler {
-        Handler { zr, _pointerSize: pointerSize, ..Default::default() }
+        Handler { zr, _pointerSize: Cell::new(pointerSize), ..Default::default() }
+    }
+
+    /// upstream: only in the constructor
+    pub fn setPointerSize(&self, pointerSize: f64) {
+        self._pointerSize.set(pointerSize);
     }
 
     /// The host shows the cursor.
@@ -273,7 +278,7 @@ impl Handler {
         let list: Vec<El> = zr.storage.getDisplayList(false, false).clone();
         setHoverTarget(&list, &mut out, x, y, exclude);
 
-        let pointerSize = self._pointerSize;
+        let pointerSize = self._pointerSize.get();
         if pointerSize == 0.0 || out.target.is_some() {
             return out;
         }

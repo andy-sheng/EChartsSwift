@@ -258,9 +258,34 @@ class EChartsChart(
 
     val zr = ZRenderEvents()
 
+    /** The action that has the same effect as an event of [on], for example to do it in another chart */
+    @Suppress("UNCHECKED_CAST")
+    fun makeActionFromEvent(event: Map<String, Any?>): Map<String, Any?> = withChart(emptyMap()) {
+        ValueReader.decode(Native.makeActionFromEvent(it, ValueWriter.encode(event))) as? Map<String, Any?> ?: emptyMap()
+    }
+
     // ------------------------------------------------------------------ Input
     // Coordinates in chart units (dp), y down. which: 0 none, 1 left, 2 middle, 3 right.
     // modifiers: 1 shift, 2 ctrl, 4 alt.
+
+    /** Whether the pointer takes the nearest element in a square of [pointerSize] where it hits nothing exactly, so that a
+     * finger can hit a small symbol. */
+    var useCoarsePointer = true
+        set(value) {
+            field = value
+            sizePointer()
+        }
+
+    /** See [useCoarsePointer]. In chart units (dp). */
+    var pointerSize = 44.0
+        set(value) {
+            field = value
+            sizePointer()
+        }
+
+    private fun sizePointer() {
+        withChart { Native.setPointerSize(it, if (useCoarsePointer) pointerSize else 0.0) }
+    }
 
     fun mouseMove(x: Double, y: Double, which: Int = 0, modifiers: Int = 0) {
         withChart { Native.mouseMove(it, x, y, which, modifiers) }
@@ -366,15 +391,22 @@ class EChartsChart(
     }
 
     companion object {
-        private val platformInstalled = ThreadLocal.withInitial { false }
-
         /** Installs the [EChartsPlatform] of this thread, once. Creating a chart does it; call it
          * yourself only to install a subclass first. */
         fun installPlatform(context: Context?, platform: EChartsPlatform? = null) {
-            if (platformInstalled.get() == true && platform == null) return
-            Native.setPlatform(platform ?: EChartsPlatform(context))
-            platformInstalled.set(true)
+            val installed = EChartsPlatform.installed.get()
+            // (The first one may have come without a context.)
+            if (installed != null && platform == null && (installed.context != null || context == null)) return
+            val new = platform ?: EChartsPlatform(context)
+            Native.setPlatform(new)
+            EChartsPlatform.installed.set(new)
         }
+
+        // The functions of `echarts.format` and so on are in EChartsFunctions.kt.
+
+        /** The version of ECharts */
+        val version: String
+            get() = ValueReader.decode(Native.call("version", ValueWriter.encode(emptyList<Any>()))) as? String ?: ""
 
         /** Charts of the same connected group share highlights and tooltips. */
         fun connect(group: String) = Native.connect(group)
@@ -414,6 +446,16 @@ class EChartsChart(
          * text of a GeoJSON, or `{"svg": "<svg …"}` for a map whose regions are the elements of an SVG with a `name`.
          */
         fun registerMap(name: String, mapJson: String) = Native.registerMap(name, mapJson.toByteArray())
+
+        /** The `geoJSON` and `specialAreas` of a map of [registerMap], or null. The one of an SVG is not there, as in
+         * ECharts. */
+        @Suppress("UNCHECKED_CAST")
+        fun getMap(name: String): Map<String, Any?>? =
+            ValueReader.decode(Native.call("getMap", ValueWriter.encode(listOf(name)))) as? Map<String, Any?>
+
+        /** Registers a `renderItem` under a name, to be used as `{type: "custom", renderItem: name}`. */
+        fun registerCustomSeries(type: String, renderItem: EChartsFunction) =
+            Native.registerCustomSeries(type, CallbackRegistry.register(renderItem))
 
         /** The same with a GeoJSON or `mapOf("svg" to "<svg …")` as a map */
         fun registerMap(name: String, map: Map<String, Any?>) = Native.registerMap(name, ValueWriter.encode(map))

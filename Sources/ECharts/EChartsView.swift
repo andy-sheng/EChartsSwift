@@ -26,6 +26,12 @@ public final class EChartsView: EChartsViewBase {
     /// The chart. Its methods — `setOption`, `on`, `dispatchAction`, `convertToPixel`, … — are the API.
     public private(set) var chart: EChartsChart?
 
+    /// The pixels per point of the picture. `nil` is the one of the screen. A view that is shown scaled can take more, to be
+    /// sharp, or less, to need less memory.
+    public var devicePixelRatio: Double? {
+        didSet { sizeChart() }
+    }
+
     private let clock = DisplayClock()
 
     /// The size and scale the chart was created or resized to.
@@ -88,7 +94,7 @@ public final class EChartsView: EChartsViewBase {
 
     private func sizeChart() {
         let size = bounds.size
-        let scale = screenScale()
+        let scale = devicePixelRatio ?? screenScale()
         guard size.width > 0, size.height > 0, (size, scale) != presented else { return }
         presented = (size, scale)
         chart?.resize(width: Double(size.width), height: Double(size.height), scale: scale)

@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
-use jsvalue::{Object, Str, Value};
+use jsvalue::{obj, Func, Object, Str, Value};
 use zrender::El;
 
 use crate::core::{Api, ExtensionAPI};
@@ -143,12 +143,29 @@ pub struct UserDefinedToolboxFeature {
 }
 
 impl ToolboxFeatureHooks for UserDefinedToolboxFeature {
-    fn onclick(&self, _this: &Rc<ToolboxFeature>, _ecModel: &Rc<GlobalModel>, _api: &Api, type_: &Str) {
+    fn onclick(&self, this: &Rc<ToolboxFeature>, _ecModel: &Rc<GlobalModel>, _api: &Api, type_: &Str) {
         if let Some(onclick) = self.onclick.as_func() {
-            // (ecModel, api, type). A callback of an option cannot have the first two.
-            (onclick.0)(&[Value::Undefined, Value::Undefined, type_.clone().into()]);
+            // (ecModel, api, type). A callback of an option cannot have the first two. The `this` of upstream comes last.
+            (onclick.0)(&[Value::Undefined, Value::Undefined, type_.clone().into(), thisOfCallback(this)]);
         }
     }
+}
+
+/// The feature with what an `onclick` of an option needs of it: `this.model.option`, and
+/// `this.model.setIconStatus(iconName, status)` to mark a button.
+fn thisOfCallback(feature: &Rc<ToolboxFeature>) -> Value {
+    let option = feature.model().map(|model| model.option().clone());
+    let feature = Rc::downgrade(feature);
+    let setIconStatus = Func(Rc::new(move |args: &[Value]| {
+        let (Some(iconName), Some(status)) = (args.first().and_then(Value::as_str), args.get(1)) else {
+            return Value::Undefined;
+        };
+        if let Some(featureModel) = feature.upgrade().and_then(|feature| feature.model()) {
+            featureModel.setIconStatus(iconName, if status.is("emphasis") { "emphasis" } else { "normal" });
+        }
+        Value::Undefined
+    }));
+    obj! { model: obj! { option: option, setIconStatus: Value::Func(setIconStatus) } }.into()
 }
 
 #[derive(Clone, Copy)]

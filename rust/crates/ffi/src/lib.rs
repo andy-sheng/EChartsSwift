@@ -10,6 +10,7 @@
 
 pub mod host;
 
+mod api;
 mod chart;
 mod functions;
 mod platform;
@@ -18,6 +19,7 @@ mod value;
 #[cfg(target_os = "android")]
 mod jni;
 
+pub use api::*;
 pub use chart::*;
 pub use platform::*;
 pub use value::EchValue;

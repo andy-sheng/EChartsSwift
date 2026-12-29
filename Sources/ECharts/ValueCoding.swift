@@ -28,6 +28,33 @@ public struct EChartsTypedArray: Equatable {
     }
 }
 
+/// An object whose keys have an order, like the columns in the rows of a dataset. A dictionary of Swift has none, so its
+/// keys go to ECharts in alphabetical order.
+public struct EChartsObject: ExpressibleByDictionaryLiteral {
+    public var members: [(key: String, value: Any)]
+
+    public init(_ members: [(String, Any)] = []) {
+        self.members = members.map { (key: $0.0, value: $0.1) }
+    }
+
+    public init(dictionaryLiteral elements: (String, Any)...) {
+        self.init(elements)
+    }
+
+    /// A new key comes last.
+    public subscript(key: String) -> Any? {
+        get { members.last { $0.key == key }?.value }
+        set {
+            guard let newValue else { return members.removeAll { $0.key == key } }
+            if let at = members.firstIndex(where: { $0.key == key }) {
+                members[at].value = newValue
+            } else {
+                members.append((key: key, value: newValue))
+            }
+        }
+    }
+}
+
 extension Dictionary where Key == String, Value == Any {
 
     /// Calls a function of an object that ECharts has given to a function of the app:
@@ -361,7 +388,13 @@ extension Dictionary: AnyMembers where Key == String {
     }
 }
 
-/// An object whose keys have an order, like the columns in the rows of a dataset
+extension EChartsObject: AnyMembers {
+    var count: Int { members.count }
+    func eachMember(_ body: (String, Any) -> Void) {
+        for (key, item) in members { body(key, item) }
+    }
+}
+
 extension KeyValuePairs: AnyMembers where Key == String {
     func eachMember(_ body: (String, Any) -> Void) {
         for (key, item) in self { body(key, item) }

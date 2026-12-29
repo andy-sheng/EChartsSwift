@@ -184,6 +184,10 @@ pub unsafe extern "C" fn ech_chart_create(
         let locale = unsafe { locale.read(0) }.unwrap_or_default();
         let chart = init(Box::new(painter), &theme, EChartsInitOpts { locale, ..Default::default() });
         let zr = chart.getZr().clone();
+        // upstream: `env.touchEventsSupported`
+        if cfg!(any(target_os = "ios", target_os = "android")) {
+            zr.handler.setPointerSize(44.0);
+        }
 
         let of_cursor = host.clone();
         zr.handler.onCursor(move |cursor| {
@@ -220,6 +224,20 @@ pub unsafe extern "C" fn ech_chart_create(
 
         let chart = EchChart { chart, host, input, animation_loop, on_frame, listeners: RefCell::default() };
         Rc::into_raw(Rc::new(chart)).cast_mut()
+    })
+}
+
+/// How large the pointer is, in points. Where it hits nothing exactly, it takes the nearest element in a square of this
+/// size, so that a finger can hit a small symbol. 0 is a point. The default is that of ECharts: 44 on iOS and Android and 0
+/// elsewhere. (`useCoarsePointer` and `pointerSize` of ECharts)
+///
+/// # Safety
+/// `chart` is alive.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_set_pointer_size(chart: *mut EchChart, size: f64) {
+    guarded((), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        chart.chart.getZr().handler.setPointerSize(size.max(0.0));
     })
 }
 
@@ -725,6 +743,20 @@ pub unsafe extern "C" fn ech_chart_get_visual(
         let Some(finder) = (unsafe { finder.read(0) }) else { return Vec::new() };
         let Ok(visual_type) = (unsafe { CStr::from_ptr(visual_type) }).to_str() else { return Vec::new() };
         encode_data(&chart.chart.getVisual(&finder, visual_type))
+    }))
+}
+
+/// `makeActionFromEvent`: the action that has the same effect as an event of `ech_chart_on`, for example to do it in
+/// another chart.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `event` is readable.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_make_action_from_event(chart: *mut EchChart, event: EchValue) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let Some(event) = (unsafe { event.read(0) }) else { return Vec::new() };
+        encode_data(&chart.chart.makeActionFromEvent(&event))
     }))
 }
 

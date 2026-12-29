@@ -137,6 +137,11 @@ ech_chart *ech_chart_create(const ech_chart_host *host, double width, double hei
  * the chart can do this too. */
 void ech_chart_destroy(ech_chart *chart);
 
+/* How large the pointer is, in points. Where it hits nothing exactly, it takes the nearest element in a
+ * square of this size, so that a finger can hit a small symbol. 0 is a point. The default is that of
+ * ECharts: 44 on iOS and Android and 0 elsewhere. (`useCoarsePointer` and `pointerSize` of ECharts) */
+void ech_chart_set_pointer_size(ech_chart *chart, double size);
+
 enum {
     ECH_NOT_MERGE = 1,
     ECH_LAZY_UPDATE = 2,
@@ -261,6 +266,9 @@ ech_value ech_chart_convert_from_pixel(ech_chart *chart, ech_value finder, ech_v
  * `dataIndex`. */
 ech_value ech_chart_get_visual(ech_chart *chart, ech_value finder, const char *visual_type);
 
+/* The action that has the same effect as an event of ech_chart_on, for example to do it in another chart. */
+ech_value ech_chart_make_action_from_event(ech_chart *chart, ech_value event);
+
 /* Whether the point lies inside what the finder names, like {"gridIndex": 0}. */
 bool ech_chart_contain_pixel(ech_chart *chart, ech_value finder, double x, double y);
 
@@ -305,6 +313,40 @@ void ech_register_transform(const char *type, double id);
  * {"geoJSON": …, "specialAreas": …}, or {"svg": "<svg …"} for a map whose regions are the elements of an SVG
  * with a `name`. A map with the same name is replaced for the charts that get an option after it. */
 void ech_register_map(const char *name, ech_value map);
+
+/* Registers a `renderItem` under a name for this thread, to be used as {"type": "custom", "renderItem": name}.
+ * The core calls it through `call` of the platform with the `id` and [params, api]. */
+void ech_register_custom_series(const char *type, double id);
+
+/* Registers a shape for this thread, to be used as {"type": name, "shape": {...}} in a custom series and in
+ * `graphic`. `shape` has the members with their defaults. The core calls the function `id` with [shape], the
+ * members of one element, and it returns the path as a list of numbers: each command of a canvas and its
+ * arguments, one after the other. It must depend on nothing else than the shape.
+ *
+ *   1 moveTo x y                      5 arc cx cy r startAngle endAngle anticlockwise (0 or 1)
+ *   2 lineTo x y                      6 closePath
+ *   3 bezierCurveTo x1 y1 x2 y2 x y   7 rect x y width height
+ *   4 quadraticCurveTo x1 y1 x y
+ */
+void ech_register_shape(const char *name, ech_value shape, double id);
+
+/* ------------------------------------------------------------------ The global functions */
+
+/* Calls a global function of ECharts by its name without `echarts.`, with an array of its arguments. A callback
+ * needs them to write numbers and dates like ECharts does. The result is valid until the next call of this
+ * interface on the thread. A date is milliseconds since 1970.
+ *
+ *   format.  addCommas toCamelCase normalizeCssArray encodeHTML formatTpl getTooltipMarker formatTime
+ *            capitalFirst truncateText getTextRect
+ *   time.    parse format roundTime
+ *   number.  linearMap round asc getPrecision getPrecisionSafe getPixelPrecision getPercentWithPrecision
+ *            parsePercent remRadian isRadianAroundZero parseDate quantity quantityExponent nice quantile
+ *            isNumeric numericToNumber
+ *   graphic. clipPointsByRect clipRectByRect
+ *   color.   parse lift toHex fastLerp lerp modifyHSL modifyAlpha stringify lum random liftColor
+ *   getMap   version (which is not a function in ECharts)
+ */
+ech_value ech_call(const char *name, ech_value arguments);
 
 #ifdef __cplusplus
 }

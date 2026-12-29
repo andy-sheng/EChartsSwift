@@ -4,6 +4,7 @@
 //! upstream keeps the last parsed colors in caches (`LRU`), which are not needed here.
 
 use crate::core::jsMath::{max as mathMax, min as mathMin, round};
+use crate::core::platform;
 use jsvalue::{num_to_string, Object, Value};
 
 pub type Rgba = [f64; 4];
@@ -479,7 +480,10 @@ pub fn lum(color: &str, backgroundLum: f64) -> f64 {
     })
 }
 
-// TODO: random
+pub fn random() -> String {
+    let byte = || round(platform::random() * 255.0);
+    stringify(&[byte(), byte(), byte(), 1.0], "rgb")
+}
 
 /// Takes a color string or a gradient object. Other values do not change.
 pub fn liftColor(color: &Value) -> Value {

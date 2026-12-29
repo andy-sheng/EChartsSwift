@@ -161,6 +161,163 @@ final class EChartsChartTests: CoreTestCase {
         XCTAssertEqual(clicks, 1, "the rectangle is where it was put")
     }
 
+    /// rust/crates/ffi/tests/api.rs compares the results with those of ECharts. Here it is that Swift gets them.
+    func testTheGlobalFunctions() throws {
+        XCTAssertEqual(EChartsChart.version, "6.1.0")
+        XCTAssertEqual(EChartsFormat.addCommas(12345.6), "12,345.6")
+        XCTAssertEqual(EChartsFormat.toCamelCase("top-left", upperCaseFirst: true), "TopLeft")
+        XCTAssertEqual(EChartsFormat.normalizeCssArray([5, 10]) as? [Int], [5, 10, 5, 10])
+        XCTAssertEqual(EChartsFormat.encodeHTML("<b>"), "&lt;b&gt;")
+        XCTAssertEqual(EChartsFormat.formatTpl("{a}: {b}", ["$vars": ["x", "y"], "x": "one", "y": 2] as [String: Any]), "one: 2")
+        XCTAssertTrue(EChartsFormat.getTooltipMarker("#f00").contains("background-color:#f00"))
+        XCTAssertNotNil(EChartsFormat.getTooltipMarker(["color": "#f00", "renderMode": "richText"]) as? [String: Any])
+        XCTAssertEqual(EChartsFormat.capitalFirst("a"), "A")
+
+        let date = Date(timeIntervalSince1970: 1_600_000_000.123)
+        XCTAssertEqual(EChartsFormat.formatTime("yyyy-MM-dd", date, isUTC: true), "2020-09-13")
+        XCTAssertEqual(EChartsTime.format(date, "{HH}:{mm} {MMMM}", isUTC: true, lang: "EN"), "12:26 September")
+        XCTAssertEqual(EChartsTime.parse("2020-09-13T12:26:40Z"), Date(timeIntervalSince1970: 1_600_000_000))
+        XCTAssertNil(EChartsTime.parse("no date"))
+        XCTAssertEqual(EChartsTime.roundTime(date, "hour", isUTC: true), Date(timeIntervalSince1970: 1_599_998_400))
+
+        XCTAssertEqual(EChartsNumber.linearMap(5, [0, 10], [100, 200]), 150)
+        XCTAssertEqual(EChartsNumber.round(1.23456, 2), 1.23)
+        XCTAssertEqual(EChartsNumber.roundToString(1.5, 3), "1.500")
+        XCTAssertEqual(EChartsNumber.asc([3, 1, 2]), [1, 2, 3])
+        XCTAssertEqual(EChartsNumber.getPrecision(0.125), 3)
+        XCTAssertEqual(EChartsNumber.getPercentWithPrecision([1, 1, 1], 0, 2), 33.34)
+        XCTAssertEqual(EChartsNumber.parsePercent("20%", 50), 10)
+        XCTAssertEqual(EChartsNumber.nice(47), 50)
+        XCTAssertTrue(EChartsNumber.isNumeric("12"))
+        XCTAssertTrue(EChartsNumber.numericToNumber("12px").isNaN)
+
+        XCTAssertEqual(EChartsColor.parse("rgba(1,2,3,0.5)"), [1, 2, 3, 0.5])
+        XCTAssertEqual(EChartsColor.toHex("red"), "ff0000")
+        XCTAssertNil(EChartsColor.lift("no color", 0.1))
+        let turn: EChartsFunction = { ($0[0] as? Double ?? 0) + 180 }
+        XCTAssertEqual(EChartsColor.modifyHSL("#f00", h: turn), "rgba(0,255,255,1)")
+        XCTAssertEqual(EChartsColor.lerp(0.5, ["#000", "#fff", "red"]), "rgba(255,255,255,1)")
+
+        let rect: [String: Any] = ["x": 0, "y": 0, "width": 10, "height": 10]
+        let clipped = EChartsGraphic.clipRectByRect(["x": -5, "y": 2, "width": 20, "height": 20], rect)
+        XCTAssertEqual(clipped, ["x": 0, "y": 2, "width": 10, "height": 8])
+        XCTAssertNil(EChartsGraphic.clipRectByRect(["x": 50, "y": 2, "width": 20, "height": 20], rect))
+        XCTAssertEqual(EChartsGraphic.clipPointsByRect([[5, 5], [30, -4]], rect), [[5, 5], [10, 0]])
+
+        let width = EChartsPlatform.measureText("some text", font: "20px sans-serif")
+        XCTAssertGreaterThan(width, 50)
+        XCTAssertEqual(EChartsFormat.getTextRect("some text", font: "20px sans-serif")["width"], width)
+        let cut = EChartsFormat.truncateText("some text", containerWidth: width / 2, font: "20px sans-serif")
+        XCTAssertTrue(cut.hasPrefix("so") && cut.hasSuffix("..."), cut)
+        XCTAssertLessThanOrEqual(EChartsPlatform.measureText(cut, font: "20px sans-serif"), width / 2)
+    }
+
+    func testAShapeAndACustomSeriesAreRegistered() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        defer { chart.dispose() }
+        EChartsGraphic.registerShape("testTriangle", shape: ["x": 0, "y": 0, "size": 40]) { path, shape in
+            guard let x = shape["x"] as? Double, let y = shape["y"] as? Double, let size = shape["size"] as? Double else {
+                return XCTFail("\(shape)")
+            }
+            path.moveTo(x, y)
+            path.lineTo(x + size, y + size)
+            path.lineTo(x - size, y + size)
+            path.closePath()
+        }
+        EChartsChart.registerCustomSeries("testTriangles") { arguments in
+            let api = arguments[1] as? [String: Any] ?? [:]
+            let point = api.call("coord", [api.call("value", 0), api.call("value", 1)]) as? [Double] ?? [0, 0]
+            return [
+                "type": "testTriangle", "shape": ["x": point[0], "y": point[1]],
+                "style": ["fill": EChartsGraphic.linearGradient(0, 0, 0, 1, [(0, "#ff0000"), (1, "#ff0000")])]
+            ] as [String: Any]
+        }
+        var option = bars
+        option["series"] = [["type": "custom", "data": [3, 1, 2], "renderItem": "testTriangles"] as [String: Any]]
+        chart.setOption(option)
+        runFrames(chart)
+        let top = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 3]) as? [Double])
+        let image = try XCTUnwrap(captured.images.last)
+        XCTAssertEqual(pixel(image, top[0], top[1] + 30), [255, 0, 0, 255])
+        XCTAssertNotEqual(pixel(image, top[0] - 30, top[1] + 5), [255, 0, 0, 255])
+    }
+
+    /// Red, green, blue and alpha of a pixel
+    private func pixel(_ image: CGImage, _ x: Double, _ y: Double) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        let size = CGSize(width: image.width, height: image.height)
+        context?.draw(image, in: CGRect(origin: CGPoint(x: -x.rounded(), y: y.rounded() - size.height + 1), size: size))
+        return bytes
+    }
+
+    func testAFingerHitsASmallSymbol() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        XCTAssertFalse(chart.useCoarsePointer, "a Mac has a mouse")
+        chart.setOption([
+            "animation": false, "xAxis": ["min": 0, "max": 10], "yAxis": ["min": 0, "max": 10],
+            "series": [["type": "scatter", "symbolSize": 4, "data": [[5, 5]]] as [String: Any]]
+        ])
+        runFrames(chart)
+        var clicks = 0
+        chart.on("click") { _ in clicks += 1 }
+        let point = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [5, 5]) as? [Double])
+        click(chart, point[0] + 12, point[1])
+        XCTAssertEqual(clicks, 0)
+        chart.useCoarsePointer = true
+        click(chart, point[0] + 12, point[1])
+        XCTAssertEqual(clicks, 1)
+        chart.pointerSize = 10
+        click(chart, point[0] + 12, point[1])
+        XCTAssertEqual(clicks, 1, "too far for this size")
+    }
+
+    func testAFeatureOfTheToolboxMarksItsButton() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        var marked = false
+        let onclick: EChartsFunction = { arguments in
+            marked.toggle()
+            let this = arguments[3] as? [String: Any]
+            (this?["model"] as? [String: Any])?.call("setIconStatus", arguments[2], marked ? "emphasis" : "normal")
+            return nil
+        }
+        let tool: [String: Any] = ["show": true, "title": "Tool", "icon": "M0,0L10,0L10,10L0,10Z", "onclick": onclick]
+        let toolbox: [String: Any] = ["left": 0, "top": 0, "itemSize": 20, "padding": 0, "feature": ["myTool": tool]]
+        chart.setOption(["animation": false, "toolbox": toolbox])
+        runFrames(chart)
+        func status() -> String? {
+            let toolbox = (chart.option?["toolbox"] as? [[String: Any]])?.first
+            let tool = (toolbox?["feature"] as? [String: Any])?["myTool"] as? [String: Any]
+            return (tool?["iconStatus"] as? [String: Any])?["myTool"] as? String
+        }
+        click(chart, 10, 10)
+        XCTAssertEqual(status(), "emphasis")
+        click(chart, 10, 10)
+        XCTAssertEqual(status(), "normal")
+    }
+
+    func testAnEventBecomesAnAction() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        let action = chart.makeActionFromEvent(["type": "legendselectchanged", "name": "a"])
+        XCTAssertEqual(action as? [String: String], ["type": "legendToggleSelect", "name": "a"])
+    }
+
+    func testAViewCanHaveItsOwnPixelsPerPoint() throws {
+        let view = EChartsView(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        defer { view.dispose() }
+        view.devicePixelRatio = 3
+        XCTAssertEqual(view.chart?.devicePixelRatio, 3)
+        view.devicePixelRatio = nil
+        XCTAssertNotEqual(view.chart?.devicePixelRatio, 3)
+    }
+
     func testAFunctionOfAnArgumentThatIsCalledTooLateReturnsNothing() throws {
         let before = EChartsPlatform.log
         defer { EChartsPlatform.log = before }
@@ -323,6 +480,9 @@ final class EChartsChartTests: CoreTestCase {
         EChartsChart.registerMap("test-squares", [
             "type": "FeatureCollection", "features": [region("west", 0), region("east", 10)]
         ])
+        let geoJSON = EChartsChart.getMap("test-squares")?["geoJSON"] as? [String: Any]
+        XCTAssertEqual((geoJSON?["features"] as? [Any])?.count, 2)
+        XCTAssertNil(EChartsChart.getMap("nowhere"))
         EChartsChart.registerMap("test-svg", ["svg": """
             <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100'><rect width='200' height='100' fill='#eee'/>
             <rect name='seat' x='20' y='20' width='40' height='40'/></svg>

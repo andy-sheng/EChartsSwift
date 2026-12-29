@@ -260,6 +260,13 @@ public final class EChartsChart {
 
     public var zr: ZRenderEvents { ZRenderEvents(chart: self) }
 
+    /// The action that has the same effect as an event of `on`, for example to do it in another chart
+    public func makeActionFromEvent(_ event: [String: Any]) -> [String: Any] {
+        return ValueWriter.with(event) {
+            ValueReader.read(ech_chart_make_action_from_event(chart, $0)) as? [String: Any] ?? [:]
+        }
+    }
+
     // MARK: Coordinates
 
     /// From the coordinates of `finder`, like `["seriesIndex": 0]`, to points in the chart. `opt` is what the
@@ -324,6 +331,27 @@ public final class EChartsChart {
     // MARK: Input
     // Coordinates are in the points of the chart, y down. `which`: 1 left, 2 middle, 3 right.
 
+    /// Whether the pointer takes the nearest element in a square of `pointerSize` where it hits nothing exactly, so that a
+    /// finger can hit a small symbol. By default on iOS.
+    public var useCoarsePointer: Bool = {
+        #if canImport(UIKit)
+        return true
+        #else
+        return false
+        #endif
+    }() {
+        didSet { sizePointer() }
+    }
+
+    /// See `useCoarsePointer`. In points.
+    public var pointerSize: Double = 44 {
+        didSet { sizePointer() }
+    }
+
+    private func sizePointer() {
+        ech_chart_set_pointer_size(chart, useCoarsePointer ? pointerSize : 0)
+    }
+
     public struct Modifiers: OptionSet {
         public let rawValue: UInt32
         public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -376,6 +404,12 @@ public final class EChartsChart {
     }
 
     // MARK: The namespace `echarts`
+    // The functions of `echarts.format` and so on are in EChartsFunctions.swift.
+
+    /// The version of ECharts
+    public static var version: String {
+        return ValueWriter.with([Any]()) { ValueReader.read(ech_call("version", $0)) as? String ?? "" }
+    }
 
     /// The charts whose group is `group` follow the actions of each other.
     public static func connect(_ group: String) {
@@ -420,6 +454,17 @@ public final class EChartsChart {
     public static func registerMap(_ name: String, _ map: [String: Any]) {
         EChartsPlatform.install()
         ValueWriter.with(map) { ech_register_map(name, $0) }
+    }
+
+    /// The `geoJSON` and `specialAreas` of a map of `registerMap`, or `nil`. The one of an SVG is not there, as in ECharts.
+    public static func getMap(_ name: String) -> [String: Any]? {
+        return ValueWriter.with([name]) { ValueReader.read(ech_call("getMap", $0)) as? [String: Any] }
+    }
+
+    /// Registers a `renderItem` under a name, to be used as `["type": "custom", "renderItem": name]`.
+    public static func registerCustomSeries(_ type: String, _ renderItem: @escaping EChartsFunction) {
+        EChartsPlatform.install()
+        ech_register_custom_series(type, CallbackRegistry.register(renderItem))
     }
 
     /// Registers a map from the text of a GeoJSON.

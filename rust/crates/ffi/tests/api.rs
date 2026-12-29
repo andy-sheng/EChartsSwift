@@ -6,14 +6,15 @@ use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 
 use echarts_ffi::{
-    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_to_pixel,
-    ech_chart_clear, ech_chart_create, ech_chart_destroy, ech_chart_frame, ech_chart_get_device_pixel_ratio,
-    ech_chart_get_height, ech_chart_get_visual, ech_chart_get_width, ech_chart_mouse_exit, ech_chart_zr_off,
-    ech_chart_zr_on,
-    ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_down, ech_chart_mouse_move, ech_chart_mouse_up,
-    ech_chart_off, ech_chart_on, ech_chart_resize, ech_chart_set_option, ech_chart_touch, ech_chart_wheel,
-    ech_function_call, ech_image_loaded, ech_register_locale, ech_register_map, ech_register_theme, ech_register_transform,
-    ech_return_value, ech_set_platform, ech_timer_fired, EchChart, EchChartHost, EchPlatform, EchValue,
+    EchChart, EchChartHost, EchPlatform, EchValue, ech_call, ech_chart_append_data, ech_chart_append_numbers,
+    ech_chart_clear, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy,
+    ech_chart_frame, ech_chart_get_aria_label, ech_chart_get_device_pixel_ratio, ech_chart_get_height,
+    ech_chart_get_option, ech_chart_get_visual, ech_chart_get_width, ech_chart_make_action_from_event,
+    ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off, ech_chart_on,
+    ech_chart_resize, ech_chart_set_option, ech_chart_set_pointer_size, ech_chart_touch, ech_chart_wheel,
+    ech_chart_zr_off, ech_chart_zr_on, ech_function_call, ech_image_loaded, ech_register_custom_series,
+    ech_register_locale, ech_register_map, ech_register_shape, ech_register_theme, ech_register_transform,
+    ech_return_value, ech_set_platform, ech_timer_fired,
 };
 use jsvalue::{obj, Value};
 
@@ -391,6 +392,147 @@ fn a_callback_in_the_option_crosses_the_border_both_ways() {
     assert_eq!(*id, 7.0);
     assert!(arguments.at(0).is("a") && arguments.at(1).as_f64() == Some(0.0), "the category and its index: {arguments:?}");
 
+    unsafe { ech_chart_destroy(chart) };
+}
+
+/// The results are those of ECharts itself, see Oracle/dump-helpers.js.
+#[test]
+fn the_global_functions_return_what_those_of_echarts_do() {
+    let host = Host::default();
+    unsafe { ech_set_platform(&host.platform()) };
+    let call = |name: &str, arguments: &str| Reader::default().read(unsafe { ech_call(c(name).as_ptr(), json(arguments)) });
+    let cases = jsvalue::parse(include_str!("fixtures/helpers.json")).unwrap();
+    let cases = cases.as_array().unwrap();
+    assert!(cases.len() > 50);
+    for case in cases {
+        let (name, arguments, expected) = (case.at(0).to_js_string(), case.at(1).to_json(), case.at(2));
+        let result = call(&name, &arguments);
+        let is_same = match (result.as_f64(), expected.as_f64()) {
+            (Some(result), Some(expected)) => (result - expected).abs() <= 1e-12 * expected.abs(),
+            _ => result == *expected || (result.is_nullish() && expected.is_nullish()),
+        };
+        assert!(is_same, "{name}{arguments}: {result:?} instead of {expected:?}");
+    }
+
+    // Those that measure a text, with the platform of this test
+    let measured = |text: &str| text.len() as f64 * 7.0;
+    let rect = call("format.getTextRect", r#"["four", "20px x"]"#);
+    assert_eq!((rect.get("x").as_f64(), rect.get("width").as_f64()), (Some(0.0), Some(measured("four"))));
+    let wide = measured("a long text");
+    assert!(call("format.truncateText", &format!(r#"["a long text", {}, "20px x"]"#, wide + 2.0)).is("a long text"));
+    let cut = call("format.truncateText", &format!(r#"["a long text", {}, "20px x", ".."]"#, wide / 2.0)).to_js_string();
+    assert!(cut.starts_with('a') && cut.ends_with("..") && measured(&cut) <= wide / 2.0, "{cut}");
+
+    assert!(call("color.random", "[]").to_js_string().starts_with("rgb("));
+    host.answers(|_, arguments| (arguments.at(0).to_number() + 180.0).into());
+    assert!(call("color.modifyHSL", r##"["#ff0000", {"$callback": 3}]"##).is("rgba(0,255,255,1)"), "a function of the hue");
+
+    unsafe { ech_register_map(c("squares").as_ptr(), json(SQUARES)) };
+    assert_eq!(call("getMap", r#"["squares"]"#).get("geoJSON").get("features").as_array().unwrap().len(), 2);
+    assert!(call("getMap", r#"["nowhere"]"#).is_nullish());
+
+    assert!(host.logs.borrow().is_empty(), "{:?}", host.logs.borrow());
+    assert_eq!(call("format.missing", "[]"), Value::Undefined);
+    assert!(host.logs.borrow()[0].contains("format.missing"));
+}
+
+#[test]
+fn a_shape_and_a_custom_series_are_registered() {
+    let host = Host::default();
+    // 1 is the `renderItem`, 2 the path of a triangle with `x`, `y` and `size`.
+    host.answers(|id, arguments| match id {
+        1.0 => {
+            let api = arguments.at(1);
+            let [index, value] = [0, 1].map(|i| call_function(api.get("value"), &[i.into()]));
+            let point = call_function(api.get("coord"), &[vec![index, value].into()]);
+            obj! { type: "triangle", shape: obj! { x: point.at(0).clone(), y: point.at(1).clone() } }.into()
+        }
+        _ => {
+            let shape = arguments.at(0);
+            let [x, y, size] = ["x", "y", "size"].map(|key| shape.get(key).to_number());
+            vec![1.0, x, y, 2.0, x + size, y + size, 2.0, x - size, y + size, 6.0].into()
+        }
+    });
+    unsafe {
+        ech_set_platform(&host.platform());
+        ech_register_custom_series(c("triangles").as_ptr(), 1.0);
+        ech_register_shape(c("triangle").as_ptr(), json(r#"{"x": 0, "y": 0, "size": 12}"#), 2.0);
+    }
+    let chart = host.create(None);
+    set_option(chart, &BARS.replace(r#""type": "bar""#, r#""type": "custom", "renderItem": "triangles""#));
+    host.run_frames(chart);
+    let of_shape = host.calls.borrow().iter().filter(|(id, _)| *id == 2.0).map(|(_, a)| a.at(0).clone()).collect::<Vec<_>>();
+    assert!(of_shape.len() >= 3 && of_shape[0].get("size").as_f64() == Some(12.0), "{of_shape:?}");
+
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 5.0) };
+    let [x, y] = pixel_of(chart, "[0, 3]");
+    unsafe { ech_chart_set_pointer_size(chart, 0.0) };
+    click(&host, chart, [x - 8.0, y + 2.0]);
+    assert!(host.events.borrow().is_empty(), "beside the triangle");
+    click(&host, chart, [x, y + 10.0]);
+    assert_eq!(host.events.borrow().len(), 1, "in it");
+    assert!(host.logs.borrow().is_empty(), "{:?}", host.logs.borrow());
+
+    // A path that ends in the middle of a command
+    host.answers(|_, _| vec![1.0, 2.0].into());
+    set_option(chart, r#"{"graphic": {"type": "triangle"}, "series": []}"#);
+    host.run_frames(chart);
+    assert!(host.logs.borrow().iter().any(|log| log.contains("the shape triangle")), "{:?}", host.logs.borrow());
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_finger_hits_a_small_symbol() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(
+        chart,
+        r#"{"animation": false, "xAxis": {"min": 0, "max": 10}, "yAxis": {"min": 0, "max": 10},
+            "series": [{"type": "scatter", "symbolSize": 4, "data": [[5, 5]]}]}"#,
+    );
+    host.run_frames(chart);
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0) };
+    let [x, y] = pixel_of(chart, "[5, 5]");
+    let beside = [x + 12.0, y];
+    assert!(click(&host, chart, beside).is_empty(), "a mouse has to hit it");
+    assert_eq!(click(&host, chart, [x, y]).len(), 1);
+    unsafe { ech_chart_set_pointer_size(chart, 44.0) };
+    assert_eq!(click(&host, chart, beside).len(), 2, "a finger does not");
+    assert_eq!(click(&host, chart, [x + 30.0, y]).len(), 2, "but it has to be near");
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_feature_of_the_toolbox_marks_its_button() {
+    let host = Host::default();
+    host.answers(|_, arguments| {
+        let (name, this) = (arguments.at(2), arguments.at(3));
+        assert!(name.is("myTool") && this.get("model").get("option").get("title").is("Tool"), "{arguments:?}");
+        call_function(this.get("model").get("setIconStatus"), &[name.clone(), "emphasis".into()]);
+        Value::Undefined
+    });
+    let chart = host.create(None);
+    set_option(
+        chart,
+        r#"{"toolbox": {"left": 0, "top": 0, "itemSize": 20, "padding": 0, "feature":
+            {"myTool": {"show": true, "title": "Tool", "icon": "M0,0L10,0L10,10L0,10Z", "onclick": {"$callback": 1}}}}}"#,
+    );
+    host.run_frames(chart);
+    let status = |chart| option_of(chart).get("toolbox").at(0).get("feature").get("myTool").get("iconStatus").clone();
+    assert!(status(chart).get("myTool").is_nullish());
+    click(&host, chart, [10.0, 10.0]);
+    assert_eq!(host.calls.borrow().len(), 1);
+    assert!(status(chart).get("myTool").is("emphasis"), "{:?}", status(chart));
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn an_event_becomes_an_action() {
+    let host = Host::default();
+    let chart = host.create(None);
+    let event = json(r#"{"type": "legendselectchanged", "name": "a"}"#);
+    let action = Reader::default().read(unsafe { ech_chart_make_action_from_event(chart, event) });
+    assert!(action.get("type").is("legendToggleSelect") && action.get("name").is("a"), "{action:?}");
     unsafe { ech_chart_destroy(chart) };
 }
 

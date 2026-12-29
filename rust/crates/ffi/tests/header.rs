@@ -18,7 +18,7 @@ fn names<'a>(text: &'a str, before: &str) -> BTreeSet<&'a str> {
 
 #[test]
 fn the_header_and_the_linker_stub_name_every_function() {
-    let code = ["src/lib.rs", "src/chart.rs", "src/platform.rs"].map(read).concat();
+    let code = ["src/lib.rs", "src/api.rs", "src/chart.rs", "src/platform.rs"].map(read).concat();
     let exported = names(&code, "extern \"C\" fn ");
     assert!(exported.len() > 30, "{exported:?}");
 
