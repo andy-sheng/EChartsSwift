@@ -55,13 +55,33 @@ The hosts, from bottom to top:
   the list of functions `Sources/CECharts/libecharts_ffi.tbd` and loads what `scripts/build-rust-core.sh` has built when a
   test starts. So the package builds without Rust, and `EChartsTests` are skipped with a message until the core is there.
   `EChartsChart` is a chart, `EChartsView` the UIKit/AppKit view over it; frames are replayed by the existing
-  `DrawListReader` with Core Graphics. `scripts/build-echarts-xcframework.sh` makes `build/ECharts.xcframework`
-  for app projects.
+  `DrawListReader` with Core Graphics. An app takes the package product `ECharts` for the Swift side, and
+  `build/ECharts.xcframework` of `scripts/build-echarts-xcframework.sh` for the functions. The linker flags of the first
+  paragraph belong to the tests and executables of this repository only: SwiftPM does not let an app depend on a version of a
+  package when a product has unsafe flags.
 - **Kotlin**: `android/echarts-android` (no AndroidX) with the same roles — `Native.kt` over JNI, `DrawListReader.kt`
   on `android.graphics.Canvas`, `EChartsChart.kt`, `EChartsView.kt` in dp. `scripts/build-android-core.sh` builds the
   `jniLibs`. `android/echarts-compose` wraps the view as `EChart(option = …)`; `android/demo` is a Compose demo app.
+  The core calls Kotlin by the names of the methods, so the library has rules for R8 (`consumer-rules.pro`).
 - The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`, and
   `Tests/EChartsTests` compares pictures of the gallery examples between the Swift core and the Rust core.
+
+What the hosts decide, the same way on all platforms:
+
+- **Size.** A view has no size when an app sets the option. The chart keeps everything until the first size comes and is laid
+  out once then, with the animation of the beginning.
+- **Gestures.** The core gets all touches, and says for each whether the chart uses the gesture (`ech_chart_touch`): when an
+  element is dragged, or when a listener has prevented the default, like the ones of `roam`, `dataZoom` and `brush`. Until
+  then, a scroll view around the chart may take the gesture. This is `gestureRecognizerShouldBegin` on iOS and
+  `requestDisallowInterceptTouchEvent` on Android.
+- **Images** are loaded by the host. The core asks for a size, gets none, and is told when the image is there.
+- **The toolbox** has no page to put elements into. The core gives the picture or the data to the host, and the host shows the
+  share sheet, the panel or the dialog of the platform.
+- **What only the app can do** is not reachable through this interface: everything that needs a type of Rust, like a new
+  series, a coordinate system or a processor, and the elements of zrender. A custom series and `registerShape` are the way to
+  draw something of one's own.
+
+README.md has the use of the hosts with examples.
 
 ## Progressive rendering
 
@@ -91,23 +111,39 @@ The reason for one core in Rust is what a chart library adds to an Android downl
 builds the release `cdylib` of `rust/crates/ffi` for `aarch64-linux-android` and prints the two numbers that matter;
 `--bloat` adds the largest symbols and the bytes of each crate.
 
-With the C interface and JNI, the components grid, legend, title, tooltip, axis pointer and dataset, and the series
-line, bar, pie, scatter, effect scatter, gauge, funnel, boxplot and candlestick (December 2026):
+With the C interface, JNI and all charts and components of ECharts 6.1 (December 2026):
 
 | | stripped | zipped |
 | --- | ---: | ---: |
-| Rust core, release profile (`opt-level = "z"`, LTO, unwinding panics) | 2.81 MB | 1.27 MB |
-| … the first measurement: line, bar and pie only, before the C interface | 2.17 MB | 1.00 MB |
-| … with `panic = "abort"` and `opt-level = "s"`, for comparison | 2.03 MB | 0.88 MB |
+| **The Rust core**, release profile (`opt-level = "z"`, LTO, unwinding panics) | 5.18 MB | 2.42 MB |
+| … if a panic ended the app (`panic = "abort"`) | 4.08 MB | 1.92 MB |
+| … if it had only line, bar, pie and scatter, with all components | 4.49 MB | 2.08 MB |
+| … these four with grid, title, legend, tooltip and dataset | 3.47 MB | 1.60 MB |
+| … these four with dataZoom, visualMap and markers as well | 3.81 MB | 1.76 MB |
 | The Swift core on Android, for comparison: runtime with Foundation | | 23.4 MB |
 | … and the core itself on top | | ≈ 4 MB |
 
-What the library spends it on: `.text` is about two thirds (the `echarts` crate is the largest part, then `core`,
-`zrender` and `alloc`); unwinding costs about 300 KB of `.eh_frame` and landing pads, and is kept so that a panic can be
-caught at the C border instead of killing the app; `libstd`'s backtrace symbolizer (`gimli`, `addr2line`, `miniz_oxide`,
-`rustc_demangle`) costs about 90 KB and could only go with a nightly `-Zbuild-std`, which is not worth the unstable
-toolchain today. The option defaults and the locales are JSON strings in `.rodata` and compress well. Android libraries
-are linked with 16 KB pages (`rust/.cargo/config.toml`), which Google Play requires.
+What the library spends it on:
+
+- `.text` is 2.98 MB. By symbols, the crate `echarts` is about half of it, then come `core`, `alloc` and `zrender`. In `echarts`
+  the shared parts are the largest: models, data, layout and text helpers, the tooltip with its HTML.
+- The tables for unwinding (`.eh_frame`, `.eh_frame_hdr`, `.gcc_except_table`) are 1.72 MB, and with the code that cleans up they
+  are the largest item that could go. They stay, so that a panic is caught at the C border instead of ending the app.
+- The option defaults and the locales are JSON strings in `.rodata` and compress well. `libstd`'s backtrace symbolizer (`gimli`,
+  `addr2line`, `miniz_oxide`, `rustc_demangle`) costs about 90 KB and could only go with a nightly `-Zbuild-std`, which is not
+  worth the unstable toolchain today.
+- `rust/.cargo/config.toml` has the flags of the linker. Relocations are packed (`android+relr`), which makes 340 KB of them 4 KB
+  and the download 35 KB smaller; the linker of Android reads this since API 28, the `minSdk` of the library. Segments are
+  aligned to 16 KB pages, which Google Play requires.
+
+What an app could save if it could leave parts out, which it cannot today: a third at most, as the table says. A part alone
+gives little, because the charts share most of their code. These are the largest, zipped: tooltip 85 KB, visualMap 50 KB, treemap 40 KB, toolbox 36 KB, graph 32 KB,
+line 31 KB, dataZoom 29 KB, sankey 27 KB, tree 24 KB, custom 22 KB, legend 21 KB, lines 21 KB; all others are below 20 KB
+each. `rust/crates/echarts/src/all.rs` is the list of parts, so features of Cargo could choose from it. But there would have to be
+one library for each choice, and an app would have to build its own.
+
+An iOS app links the parts of the static library that it needs, about 4.2 MB with all charts. The product `ECharts` also links the
+Swift core today, another 8 MB, because `EChartsApple` depends on it; step 1 below ends that.
 
 ## State of the change to Rust
 

@@ -688,70 +688,252 @@ These steps are only for developing this project. You do not need them to use th
 
 ## The Rust core
 
-The chart core is being rewritten in Rust for every platform: the same options and the same pictures on iOS, macOS
-and Android, with one small player of drawing commands per platform. The design is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the Swift engine above stays the reference until the Rust core replaces
-it. On Android the whole library adds about 1.3 MB (zipped) to a download. All chart types and components are ported, and
-the example apps already run on it. What it does differently from ECharts is in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+The chart core is being rewritten in Rust, once for iOS, macOS and Android: the same options, the same pictures and the same functions, with one small player of drawing commands for each platform. All chart types and components of ECharts 6.1 are there, and the example apps already run on it. The Swift engine above stays the reference until the Rust core replaces it. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the design and the sizes, and [docs/DIFFERENCES.md](docs/DIFFERENCES.md) what differs from ECharts on purpose.
+
+### Adding it to an app
+
+There is no binary release yet. Build the core once from a checkout of this repository, which needs [rustup](https://rustup.rs).
+
+**iOS and macOS**
+
+```bash
+scripts/build-echarts-xcframework.sh    # build/ECharts.xcframework
+```
+
+In Xcode, add this package with its product `ECharts`, and drag `ECharts.xcframework` into the target. It is a static library, so choose "Do Not Embed". In a `Package.swift`:
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/andy-sheng/EChartsSwift.git", branch: "main")
+],
+targets: [
+    .binaryTarget(name: "EChartsCore", path: "ECharts.xcframework"),
+    .executableTarget(name: "App", dependencies: [
+        .product(name: "ECharts", package: "EChartsSwift"), "EChartsCore"
+    ])
+]
+```
+
+The framework has 260 MB, because it holds five architectures with their symbols. About 4 MB of it end up in an app. Until the Swift engine is removed, the package also brings that one along, which is another 8 MB. Build the framework again when you update the package.
+
+**Android**
+
+```bash
+scripts/build-android-core.sh           # the core for arm64-v8a and x86_64; NDK= is the path of the NDK
+cd android
+./gradlew :echarts-android:assembleRelease :echarts-compose:assembleRelease
+```
+
+The libraries are then in `build/outputs/aar` of [echarts-android](android/echarts-android) and [echarts-compose](android/echarts-compose). Copy them into the app:
+
+```kotlin
+dependencies {
+    implementation(files("libs/echarts-android-release.aar"))
+    implementation(files("libs/echarts-compose-release.aar"))   // only for Compose
+}
+```
+
+The view needs Android 9 (API 28) and nothing else, not even AndroidX. It adds 2.4 MB to a download, and brings the rules for R8 along.
 
 ### Swift
 
-The package target `ECharts` is the Swift API. Its tests need the core on this machine, and are skipped until it is built:
-
-```bash
-scripts/build-rust-core.sh            # the core for this machine, then: swift test --filter EChartsTests
-scripts/build-echarts-xcframework.sh  # build/ECharts.xcframework for app projects
-```
+`EChartsView` is a `UIView` on iOS and an `NSView` on macOS.
 
 ```swift
 import ECharts
 
 let view = EChartsView(frame: bounds)
 view.chart?.setOption([
+    "tooltip": ["trigger": "axis"],
     "xAxis": ["type": "category", "data": ["Mon", "Tue", "Wed"]],
-    "yAxis": [:],
-    "series": [["type": "bar", "data": [120, 200, 150]]],
+    "yAxis": ["type": "value"],
+    "series": [["type": "bar", "data": [120, 200, 150]]]
 ])
-view.chart?.on("click") { params in print(params) }
+view.chart?.on("click") { params in print(params["name"] ?? "") }
 ```
 
-`EChartsView` is a `UIView` on iOS and an `NSView` on macOS; it passes on touches, mouse, wheel and pinch, and draws
-the core's frames with Core Graphics. `EChartsChart` is the chart without a view, for off-screen rendering. Functions
-inside an option — formatters — are ordinary Swift closures.
+In SwiftUI:
+
+```swift
+import ECharts
+import SwiftUI
+
+struct Chart: UIViewRepresentable {   // NSViewRepresentable on macOS
+    let option: [String: Any]
+
+    func makeUIView(context: Context) -> EChartsView {
+        EChartsView(frame: .zero)
+    }
+
+    func updateUIView(_ view: EChartsView, context: Context) {
+        view.chart?.setOption(option)
+    }
+
+    static func dismantleUIView(_ view: EChartsView, coordinator: ()) {
+        view.dispose()
+    }
+}
+```
 
 ### Kotlin
 
-[android/](android) is a Gradle project: the library `echarts-android` (a plain `View`, no AndroidX dependency), the
-optional `echarts-compose`, and a demo app.
-
-```bash
-scripts/build-android-core.sh    # the core → android/echarts-android/src/main/jniLibs
-cd android && ./gradlew :demo:assembleDebug
-```
+`EChartsView` is an ordinary `View`. Lengths are in dp, like points on iOS.
 
 ```kotlin
-val view = EChartsView(context)   // chart units are dp, like points on iOS
+val view = EChartsView(context)
 view.chart.setOption(mapOf(
+    "tooltip" to mapOf("trigger" to "axis"),
     "xAxis" to mapOf("type" to "category", "data" to listOf("Mon", "Tue", "Wed")),
-    "yAxis" to emptyMap<String, Any?>(),
+    "yAxis" to mapOf("type" to "value"),
     "series" to listOf(mapOf("type" to "bar", "data" to listOf(120, 200, 150))),
 ))
-view.chart.on("click") { params -> Log.i("App", "$params") }
+view.chart.on("click") { params -> Log.i("App", "${params["name"]}") }
 ```
 
-A view that leaves the window only pauses its chart; call `view.dispose()` when the chart is over. Formatters are
-Kotlin lambdas of the type `EChartsFunction`.
+A view that leaves the window only pauses its chart. Call `view.dispose()` when the chart is over.
 
 ### Compose
 
 ```kotlin
 EChart(
-    option = mapOf("series" to listOf(mapOf("type" to "pie", "data" to data))),
+    option = option,   // or json = "…"
     modifier = Modifier.fillMaxWidth().height(300.dp),
+    theme = if (isSystemInDarkTheme()) "dark" else null,
+    configure = { view ->
+        view.chart.on("click") { params -> Log.i("App", "${params["name"]}") }
+    },
 )
 ```
 
-A changed `option` merges into the chart like `setOption`; leaving the composition disposes it.
+Another `option` merges into the chart like `setOption`, or replaces it with `notMerge = true`. So `remember` an option that you build in a composable. `configure` runs once, before the first option. The chart is disposed when it leaves the composition.
+
+### Functions in an option
+
+A formatter, `renderItem`, `symbolSize` and every other function of an option is an `EChartsFunction`, which gets the list of the arguments:
+
+```swift
+let formatter: EChartsFunction = { arguments in
+    let params = arguments[0] as? [String: Any]
+    return "\(params?["name"] ?? ""): \(params?["value"] ?? "") pieces"
+}
+view.chart?.setOption(["tooltip": ["trigger": "item", "formatter": formatter]])
+```
+
+```kotlin
+val formatter: EChartsFunction = { (params) ->
+    params as Map<*, *>
+    "${params["name"]}: ${params["value"]} pieces"
+}
+view.chart.setOption(mapOf("tooltip" to mapOf("trigger" to "item", "formatter" to formatter)))
+```
+
+An argument can have functions itself, like the `api` of `renderItem`. Call them with `call`, before your function returns:
+
+```swift
+let renderItem: EChartsFunction = { arguments in
+    guard let api = arguments[1] as? [String: Any],
+          let point = api.call("coord", [api.call("value", 0), api.call("value", 1)]) as? [Double] else { return nil }
+    return [
+        "type": "circle",
+        "shape": ["cx": point[0], "cy": point[1], "r": 6],
+        "style": api.call("style") ?? [:]
+    ] as [String: Any]
+}
+view.chart?.setOption([
+    "xAxis": ["type": "value"], "yAxis": ["type": "value"],
+    "series": [["type": "custom", "renderItem": renderItem, "data": [[1, 8], [2, 5], [3, 11]]]]
+])
+```
+
+```kotlin
+val renderItem: EChartsFunction = { (_, api) ->
+    api as Map<*, *>
+    val point = api.call("coord", listOf(api.call("value", 0), api.call("value", 1))) as List<*>
+    mapOf(
+        "type" to "circle",
+        "shape" to mapOf("cx" to point[0], "cy" to point[1], "r" to 6),
+        "style" to api.call("style"),
+    )
+}
+```
+
+### The API
+
+The names are the ones of ECharts, and the same in Swift and Kotlin. Call everything on the main thread.
+
+| ECharts | Here |
+|---|---|
+| `setOption(option, opts)` | `setOption(option, notMerge, lazyUpdate, silent, replaceMerge)`. For JSON text, `setOption(json:)` in Swift and `setOptionJson` in Kotlin |
+| `on`, `off` | `on` returns a number, and `off("click", id)` removes this one listener. `on` also takes a `query` |
+| `getZr().on`, `getZr().off` | `chart.zr.on`, `chart.zr.off` |
+| `getOption()` | `chart.option` |
+| `getDataURL`, `getConnectedDataURL` | The same, and `getImage`, `getConnectedImage` for a `CGImage` or a `Bitmap` |
+| `chart.group`, `echarts.connect` | `chart.group`, `EChartsChart.connect` |
+| `registerMap`, `registerTheme`, `registerLocale`, `registerTransform`, `registerCustomSeries` | Functions of `EChartsChart`. `registerMap` also takes the text of a GeoJSON |
+| `echarts.format`, `time`, `number`, `color`, `graphic` | `EChartsFormat`, `EChartsTime`, `EChartsNumber`, `EChartsColor`, `EChartsGraphic` |
+| `appendData` | `appendData` with a list of items, or with a flat list of numbers for data in an `EChartsTypedArray` |
+| `null`, `undefined` | `NSNull()` or `null`, and `EChartsUndefined` |
+
+`dispatchAction`, `resize`, `clear`, `dispose`, `setTheme`, `showLoading`, `hideLoading`, `convertToPixel`, `convertFromPixel`, `convertToLayout`, `containPixel`, `getVisual` and `makeActionFromEvent` are there too.
+
+```swift
+EChartsChart.registerTheme("brand", ["color": ["#0057b8", "#ffb000"]])
+EChartsChart.registerMap("world", json: worldGeoJSON)
+EChartsChart.registerTransform("app:reverse") { params in
+    let source = params["upstream"] as? [String: Any]
+    let rows = source?.call("cloneRawData") as? [Any] ?? []
+    return ["data": Array(rows.reversed())]
+}
+let view = EChartsView(frame: bounds, theme: "brand", locale: "ZH")
+```
+
+```kotlin
+EChartsChart.registerTheme("brand", mapOf("color" to listOf("#0057b8", "#ffb000")))
+EChartsChart.registerMap("world", worldGeoJSON)
+EChartsChart.registerTransform("app:reverse") { params ->
+    val source = params["upstream"] as Map<*, *>
+    mapOf("data" to (source.call("cloneRawData") as List<*>).reversed())
+}
+val view = EChartsView(context, theme = "brand", locale = "ZH")
+```
+
+The texts of the toolbox, of dates and of `aria` are English unless `locale` says something else; `"ZH"` for Chinese is there without registering it.
+
+A chart does not need a view. `EChartsChart` with a width, a height and a scale draws for `getImage`:
+
+```swift
+let chart = EChartsChart(width: 600, height: 400, scale: 2)
+chart?.setOption(json: #"{"animation": false, "series": [{"type": "pie", "data": [{"name": "A", "value": 3}, {"name": "B", "value": 5}]}]}"#)
+let image = chart?.getImage()
+chart?.dispose()
+```
+
+```kotlin
+val chart = EChartsChart(context, 600.0, 400.0, 2.0)
+chart.setOptionJson("""{"animation": false, "series": [{"type": "pie", "data": [{"name": "A", "value": 3}, {"name": "B", "value": 5}]}]}""")
+val image = chart.getImage()
+chart.dispose()
+```
+
+### What the views do
+
+- **Size**: a chart has the size of its view and follows it. A view without a size keeps the option, and lays the chart out when it gets one. Until then there is no picture, no position and no `ariaLabel`.
+- **Gestures**: touches, the mouse, the wheel and pinches go to the chart. In a list or a scroll view, a drag scrolls the page unless the chart uses it, for a map that roams, a `dataZoom`, a `brush` or anything else that can be dragged. `UIScrollView` keeps quick drags for itself; set `delaysContentTouches = false` on it if the chart is to have them. A finger also finds a small symbol near it, see `chart.pointerSize`.
+- **Images** of `image://`, `backgroundColor`, `graphic` and rich texts are loaded from `data:` URLs, files and the network. `EChartsImages.loader` is the place for your own names, or for the image library of your app. On Android, an app needs the permission `INTERNET` for images from the network. SVG images are not supported; `path://` is.
+- **Toolbox**: `saveAsImage` opens the share sheet on iOS and the save panel on macOS, and saves into the pictures on Android. `dataView` opens a sheet or a dialog. Set `chart.onSaveAsImage`, or `chart.onShowDataView` and `chart.onHideDataView`, to do something else.
+- **Accessibility**: with `aria: { enabled: true }` in the option, VoiceOver and TalkBack read the description that ECharts makes. A label that the app sets on the view comes first.
+- **Messages** of the core go to the Xcode console or to logcat. In Swift, set `EChartsPlatform.log` to have them somewhere else. In Kotlin, override `log` of `EChartsPlatform` and install yours with `EChartsChart.installPlatform` before the first chart.
+
+### Developing it
+
+```bash
+scripts/build-rust-core.sh              # the core for this machine
+swift test --filter EChartsTests        # is skipped without it
+(cd rust && cargo test --workspace)
+
+scripts/build-android-core.sh
+(cd android && ./gradlew :demo:installDebug :echarts-android:connectedDebugAndroidTest)
+```
 
 ## License
 

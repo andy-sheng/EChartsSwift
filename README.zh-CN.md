@@ -687,67 +687,252 @@ scripts/build-demo-gallery.sh
 
 ## Rust 内核
 
-图表内核正在用 Rust 重写，供所有平台共用：同样的 option，在 iOS、macOS 和 Android 上画出同样的图，每个平台只需要
-一个小小的绘图指令播放器。设计见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；在 Rust 内核完全替代之前，上面的
-Swift 引擎仍是基准实现。在 Android 上整个库只给安装包增加约 1.3 MB（压缩后）。全部图表类型和组件
-都已移植，示例应用已经运行在它上面。与 ECharts 不同的地方见 [docs/DIFFERENCES.md](docs/DIFFERENCES.md)。
+图表内核正在用 Rust 重写，供 iOS、macOS 和 Android 共用：option、图形和函数都相同，每个平台只需要一个小小的绘图指令播放器。ECharts 6.1 的全部图表类型和组件都已移植，示例应用已经运行在它上面。在 Rust 内核完全替代之前，上面的 Swift 引擎仍是基准实现。设计和体积见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，有意与 ECharts 不同的地方见 [docs/DIFFERENCES.md](docs/DIFFERENCES.md)。
+
+### 加入应用
+
+目前还没有预编译的发布包。请先在本仓库里构建一次内核，需要安装 [rustup](https://rustup.rs)。
+
+**iOS 和 macOS**
+
+```bash
+scripts/build-echarts-xcframework.sh    # build/ECharts.xcframework
+```
+
+在 Xcode 中添加本仓库的包和产品 `ECharts`，再把 `ECharts.xcframework` 拖进 target。它是静态库，请选择 “Do Not Embed”。使用 `Package.swift` 时：
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/andy-sheng/EChartsSwift.git", branch: "main")
+],
+targets: [
+    .binaryTarget(name: "EChartsCore", path: "ECharts.xcframework"),
+    .executableTarget(name: "App", dependencies: [
+        .product(name: "ECharts", package: "EChartsSwift"), "EChartsCore"
+    ])
+]
+```
+
+这个 framework 有 260 MB，因为它包含五种架构和全部符号，真正进入应用的大约是 4 MB。在移除 Swift 引擎之前，这个包还会带上它，约 8 MB。更新包之后需要重新构建 framework。
+
+**Android**
+
+```bash
+scripts/build-android-core.sh           # arm64-v8a 和 x86_64 的内核；用 NDK= 指定 NDK 路径
+cd android
+./gradlew :echarts-android:assembleRelease :echarts-compose:assembleRelease
+```
+
+产物在 [echarts-android](android/echarts-android) 和 [echarts-compose](android/echarts-compose) 各自的 `build/outputs/aar` 里。把它们复制到应用中：
+
+```kotlin
+dependencies {
+    implementation(files("libs/echarts-android-release.aar"))
+    implementation(files("libs/echarts-compose-release.aar"))   // 仅 Compose 需要
+}
+```
+
+视图要求 Android 9（API 28），没有其他依赖，也不需要 AndroidX。安装包的下载体积增加约 2.4 MB，R8 规则已随库提供。
 
 ### Swift
 
-包目标 `ECharts` 是 Swift 接口。它的测试需要本机的内核，构建内核之前这些测试会被跳过：
-
-```bash
-scripts/build-rust-core.sh            # 本机内核，之后运行 swift test --filter EChartsTests
-scripts/build-echarts-xcframework.sh  # 给应用工程用的 build/ECharts.xcframework
-```
+`EChartsView` 在 iOS 上是 `UIView`，在 macOS 上是 `NSView`。
 
 ```swift
 import ECharts
 
 let view = EChartsView(frame: bounds)
 view.chart?.setOption([
+    "tooltip": ["trigger": "axis"],
     "xAxis": ["type": "category", "data": ["Mon", "Tue", "Wed"]],
-    "yAxis": [:],
-    "series": [["type": "bar", "data": [120, 200, 150]]],
+    "yAxis": ["type": "value"],
+    "series": [["type": "bar", "data": [120, 200, 150]]]
 ])
-view.chart?.on("click") { params in print(params) }
+view.chart?.on("click") { params in print(params["name"] ?? "") }
 ```
 
-`EChartsView` 在 iOS 上是 `UIView`、在 macOS 上是 `NSView`，负责转发触摸、鼠标、滚轮和捏合，并用 Core Graphics
-绘制内核产出的帧。`EChartsChart` 是不带视图的图表，可离屏渲染。option 里的函数（formatter 等）就是普通的 Swift 闭包。
+在 SwiftUI 中：
+
+```swift
+import ECharts
+import SwiftUI
+
+struct Chart: UIViewRepresentable {   // macOS 上用 NSViewRepresentable
+    let option: [String: Any]
+
+    func makeUIView(context: Context) -> EChartsView {
+        EChartsView(frame: .zero)
+    }
+
+    func updateUIView(_ view: EChartsView, context: Context) {
+        view.chart?.setOption(option)
+    }
+
+    static func dismantleUIView(_ view: EChartsView, coordinator: ()) {
+        view.dispose()
+    }
+}
+```
 
 ### Kotlin
 
-[android/](android) 是一个 Gradle 工程：库 `echarts-android`（普通 `View`，不依赖 AndroidX）、可选的
-`echarts-compose`，以及一个演示应用。
-
-```bash
-scripts/build-android-core.sh    # 内核 → android/echarts-android/src/main/jniLibs
-cd android && ./gradlew :demo:assembleDebug
-```
+`EChartsView` 是普通的 `View`。长度单位是 dp，对应 iOS 上的点。
 
 ```kotlin
-val view = EChartsView(context)   // 图表单位是 dp，对应 iOS 上的点
+val view = EChartsView(context)
 view.chart.setOption(mapOf(
+    "tooltip" to mapOf("trigger" to "axis"),
     "xAxis" to mapOf("type" to "category", "data" to listOf("Mon", "Tue", "Wed")),
-    "yAxis" to emptyMap<String, Any?>(),
+    "yAxis" to mapOf("type" to "value"),
     "series" to listOf(mapOf("type" to "bar", "data" to listOf(120, 200, 150))),
 ))
-view.chart.on("click") { params -> Log.i("App", "$params") }
+view.chart.on("click") { params -> Log.i("App", "${params["name"]}") }
 ```
 
-视图离开窗口只是暂停图表；图表用完时调用 `view.dispose()`。formatter 是 `EChartsFunction` 类型的 Kotlin lambda。
+视图离开窗口只是暂停图表。图表用完时请调用 `view.dispose()`。
 
 ### Compose
 
 ```kotlin
 EChart(
-    option = mapOf("series" to listOf(mapOf("type" to "pie", "data" to data))),
+    option = option,   // 或 json = "…"
     modifier = Modifier.fillMaxWidth().height(300.dp),
+    theme = if (isSystemInDarkTheme()) "dark" else null,
+    configure = { view ->
+        view.chart.on("click") { params -> Log.i("App", "${params["name"]}") }
+    },
 )
 ```
 
-`option` 变化时像 `setOption` 一样合并进图表；离开组合时图表随之销毁。
+`option` 换成另一个对象时，会像 `setOption` 一样合并进图表；`notMerge = true` 则是整体替换。因此在 composable 里构造的 option 要用 `remember` 保存。`configure` 只在设置第一个 option 之前运行一次。离开组合时图表随之销毁。
+
+### Option 里的函数
+
+formatter、`renderItem`、`symbolSize` 等 option 里的所有函数都是 `EChartsFunction`，参数是一个列表：
+
+```swift
+let formatter: EChartsFunction = { arguments in
+    let params = arguments[0] as? [String: Any]
+    return "\(params?["name"] ?? ""): \(params?["value"] ?? "") pieces"
+}
+view.chart?.setOption(["tooltip": ["trigger": "item", "formatter": formatter]])
+```
+
+```kotlin
+val formatter: EChartsFunction = { (params) ->
+    params as Map<*, *>
+    "${params["name"]}: ${params["value"]} pieces"
+}
+view.chart.setOption(mapOf("tooltip" to mapOf("trigger" to "item", "formatter" to formatter)))
+```
+
+参数本身也可能带有函数，例如 `renderItem` 的 `api`。用 `call` 调用它们，并且要在你的函数返回之前调用：
+
+```swift
+let renderItem: EChartsFunction = { arguments in
+    guard let api = arguments[1] as? [String: Any],
+          let point = api.call("coord", [api.call("value", 0), api.call("value", 1)]) as? [Double] else { return nil }
+    return [
+        "type": "circle",
+        "shape": ["cx": point[0], "cy": point[1], "r": 6],
+        "style": api.call("style") ?? [:]
+    ] as [String: Any]
+}
+view.chart?.setOption([
+    "xAxis": ["type": "value"], "yAxis": ["type": "value"],
+    "series": [["type": "custom", "renderItem": renderItem, "data": [[1, 8], [2, 5], [3, 11]]]]
+])
+```
+
+```kotlin
+val renderItem: EChartsFunction = { (_, api) ->
+    api as Map<*, *>
+    val point = api.call("coord", listOf(api.call("value", 0), api.call("value", 1))) as List<*>
+    mapOf(
+        "type" to "circle",
+        "shape" to mapOf("cx" to point[0], "cy" to point[1], "r" to 6),
+        "style" to api.call("style"),
+    )
+}
+```
+
+### API
+
+名称与 ECharts 一致，Swift 和 Kotlin 也相同。所有调用都要在主线程进行。
+
+| ECharts | 这里 |
+|---|---|
+| `setOption(option, opts)` | `setOption(option, notMerge, lazyUpdate, silent, replaceMerge)`；JSON 文本在 Swift 中用 `setOption(json:)`，在 Kotlin 中用 `setOptionJson` |
+| `on`、`off` | `on` 返回一个编号，`off("click", id)` 只移除这一个监听；`on` 也支持 `query` |
+| `getZr().on`、`getZr().off` | `chart.zr.on`、`chart.zr.off` |
+| `getOption()` | `chart.option` |
+| `getDataURL`、`getConnectedDataURL` | 同名函数，另有返回 `CGImage` 或 `Bitmap` 的 `getImage`、`getConnectedImage` |
+| `chart.group`、`echarts.connect` | `chart.group`、`EChartsChart.connect` |
+| `registerMap`、`registerTheme`、`registerLocale`、`registerTransform`、`registerCustomSeries` | 都是 `EChartsChart` 的函数；`registerMap` 也接受 GeoJSON 文本 |
+| `echarts.format`、`time`、`number`、`color`、`graphic` | `EChartsFormat`、`EChartsTime`、`EChartsNumber`、`EChartsColor`、`EChartsGraphic` |
+| `appendData` | `appendData`，传数据项列表；数据是 `EChartsTypedArray` 时传一维数字列表 |
+| `null`、`undefined` | `NSNull()` 或 `null`，以及 `EChartsUndefined` |
+
+`dispatchAction`、`resize`、`clear`、`dispose`、`setTheme`、`showLoading`、`hideLoading`、`convertToPixel`、`convertFromPixel`、`convertToLayout`、`containPixel`、`getVisual` 和 `makeActionFromEvent` 也都可用。
+
+```swift
+EChartsChart.registerTheme("brand", ["color": ["#0057b8", "#ffb000"]])
+EChartsChart.registerMap("world", json: worldGeoJSON)
+EChartsChart.registerTransform("app:reverse") { params in
+    let source = params["upstream"] as? [String: Any]
+    let rows = source?.call("cloneRawData") as? [Any] ?? []
+    return ["data": Array(rows.reversed())]
+}
+let view = EChartsView(frame: bounds, theme: "brand", locale: "ZH")
+```
+
+```kotlin
+EChartsChart.registerTheme("brand", mapOf("color" to listOf("#0057b8", "#ffb000")))
+EChartsChart.registerMap("world", worldGeoJSON)
+EChartsChart.registerTransform("app:reverse") { params ->
+    val source = params["upstream"] as Map<*, *>
+    mapOf("data" to (source.call("cloneRawData") as List<*>).reversed())
+}
+val view = EChartsView(context, theme = "brand", locale = "ZH")
+```
+
+工具栏、日期和 `aria` 的文字默认是英文，由 `locale` 决定。中文 `"ZH"` 已内置，不需要注册。
+
+图表也可以没有视图。给 `EChartsChart` 宽、高和缩放比例，就能用 `getImage` 得到图片：
+
+```swift
+let chart = EChartsChart(width: 600, height: 400, scale: 2)
+chart?.setOption(json: #"{"animation": false, "series": [{"type": "pie", "data": [{"name": "A", "value": 3}, {"name": "B", "value": 5}]}]}"#)
+let image = chart?.getImage()
+chart?.dispose()
+```
+
+```kotlin
+val chart = EChartsChart(context, 600.0, 400.0, 2.0)
+chart.setOptionJson("""{"animation": false, "series": [{"type": "pie", "data": [{"name": "A", "value": 3}, {"name": "B", "value": 5}]}]}""")
+val image = chart.getImage()
+chart.dispose()
+```
+
+### 视图负责的事
+
+- **尺寸**：图表的大小就是视图的大小，并随之变化。视图还没有尺寸时会先保存 option，有了尺寸再布局；在此之前没有图片、坐标和 `ariaLabel`。
+- **手势**：触摸、鼠标、滚轮和捏合都会交给图表。在列表或滚动视图中，拖动默认滚动页面，除非图表要用这次拖动，例如可漫游的地图、`dataZoom`、`brush` 或其他可拖动的元素。`UIScrollView` 会留下快速的拖动；想让图表得到它们，请把滚动视图的 `delaysContentTouches` 设为 `false`。手指点在小图形附近也能选中它，见 `chart.pointerSize`。
+- **图片**：`image://`、`backgroundColor`、`graphic` 和富文本里的图片可以来自 `data:` URL、文件和网络。要使用自己的名称或应用里的图片库，请设置 `EChartsImages.loader`。在 Android 上，网络图片需要应用声明 `INTERNET` 权限。不支持 SVG 图片，支持 `path://`。
+- **工具栏**：`saveAsImage` 在 iOS 上打开分享面板，在 macOS 上打开保存面板，在 Android 上保存到相册。`dataView` 打开一个面板或对话框。要改成别的行为，请设置 `chart.onSaveAsImage`，或 `chart.onShowDataView` 和 `chart.onHideDataView`。
+- **无障碍**：option 里有 `aria: { enabled: true }` 时，VoiceOver 和 TalkBack 会朗读 ECharts 生成的描述。应用给视图设置的标签优先。
+- **日志**：内核的消息输出到 Xcode 控制台或 logcat。想改到别处，在 Swift 中设置 `EChartsPlatform.log`；在 Kotlin 中重写 `EChartsPlatform` 的 `log`，并在创建第一个图表之前用 `EChartsChart.installPlatform` 安装。
+
+### 开发
+
+```bash
+scripts/build-rust-core.sh              # 本机的内核
+swift test --filter EChartsTests        # 没有内核时会被跳过
+(cd rust && cargo test --workspace)
+
+scripts/build-android-core.sh
+(cd android && ./gradlew :demo:installDebug :echarts-android:connectedDebugAndroidTest)
+```
 
 ## 许可证
 
