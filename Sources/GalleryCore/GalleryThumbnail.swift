@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// A picture that Tools/GalleryThumbnails has drawn with the native engine, put into the app by its build script.
+/// A picture that Tools/GalleryTool has drawn with the Rust core, put into the app by its build script.
 public final class GalleryThumbnail {
     public let image: CGImage
     /// The background of the chart, for a card with other proportions.
@@ -39,7 +39,8 @@ public final class GalleryThumbnail {
         }
     }
 
-    private static func corner(of image: CGImage) -> CGColor {
+    /// The colour of the first pixel but one: the background, if the chart has no other there.
+    public static func corner(of image: CGImage) -> CGColor {
         var pixel: [UInt8] = [255, 255, 255, 255]
         if let corner = image.cropping(to: CGRect(x: 1, y: 1, width: 1, height: 1)), let context = CGContext(
             data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,

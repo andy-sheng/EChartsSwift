@@ -1,7 +1,7 @@
 // GalleryViewController.swift — all charts on one page, after the examples page of the ECharts website: the
 // categories in a column at the left (in a row at the top of a narrow window), a card for each example.
 #if canImport(UIKit)
-import EChartsDemoCore
+import GalleryCore
 import UIKit
 
 enum GalleryStyle {
@@ -23,11 +23,11 @@ enum GalleryStyle {
 final class GalleryViewController: UIViewController {
     private struct Item: Hashable {
         let section: String
-        let demo: String
+        let example: String
     }
 
     private var sections = GallerySection.all
-    private var demos: [String: EChartsDemo] = [:]
+    private var examples: [String: GalleryExample] = [:]
     private let categories = CategoryList()
     private let divider = UIView()
     private lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
@@ -46,12 +46,12 @@ final class GalleryViewController: UIViewController {
         super.viewDidLoad()
         title = "图表示例"
         view.backgroundColor = GalleryStyle.background
-        for section in sections { for demo in section.demos { demos[demo.name] = demo } }
+        for section in sections { for example in section.examples { examples[example.name] = example } }
 
         let search = UISearchController(searchResultsController: nil)
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "搜索 \(demos.count) 个示例"
+        search.searchBar.placeholder = "搜索 \(examples.count) 个示例"
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.backButtonTitle = "示例"
@@ -96,8 +96,8 @@ final class GalleryViewController: UIViewController {
         ])
 
         let card = UICollectionView.CellRegistration<ExampleCell, Item> { [weak self] cell, _, item in
-            guard let demo = self?.demos[item.demo] else { return }
-            cell.show(demo, symbol: self?.sections.first { $0.id == item.section }?.symbol ?? "chart.bar")
+            guard let example = self?.examples[item.example] else { return }
+            cell.show(example, symbol: self?.sections.first { $0.id == item.section }?.symbol ?? "chart.bar")
         }
         source = UICollectionViewDiffableDataSource(collectionView: grid) { grid, indexPath, item in
             grid.dequeueConfiguredReusableCell(using: card, for: indexPath, item: item)
@@ -129,7 +129,7 @@ final class GalleryViewController: UIViewController {
         var snapshot = NSDiffableDataSourceSnapshot<String, Item>()
         for section in sections {
             snapshot.appendSections([section.id])
-            snapshot.appendItems(section.demos.map { Item(section: section.id, demo: $0.name) })
+            snapshot.appendItems(section.examples.map { Item(section: section.id, example: $0.name) })
         }
         source.apply(snapshot, animatingDifferences: false)
         categories.sections = sections
@@ -201,15 +201,15 @@ final class GalleryViewController: UIViewController {
 
     // MARK: Examples
 
-    func show(_ demo: EChartsDemo, animated: Bool) {
-        navigationController?.pushViewController(ExampleViewController(demo), animated: animated)
+    func show(_ example: GalleryExample, animated: Bool) {
+        navigationController?.pushViewController(ExampleViewController(example), animated: animated)
     }
 }
 
 extension GalleryViewController: UICollectionViewDelegate, UISearchResultsUpdating {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: true)
-        show(sections[indexPath.section].demos[indexPath.item], animated: true)
+        show(sections[indexPath.section].examples[indexPath.item], animated: true)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { markCategory() }
@@ -378,7 +378,7 @@ private final class SectionHeader: UICollectionReusableView {
         let text = NSMutableAttributedString(
             string: section.title, attributes: [.font: UIFont.systemFont(ofSize: 20, weight: .semibold)])
         text.append(NSAttributedString(
-            string: "  \(section.id) · \(section.demos.count)",
+            string: "  \(section.id) · \(section.examples.count)",
             attributes: [.font: UIFont.systemFont(ofSize: 14), .foregroundColor: UIColor.secondaryLabel]))
         label.attributedText = text
     }
@@ -429,11 +429,11 @@ private final class ExampleCell: UICollectionViewCell {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 8).cgPath
     }
 
-    func show(_ demo: EChartsDemo, symbol: String) {
-        name = demo.name
-        (title.text, subtitle.text) = demo.titles
-        accessibilityLabel = demo.titles.title
-        accessibilityIdentifier = demo.name
+    func show(_ example: GalleryExample, symbol: String) {
+        name = example.name
+        (title.text, subtitle.text) = example.titles
+        accessibilityLabel = example.titles.title
+        accessibilityIdentifier = example.name
         let name = name
         if let known = GalleryThumbnail.cached(name) { return show(known) }
         image.contentMode = .center

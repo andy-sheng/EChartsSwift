@@ -5,7 +5,6 @@ import CoreText
 import Foundation
 import ImageIO
 import JavaScriptCore
-import ZRenderKit
 
 extension ScriptBridge {
 
@@ -20,7 +19,7 @@ extension ScriptBridge {
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.translateBy(x: 0, y: height)
         context.scaleBy(x: 1, y: -1)
-        var painter = ScriptCanvasPainter(context: context, height: height)
+        var painter = ScriptCanvasPainter(context, parseColor)
         for case let op as [Any] in ops {
             guard let name = op.first as? String else { continue }
             painter.perform(name, Array(op.dropFirst()))
@@ -40,18 +39,18 @@ private struct ScriptCanvasPainter {
         var fill = "#000", stroke = "#000", font = "10px sans-serif", align = "start", baseline = "alphabetic"
     }
 
-    let context: CGContext
-    let height: Double
+    private let context: CGContext
+    private let parseColor: (String) -> [Double]?
     private var state = State()
     private var stack: [State] = []
 
-    init(context: CGContext, height: Double) {
+    init(_ context: CGContext, _ parseColor: @escaping (String) -> [Double]?) {
         self.context = context
-        self.height = height
+        self.parseColor = parseColor
     }
 
     private func color(_ css: String) -> CGColor {
-        let rgba = ZRenderKit.color.parse(css) ?? [0, 0, 0, 1]
+        let rgba = parseColor(css) ?? [0, 0, 0, 1]
         return CGColor(srgbRed: rgba[0] / 255, green: rgba[1] / 255, blue: rgba[2] / 255, alpha: rgba[3])
     }
 
@@ -142,12 +141,4 @@ private struct ScriptCanvasPainter {
         CTLineDraw(line, context)
         context.restoreGState()
     }
-}
-
-/// The size in pixels, nil if the platform can not load the image.
-func scriptImageSize(_ source: String) -> CGSize? {
-    guard let image = platformApi.loadImage(source, {}, {}), CFGetTypeID(image as CFTypeRef) == CGImage.typeID
-    else { return nil }
-    let bitmap = image as! CGImage
-    return CGSize(width: bitmap.width, height: bitmap.height)
 }

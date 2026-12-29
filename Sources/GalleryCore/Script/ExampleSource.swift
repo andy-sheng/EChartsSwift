@@ -1,10 +1,8 @@
-// ExampleSource.swift — the source of a demo as an editor shows it. Hand-written.
+// ExampleSource.swift — the source of an example as an editor shows it. Hand-written.
 //
-// An official example keeps its script. Up to 30 MB of it is data that the website loads from a file, or a library
-// such as d3, so that is folded: the text says `$data1`, and `ExampleScript` defines `$data1` before it runs the
-// text. A demo of the port has no script, its option is printed as one.
+// Up to 30 MB of a source is data that the website loads from a file, or a library such as d3, so that is folded: the
+// text says `$data1`, and `ExampleScript` defines `$data1` before it runs the text.
 
-import EChartsKit
 import Foundation
 
 public struct ExampleSource {
@@ -20,10 +18,8 @@ public struct ExampleSource {
     public let text: String
     public let folds: [Fold]
 
-    public init(_ demo: EChartsDemo) {
-        let script = demo.webOptionJS?.trimmingCharacters(in: .newlines)
-            ?? "option = " + OptionPrinter().print(demo.option, indent: "") + ";"
-        (text, folds) = foldData(script + "\n")
+    public init(_ script: String) {
+        (text, folds) = foldData(script.trimmingCharacters(in: .newlines) + "\n")
     }
 
     /// `text`, which may have been edited, as a script of its own, for the page with echarts.js.
@@ -171,102 +167,4 @@ private func foldable(in units: [UInt16]) -> [Literal] {
         return [literal]
     }
     return roots.flatMap(choose).sorted { $0.range.lowerBound < $1.range.lowerBound }
-}
-
-// MARK: - Printing
-
-/// Prints a Swift option as the JavaScript of an example.
-private struct OptionPrinter {
-    /// A dictionary has no order. This is that of the examples.
-    private static let order: [String: Int] = Dictionary(uniqueKeysWithValues: [
-        "type", "id", "name", "baseOption", "options", "title", "tooltip", "legend", "toolbox", "dataset", "visualMap",
-        "axisPointer", "grid", "polar", "geo", "calendar", "matrix", "parallel", "parallelAxis", "radar", "singleAxis",
-        "angleAxis", "radiusAxis", "xAxis", "yAxis", "dataZoom", "brush", "timeline", "graphic", "text", "subtext",
-        "show", "x", "y", "value",
-    ].enumerated().map { ($1, $0) })
-    private static let last = ["data", "nodes", "links", "edges", "series", "children"]
-
-    private static func rank(_ key: String) -> Int {
-        return order[key] ?? last.firstIndex(of: key).map { 1000 + $0 } ?? 500
-    }
-
-    func print(_ value: Any, indent: String) -> String {
-        let type = Swift.type(of: value)
-        if type == String.self { return quote(value as! String) }
-        if type == Bool.self { return value as! Bool ? "true" : "false" }
-        if type == Double.self { return number(value as! Double) }
-        if type == Int.self { return String(value as! Int) }
-        if value is NSNull { return "null" }
-
-        let inner = indent + "  "
-        if let object = value as? [String: Any] {
-            if object.isEmpty { return "{}" }
-            let keys = object.keys.sorted {
-                let (a, b) = (Self.rank($0), Self.rank($1))
-                return a == b ? $0 < $1 : a < b
-            }
-            let fields = keys.map { "\(name($0)): \(print(object[$0]!, indent: inner))" }
-            return join(fields, "{ ", " }", indent, object.values.contains { $0 is [String: Any] } ? 0 : 100)
-        }
-        if let list = value as? [Any] {
-            if list.isEmpty { return "[]" }
-            let items = list.map { print($0, indent: inner) }
-            let isFlat = !list.contains { $0 is [String: Any] || $0 is [Any] }
-            if isFlat, items.count > 8 {
-                // Numbers and names: as many in a line as fit.
-                var lines = [""]
-                for item in items {
-                    if lines[lines.count - 1].count + item.count > 96 { lines.append("") }
-                    lines[lines.count - 1] += (lines[lines.count - 1].isEmpty ? "" : " ") + item + ","
-                }
-                lines[lines.count - 1].removeLast()
-                if lines.count > 1 {
-                    return "[\n" + lines.map { inner + $0 }.joined(separator: "\n") + "\n\(indent)]"
-                }
-            }
-            return join(items, "[", "]", indent, 100)
-        }
-        if let number = value as? NSNumber, !(value is Bool) { return self.number(number.doubleValue) }
-        // A closure, for example. No demo of the port has one.
-        return "undefined /* Swift \(type) */"
-    }
-
-    private func join(_ items: [String], _ open: String, _ close: String, _ indent: String, _ width: Int) -> String {
-        let line = open + items.joined(separator: ", ") + close
-        if indent.count + line.count <= width, !line.contains("\n") { return line }
-        let inner = indent + "  "
-        return open.trimmingCharacters(in: .whitespaces) + "\n" + items.map { inner + $0 }.joined(separator: ",\n")
-            + "\n" + indent + close.trimmingCharacters(in: .whitespaces)
-    }
-
-    private func number(_ value: Double) -> String {
-        if value.isNaN { return "NaN" }
-        if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
-        if value == value.rounded(), abs(value) < 1e15 { return String(Int(value)) }
-        return String(value)
-    }
-
-    private func name(_ key: String) -> String {
-        let isPlain = key.unicodeScalars.enumerated().allSatisfy { index, scalar in
-            scalar == "_" || scalar == "$" || scalar.properties.isAlphabetic
-                || index > 0 && ("0"..."9").contains(scalar)
-        }
-        return isPlain && !key.isEmpty ? key : quote(key)
-    }
-
-    private func quote(_ string: String) -> String {
-        var result = "'"
-        for scalar in string.unicodeScalars {
-            switch scalar {
-            case "'": result += "\\'"
-            case "\\": result += "\\\\"
-            case "\n": result += "\\n"
-            case "\r": result += "\\r"
-            case "\t": result += "\\t"
-            case "\u{2028}", "\u{2029}": result += "\\u" + String(scalar.value, radix: 16)
-            default: result.unicodeScalars.append(scalar)
-            }
-        }
-        return result + "'"
-    }
 }

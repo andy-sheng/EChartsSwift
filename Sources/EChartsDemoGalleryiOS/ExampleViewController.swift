@@ -1,15 +1,13 @@
 // ExampleViewController.swift — one example: its source at the left (or below), its chart at the right (or above),
-// after the editor of the ECharts website. The source runs on the native engine, or on echarts.js in a web view.
+// after the editor of the ECharts website. The source runs on the Rust core, or on echarts.js in a web view.
 #if canImport(UIKit)
-import EChartsDemoCore
-import EChartsKit
-import EChartsApple
+import ECharts
+import GalleryCore
 import UIKit
 import WebKit
-import ZRenderKit
 
 final class ExampleViewController: UIViewController {
-    private let demo: EChartsDemo
+    private let example: GalleryExample
     private var source: ExampleSource?
     private lazy var script = ExampleViewController.takeScript()
 
@@ -49,10 +47,10 @@ final class ExampleViewController: UIViewController {
     private var wide: [NSLayoutConstraint] = []
     private var narrow: [NSLayoutConstraint] = []
 
-    init(_ demo: EChartsDemo) {
-        self.demo = demo
+    init(_ example: GalleryExample) {
+        self.example = example
         super.init(nibName: nil, bundle: nil)
-        title = demo.titles.title
+        title = example.titles.title
     }
 
     @available(*, unavailable)
@@ -72,7 +70,7 @@ final class ExampleViewController: UIViewController {
             view.addSubview(child)
         }
         let aspect = card.heightAnchor.constraint(
-            equalTo: card.widthAnchor, multiplier: demo.height / demo.width)
+            equalTo: card.widthAnchor, multiplier: example.height / example.width)
         aspect.priority = .defaultHigh
         NSLayoutConstraint.activate([
             aspect,
@@ -188,15 +186,16 @@ final class ExampleViewController: UIViewController {
 
     // MARK: Source
 
-    /// Big examples build their data and their source for a while, up to 30 MB.
+    /// A big example takes a while, up to 30 MB.
     private func load() {
-        struct Work: @unchecked Sendable { let demo: EChartsDemo }
-        let work = Work(demo: demo)
+        let example = example
         DispatchQueue.global(qos: .userInitiated).async {
-            let source = ExampleSource(work.demo)
-            _ = work.demo.mapRegistrations
+            let result = Result { ExampleSource(try example.readSource()) }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                guard case .success(let source) = result else {
+                    return self.show("读不到 assets/examples/\(example.name).js", isError: true)
+                }
                 self.source = source
                 self.editor.text = source.text
                 self.run()
@@ -236,14 +235,12 @@ final class ExampleViewController: UIViewController {
             return show("读不到 upstream/echarts/dist/echarts.js，请先运行 scripts/sync-upstream.sh", isError: true)
         }
         let start = CACurrentMediaTime()
-        let size = CGSize(width: demo.width, height: demo.height)
-        let host = NativeChartHost(frame: CGRect(origin: .zero, size: size))
-        var options = EChartsInitOpts()
-        options.locale = "ZH"
-        options.useCoarsePointer = true
+        let size = CGSize(width: example.width, height: example.height)
+        let new = EChartsView(
+            frame: CGRect(origin: .zero, size: size), theme: darkButton.isOn ? "dark" : nil, locale: "ZH")
+        guard let chart = new.chart else { return }
         // The chart is scaled to the card. More pixels than it has there would only take time.
-        options.devicePixelRatio = Double(traitCollection.displayScale * card.bounds.width / size.width)
-        guard let new = try? echarts.`init`(host, darkButton.isOn ? "dark" : nil, options) else { return }
+        new.devicePixelRatio = Double(traitCollection.displayScale * card.bounds.width / size.width)
         editor.errorLine = nil
         var callbackError: (String, Int?)?
         script.onLog = { [weak self] level, message, line in
@@ -251,11 +248,13 @@ final class ExampleViewController: UIViewController {
                 callbackError = (message, line)
                 self?.show(message, line)
             }
+            else if level == .alert { self?.show(message, isError: false) }
             else if level != .error { print("[\(level)]", message) }
         }
+        let hasOption: Bool
         do {
-            try script.run(
-                editor.text, folds: source.folds, chart: new, maps: demo.mapRegistrations,
+            hasOption = try script.run(
+                editor.text, folds: source.folds, chart: chart,
                 overrides: decalButton.isOn ? ["aria": ["enabled": true, "decal": ["show": true]] as [String: Any]] : [:])
         }
         catch {
@@ -265,20 +264,24 @@ final class ExampleViewController: UIViewController {
         }
         removeChart()
         native = new
-        place(FitBox(content: host, logicalSize: size), new.ec.getModel()?.get("backgroundColor"))
-        new.zr.flush()
+        var picture: CGImage?
+        chart.frame()
+        if let contents = new.layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+            picture = (contents as! CGImage)
+        }
+        place(FitBox(content: new, logicalSize: size), picture.map(GalleryThumbnail.corner))
         lastDuration = CACurrentMediaTime() - start
         guard callbackError == nil else { return }
-        if new.zr.storage.getDisplayList().isEmpty { return show("已运行，图表还没有内容", isError: false) }
-        showDone("原生 EChartsKit", lastDuration)
+        if !hasOption { return show("已运行，图表还没有内容", isError: false) }
+        showDone("Rust 核心", lastDuration)
     }
 
     private func runWeb() {
         guard let source else { return }
         let start = CACurrentMediaTime()
         script?.stop()
-        guard let page = echartsHTMLPage(
-            demo.withWebOptionJS(source.standalone(editor.text)), theme: darkButton.isOn ? "dark" : nil, locale: "ZH",
+        guard let page = example.webPage(
+            source.standalone(editor.text), theme: darkButton.isOn ? "dark" : nil, locale: "ZH",
             decal: decalButton.isOn) else { return show("读不到 echarts.js", isError: true) }
         editor.errorLine = nil
         removeChart()
@@ -287,8 +290,8 @@ final class ExampleViewController: UIViewController {
         web.navigationDelegate = self
         self.web = web
         place(
-            FitBox(content: web, logicalSize: CGSize(width: demo.width, height: demo.height), scales: false),
-            darkButton.isOn ? darkTheme.theme["backgroundColor"] : nil)
+            FitBox(content: web, logicalSize: CGSize(width: example.width, height: example.height), scales: false),
+            darkButton.isOn ? UIColor.black.cgColor : nil)
         webStart = start
         web.loadHTMLString(page, baseURL: nil)
     }
@@ -303,13 +306,11 @@ final class ExampleViewController: UIViewController {
     }
 
     /// The card is wider than the chart while the keyboard is up. It continues the background of the chart.
-    private func place(_ view: UIView, _ background: Any?) {
+    private func place(_ view: UIView, _ background: CGColor?) {
         view.frame = card.bounds
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         card.addSubview(view)
-        let color = (background as? String).flatMap { ZRenderKit.color.parse($0) } ?? [255, 255, 255, 1]
-        card.backgroundColor = color[3] == 0 ? .white : UIColor(
-            red: color[0] / 255, green: color[1] / 255, blue: color[2] / 255, alpha: color[3])
+        card.backgroundColor = background.map(UIColor.init(cgColor:)) ?? .white
     }
 
     // MARK: Status
@@ -334,7 +335,7 @@ final class ExampleViewController: UIViewController {
 extension ExampleViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === web else { return }
-        webView.evaluateJavaScript("window.__entranceError") { [weak self, weak webView] result, _ in
+        webView.evaluateJavaScript("window.__error") { [weak self, weak webView] result, _ in
             guard let self, webView === self.web else { return }
             let message = (result as? String ?? "").components(separatedBy: "\n")[0]
             if message.isEmpty { self.showDone("echarts.js", CACurrentMediaTime() - self.webStart) }

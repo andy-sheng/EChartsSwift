@@ -6,7 +6,7 @@ public struct GallerySection {
     public let title: String
     /// An SF Symbol, which an older system may not have.
     public let symbol: String
-    public let demos: [EChartsDemo]
+    public let examples: [GalleryExample]
 
     private static let names: [String: (title: String, symbol: String)] = [
         "line": ("折线图", "chart.xyaxis.line"), "bar": ("柱状图", "chart.bar.fill"), "pie": ("饼图", "chart.pie.fill"),
@@ -25,22 +25,28 @@ public struct GallerySection {
         "rich": ("富文本", "textformat"),
     ]
 
+    /// The order of the website.
+    private static let order = [
+        "line", "bar", "pie", "scatter", "map", "candlestick", "radar", "boxplot", "heatmap", "graph", "lines", "tree",
+        "treemap", "sunburst", "parallel", "sankey", "funnel", "gauge", "pictorialBar", "themeRiver", "calendar",
+        "matrix", "chord", "custom", "dataset", "dataZoom", "graphic", "rich",
+    ]
+
     public static let all: [GallerySection] = {
-        var demos: [String: [EChartsDemo]] = [:]
-        for demo in EChartsDemoRegistry.officialDemos {
-            for category in [demo.category] + (EChartsDemoRegistry.officialAlsoIn[demo.name] ?? []) {
-                demos[category, default: []].append(demo)
+        var examples: [String: [GalleryExample]] = [:]
+        for example in GalleryExample.all where example.isOfficial {
+            for category in [example.category] + (example.alsoIn ?? []) {
+                examples[category, default: []].append(example)
             }
         }
-        let order = EChartsDemoRegistry.officialCategoryOrder
-        let others = demos.keys.filter { !order.contains($0) }.sorted()
+        let others = examples.keys.filter { !order.contains($0) }.sorted()
         return (order + others).compactMap { id in
-            guard let demos = demos[id] else { return nil }
+            guard let examples = examples[id] else { return nil }
             return GallerySection(
-                id: id, title: names[id]?.title ?? id, symbol: names[id]?.symbol ?? "chart.bar", demos: demos)
+                id: id, title: names[id]?.title ?? id, symbol: names[id]?.symbol ?? "chart.bar", examples: examples)
         } + [
             GallerySection(
-                id: "EChartsKit", title: "移植用例", symbol: "swift", demos: EChartsDemoRegistry.portDemos)
+                id: "port", title: "移植用例", symbol: "hammer", examples: GalleryExample.all.filter { !$0.isOfficial })
         ]
     }()
 
@@ -49,21 +55,12 @@ public struct GallerySection {
         // An input method puts narrow spaces between the syllables that it is still composing.
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
         return words.isEmpty ? all : all.compactMap { section in
-            let demos = section.demos.filter { demo in
-                let text = "\(section.title) \(section.id) \(demo.name) \(demo.summary)".lowercased()
+            let examples = section.examples.filter { example in
+                let text = "\(section.title) \(section.id) \(example.name) \(example.summary)".lowercased()
                 return words.allSatisfy { text.contains($0) }
             }
-            return demos.isEmpty ? nil : GallerySection(
-                id: section.id, title: section.title, symbol: section.symbol, demos: demos)
+            return examples.isEmpty ? nil : GallerySection(
+                id: section.id, title: section.title, symbol: section.symbol, examples: examples)
         }
-    }
-}
-
-extension EChartsDemo {
-    /// The summary of an official example is its Chinese and its English title.
-    public var titles: (title: String, subtitle: String) {
-        let parts = summary.components(separatedBy: " — ")
-        if collection == .official, parts.count == 2 { return (parts[0], parts[1]) }
-        return (displayName, summary)
     }
 }

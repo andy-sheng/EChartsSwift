@@ -1,41 +1,12 @@
-// ScriptBridge.swift — values between JavaScriptCore and the native engine. Hand-written, not a translation.
+// ScriptBridge.swift — values between JavaScriptCore and the chart. Hand-written, not a translation.
 //
-// An option written in JavaScript becomes the `[String: Any]` that EChartsKit takes: numbers as `Double`, `null`
-// and `undefined` as `NSNull`. The C API is used because an example may hold tens of thousands of numbers
-// and `JSValue` allocates an object for each. A function becomes a Swift closure, see ScriptCallbacks.swift.
+// An option written in JavaScript becomes the dictionaries that `EChartsChart` takes: numbers as `Double`, `null`
+// and `undefined` as `NSNull`, functions as `EChartsFunction`. The C API is used because an example may hold tens of
+// thousands of numbers and `JSValue` allocates an object for each.
 
+import ECharts
 import Foundation
 import JavaScriptCore
-import EChartsKit
-import ZRenderKit
-
-/// Where a value sits in the option: the keys from the root. Array indices are left out.
-final class ScriptPath {
-    let key: String
-    /// The object that has the key. Only valid while the option is converted.
-    let owner: JSObjectRef?
-    let parent: ScriptPath?
-
-    init(_ key: String, owner: JSObjectRef? = nil, parent: ScriptPath? = nil) {
-        self.key = key
-        self.owner = owner
-        self.parent = parent
-    }
-
-    func contains(_ key: String) -> Bool {
-        var node: ScriptPath? = self
-        while let current = node {
-            if current.key == key { return true }
-            node = current.parent
-        }
-        return false
-    }
-
-    var description: String {
-        guard let parent, !parent.key.isEmpty else { return key }
-        return parent.description + "." + key
-    }
-}
 
 /// A JavaScript object that Swift keeps. It protects the object from the garbage collector.
 class ScriptReference {
@@ -52,9 +23,6 @@ class ScriptReference {
 }
 
 final class ScriptFunction: ScriptReference {
-    /// The number of parameters that the function declares.
-    var length: Int { bridge.index(bridge.property(ref, "length")) }
-
     /// A formatter with an error fails for each of its points, and an exception takes long. So a function that has
     /// failed this often is not called again.
     private var failuresLeft = 20
@@ -80,18 +48,6 @@ final class ScriptFunction: ScriptReference {
     func callValue(_ arguments: [Any?], this: JSObjectRef? = nil) -> Any? {
         return bridge.swift(call(arguments, this: this))
     }
-
-    /// What JavaScript would show for the result; empty for `undefined` and `null`.
-    func callString(_ arguments: [Any?]) -> String {
-        guard let result = call(arguments),
-              !JSValueIsUndefined(bridge.ctx, result), !JSValueIsNull(bridge.ctx, result) else { return "" }
-        return bridge.string(result)
-    }
-
-    func callNumber(_ arguments: [Any?]) -> Double {
-        guard let result = call(arguments) else { return .nan }
-        return bridge.number(result)
-    }
 }
 
 /// An error to be thrown into JavaScript by a native function.
@@ -102,9 +58,10 @@ struct ScriptError: Error {
 
 /// What Swift keeps behind a JavaScript object, for as long as the garbage collector keeps the object.
 ///
-/// The content may lead back to the bridge: a model has the functions of its option. The bridge keeps the context, and
-/// the context keeps the objects. So the bridge knows all boxes and empties them in `close`. Otherwise a page would
-/// stay for ever, or the garbage collector would free the last reference to its own context, which is a crash.
+/// The content may lead back to the bridge: a function of an option that comes back from the chart. The bridge keeps
+/// the context, and the context keeps the objects. So the bridge knows all boxes and empties them in `close`. Otherwise
+/// a page would stay for ever, or the garbage collector would free the last reference to its own context, which is a
+/// crash.
 private class ScriptBox {
     weak var bridge: ScriptBridge?
     /// The place in `bridge.boxes`.
@@ -120,16 +77,6 @@ private class ScriptBox {
     }
 }
 
-/// A Swift value that JavaScript only passes around: it comes back as the same value.
-private final class OpaqueBox: ScriptBox {
-    private(set) var value: Any?
-    init(_ bridge: ScriptBridge, _ value: Any) {
-        self.value = value
-        super.init(bridge)
-    }
-    override func empty() { value = nil }
-}
-
 private final class NativeFunctionBox: ScriptBox {
     private(set) var body: (([JSValueRef?]) throws -> Any?)?
     init(_ bridge: ScriptBridge, _ body: @escaping ([JSValueRef?]) throws -> Any?) {
@@ -138,12 +85,6 @@ private final class NativeFunctionBox: ScriptBox {
     }
     override func empty() { body = nil }
 }
-
-private let opaqueClass: JSClassRef = {
-    var definition = kJSClassDefinitionEmpty
-    definition.finalize = { ScriptBox.finalize($0) }
-    return JSClassCreate(&definition)
-}()
 
 private let nativeFunctionClass: JSClassRef = {
     var definition = kJSClassDefinitionEmpty
@@ -159,7 +100,7 @@ private let nativeFunctionClass: JSClassRef = {
             return try bridge.scope { bridge.js(try body(refs)) }
         }
         catch {
-            let message = (error as? ScriptError)?.message ?? (error as? EChartsError)?.message ?? "\(error)"
+            let message = (error as? ScriptError)?.message ?? "\(error)"
             var argument: [JSValueRef?] = [bridge.js(message)]
             exception?.pointee = JSObjectMakeError(ctx, 1, &argument, nil)
             return JSValueMakeUndefined(ctx)
@@ -207,23 +148,20 @@ final class ScriptBridge {
 
     /// Gets the exceptions of the functions that the engine calls, such as a `formatter`.
     var onException: ((_ message: String, _ line: Int?) -> Void)?
-    /// Gets notes about parts of an option that are ignored.
-    var onWarning: ((String) -> Void)?
 
     private var keys: [String: JSStringRef] = [:]
     private var functionPrototype: JSValueRef!
     /// The classes of the prelude that stand in for `HTMLImageElement` and `HTMLCanvasElement`.
     private var imageClass: JSObjectRef?
     private var canvasClass: JSObjectRef?
+    private var colorParser: ScriptFunction?
 
     private var released: [JSObjectRef] = []
     private let releasedLock = NSLock()
 
-    /// The state of the callback that is running, for the objects that JavaScript calls back on.
-    var renderItemAPI: CustomSeriesRenderItemAPI?
-    var duringAPI: TransitionDuringAPI?
-    private(set) lazy var renderItemAPIObject = makeRenderItemAPIObject()
-    private(set) lazy var duringAPIObject = makeDuringAPIObject()
+    /// What a `renderItem` keeps in `params.context`, by the object that the chart gives to all items of a round. Only
+    /// the script uses it, so nothing goes back to the chart.
+    private var stores: [(ofChart: NSMutableDictionary, ofScript: ScriptReference)] = []
 
     init(_ context: JSContext) {
         self.context = context
@@ -240,6 +178,13 @@ final class ScriptBridge {
     func didLoadPrelude() {
         imageClass = object(at: "Image")
         canvasClass = object(at: "HTMLCanvasElement")
+        colorParser = object(at: "echarts.color.parse").map { ScriptFunction($0, self) }
+    }
+
+    /// Red, green and blue up to 255, and alpha up to 1.
+    func parseColor(_ css: String) -> [Double]? {
+        guard let rgba = colorParser?.callValue([css]) as? [Any], rgba.count == 4 else { return nil }
+        return rgba.map { $0 as? Double ?? 0 }
     }
 
     /// A global object that stays as long as the context.
@@ -300,6 +245,8 @@ final class ScriptBridge {
         let left = boxes.compactMap { $0?.takeUnretainedValue() }
         releasedLock.unlock()
         for box in left { box.empty() }
+        stores = []
+        colorParser = nil
     }
 
     /// The garbage collector finds a value on the stack, but not one that is only in a Swift array or in an `Any`.
@@ -392,7 +339,7 @@ final class ScriptBridge {
     }
 
     /// An option, or a part of one. nil stands for `undefined`.
-    func swift(_ ref: JSValueRef?, at path: ScriptPath? = nil, depth: Int = 0) -> Any? {
+    func swift(_ ref: JSValueRef?, depth: Int = 0) -> Any? {
         guard let ref, depth < 200 else { return nil }
         switch JSValueGetType(ctx, ref) {
         case kJSTypeNumber: return JSValueToNumber(ctx, ref, nil)
@@ -401,27 +348,24 @@ final class ScriptBridge {
         case kJSTypeNull: return NSNull()
         case kJSTypeObject:
             guard let object = JSValueToObject(ctx, ref, nil) else { return nil }
-            return swift(object: object, at: path, depth: depth)
+            return swift(object: object, depth: depth)
         default: return nil
         }
     }
 
-    private func swift(object: JSObjectRef, at path: ScriptPath?, depth: Int) -> Any? {
-        if JSValueIsArray(ctx, object) { return swift(array: object, at: path, depth: depth) }
-        if JSValueIsObjectOfClass(ctx, object, opaqueClass) {
-            guard let data = JSObjectGetPrivate(object) else { return nil }
-            return (Unmanaged<ScriptBox>.fromOpaque(data).takeUnretainedValue() as! OpaqueBox).value
-        }
+    private func swift(object: JSObjectRef, depth: Int) -> Any? {
+        if JSValueIsArray(ctx, object) { return swift(array: object, depth: depth) }
         if JSObjectIsFunction(ctx, object) {
-            return callback(ScriptFunction(object, self), at: path ?? ScriptPath(""))
+            let function = ScriptFunction(object, self)
+            return { function.callValue($0) } as EChartsFunction
         }
         if JSValueIsDate(ctx, object) {
             return Date(timeIntervalSince1970: JSValueToNumber(ctx, object, nil) / 1000)
         }
         let typedArray = JSValueGetTypedArrayType(ctx, object, nil)
         if typedArray != kJSTypedArrayTypeNone && typedArray != kJSTypedArrayTypeArrayBuffer {
-            // The type matters: EChartsKit reads the typed array of a series as one row after the other.
-            return numbers(object, typedArray)
+            // The type matters: ECharts reads the typed array of a series as one row after the other.
+            return EChartsTypedArray(numbers(object, typedArray))
         }
         if let imageClass, JSValueIsInstanceOfConstructor(ctx, object, imageClass, nil) {
             return string(property(object, "src"))
@@ -429,47 +373,46 @@ final class ScriptBridge {
         if let canvasClass, JSValueIsInstanceOfConstructor(ctx, object, canvasClass, nil) {
             return canvasDataURL(object)
         }
-        if path?.key == "projection", let projection = ScriptProjection(object, self) { return projection }
 
-        guard let names = JSObjectCopyPropertyNames(ctx, object) else { return [:] as [String: Any] }
+        guard let names = JSObjectCopyPropertyNames(ctx, object) else { return EChartsObject() }
         defer { JSPropertyNameArrayRelease(names) }
         let count = JSPropertyNameArrayGetCount(names)
-        var result: [String: Any] = [:]
-        result.reserveCapacity(count)
+        var members: [(String, Any)] = []
+        members.reserveCapacity(count)
         for index in 0..<count {
             guard let name = JSPropertyNameArrayGetNameAtIndex(names, index),
                   let value = JSObjectGetProperty(ctx, object, name, nil) else { continue }
             let key = ScriptBridge.swiftString(name)
             // The methods of a class such as `echarts.graphic.LinearGradient`.
             if key == "constructor" || key == "addColorStop" { continue }
-            // Only objects need the path, and most values of a big option are numbers.
-            let child = JSValueIsObject(ctx, value) ? ScriptPath(key, owner: object, parent: path) : nil
-            // A key that is there with `undefined`, such as `sort: undefined`, replaces the default as `null` does.
-            result[key] = swift(value, at: child, depth: depth + 1) ?? NSNull()
+            // A key that is there with `undefined`, such as `sort: undefined`, replaces the default.
+            members.append((key, swift(value, depth: depth + 1) ?? EChartsUndefined()))
         }
-        // An icon in rich text: EChartsKit does not take the width from the image (TODO in Text.swift).
-        if path?.parent?.key == "rich", result["width"] == nil, let height = result["height"] as? Double,
-           let source = (result["backgroundColor"] as? [String: Any])?["image"] as? String,
-           let size = scriptImageSize(source), size.height > 0 {
-            result["width"] = height * size.width / size.height
-        }
-        return result
+        return EChartsObject(members)
     }
 
-    private func numbers(_ object: JSObjectRef, _ type: JSTypedArrayType) -> ContiguousArray<Double> {
+    /// The members of an object, for what takes a dictionary.
+    func dictionary(_ ref: JSValueRef?) -> [String: Any]? {
+        guard let object = swift(ref) as? EChartsObject else { return nil }
+        return Dictionary(object.members.map { ($0.key, $0.value) }) { $1 }
+    }
+
+    private func numbers(_ object: JSObjectRef, _ type: JSTypedArrayType) -> [Double] {
         let count = JSObjectGetTypedArrayLength(ctx, object, nil)
-        // The start of the array, although the header does not say that it includes the offset in the buffer.
-        guard count > 0, let bytes = JSObjectGetTypedArrayBytesPtr(ctx, object, nil) else { return [] }
-        func read<Number: BinaryInteger>(_: Number.Type) -> ContiguousArray<Double> {
+        // (Whether `JSObjectGetTypedArrayBytesPtr` includes the offset in the buffer depends on the version of the system.)
+        guard count > 0, let buffer = JSObjectGetTypedArrayBuffer(ctx, object, nil),
+              let start = JSObjectGetArrayBufferBytesPtr(ctx, buffer, nil) else { return [] }
+        let bytes = start + JSObjectGetTypedArrayByteOffset(ctx, object, nil)
+        func read<Number: BinaryInteger>(_: Number.Type) -> [Double] {
             let numbers = bytes.assumingMemoryBound(to: Number.self)
-            return ContiguousArray((0..<count).lazy.map { Double(numbers[$0]) })
+            return [Double]((0..<count).lazy.map { Double(numbers[$0]) })
         }
         switch type {
         case kJSTypedArrayTypeFloat64Array:
-            return ContiguousArray(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: Double.self), count: count))
+            return [Double](UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: Double.self), count: count))
         case kJSTypedArrayTypeFloat32Array:
             let numbers = bytes.assumingMemoryBound(to: Float.self)
-            return ContiguousArray((0..<count).lazy.map { Double(numbers[$0]) })
+            return [Double]((0..<count).lazy.map { Double(numbers[$0]) })
         case kJSTypedArrayTypeInt8Array: return read(Int8.self)
         case kJSTypedArrayTypeInt16Array: return read(Int16.self)
         case kJSTypedArrayTypeInt32Array: return read(Int32.self)
@@ -481,13 +424,13 @@ final class ScriptBridge {
         }
     }
 
-    private func swift(array: JSObjectRef, at path: ScriptPath?, depth: Int) -> [Any] {
+    private func swift(array: JSObjectRef, depth: Int) -> [Any] {
         let count = count(array)
         var result: [Any] = []
         result.reserveCapacity(count)
         for index in 0..<count {
             let value = JSObjectGetPropertyAtIndex(ctx, array, UInt32(index), nil)
-            result.append(swift(value, at: path, depth: depth + 1) ?? NSNull())
+            result.append(swift(value, depth: depth + 1) ?? EChartsUndefined())
         }
         return result
     }
@@ -518,6 +461,7 @@ final class ScriptBridge {
 
     private func array<Element>(_ values: [Element], _ convert: (Element) -> JSValueRef?) -> JSObjectRef {
         let array = JSObjectMakeArray(ctx, 0, nil, nil)!
+        hold(array)
         for (index, value) in values.enumerated() {
             JSObjectSetPropertyAtIndex(ctx, array, UInt32(index), convert(value), nil)
         }
@@ -532,13 +476,6 @@ final class ScriptBridge {
         return object
     }
 
-    private func opaque(_ value: Any) -> JSObjectRef {
-        let object = JSObjectMake(ctx, opaqueClass, add(OpaqueBox(self, value)))!
-        // `echarts.util.clone` leaves it alone.
-        JSObjectSetProperty(ctx, object, key("__ec_primitive__"), JSValueMakeBoolean(ctx, true), 0, nil)
-        return object
-    }
-
     func js(_ value: Any?) -> JSValueRef? {
         guard let value else { return JSValueMakeUndefined(ctx) }
         // The type is compared because `as? Bool` and `as? Double` also convert an NSNumber.
@@ -548,47 +485,44 @@ final class ScriptBridge {
         if type == Bool.self { return JSValueMakeBoolean(ctx, value as! Bool) }
         if type == Int.self { return JSValueMakeNumber(ctx, Double(value as! Int)) }
         if type == OpaquePointer.self { return (value as! OpaquePointer) }
+        if type == [String: Any].self { return js(members: value as! [String: Any]) }
+        if type == [Any].self { return array(value as! [Any]) { js($0) } }
 
         switch value {
         case is NSNull: return JSValueMakeNull(ctx)
-        case let value as ScriptReference: return value.ref
-        case let value as [String: Any]:
-            let object = JSObjectMake(ctx, nil, nil)!
-            for (name, item) in value { JSObjectSetProperty(ctx, object, key(name), js(item), 0, nil) }
-            return object
-        case let value as [Any]: return array(value) { js($0) }
-        case let value as ContiguousArray<Double>: return array(Array(value)) { JSValueMakeNumber(ctx, $0) }
-        case let value as Date:
-            var time: [JSValueRef?] = [JSValueMakeNumber(ctx, value.timeIntervalSince1970 * 1000)]
-            return JSObjectMakeDate(ctx, 1, &time, nil)
+        case is EChartsUndefined: return JSValueMakeUndefined(ctx)
         case let value as NSNumber:
             return CFGetTypeID(value) == CFBooleanGetTypeID()
                 ? JSValueMakeBoolean(ctx, value.boolValue) : JSValueMakeNumber(ctx, value.doubleValue)
-        case let value as CallbackDataParams: return js(params: value)
-        case let value as treeHelper.TreePathInfoItem:
-            return object([("name", value.name), ("dataIndex", value.dataIndex), ("value", value.value)])
-        case let value as RectLike:
-            return object([("x", value.x), ("y", value.y), ("width", value.width), ("height", value.height)])
-        case let value as format.TooltipMarker:
-            switch value {
-            case .string(let marker): return js(string: marker)
-            case .rich(let marker): return js(string: marker.content)
-            }
-        case let value as BarGridLayoutResultItem:
-            return object([
-                ("bandWidth", value.bandWidth), ("width", value.width), ("offset", value.offset),
-                ("offsetCenter", value.offsetCenter),
-            ])
-        case let value as SeriesDataType: return js(string: value.rawValue)
-        case let value as AxisLabelFormatterExtraBreakPartBreak:
-            return object([("type", value.type), ("start", value.start), ("end", value.end)])
-        default: break
+        case let value as String: return js(string: value)
+        case let value as ScriptReference: return value.ref
+        case let value as NSMutableDictionary: return store(value)
+        case let value as EChartsFunction:
+            return nativeFunction { [unowned self] arguments in value(arguments.map { self.swift($0) ?? EChartsUndefined() }) }
+        case let value as EChartsTypedArray: return array(value.numbers) { JSValueMakeNumber(ctx, $0) }
+        case let value as [Any]: return array(value) { js($0) }
+        // Swift gives a literal such as `["show": true]` a type of its own.
+        case let value as [String: Any]: return js(members: value)
+        default:
+            assertionFailure("The chart gives a \(type), which a script cannot get.")
+            return JSValueMakeUndefined(ctx)
         }
-        if let color = scriptColorString(value) { return js(string: color) }
-        // A value in an Optional, such as an element of `[Any?]`.
-        let mirror = Mirror(reflecting: value)
-        if mirror.displayStyle == .optional { return js(mirror.children.first?.value) }
-        return opaque(value)
+    }
+
+    private func js(members: [String: Any]) -> JSObjectRef {
+        let object = JSObjectMake(ctx, nil, nil)!
+        hold(object)
+        for (name, value) in members { JSObjectSetProperty(ctx, object, key(name), js(value), 0, nil) }
+        return object
+    }
+
+    private func store(_ ofChart: NSMutableDictionary) -> JSObjectRef {
+        if let known = stores.last(where: { $0.ofChart === ofChart }) { return known.ofScript.ref }
+        // The charts of a page render one after the other, or a few inside of each other.
+        if stores.count > 8 { stores.removeFirst() }
+        let ofScript = ScriptReference(JSObjectMake(ctx, nil, nil)!, self)
+        stores.append((ofChart, ofScript))
+        return ofScript.ref
     }
 
     func js(string value: String) -> JSValueRef? {
@@ -597,72 +531,5 @@ final class ScriptBridge {
         }
         defer { JSStringRelease(string) }
         return JSValueMakeString(ctx, string)
-    }
-
-    private func js(params p: CallbackDataParams) -> JSObjectRef {
-        return object(fields(of: p))
-    }
-
-    func fields(of p: CallbackDataParams) -> [(String, Any?)] {
-        return [
-            ("componentType", p.componentType), ("componentSubType", p.componentSubType),
-            ("componentIndex", p.componentIndex), ("seriesType", p.seriesType), ("seriesIndex", p.seriesIndex),
-            ("seriesId", p.seriesId), ("seriesName", p.seriesName), ("name", p.name), ("dataIndex", p.dataIndex),
-            ("data", p.data), ("dataType", p.dataType), ("value", p.value), ("color", p.color),
-            ("borderColor", p.borderColor), ("dimensionNames", p.dimensionNames), ("encode", p.encode),
-            ("marker", p.marker), ("status", p.status?.rawValue), ("dimensionIndex", p.dimensionIndex),
-            ("percent", p.percent), ("$vars", p.vars), ("treePathInfo", p.treePathInfo),
-            ("treeAncestors", p.treeAncestors), ("collapsed", p.collapsed), ("axisDim", p.axisDim),
-            ("axisIndex", p.axisIndex), ("axisType", p.axisType), ("axisId", p.axisId),
-            ("axisValue", p.axisValue), ("axisValueLabel", p.axisValueLabel),
-        ]
-    }
-
-    /// `params` of a `chart.on(...)` handler: one flat object, as upstream.
-    func js(event params: ECEventParams) -> JSObjectRef {
-        var fields: [(String, Any?)] = [
-            ("componentType", params.componentType), ("componentSubType", params.componentSubType),
-            ("componentIndex", params.componentIndex), ("seriesType", params.seriesType),
-            ("seriesIndex", params.seriesIndex), ("seriesId", params.seriesId), ("seriesName", params.seriesName),
-            ("name", params.name), ("dataIndex", params.dataIndex), ("data", params.data),
-            ("dataType", params.dataType), ("value", params.value), ("color", params.color),
-        ]
-        if let event = params as? ECElementEvent {
-            fields += event.eventData.map { ($0.key, $0.value) }
-            if let dataParams = event.dataParams { fields += self.fields(of: dataParams) }
-        }
-        else if let event = params as? ECActionEvent {
-            fields += event.eventData.map { ($0.key, $0.value) }
-            fields.append(("batch", event.batch))
-        }
-        fields.append(("event", params.event.map { js(elementEvent: $0) }))
-        fields.append(("type", params.type))
-        return object(fields)
-    }
-
-    func js(elementEvent e: ElementEvent) -> JSObjectRef {
-        return object([
-            ("type", e.type?.rawValue), ("target", e.target.map { js(element: $0) }),
-            ("topTarget", e.topTarget.map { js(element: $0) }), ("offsetX", e.offsetX), ("offsetY", e.offsetY),
-            ("wheelDelta", e.wheelDelta), ("pinchX", e.pinchX), ("pinchY", e.pinchY),
-            ("pinchScale", e.pinchScale), ("which", e.which), ("event", [:] as [String: Any]),
-            ("stop", nativeFunction { _ in e.stop?(); return nil }),
-        ])
-    }
-
-    /// An element as an event handler sees it: where it is now, and `attr` to change it.
-    func js(element el: Element) -> JSObjectRef {
-        return object([
-            ("type", el.type), ("name", el.name), ("x", el.x), ("y", el.y), ("position", [el.x, el.y]),
-            ("rotation", el.rotation), ("scaleX", el.scaleX), ("scaleY", el.scaleY),
-            ("attr", nativeFunction { [weak self, weak el] arguments in
-                guard let self, let el, let first = arguments.first else { return nil }
-                if let first, JSValueIsString(self.ctx, first) {
-                    _ = el.attr(self.string(first), self.swift(arguments.count > 1 ? arguments[1] : nil) ?? NSNull())
-                }
-                else if let props = self.swift(first) as? [String: Any] { _ = el.attr(props) }
-                return nil
-            }),
-        ])
     }
 }

@@ -2,15 +2,16 @@
 #
 # Build the iOS EChartsDemoGallery test app — the same gallery as
 # scripts/build-echarts-gallery.sh, but as a UIKit app for the iOS SIMULATOR: all charts on one page, and
-# for each its source, which can be edited, next to the chart (shared demo registry via EChartsDemoCore).
+# for each its source, which can be edited, next to the chart (shared code in Sources/GalleryCore).
 #
 #   1. Sync the pinned upstream checkouts (scripts/sync-upstream.sh).
 #   2. Ensure upstream echarts's `dist/echarts.js` is present — the detail view's
 #      web pane inlines this UMD bundle.
-#   3. Cross-compile the EChartsDemoGalleryiOS SwiftPM product for the arm64
-#      simulator triple and stage a self-contained .app bundle into ./build/.
-#   4. Draw the pictures of the first page with Tools/GalleryThumbnails, a macOS tool,
-#      if ./build/gallery-thumbs does not have one for each demo.
+#   3. Build the Rust core for the simulator (always optimized; needs Rust), cross-compile
+#      the EChartsDemoGalleryiOS SwiftPM product for the arm64 simulator triple, link both,
+#      and stage a self-contained .app bundle into ./build/.
+#   4. Draw the pictures of the first page with Tools/GalleryTool, a macOS tool,
+#      if ./build/gallery-pictures does not have one for each example.
 #
 # Usage:
 #   scripts/build-echarts-gallery-ios.sh              fast development build (debug)
@@ -97,6 +98,15 @@ echo "ok      dist present ($(cd "$ROOT" && du -h "$DIST" | cut -f1)) — $DIST"
 # 3. Cross-compile for the simulator and stage a launchable iOS .app.
 # ---------------------------------------------------------------------------
 say "3/4  Building EChartsDemoGalleryiOS ($BUILD_MODE, $TRIPLE) and staging .app into ${OUT#$ROOT/}"
+build_rust_core aarch64-apple-ios-sim
+# SwiftPM does not know the library, and would not link again when only that has changed. So its name has a checksum.
+LIBRARY="$ROOT/build/rust-core-ios/libecharts_ffi-$(shasum "$RUST_CORE/libecharts_ffi.a" | cut -c1-16).a"
+if [ ! -f "$LIBRARY" ]; then
+  rm -rf "$ROOT/build/rust-core-ios"
+  mkdir -p "$ROOT/build/rust-core-ios"
+  cp "$RUST_CORE/libecharts_ffi.a" "$LIBRARY"
+fi
+SWIFT_ARGS+=(-Xlinker "$LIBRARY")
 SDK_PATH="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 swift build --package-path "$ROOT" -c "$CONFIG" --product EChartsDemoGalleryiOS \
   "${SWIFT_ARGS[@]}" --triple "$TRIPLE" --sdk "$SDK_PATH"

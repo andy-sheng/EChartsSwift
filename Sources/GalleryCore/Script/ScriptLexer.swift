@@ -76,7 +76,8 @@ public func scriptTokens(_ source: [UInt16]) -> [ScriptToken] {
                 }
                 i = min(i + 1, count)
                 while i < count, isWord(text[i]) { i += 1 }
-            case 0x30...0x39, 0x2E where unit != 0x2E || (0x30...0x39).contains(next):
+            case 0x30...0x39,
+                 0x2E where (0x30...0x39).contains(next):
                 kind = .number
                 while i < count, isWord(text[i]) || text[i] == 0x2E
                         || ((text[i] == 0x2B || text[i] == 0x2D) && (text[i - 1] | 0x20) == 0x65 && next | 0x20 != 0x78) {

@@ -1,7 +1,7 @@
 // CodeEditorView.swift — a text view for JavaScript: colours, line numbers, indentation.
 #if canImport(AppKit) && !canImport(UIKit)
 import AppKit
-import EChartsDemoCore
+import GalleryCore
 
 final class CodeEditorView: NSView, NSTextViewDelegate {
     /// Not called for `text = …`.

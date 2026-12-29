@@ -51,20 +51,17 @@ let package = Package(
         // Shared ECharts demo definitions (EChartsDemo value type + Demos/<name>.swift registry +
         // the echarts.js web-pane page builder), used by the gallery apps of all platforms.
         .target(name: "EChartsDemoCore", dependencies: ["ZRenderKit", "EChartsKit"]),
+        // What the gallery apps and tools share: the examples of assets/examples and the engine that runs their
+        // JavaScript against a chart of the Rust core. Compiles to nothing where the core has no Swift API.
+        .target(name: "GalleryCore", dependencies: ["ECharts"]),
         // iOS ECharts demo gallery — a UIKit app: all examples on one page, and for each its source, which can be
-        // edited, next to the chart. Same demo registry via EChartsDemoCore. Built for the iOS SIMULATOR and staged
-        // as a .app by scripts/build-echarts-gallery-ios.sh.
+        // edited, next to the chart. Built for the iOS SIMULATOR and staged as a .app by
+        // scripts/build-echarts-gallery-ios.sh.
         // Compiles to a stub `exit(1)` main on non-UIKit platforms so `swift build` stays green.
-        .executableTarget(
-            name: "EChartsDemoGalleryiOS",
-            dependencies: ["ZRenderKit", "EChartsApple", "EChartsKit", "EChartsDemoCore"]
-        ),
+        .executableTarget(name: "EChartsDemoGalleryiOS", dependencies: ["ECharts", "GalleryCore"]),
         // The same gallery for macOS, written with AppKit, staged as a .app by scripts/build-echarts-gallery.sh.
         // Compiles to a stub `exit(1)` main elsewhere.
-        .executableTarget(
-            name: "EChartsDemoGalleryMac",
-            dependencies: ["ZRenderKit", "EChartsApple", "EChartsKit", "EChartsDemoCore"]
-        ),
+        .executableTarget(name: "EChartsDemoGalleryMac", dependencies: ["ECharts", "GalleryCore"]),
 
         // The C interface of rust/crates/ffi. The module map names the header there.
         .systemLibrary(name: "CECharts"),
@@ -80,13 +77,9 @@ let package = Package(
             dependencies: ["EChartsApple", "EChartsKit", "EChartsDemoCore"],
             path: "Tools/ChartPerformanceProbe"
         ),
-        // Draws the pictures for the first page of the gallery app, and compares the example sources with the
-        // ported options.
-        .executableTarget(
-            name: "GalleryThumbnails",
-            dependencies: ["EChartsApple", "EChartsKit", "EChartsDemoCore"],
-            path: "Tools/GalleryThumbnails"
-        ),
+        // The examples without a window: draws the pictures for the first page of the gallery apps, compares with
+        // echarts.js, measures, and tries random edits.
+        .executableTarget(name: "GalleryTool", dependencies: ["ECharts", "GalleryCore"], path: "Tools/GalleryTool"),
 
         .testTarget(
             name: "ZRenderKitTests",
@@ -113,7 +106,7 @@ let package = Package(
         // The Rust core through its Swift API. Skipped until `scripts/build-rust-core.sh` has built it.
         .testTarget(
             name: "EChartsTests",
-            dependencies: ["ECharts", "EChartsKit", "EChartsDemoCore", "RenderCore",
+            dependencies: ["ECharts", "GalleryCore", "EChartsKit", "EChartsDemoCore", "RenderCore",
                            .target(name: "EChartsApple", condition: apple)]
         )
     ]
