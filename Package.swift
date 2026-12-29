@@ -9,10 +9,13 @@ import PackageDescription
 //   ECharts                  the Rust core behind the same kind of view.
 let apple: TargetDependencyCondition? = .when(platforms: [.iOS, .macOS])
 
-/// On this machine, the target `ECharts` loads the library that `scripts/build-rust-core.sh` builds, when a test starts.
-/// It is linked weakly against a list of its functions, so `swift build` and `swift test` work without Rust, and
+/// On this machine, what uses the target `ECharts` loads the library that `scripts/build-rust-core.sh` builds, when it
+/// starts. It is linked weakly against a list of its functions, so `swift build` and `swift test` work without Rust, and
 /// `EChartsTests` then says that it is skipped. (Do not ask for the library here: SwiftPM keeps the answer of a manifest
 /// in its cache, and would not notice when the library appears.)
+///
+/// These flags are for the tests and the executables, never for `ECharts` itself: SwiftPM does not let an app depend on a
+/// version of a package when the product has unsafe flags. An app links `ECharts.xcframework`, see README.md.
 let rustCore: [LinkerSetting] = [
     .unsafeFlags(
         ["-Xlinker", "-weak_library", "-Xlinker", Context.packageDirectory + "/Sources/CECharts/libecharts_ffi.tbd"]
@@ -58,18 +61,21 @@ let package = Package(
         // edited, next to the chart. Built for the iOS SIMULATOR and staged as a .app by
         // scripts/build-echarts-gallery-ios.sh.
         // Compiles to a stub `exit(1)` main on non-UIKit platforms so `swift build` stays green.
-        .executableTarget(name: "EChartsDemoGalleryiOS", dependencies: ["ECharts", "GalleryCore"]),
+        .executableTarget(
+            name: "EChartsDemoGalleryiOS", dependencies: ["ECharts", "GalleryCore"], linkerSettings: rustCore
+        ),
         // The same gallery for macOS, written with AppKit, staged as a .app by scripts/build-echarts-gallery.sh.
         // Compiles to a stub `exit(1)` main elsewhere.
-        .executableTarget(name: "EChartsDemoGalleryMac", dependencies: ["ECharts", "GalleryCore"]),
+        .executableTarget(
+            name: "EChartsDemoGalleryMac", dependencies: ["ECharts", "GalleryCore"], linkerSettings: rustCore
+        ),
 
         // The C interface of rust/crates/ffi. The module map names the header there.
         .systemLibrary(name: "CECharts"),
         // The Rust core behind the same kind of view. Compiles to nothing elsewhere.
         .target(
             name: "ECharts",
-            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)],
-            linkerSettings: rustCore
+            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)]
         ),
 
         .executableTarget(
@@ -79,7 +85,9 @@ let package = Package(
         ),
         // The examples without a window: draws the pictures for the first page of the gallery apps, compares with
         // echarts.js, measures, and tries random edits.
-        .executableTarget(name: "GalleryTool", dependencies: ["ECharts", "GalleryCore"], path: "Tools/GalleryTool"),
+        .executableTarget(
+            name: "GalleryTool", dependencies: ["ECharts", "GalleryCore"], path: "Tools/GalleryTool", linkerSettings: rustCore
+        ),
 
         .testTarget(
             name: "ZRenderKitTests",
@@ -107,7 +115,8 @@ let package = Package(
         .testTarget(
             name: "EChartsTests",
             dependencies: ["ECharts", "GalleryCore", "EChartsKit", "EChartsDemoCore", "RenderCore",
-                           .target(name: "EChartsApple", condition: apple)]
+                           .target(name: "EChartsApple", condition: apple)],
+            linkerSettings: rustCore
         )
     ]
 )

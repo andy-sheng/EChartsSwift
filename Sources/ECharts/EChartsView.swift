@@ -23,7 +23,8 @@ public typealias EChartsViewBase = NSView
 /// deinit does.
 ///
 /// In a scroll view on iOS, a drag scrolls unless the chart uses it: for a map that roams, a dataZoom, a brush or another
-/// element that can be dragged.
+/// element that can be dragged. A scroll view keeps a touch to itself for a moment, so a quick drag scrolls also there. Set
+/// `delaysContentTouches = false` on it if the chart is to have every drag that it can use.
 public final class EChartsView: EChartsViewBase {
 
     /// The chart. Its methods — `setOption`, `on`, `dispatchAction`, `convertToPixel`, … — are the API.
