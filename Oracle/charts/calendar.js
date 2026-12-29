@@ -144,6 +144,29 @@ module.exports = {
                 {coords: [['2017-02-05'], ['2017-03-07']]}, {coords: [['2017-03-20'], ['2017-04-22']]}, {coords: [['2017-04-20'], ['2017-05-22']]}
             ]}]
     }),
+    calendarHeatmap: animated(
+        {
+            visualMap: {type: 'piecewise', min: 0, max: 1000, orient: 'horizontal', left: 'center', top: 5},
+            calendar: {range: ['2017-02-01', '2017-04-30'], cellSize: ['auto', 22], left: 60, right: 30, top: 80, itemStyle: {borderWidth: 3}},
+            series: [{type: 'heatmap', coordinateSystem: 'calendar', data: days('2017-02-01', 50)}]
+        },
+        {series: [{data: days('2017-02-20', 30, 2)}], calendar: {itemStyle: {borderWidth: 0.5}}}
+    ),
+    calendarHeatmapStates: still(
+        {
+            tooltip: {}, visualMap: {min: 0, max: 1000, calculable: true, orient: 'vertical', left: 400, top: 60, inRange: {color: ['#fff', '#a00']}},
+            calendar: {range: '2017-02', cellSize: [40, 30], orient: 'vertical', dayLabel: {firstDay: 1}},
+            series: [{
+                type: 'heatmap', coordinateSystem: 'calendar', data: [...days('2017-01-29', 33), ['2017-02-10', '-'], [null, 3]],
+                itemStyle: {borderRadius: 6, borderColor: '#333', borderWidth: 1}, label: {show: true, formatter: params => params.value[1]},
+                emphasis: {focus: 'self', itemStyle: {shadowBlur: 8, shadowColor: '#000'}}, blur: {itemStyle: {opacity: 0.2}},
+                select: {itemStyle: {borderWidth: 4}}, selectedMode: 'multiple'
+            }]
+        },
+        ['mouse', 'mousemove', 180, 110], ['frame', 16], ['frame', 400], ['mouse', 'click', 180, 110], ['frame', 16],
+        ['mouse', 'mousemove', 500, 350], ['frame', 16], ['frame', 400],
+        ['dispatchAction', {type: 'selectDataRange', selected: [200, 600]}], ['frame', 16]
+    ),
     calendarDataset: still({
         calendar: {range: '2017-02', cellSize: 30},
         dataset: {source: [['size', 'when', 'what'], [500, '2017-02-03', 'x'], [800, '2017-02-10', 'y'], [200, '2017-02-20', 'z']]},

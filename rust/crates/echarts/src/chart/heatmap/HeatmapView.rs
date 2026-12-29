@@ -1,7 +1,7 @@
 // Ported from echarts/src/chart/heatmap/HeatmapView.ts — keep in sync with upstream
 //!
 //! TODO: progressive rendering (`incrementalPrepareRender`, `incrementalRender`, `eachRendered`, `_progressiveEls`)
-//! TODO: cases on a geo, a calendar and a matrix in `Oracle/charts/heatmap.js`, when these coordinate systems are ported
+//! TODO: cases on a geo and a matrix in `Oracle/charts/heatmap.js`, when these coordinate systems are ported
 
 use std::rc::Rc;
 
