@@ -21,9 +21,28 @@ class FixedDate extends Date {
     }
 }
 
+/**
+ * The bundle is the release, and the pinned commit, which the crates are ported from, is some days newer. These are its
+ * changes that a case has met: `[code of the release, code of the pinned commit]`. The others are listed by
+ * `git diff 6.1.0 HEAD -- src` in `upstream/echarts`.
+ */
+const CHANGES_SINCE_RELEASE = {
+    echarts: [
+        // component/helper/BrushController.ts, `updateCovers`
+        ['merge(clone(DEFAULT_BRUSH_OPT), coverConfig, true)', 'merge(clone(this._brushOption || DEFAULT_BRUSH_OPT), coverConfig, true)'],
+        ['coverConfigList = map(coverConfigList, function (coverConfig) {', 'coverConfigList = map(coverConfigList, (coverConfig) => {']
+    ]
+};
+
 function load(name) {
     const file = path.join(__dirname, '..', 'upstream', name, 'dist', name + '.js');
-    const source = fs.readFileSync(file, 'utf8');
+    let source = fs.readFileSync(file, 'utf8');
+    for (const [released, pinned] of CHANGES_SINCE_RELEASE[name] || []) {
+        if (source.split(released).length !== 2) {
+            throw new Error('Not exactly once in ' + file + ': ' + released);
+        }
+        source = source.replace(released, () => pinned);
+    }
     // The bundle is one function with all modules in it. Its last statement marks the exports as a module.
     const end = source.lastIndexOf('Object.defineProperty(exports, \'__esModule\'');
     if (end < 0) {

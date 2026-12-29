@@ -500,11 +500,7 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 3] = [
-    ("boxplot/boxTransform", "dataset transform"),
-    ("parallel/parallelBrush", "component/helper/BrushController"),
-    ("parallel/parallelSelectCovers", "component/helper/BrushController"),
-];
+const PENDING: [(&str, &str); 1] = [("boxplot/boxTransform", "dataset transform")];
 
 /// The recorded cases: the files of `CASES`, or all fixtures
 fn readCases() -> String {

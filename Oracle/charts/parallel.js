@@ -143,6 +143,12 @@ module.exports = {
             ['mousedown', 80, 100], ['mouseup', 80, 100]
         )
     ),
+    parallelBrushNotRealtime: after(
+        {parallel: {layout: 'vertical'}, parallelAxis: axes.map(axis => ({...axis, realtime: false})), series: [parallel(rows)]},
+        ...mouse(['mousemove', 200, 60], ['mousedown', 200, 60], ['mousemove', 260, 60], ['mousemove', 330, 62]), ['frame', 16],
+        ...mouse(['mouseup', 330, 62], ['mousemove', 300, 60], ['mousedown', 300, 60], ['mousemove', 340, 60], ['mouseup', 340, 60]), ['frame', 16],
+        ['setOption', {parallelAxis: [{inverse: true}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+    ),
     parallelExpand: {
         steps: [
             ['setOption', expandable()], ['frame', 16], ['frame', 1500],
