@@ -7,8 +7,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use zrender::core::platform;
+use zrender::element::ElementHooks;
 use zrender::graphic::shape::{CircleShape, RectShape};
-use zrender::graphic::{CompoundPath, Group, Path, SceneImage, TSpan, ZRImage};
+use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, SceneImage, TSpan, ZRImage};
 use zrender::{El, ZRender, ZRenderInitOpt};
 
 /// What a host has, with a text for each resource.
@@ -18,6 +19,7 @@ struct Host {
     texts: HashMap<u32, String>,
     fonts: HashMap<u32, String>,
     images: HashMap<u32, String>,
+    rects: HashMap<u32, String>,
     surfaces: HashMap<u32, Vec<String>>,
     /// The opcodes of the last resource section
     received: Vec<u32>,
@@ -80,6 +82,12 @@ impl Host {
                     assert!(self.fonts.insert(id, font).is_none());
                 }
                 resource::DELETE_FONT => assert!(self.fonts.remove(&id).is_some()),
+                resource::DEFINE_RECTS => assert!(self.rects.insert(id, floats(&words[1..])).is_none()),
+                resource::DEFINE_SQUARES => {
+                    let squares = format!("size {} at {}", f(words[1]), floats(&words[2..]));
+                    assert!(self.rects.insert(id, squares).is_none());
+                }
+                resource::DELETE_RECTS => assert!(self.rects.remove(&id).is_some()),
                 resource::DEFINE_IMAGE_URL => assert!(self.images.insert(id, string(&words[1..])).is_none()),
                 resource::DEFINE_IMAGE_SCENE => {
                     let ops = self.instructions(&words[4..]).join("; ");
@@ -135,6 +143,9 @@ impl Host {
                 op::PAINT_PATTERN => format!("pattern {} repeat {} {}", self.images[&w[0]], w[1], floats(&w[2..])),
                 op::STROKE_STYLE => {
                     format!("line {} cap {} join {} {}", f(w[0]), w[1] & 0xff, w[1] >> 8, floats(&w[2..]))
+                }
+                op::FILL_RECTS => {
+                    format!("rects {}{}", self.rects[&w[0]], if w[1] == 1 { " compound" } else { "" })
                 }
                 op::FILL_PATH => format!("fill {}", self.paths[&w[0]]),
                 op::STROKE_PATH => format!("stroke {}", self.paths[&w[0]]),
@@ -336,7 +347,7 @@ fn motion_blur_keeps_a_surface_for_its_zlevel_only() {
 }
 
 #[test]
-fn incremental_elements_are_one_layer() {
+fn incremental_elements_are_one_surface_between_the_others() {
     let mut chart = Chart::new();
     for i in 0..4 {
         let el = rect(i as f64, 0.0, 1.0, 1.0, obj! { fill: "red" });
@@ -344,10 +355,57 @@ fn incremental_elements_are_one_layer() {
         chart.zr.add(&el);
     }
     let log = chart.frame();
-    let begin = log.iter().position(|line| line == "layer").unwrap();
-    let end = log.iter().position(|line| line == "end layer").unwrap();
+    let surface = log.iter().position(|line| line.starts_with("surface")).unwrap();
     let fills = |log: &[String]| log.iter().filter(|line| line.starts_with("fill")).count();
-    assert_eq!([&log[..begin], &log[begin..end], &log[end..]].map(fills), [1, 2, 1]);
+    assert_eq!([fills(&log[..surface]), log[surface].matches("fill").count(), fills(&log[surface..])], [1, 2, 1]);
+
+    // Nothing new: the surface is not drawn again.
+    chart.frame();
+    assert!(!chart.host.received.contains(&resource::UPDATE_SURFACE));
+
+    // A change of an element that is already there redraws the surface.
+    chart.zr.storage.getRoots()[1].attr(&obj! { style: obj! { fill: "blue" } });
+    let log = chart.frame();
+    assert!(chart.host.received.contains(&resource::UPDATE_SURFACE));
+    let surface = log.iter().find(|line| line.starts_with("surface")).unwrap();
+    assert_eq!(surface.matches("fade 1").count(), 1, "cleared before: {surface}");
+    assert_eq!(surface.matches("fill").count(), 2);
+}
+
+#[test]
+fn an_incremental_displayable_adds_only_what_is_new() {
+    let mut chart = Chart::new();
+    let el = IncrementalDisplayable::new();
+    el.addDisplayable(&circle(1.0, "lime"), false);
+    el.addDisplayable(&circle(2.0, "lime"), false);
+    chart.zr.add(&el);
+    let log = chart.frame();
+    let surface = log.iter().find(|line| line.starts_with("surface")).unwrap();
+    assert_eq!(surface.matches("fill").count(), 2);
+
+    // Only the circle that was added since the last frame is drawn; the surface keeps the others.
+    el.addDisplayable(&circle(3.0, "lime"), false);
+    let temporary = circle(4.0, "red");
+    el.addDisplayable(&temporary, true);
+    let log = chart.frame();
+    let surface = log.iter().find(|line| line.starts_with("surface")).unwrap();
+    assert_eq!(surface.matches("fade").count(), 2, "{surface}");
+    assert_eq!(surface.matches("fill").count(), 4);
+    assert_eq!(el.getTemporalDisplayables().len(), 0);
+
+    // Starting over clears the surface.
+    el.clearDisplayables();
+    el.addDisplayable(&circle(5.0, "lime"), false);
+    let log = chart.frame();
+    let surface = log.iter().find(|line| line.starts_with("surface")).unwrap();
+    assert_eq!(surface.matches("fade").count(), 1);
+    assert_eq!(surface.matches("fill").count(), 1);
+
+    // Without incremental elements the surface is deleted.
+    chart.zr.remove(&el);
+    let log = chart.frame();
+    assert!(!log.iter().any(|line| line.starts_with("surface")));
+    assert!(chart.host.surfaces.is_empty());
 }
 
 #[test]
@@ -375,4 +433,64 @@ fn a_compound_path_is_one_path() {
     let log = chart.frame();
     assert_eq!(log.len(), 4);
     assert_eq!(log[2].matches('M').count(), 2);
+}
+
+#[test]
+fn a_background_can_be_a_gradient_or_a_pattern() {
+    let mut chart = Chart::new();
+    let stops: Value = vec![Value::from(obj! { offset: 0, color: "red" }), obj! { offset: 1, color: "blue" }.into()].into();
+    chart.zr.setBackgroundColor(obj! { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: stops }.into());
+    chart.zr.add(&circle(1.0, "lime"));
+    let log = chart.frame();
+    // The gradient refers to the whole frame of 200 × 100.
+    assert_eq!(log[0], "gradient 0 0 0 100 0:ffff0000 1:ff0000ff");
+    assert_eq!(log[1], "rects 0 0 200 100");
+
+    chart.zr.setBackgroundColor(obj! { image: "bg.png", repeat: "repeat" }.into());
+    let log = chart.frame();
+    assert_eq!(log[0], "pattern bg.png repeat 3 1 0 0 0 1 1");
+    assert_eq!(log[1], "rects 0 0 200 100");
+}
+
+#[test]
+fn the_symbols_of_a_large_series_are_rects_in_bulk() {
+    struct Boost;
+    impl ElementHooks for Boost {
+        fn largeSymbolBoostRects(&self, _el: &El) -> Option<Vec<f64>> {
+            Some(vec![0.0, 0.0, 2.0, 2.0, 5.0, 5.0, 2.0, 2.0, f64::NAN, 0.0, 2.0, 2.0])
+        }
+    }
+    let mut chart = Chart::new();
+    let el = rect(0.0, 0.0, 1.0, 1.0, obj! { fill: "red", stroke: "blue", lineWidth: 1 });
+    el.setHooks(Boost);
+    chart.zr.add(&el);
+    // Equal sizes are sent as squares, by their centers; NaN is left out; the boost issues no stroke.
+    let log = chart.frame();
+    assert_eq!(log[1..3], ["color ffff0000".to_string(), "rects size 2 at 1 1 6 6".to_string()]);
+
+    // An unchanged buffer is not sent again; a changed one replaces it.
+    chart.frame();
+    assert!(!chart.host.received.contains(&resource::DEFINE_SQUARES));
+    el.dirty();
+    chart.frame();
+    assert_eq!(chart.host.rects.len(), 1);
+}
+
+#[test]
+fn an_image_that_arrives_later_lays_out_and_paints_again() {
+    let mut chart = Chart::new();
+    let known = Rc::new(Cell::new(false));
+    let flag = known.clone();
+    platform::setPlatformAPI(|p| p.imageSize = Rc::new(move |_| flag.get().then_some([8.0, 4.0])));
+    let image = ZRImage::new(obj! { image: "photo.png", x: 1, y: 2 });
+    chart.zr.add(&image);
+    // The host does not have the image yet, so there is no size and nothing to draw.
+    let log = chart.frame();
+    assert!(!log.iter().any(|line| line.starts_with("image")), "{log:?}");
+
+    known.set(true);
+    assert!(zrender::graphic::helper::image::imageLoaded("photo.png"));
+    assert!(!zrender::graphic::helper::image::imageLoaded("photo.png"), "asks only once");
+    let log = chart.frame();
+    assert!(log.iter().any(|line| line.starts_with("image photo.png 0 0 0 0 1 2 8 4")), "{log:?}");
 }

@@ -6,6 +6,7 @@
 use crate::format::{float, op};
 use crate::recorder::Recorder;
 use jsvalue::{Object, Value};
+use zrender::core::BoundingRect;
 use zrender::tool::color;
 use zrender::Element;
 
@@ -44,18 +45,30 @@ pub fn paint(recorder: &mut Recorder, style: Style, key: &str, opacity_key: &str
     let alpha = style.number(opacity_key, 1.0);
     match &value {
         Value::Str(css) => Some(vec![op::PAINT_COLOR, argb(css, alpha)?]),
-        Value::Object(object) if object.at("colorStops").is_array() => gradient(style.el, object, alpha),
+        Value::Object(object) if object.at("colorStops").is_array() => {
+            // What the coordinates refer to
+            let rect = (!object.at("global").truthy()).then(|| style.el.getBoundingRect());
+            gradient(rect, object, alpha)
+        }
         Value::Object(object) => pattern(recorder, object, alpha),
         _ => None,
     }
 }
 
-/// `createLinearGradient` and `createRadialGradient` in canvas/helper.ts
-fn gradient(el: &Element, object: &Object, alpha: f64) -> Option<Vec<u32>> {
+/// The paint of a background that is not one color. Its gradient refers to the whole frame (canvas/Layer.ts `clear`).
+pub fn background(recorder: &mut Recorder, value: &Value) -> Option<Vec<u32>> {
+    let object = value.as_object()?;
+    if object.at("colorStops").is_array() {
+        gradient(Some(BoundingRect::new(0.0, 0.0, recorder.width, recorder.height)), object, 1.0)
+    } else {
+        pattern(recorder, object, 1.0)
+    }
+}
+
+/// `createLinearGradient` and `createRadialGradient` in canvas/helper.ts. `rect` is what relative coordinates refer to.
+fn gradient(rect: Option<BoundingRect>, object: &Object, alpha: f64) -> Option<Vec<u32>> {
     let number = |key: &str| object.at(key).to_number();
     let radial = object.at("type").is("radial");
-    // What the coordinates refer to
-    let rect = (!object.at("global").truthy()).then(|| el.getBoundingRect());
     let x = |v: f64| rect.map_or(v, |r| v * r.width + r.x);
     let y = |v: f64| rect.map_or(v, |r| v * r.height + r.y);
     let or = |v: f64, default: f64| if v.is_finite() { v } else { default };

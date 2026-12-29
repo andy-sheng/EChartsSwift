@@ -10,7 +10,7 @@ use crate::contain::text::{self, parsePercent, TextPositionCalculationResult};
 use crate::core::matrix::{self, MatrixArray};
 use crate::core::{BoundingRect, Eventful, Transformable, TRANSFORMABLE_PROPS};
 use crate::graphic::constants::*;
-use crate::graphic::{ImageData, PathData, TextData};
+use crate::graphic::{ImageData, IncrementalData, PathData, TextData};
 use crate::handler::ZRRawEvent;
 use crate::tool::color;
 use crate::zrender::ZRender;
@@ -29,6 +29,8 @@ pub enum Kind {
     Image(ImageData),
     TSpan,
     Text(TextData),
+    /// `IncrementalDisplayable`: displayables that accumulate on a layer that keeps its pixels
+    Incremental(IncrementalData),
 }
 
 /// Methods that a subclass of upstream overrides, or that somebody replaces in one element.
@@ -58,6 +60,20 @@ pub trait ElementHooks {
         &self, _el: &El, _textConfig: &Object, _rect: &BoundingRect,
     ) -> Option<TextPositionCalculationResult> {
         None
+    }
+
+    /// Renderer seam for `LargeSymbolDraw.afterBrush` of ECharts: a large path of tiny symbols is filled
+    /// as one axis-aligned rect per datum instead of one giant path, which a rasterizer cannot take.
+    /// Packed x, y, width, height for each datum, in the coordinates of the element, NaN already applied.
+    /// None for a normal path.
+    fn largeSymbolBoostRects(&self, _el: &El) -> Option<Vec<f64>> {
+        None
+    }
+
+    /// Renderer seam: scatter fills each rect of `largeSymbolBoostRects` on its own, so a translucent
+    /// paint adds up; the bars of a large series are filled like one path.
+    fn largeRectsAreCompound(&self, _el: &El) -> bool {
+        false
     }
 }
 
@@ -515,6 +531,9 @@ impl Element {
 
     /// Update each frame
     pub fn update(&self) {
+        if let Kind::Incremental(data) = &self.kind {
+            return self._incrementalUpdate(data);
+        }
         self.updateTransform();
 
         if self.__dirty.get() != 0 {
@@ -1788,6 +1807,7 @@ impl Element {
             Kind::Image(_) => self._imageBoundingRect(),
             Kind::TSpan => self._tspanBoundingRect(),
             Kind::Text(text) => self._textBoundingRect(text),
+            Kind::Incremental(data) => self._incrementalBoundingRect(data),
         }
     }
 }

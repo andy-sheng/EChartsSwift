@@ -42,7 +42,7 @@ impl Element {
             Kind::Path(_) => pathDefaultStyle(key),
             Kind::TSpan => super::tspan::tspanDefaultStyle(key),
             Kind::Image(_) => super::image::imageDefaultStyle(key),
-            Kind::Text(_) | Kind::Group(_) => commonDefaultStyle(key),
+            Kind::Text(_) | Kind::Group(_) | Kind::Incremental(_) => commonDefaultStyle(key),
         }
     }
 
@@ -112,6 +112,7 @@ impl Element {
         }
         match &self.kind {
             Kind::Path(path) => self._pathContain(path, x, y),
+            Kind::Incremental(data) => self._incrementalContain(data, x, y),
             _ => self.rectContain(x, y),
         }
     }
@@ -204,6 +205,9 @@ impl Element {
 
     /// Replace style property.
     pub fn useStyle(&self, obj: Object) {
+        // IncrementalDisplayable: Use an empty style
+        // PENDING
+        let obj = if matches!(self.kind, Kind::Incremental(_)) { Object::new() } else { obj };
         *self.style.borrow_mut() = obj;
         self._styleReplaced();
         self.dirtyStyle(false);

@@ -90,7 +90,8 @@ impl Recorder {
         self.sent_stroke.clear();
     }
 
-    /// Draws on the surface `id`, whose pixels stay from frame to frame.
+    /// Draws on the surface `id`, whose pixels stay from frame to frame. An update that would neither
+    /// clear nor draw is not sent.
     pub fn update_surface(&mut self, id: u32, clear: bool, fade: f64, draw: impl FnOnce(&mut Recorder)) {
         let mut recorder = Recorder::with(self.width, self.height, self.dpr, self.resources.clone());
         draw(&mut recorder);
@@ -134,35 +135,16 @@ impl Recorder {
 
     // ------------------------------------------------------------------ Elements
 
-    /// Draws a sorted display list.
-    ///
-    /// Elements with an `incremental` number go into a layer between the others of their zlevel. This is visible with
-    /// translucent elements that add up: they are blended with each other before they are put on the background.
+    /// Draws elements in their order. The painter has already split them into layers.
     pub fn draw_list(&mut self, list: &[El]) {
-        for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
-            let is_incremental = |el: &El| el.incremental.get() != 0;
-            let first = elements.iter().position(is_incremental).unwrap_or(elements.len());
-            for el in &elements[..first] {
-                self.draw_element(el);
-            }
-            if first == elements.len() {
-                continue;
-            }
-            // The layer covers the whole surface, outside of any clip.
-            self.finish_clips();
-            self.draw(op::BEGIN_LAYER, &[]);
-            self.forget_paint();
-            for el in elements[first..].iter().filter(|el| is_incremental(el)) {
-                self.draw_element(el);
-            }
-            self.finish_clips();
-            self.draw(op::END_LAYER, &[]);
-            self.forget_paint();
-            for el in elements[first..].iter().filter(|el| !is_incremental(el)) {
-                self.draw_element(el);
-            }
+        for el in list {
+            self.draw_element(el);
         }
-        // The elements of the hover layer, which is above everything
+        self.finish_clips();
+    }
+
+    /// Draws the elements of the hover layer, which is above everything.
+    pub fn draw_hover_list(&mut self, list: &[El]) {
         for el in list {
             if let Some(style) = el.__hoverStyle.borrow().as_ref().filter(|_| el.__inHover.get()) {
                 self.draw_with(el, style);
@@ -171,7 +153,21 @@ impl Recorder {
         self.finish_clips();
     }
 
-    fn draw_element(&mut self, el: &El) {
+    /// Draws what an incremental element has beyond `from`: its displayables from there on and the temporary ones.
+    /// The displayables carry their own transforms; the element itself only contributes its clip.
+    ///
+    /// upstream: `brushIncremental` of canvas/graphic.ts
+    pub fn draw_incremental(&mut self, el: &El, from: usize) {
+        self.set_clips(el);
+        if self.all_clipped {
+            return;
+        }
+        for displayable in el.pendingDisplayables(from) {
+            self.draw_element(&displayable);
+        }
+    }
+
+    pub(crate) fn draw_element(&mut self, el: &El) {
         if !el.shouldBePainted(self.width, self.height, false, false) {
             // Other dirty bits should not be cleared, otherwise it cause the shape can not be updated in this case.
             el.__dirty.set(el.__dirty.get() & !REDRAW_BIT);
@@ -196,6 +192,10 @@ impl Recorder {
             // The path still has to be updated later.
             return;
         }
+        if let Kind::Incremental(_) = &el.kind {
+            // In a scene or a motion-blur surface, which is drawn as a whole, everything it has
+            return self.draw_incremental(el, 0);
+        }
         let style = Style { el, values: style };
         self.save();
         self.bind_state(style);
@@ -203,7 +203,7 @@ impl Recorder {
             Kind::Path(_) => self.draw_path(style),
             Kind::TSpan => self.draw_text(style),
             Kind::Image(_) => self.draw_image(style),
-            Kind::Group(_) | Kind::Text(_) => {}
+            Kind::Group(_) | Kind::Text(_) | Kind::Incremental(_) => {}
         }
         self.restore();
     }
@@ -285,6 +285,12 @@ impl Recorder {
             style.el.withPath(|_| {});
             return;
         }
+        // The symbols of a large series are rects in bulk, not a path. The boost issues no stroke.
+        if let Some(hooks) = style.el.hooks() {
+            if let Some(rects) = hooks.largeSymbolBoostRects(&style.el.el()) {
+                return self.fill_rects(style, &rects, hooks.largeRectsAreCompound(&style.el.el()));
+            }
+        }
         // Fill and stroke both follow the part that is left of the path: "Not support separate fill and stroke".
         let percent = style.number("strokePercent", 1.0);
         let path = self.path_of(style.el, if percent < 1.0 { percent } else { 1.0 });
@@ -303,6 +309,24 @@ impl Recorder {
                 self.draw(op::FILL_PATH, &[path]);
             }
         }
+    }
+
+    /// Fills rectangles in bulk, as one path where they overlap when `compound`.
+    fn fill_rects(&mut self, style: Style, rects: &[f64], compound: bool) {
+        if rects.len() < 4 || !self.set_paint(style, "fill", "fillOpacity") {
+            return;
+        }
+        let id = self.resources.borrow_mut().rects(rects);
+        self.draw(op::FILL_RECTS, &[id, compound as u32]);
+    }
+
+    /// ECharts' background when it is a gradient or a pattern, under everything (canvas/Layer.ts `clear`).
+    pub fn draw_background(&mut self, background: &Value) {
+        let Some(words) = paint::background(self, background) else { return };
+        self.put(words[0], &words[1..]);
+        self.sent_paint = words;
+        let id = self.resources.borrow_mut().rects(&[0.0, 0.0, self.width, self.height]);
+        self.draw(op::FILL_RECTS, &[id, 0]);
     }
 
     fn draw_text(&mut self, style: Style) {

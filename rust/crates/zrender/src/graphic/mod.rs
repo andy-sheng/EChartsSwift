@@ -11,6 +11,8 @@ mod displayable;
 mod group;
 #[path = "Image.rs"]
 mod image;
+#[path = "IncrementalDisplayable.rs"]
+mod incremental_displayable;
 #[path = "Path.rs"]
 mod path;
 #[path = "TSpan.rs"]
@@ -22,6 +24,7 @@ pub use compound_path::{CompoundPath, CompoundPathShape};
 pub use group::{groupBoundingRect, Group};
 pub use helper::image::SceneImage;
 pub use image::{ImageData, ZRImage};
+pub use incremental_displayable::{IncrementalData, IncrementalDisplayable, INCREMENTAL_ID_TRUE_COMPAT};
 pub use path::{Path, PathData};
 pub use text::{makeFont, normalizeCssArray, normalizeTextStyle, parseFontSize, TextData, ZRText};
 pub use tspan::TSpan;

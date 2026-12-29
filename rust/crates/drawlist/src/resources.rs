@@ -92,7 +92,18 @@ pub struct Resources {
     /// By the address of the image, which lives at least as long as its entry
     scenes: HashMap<*const SceneImage, (u32, u64, Rc<SceneImage>)>,
 
+    /// The rects of the large series that are shown. An unchanged series hands out the same buffer again.
+    rects: Vec<RectsEntry>,
+    last_rects: u32,
+
     surfaces: HashSet<u32>,
+}
+
+struct RectsEntry {
+    /// The bits of the values
+    key: Vec<u64>,
+    id: u32,
+    used: bool,
 }
 
 /// A label that blinks is not sent again each time.
@@ -131,6 +142,18 @@ impl Resources {
             }
         }
 
+        // Rects are large, and those that change are made again for each frame.
+        let mut unused = Vec::new();
+        self.rects.retain_mut(|entry| {
+            if !entry.used {
+                unused.push(entry.id);
+            }
+            std::mem::take(&mut entry.used)
+        });
+        for id in unused {
+            self.write(resource::DELETE_RECTS, &[id]);
+        }
+
         // Images are large.
         let mut unused = self.images.forget(frame);
         self.scenes.retain(|_, (id, last_use, _)| {
@@ -156,8 +179,39 @@ impl Resources {
         self.fonts.clear();
         self.images.clear();
         self.scenes.clear();
+        self.rects.clear();
         self.surfaces.clear();
         self.words.clear();
+    }
+
+    /// The id of rectangles in bulk, packed as x, y, width, height each. Equal sizes become squares,
+    /// which are sent as their centers.
+    pub fn rects(&mut self, values: &[f64]) -> u32 {
+        let key: Vec<u64> = values.iter().map(|value| value.to_bits()).collect();
+        if let Some(entry) = self.rects.iter_mut().find(|entry| entry.key == key) {
+            entry.used = true;
+            return entry.id;
+        }
+        self.last_rects += 1;
+        let id = self.last_rects;
+        self.rects.push(RectsEntry { key, id, used: true });
+
+        let whole = &values[..values.len() / 4 * 4];
+        let size = values.get(2).copied().unwrap_or(0.0);
+        let mut words = vec![id];
+        if whole.chunks_exact(4).all(|rect| rect[2] == size && rect[3] == size) {
+            words.push(float(size));
+            for rect in whole.chunks_exact(4).filter(|rect| rect[0].is_finite() && rect[1].is_finite()) {
+                words.extend([float(rect[0] + size / 2.0), float(rect[1] + size / 2.0)]);
+            }
+            self.write(resource::DEFINE_SQUARES, &words);
+        } else {
+            for rect in whole.chunks_exact(4).filter(|rect| rect.iter().all(|v| v.is_finite())) {
+                words.extend(rect.iter().map(|v| float(*v)));
+            }
+            self.write(resource::DEFINE_RECTS, &words);
+        }
+        id
     }
 
     /// The first `percent` of the path of an element. 0 for a path without segments.

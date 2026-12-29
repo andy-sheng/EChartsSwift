@@ -1,15 +1,15 @@
 //! The painter of a chart whose host replays draw lists.
 //!
-//! A zlevel with motion blur keeps its pixels from frame to frame (canvas/Layer.ts). It is a surface of the host.
-
-// TODO: IncrementalDisplayable
+//! A zlevel with motion blur keeps its pixels from frame to frame (canvas/Layer.ts). So does the layer of its
+//! incremental elements, which is cleared only when one of them starts over (canvas/Painter.ts `_doPaintList`).
+//! Both are surfaces of the host.
 
 use crate::paint::argb;
 use crate::recorder::Recorder;
 use jsvalue::Value;
 use std::cell::{Cell, RefCell};
 use zrender::storage::Storage;
-use zrender::PainterBase;
+use zrender::{El, PainterBase};
 
 struct Layer {
     zlevel: f64,
@@ -17,11 +17,25 @@ struct Layer {
     surface: u32,
 }
 
+/// The surface that keeps the incremental elements of one zlevel, between the normal elements below and above them.
+///
+/// upstream: the `zlevel2: 1` layer and its `LayerDrawCursor`s of canvas/Painter.ts
+struct IncrementalLayer {
+    zlevel: f64,
+    surface: u32,
+    /// The elements that are on the surface, in their order, with how much of each one is there:
+    /// the cursor of an incremental displayable, 1 for a plain element.
+    drawn: Vec<(u32, usize)>,
+}
+
 pub struct DrawListPainter {
     recorder: RefCell<Recorder>,
     background: Cell<u32>,
+    /// A background that is a gradient or a pattern. It is drawn under the frame instead of filling the header word.
+    background_image: RefCell<Value>,
     /// The zlevels with motion blur
     layers: RefCell<Vec<Layer>>,
+    incremental: RefCell<Vec<IncrementalLayer>>,
     last_surface: Cell<u32>,
     present: Box<dyn Fn(&[u32])>,
 }
@@ -32,7 +46,9 @@ impl DrawListPainter {
         DrawListPainter {
             recorder: RefCell::new(Recorder::new(width, height, dpr)),
             background: Cell::new(0),
+            background_image: RefCell::new(Value::Undefined),
             layers: RefCell::default(),
+            incremental: RefCell::default(),
             last_surface: Cell::new(0),
             present: Box::new(present),
         }
@@ -41,6 +57,8 @@ impl DrawListPainter {
     /// The host has lost what it got so far, for example with its window. The next frame has everything again.
     pub fn reset_resources(&self) {
         self.recorder.borrow_mut().reset_resources();
+        // The pixels of the incremental surfaces are gone with the resources.
+        self.incremental.borrow_mut().clear();
     }
 
     fn end_frame(&self) {
@@ -51,15 +69,94 @@ impl DrawListPainter {
     /// The surfaces have the pixels of the old size. They are created again when they are needed.
     fn drop_surfaces(&self) {
         let recorder = self.recorder.borrow();
+        let mut resources = recorder.resources.borrow_mut();
         for layer in self.layers.borrow_mut().iter_mut() {
-            recorder.resources.borrow_mut().delete_surface(layer.surface);
+            resources.delete_surface(layer.surface);
             layer.surface = self.new_surface();
+        }
+        for layer in self.incremental.borrow_mut().drain(..) {
+            resources.delete_surface(layer.surface);
         }
     }
 
     fn new_surface(&self) -> u32 {
         self.last_surface.set(self.last_surface.get() + 1);
         self.last_surface.get()
+    }
+
+    /// The incremental elements of a zlevel draw on a surface that keeps its pixels, so each one only adds
+    /// what is new. The surface starts over when one of them wants that, or when its elements changed.
+    ///
+    /// upstream: `updateLayerDrawCursors` and `_paintPerCursorInRect` of canvas/Painter.ts
+    fn draw_incremental_zlevel(&self, recorder: &mut Recorder, elements: &[El]) {
+        use zrender::graphic::constants::REDRAW_BIT;
+        let zlevel = elements[0].zlevel.get();
+        let is_incremental = |el: &&El| el.incremental.get() != 0;
+        let first = elements.iter().position(|el| is_incremental(&el)).unwrap_or(elements.len());
+        recorder.draw_list(&elements[..first]);
+        if first == elements.len() {
+            return;
+        }
+        let run: Vec<&El> = elements[first..].iter().filter(is_incremental).collect();
+
+        let mut layers = self.incremental.borrow_mut();
+        if !layers.iter().any(|layer| layer.zlevel == zlevel) {
+            layers.push(IncrementalLayer { zlevel, surface: self.new_surface(), drawn: Vec::new() });
+        }
+        let layer = layers.iter_mut().find(|layer| layer.zlevel == zlevel).unwrap();
+
+        // Whether the surface has to start over. A new one starts empty.
+        let mut clear = layer.drawn.is_empty() || layer.drawn.len() > run.len();
+        for (i, el) in run.iter().enumerate() {
+            match layer.drawn.get(i) {
+                Some(&(id, progress)) if id == el.id => {
+                    if el.__dirty.get() & REDRAW_BIT != 0 {
+                        clear |= match el.asIncremental() {
+                            // `clearDisplayables` starts over; additions keep the pixels (`notClear`)
+                            Some(data) => !data.notClear.get(),
+                            // A plain element that is already there and changed
+                            None => progress > 0,
+                        };
+                    }
+                }
+                Some(_) => clear = true,
+                None => {}
+            }
+        }
+
+        let (width, height) = (recorder.width, recorder.height);
+        let mut drawn = Vec::with_capacity(run.len());
+        recorder.update_surface(layer.surface, clear, 1.0, |recorder| {
+            for (i, el) in run.iter().enumerate() {
+                if !el.shouldBePainted(width, height, false, false) {
+                    el.__dirty.set(el.__dirty.get() & !REDRAW_BIT);
+                    drawn.push((el.id, layer.drawn.get(i).map_or(0, |(_, progress)| *progress)));
+                    continue;
+                }
+                if let Some(data) = el.asIncremental() {
+                    recorder.draw_incremental(el, if clear { 0 } else { el.getCursor() });
+                    el.innerAfterBrush();
+                    el.clearTemporalDisplayables();
+                    data.notClear.set(true);
+                    el.__dirty.set(0);
+                    el.__isRendered.set(true);
+                    drawn.push((el.id, el.getCursor()));
+                } else {
+                    let there = !clear && layer.drawn.get(i).is_some_and(|&(id, progress)| id == el.id && progress > 0);
+                    if there {
+                        el.__dirty.set(0);
+                    } else {
+                        recorder.draw_element(el);
+                    }
+                    drawn.push((el.id, 1));
+                }
+            }
+        });
+        layer.drawn = drawn;
+        recorder.draw_surface(layer.surface);
+
+        let rest: Vec<El> = elements[first..].iter().filter(|el| el.incremental.get() == 0).cloned().collect();
+        recorder.draw_list(&rest);
     }
 }
 
@@ -69,21 +166,33 @@ impl PainterBase for DrawListPainter {
         {
             let list = storage.getDisplayList(true, false);
             let mut recorder = self.recorder.borrow_mut();
-            let layers = self.layers.borrow();
-            if layers.is_empty() {
-                recorder.draw_list(&list);
-            } else {
-                for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
-                    let zlevel = elements[0].zlevel.get();
-                    let Some(layer) = layers.iter().find(|layer| layer.zlevel == zlevel) else {
-                        recorder.draw_list(elements);
-                        continue;
-                    };
-                    let fade = layer.last_frame_alpha;
-                    recorder.update_surface(layer.surface, fade <= 0.0, fade, |layer| layer.draw_list(elements));
-                    recorder.draw_surface(layer.surface);
+            recorder.draw_background(&self.background_image.borrow());
+            let mut seen = Vec::new();
+            for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
+                let zlevel = elements[0].zlevel.get();
+                let blur = self.layers.borrow().iter().find(|layer| layer.zlevel == zlevel).map(|layer| {
+                    (layer.surface, layer.last_frame_alpha)
+                });
+                if let Some((surface, fade)) = blur {
+                    recorder.update_surface(surface, fade <= 0.0, fade, |layer| layer.draw_list(elements));
+                    recorder.draw_surface(surface);
+                } else if elements.iter().any(|el| el.incremental.get() != 0) {
+                    seen.push(zlevel);
+                    self.draw_incremental_zlevel(&mut recorder, elements);
+                } else {
+                    recorder.draw_list(elements);
                 }
             }
+            recorder.draw_hover_list(&list);
+            // The zlevels that have no incremental elements any more
+            let resources = recorder.resources.clone();
+            self.incremental.borrow_mut().retain(|layer| {
+                let keep = seen.contains(&layer.zlevel);
+                if !keep {
+                    resources.borrow_mut().delete_surface(layer.surface);
+                }
+                keep
+            });
         }
         self.end_frame();
     }
@@ -112,10 +221,10 @@ impl PainterBase for DrawListPainter {
         self.recorder.borrow().dpr
     }
 
-    /// TODO: upstream also accepts a gradient or pattern here (canvas/Layer.ts `clear`). ECharts' scene background element
-    /// still draws those.
     fn setBackgroundColor(&self, backgroundColor: &Value) {
         self.background.set(backgroundColor.as_str().and_then(|css| argb(css, 1.0)).unwrap_or(0));
+        let image = if backgroundColor.is_object() { backgroundColor.clone() } else { Value::Undefined };
+        *self.background_image.borrow_mut() = image;
     }
 
     fn configLayer(&self, zlevel: f64, config: &Value) {
