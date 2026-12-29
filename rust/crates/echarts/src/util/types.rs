@@ -71,6 +71,11 @@ impl DimensionType {
 pub const VISUAL_DIMENSIONS: [&str; 7] =
     ["tooltip", "label", "itemName", "itemId", "itemGroupId", "itemChildGroupId", "seriesName"];
 
+pub const COMPONENT_MAIN_TYPE_SERIES: &str = "series";
+
+/// The action type is `${mainType or subType}Roam`, see `makeViewCoordSysActionType` in `roamHelper.ts`.
+pub const ROAM_ACTION_TYPE_SUFFIX: &str = "Roam";
+
 /// A dimension given by its name or by its index in the data store
 #[derive(Debug, Clone, PartialEq)]
 pub enum DimensionLoose {

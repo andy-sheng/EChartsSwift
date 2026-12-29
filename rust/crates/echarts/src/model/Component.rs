@@ -114,6 +114,13 @@ pub trait ComponentHooks {
         false
     }
 
+    /// The `coord/View` that this component or series roams itself, if it is such a roam host.
+    ///
+    /// upstream: `RoamHostComponentOrSeries['__ownRoamView']`, only on models that have it
+    fn __ownRoamView(&self, this: &Rc<ComponentModel>) -> Option<Rc<crate::coord::View>> {
+        None
+    }
+
     /// Get position for marker
     fn getMarkerPosition(
         &self,

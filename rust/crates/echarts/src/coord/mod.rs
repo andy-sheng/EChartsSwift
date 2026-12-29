@@ -13,6 +13,9 @@ pub mod scaleRawExtentInfo;
 mod axis;
 #[path = "CoordinateSystem.rs"]
 mod coordinate_system;
+#[path = "View.rs"]
+pub mod view;
 
 pub use axis::{Axis, AxisPosition, AxisTickCoord};
 pub use coordinate_system::{downcast, CoordinateSystem, CoordinateSystemDataLayout, CoordinateSystemMaster};
+pub use view::View;

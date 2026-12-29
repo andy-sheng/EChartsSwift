@@ -65,6 +65,11 @@ pub trait ViewHooks {
         }
     }
 
+    /// Update directly, without animation, on the roam action of the component or series itself.
+    ///
+    /// upstream: `ChartComponentRoamHostView['__updateOnOwnRoam']`, only on views that have it
+    fn __updateOnOwnRoam(&self, this: &Rc<View>, payload: &Value, model: &Rc<ComponentModel>, api: &Api) {}
+
     /// The other methods that an action can call, see `ActionInfo::update`: `manuallyShowTip`, `updateAxisPointer`, …
     fn callMethod(
         &self, this: &Rc<View>, method: &str, model: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api,

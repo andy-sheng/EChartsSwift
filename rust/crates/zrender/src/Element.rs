@@ -89,6 +89,8 @@ pub struct ElementEvent {
     pub wheelDelta: f64,
     /// The members of an event that is not from a pointer.
     pub data: Object,
+    /// upstream: `__ecRoamConsumed`, which echarts' RoamController writes onto the event.
+    pub __ecRoamConsumed: Cell<bool>,
 }
 
 impl ElementEvent {

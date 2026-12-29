@@ -9,6 +9,7 @@ use crate::handler::{Handler, HoveredResult};
 use crate::storage::Storage;
 use crate::tool::color::lum;
 use jsvalue::{obj, Value};
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -70,6 +71,11 @@ pub struct ZRender {
     _darkMode: Cell<bool>,
 
     _backgroundColor: RefCell<Value>,
+
+    /// Members that others keep on the ZRender instance, like `Element::inner`.
+    ///
+    /// upstream: `makeInner()(zr)`
+    inner: RefCell<Vec<Rc<dyn Any>>>,
 }
 
 thread_local!(static ID: Cell<u32> = const { Cell::new(1) });
@@ -100,12 +106,23 @@ impl ZRender {
                 _disposed: Cell::new(false),
                 _darkMode: Cell::new(false),
                 _backgroundColor: RefCell::default(),
+                inner: RefCell::default(),
             }
         });
         if !opts.ssr {
             zr.animation.start();
         }
         zr
+    }
+
+    /// upstream: `makeInner()(zr)`. The object of the type `T` that belongs to this ZRender instance.
+    pub fn inner<T: Default + 'static>(&self) -> Rc<T> {
+        if let Some(found) = self.inner.borrow().iter().find_map(|inner| inner.clone().downcast::<T>().ok()) {
+            return found;
+        }
+        let created = Rc::new(T::default());
+        self.inner.borrow_mut().push(created.clone());
+        created
     }
 
     /// 添加元素
