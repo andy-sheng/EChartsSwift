@@ -56,6 +56,17 @@ class EChartsChartInstrumentedTest : ChartTest() {
     }
 
     @Test
+    fun aViewHasAThemeAndALocale() = onMain {
+        val view = EChartsView(context, theme = mapOf("backgroundColor" to "#102030"), locale = "ZH")
+        view.chart.setOption(mapOf("aria" to mapOf("enabled" to true), "animation" to false,
+            "series" to listOf(mapOf("type" to "pie", "data" to listOf(1)))))
+        view.layout(0, 0, 300, 300)
+        assertEquals(0xff102030.toInt(), view.chart.getImage()!!.getPixel(1, 1))
+        assertTrue(view.chart.ariaLabel!!, view.chart.ariaLabel!!.contains("饼图"))
+        view.dispose()
+    }
+
+    @Test
     fun aChartDrawsAnswersTouchAndLetsGo() {
         val results = HashMap<String, Any?>()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

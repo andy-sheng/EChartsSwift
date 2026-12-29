@@ -24,11 +24,15 @@ class EChartsView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
+    /** A registered name or a map */
+    theme: Any? = null,
+    /** `"EN"`, `"ZH"` or a name of [EChartsChart.registerLocale], or a map with the texts that differ from the English ones */
+    locale: Any? = null,
 ) : View(context, attrs, defStyleAttr) {
 
     private val density = resources.displayMetrics.density.toDouble()
 
-    val chart = EChartsChart(context, 0.0, 0.0, density)
+    val chart = EChartsChart(context, 0.0, 0.0, density, theme, locale)
 
     /** The pixels per dp of the picture. null is the one of the screen. A view that is shown scaled can take more, to be
      * sharp, or less, to need less memory. */

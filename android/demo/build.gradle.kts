@@ -29,6 +29,15 @@ android {
     buildFeatures {
         compose = true
     }
+
+    buildTypes {
+        release {
+            // As in most apps, so that a missing rule in echarts-android/consumer-rules.pro is noticed here.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
 }
 
 dependencies {
