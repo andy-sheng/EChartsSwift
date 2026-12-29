@@ -88,7 +88,8 @@ typedef struct ech_platform {
     void (*release)(void *ctx, double id);
 } ech_platform;
 
-/* Installs the platform functions for this thread, copying the struct. NULL restores all defaults. */
+/* Installs the platform functions for this thread, copying the struct. NULL restores all defaults. The core keeps the
+ * widths of the texts that it has measured until this is called: call it again when the host has another font now. */
 void ech_set_platform(const ech_platform *platform);
 
 /* Returns a value from inside `call`: `result` is the slot that `call` was handed. */

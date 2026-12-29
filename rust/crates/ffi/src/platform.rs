@@ -53,6 +53,7 @@ thread_local!(static HOST: Cell<Option<EchPlatform>> = const { Cell::new(None) }
 pub unsafe extern "C" fn ech_set_platform(host: *const EchPlatform) {
     crate::install_panic_hook();
     guarded((), || {
+        zrender::contain::text::clearCache();
         if host.is_null() {
             HOST.set(None);
             setPlatformAPI(|p| {

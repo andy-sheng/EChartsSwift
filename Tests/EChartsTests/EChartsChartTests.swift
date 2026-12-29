@@ -2,6 +2,7 @@
 
 #if os(macOS)
 import CoreGraphics
+import CoreText
 @testable import ECharts
 import XCTest
 
@@ -669,6 +670,22 @@ final class EChartsChartTests: CoreTestCase {
         XCTAssertTrue(chart.containPixel(finder: ["gridIndex": 0], x: pixel[0], y: pixel[1]))
         XCTAssertFalse(chart.containPixel(finder: ["gridIndex": 0], x: 2, y: 2))
         chart.dispose()
+    }
+
+    /// A label is measured with another font until the app has loaded the right one.
+    func testWidthsAreMeasuredAgainWhenAFontIsRegistered() {
+        EChartsPlatform.install()
+        let before = EChartsPlatform.measureWidth
+        defer { EChartsPlatform.measureWidth = before }
+        func width() -> Double? { return EChartsFormat.getTextRect("abc", font: "13px later-font")["width"] }
+        EChartsPlatform.measureWidth = { text, _ in 7 * Double(text.count) }
+        XCTAssertEqual(width(), 21)
+        EChartsPlatform.measureWidth = { text, _ in 9 * Double(text.count) }
+        XCTAssertEqual(width(), 21, "the core keeps the widths")
+        NotificationCenter.default.post(
+            name: kCTFontManagerRegisteredFontsChangedNotification as NSNotification.Name, object: nil
+        )
+        XCTAssertEqual(width(), 27)
     }
 
     func testTimersFireAndCancelThroughThePlatform() {

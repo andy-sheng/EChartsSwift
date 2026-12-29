@@ -8,6 +8,7 @@ import Foundation
 
 #if canImport(QuartzCore)
 import CECharts
+import CoreText
 import EChartsApple
 import QuartzCore
 import ZRenderKit
@@ -26,7 +27,7 @@ public enum EChartsPlatform {
     /// The width of one line of text as a chart measures it. `font` is a CSS font like `"bold 14px sans-serif"`.
     public static func measureText(_ text: String, font: String) -> Double {
         install()
-        return platformApi.measureText(text, font).width
+        return measureWidth(text, font)
     }
 
     /// Installs the platform of the main thread. Idempotent; every chart creation calls it.
@@ -36,13 +37,21 @@ public enum EChartsPlatform {
 
     private static let installed: Void = {
         installNativeTextMeasure()
+        setPlatform()
+        // A font that was missing was replaced by another one, and the core keeps the widths that it has measured.
+        NotificationCenter.default.addObserver(
+            forName: kCTFontManagerRegisteredFontsChangedNotification as NSNotification.Name, object: nil, queue: .main
+        ) { _ in setPlatform() }
+    }()
+
+    private static func setPlatform() {
         var platform = ech_platform(
             ctx: nil,
             get_time: { _ in EChartsPlatform.getTime() },
             measure_text: { _, text, length, font in
                 guard let text, length > 0 else { return 0 }
                 let string = String(utf16CodeUnits: text, count: length)
-                return platformApi.measureText(string, font.map { String(cString: $0) }).width
+                return EChartsPlatform.measureWidth(string, font.map { String(cString: $0) })
             },
             image_size: { _, src, size in
                 guard let src, let size, let image = EChartsImages.image(String(cString: src)) else { return false }
@@ -72,7 +81,10 @@ public enum EChartsPlatform {
             release: { _, id in CallbackRegistry.remove(id) }
         )
         ech_set_platform(&platform)
-    }()
+    }
+
+    /// A test replaces it.
+    static var measureWidth: (String, String?) -> Double = { platformApi.measureText($0, $1).width }
 
     /// The present time in milliseconds. A test replaces it.
     static var getTime: () -> Double = { CACurrentMediaTime() * 1000 }
