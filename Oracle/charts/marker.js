@@ -1,5 +1,7 @@
 'use strict';
 
+const {toy, registerMap} = require('../maps');
+
 const still = (...options) => ({
     steps: options.flatMap(option => [['setOption', {animation: false, ...option}], ['frame', 16]])
 });
@@ -335,5 +337,38 @@ module.exports = {
             ]}], ['frame', 16],
             ['setOption', {series: [{id: 'a', type: 'bar'}]}], ['frame', 16], ['dispatchAction', {type: 'restore'}], ['frame', 16]
         ]
-    }
+    },
+
+    // ------------------------------------------------------------ On coordinate systems that have a view
+    // (A mark area on a geo makes ECharts throw: it always asks for the axis x.)
+    markersOnGeo: {steps: [
+        registerMap('toy', toy),
+        ['setOption', {animation: false, tooltip: {}, geo: {map: 'toy', roam: true}, series: [
+            {type: 'scatter', coordinateSystem: 'geo', name: 'places', data: [[105, 25, 3], [115, 27, 9], [104, 33, 5]], encode: {value: 2}, itemStyle: {opacity: 0.5},
+                markPoint: {data: [{coord: [112, 30], value: 7}, {x: 60, y: '50%', value: 1}, {name: 'nowhere', coord: [null, 3]}]},
+                markLine: {symbolSize: 14, data: [[{coord: [102, 22]}, {coord: [116, 27]}], [{coord: [104, 33]}, {x: 500, y: 50}]]}},
+            {type: 'lines', coordinateSystem: 'geo', data: [[[100, 20], [118, 36]]], markPoint: {data: [{coord: [118, 36]}]}, markLine: {data: [[{coord: [100, 36]}, {coord: [118, 20]}]]}}
+        ]}], ['frame', 16],
+        ['mouse', 'mousemove', 300, 200], ['frame', 300],
+        ['dispatchAction', {type: 'geoRoam', geoIndex: 0, dx: 30, dy: 10}], ['frame', 16],
+        ['dispatchAction', {type: 'geoRoam', geoIndex: 0, zoom: 2, originX: 300, originY: 200}], ['frame', 16],
+        ['resize', 400, 300], ['frame', 16]
+    ]},
+    markersOnMap: {steps: [
+        registerMap('toy', toy),
+        ['setOption', {series: [{type: 'map', map: 'toy', roam: true, name: 'people', data: [{name: 'A', value: 10}, {name: 'B', value: 30}],
+            markPoint: {data: [{coord: [105, 25], value: 4}, {name: 'A', x: 100, y: 100}]},
+            markLine: {data: [[{coord: [102, 22]}, {coord: [116, 27]}], [{x: 10, y: 10}, {coord: [104, 33]}]]}}]}], ['frame', 16], ['frame', 1500],
+        ['dispatchAction', {type: 'geoRoam', seriesIndex: 0, zoom: 1.5, originX: 300, originY: 200}], ['frame', 16], ['frame', 500],
+        ['setOption', {series: [{data: [{name: 'A', value: 50}, {name: 'C', value: 1}]}]}], ['frame', 16], ['frame', 1500]
+    ]},
+    markersOnSingleAxis: {steps: [
+        ['setOption', {animation: false, singleAxis: {min: 0, max: 10, bottom: 100, top: 100}, series: [{type: 'scatter', coordinateSystem: 'singleAxis', data: [[1, 4], [5, 9], [8, 2]],
+            markPoint: {data: [{coord: [5]}, {x: 50, y: 50}]}, markLine: {data: [[{coord: [2]}, {coord: [7]}], [{coord: [3]}, {x: 80, y: 60}]]}}]}], ['frame', 16], ['resize', 400, 300], ['frame', 16]
+    ]},
+    markersWithBreaks: {steps: [
+        ['setOption', {animation: false, xAxis: {type: 'category', data: ['a', 'b', 'c', 'd']}, yAxis: {breaks: [{start: 100, end: 900, gap: '2%'}]}, series: [{type: 'bar', data: [50, 1000, 80, 950],
+            markPoint: {data: [{type: 'max'}, {type: 'min'}, {coord: ['c', 500]}]}, markLine: {data: [{type: 'average'}, {yAxis: 60}, {yAxis: 500}]}, markArea: {data: [[{yAxis: 40}, {yAxis: 920}]]}}]}], ['frame', 16],
+        ['dispatchAction', {type: 'expandAxisBreak', yAxisIndex: 0, breaks: [{start: 100, end: 900}]}], ['frame', 16], ['frame', 500]
+    ]}
 };

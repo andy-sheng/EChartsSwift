@@ -178,7 +178,9 @@ fn updateSingleMarkerEndLayout(data: &SeriesData, idx: usize, isFrom: bool, seri
         // Use the getMarkerPosition
         let point = seriesModel.hooks.getMarkerPosition(seriesModel, &value, None, false).or_else(|| {
             let coordSys = coordSys.as_ref()?;
-            Some(coordSys.dataToPoint(&data.getValues(coordSys.dimensions().get(..2)?, idx), false))
+            // (A single axis has only one dimension.)
+            let dimensions = coordSys.dimensions().iter().take(2).cloned().collect::<Vec<_>>();
+            Some(coordSys.dataToPoint(&data.getValues(&dimensions, idx), false))
         });
         point.map(|mut point| {
             // Expand line to the edge of grid if value on one axis is Inifnity
