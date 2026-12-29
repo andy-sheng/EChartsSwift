@@ -5,6 +5,7 @@ pub mod createSeriesData;
 pub mod createSeriesDataSimply;
 pub mod enableAriaDecalForTree;
 pub mod labelHelper;
+pub mod multipleGraphEdgeHelper;
 pub mod sectorHelper;
 pub mod treeHelper;
 pub mod whiskerBoxCommon;

@@ -336,9 +336,14 @@ fn run(case: &Value) -> Result<(), String> {
         seed.set(seed.get() * 48271 % 2147483647);
         seed.get() as f64 / 2147483647.0
     };
+    // `(time, id)` of what `setTimeout` has scheduled. Only the step `timers` fires them.
+    let timers: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+    let (scheduled, cancelled, scheduleClock) = (timers.clone(), timers.clone(), now.clone());
     platform::setPlatformAPI(|p| {
         p.getTime = Rc::new(move || clock.get());
         p.random = Rc::new(random);
+        p.scheduleTimer = Rc::new(move |id, delay| scheduled.borrow_mut().push((scheduleClock.get() + delay, id)));
+        p.cancelTimer = Rc::new(move |id| cancelled.borrow_mut().retain(|timer| timer.1 != id));
     });
 
     let size = [case.get("width").to_number(), case.get("height").to_number()];
@@ -414,6 +419,17 @@ fn run(case: &Value) -> Result<(), String> {
             "pinch" => {
                 let event = ZRRawEvent { zrX: step.at(1).to_number(), zrY: step.at(2).to_number(), ..Default::default() };
                 zr.handler.pinch(&event, step.at(3).to_number());
+            }
+            "timers" => {
+                let end = now.get() + step.at(1).to_number();
+                loop {
+                    let due: Vec<_> = timers.borrow().iter().copied().filter(|timer| timer.0 <= end).collect();
+                    let Some(next) = due.into_iter().min_by(|a, b| a.partial_cmp(b).unwrap()) else { break };
+                    timers.borrow_mut().retain(|timer| timer.1 != next.1);
+                    now.set(now.get().max(next.0));
+                    platform::fireTimer(next.1);
+                }
+                now.set(end);
             }
             "dataView" => {
                 let view = dataView.borrow().clone().expect("a data view is open");

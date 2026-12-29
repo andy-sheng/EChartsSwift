@@ -14,7 +14,7 @@ pub type Api = Rc<dyn ExtensionAPI>;
 
 /// What the components and charts see of the chart instance
 ///
-/// TODO: getConnectedDataURL, on, off, `updateLabelLayout`
+/// TODO: getConnectedDataURL, on, off
 pub trait ExtensionAPI {
     fn getZr(&self) -> Rc<ZRender>;
     fn getWidth(&self) -> f64;
@@ -27,6 +27,7 @@ pub trait ExtensionAPI {
     fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>));
     fn isSSR(&self) -> bool;
     fn isDisposed(&self) -> bool;
+    fn updateLabelLayout(&self);
 
     // Implemented in echarts.js
     fn getCoordinateSystems(&self) -> Vec<Rc<dyn CoordinateSystemMaster>>;

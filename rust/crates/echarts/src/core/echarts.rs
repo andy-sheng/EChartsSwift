@@ -1812,6 +1812,9 @@ impl ExtensionAPI for EChartsAPI {
     fn isDisposed(&self) -> bool {
         self.ecIns.upgrade().is_none_or(|ecIns| ecIns.isDisposed())
     }
+    fn updateLabelLayout(&self) {
+        self.ecIns().updateLabelLayout();
+    }
     fn getCoordinateSystems(&self) -> Vec<Rc<dyn CoordinateSystemMaster>> {
         self.ecIns()._coordSysMgr.getCoordinateSystems()
     }

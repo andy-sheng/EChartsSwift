@@ -5,6 +5,7 @@ pub mod chord;
 pub mod effectScatter;
 pub mod funnel;
 pub mod gauge;
+pub mod graph;
 pub mod heatmap;
 pub mod helper;
 pub mod line;

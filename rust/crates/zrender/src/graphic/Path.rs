@@ -119,6 +119,11 @@ impl Element {
         self.asPath().map(PathData::shapeObject).unwrap_or_default()
     }
 
+    /// A copy of `el.shape` for `Path::fromShape`. None if the element is not a path.
+    pub fn cloneShape(&self) -> Option<Box<dyn Shape>> {
+        self.asPath().map(|path| path.shape.borrow().clone())
+    }
+
     pub(crate) fn _updateDecal(&self, path: &PathData) {
         let decal = self.styleValue("decal");
         if !decal.truthy() {

@@ -16,10 +16,12 @@
  * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
- *     ['dataView', 'refresh', content], ['dataView', 'close'], ['convert', method, finder, value, opt]
- * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `dataView` presses a button of
- * the data view of the toolbox after its content has been changed, `convert` calls a method of the chart like
- * `convertToPixel` or `containPixel`, whose result is recorded with the events,
+ *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
+ *     ['convert', method, finder, value, opt]
+ * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `timers` lets the time pass and
+ * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
+ * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
+ * `containPixel`, whose result is recorded with the events,
  * and every `frame` has a record of what is painted and of the events of the chart.
  */
 
@@ -35,6 +37,22 @@ let seed = 1;
 Math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
 
 const inside = load('echarts');
+// Only the steps of a case move the animations and fire the timers.
+inside('requestAnimationFrame$1 = function () {}');
+let timers = [];
+let timerId = 0;
+const {setTimeout, clearTimeout} = global;
+function installTimers() {
+    timers = [];
+    global.setTimeout = (callback, delay) => {
+        timers.push({id: ++timerId, at: clock.now + (delay || 0), callback});
+        return timerId;
+    };
+    global.clearTimeout = id => {
+        timers = timers.filter(timer => timer.id !== id);
+    };
+}
+
 const env = inside('env');
 const getECData = inside('getECData');
 
@@ -340,6 +358,7 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
     clock.now = 1000000;
     seed = 1;
     calls = [];
+    installTimers();
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
     let log = [];
@@ -394,6 +413,20 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
                 zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
             });
         },
+        timers(ms) {
+            recorded.push(['timers', ms]);
+            const end = clock.now + ms;
+            for (;;) {
+                const next = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+                if (!next) {
+                    break;
+                }
+                timers.splice(timers.indexOf(next), 1);
+                clock.now = Math.max(clock.now, next.at);
+                next.callback();
+            }
+            clock.now = end;
+        },
         dataView(button, content) {
             recorded.push(['dataView', button, content == null ? null : content]);
             page.press(button, content);
@@ -424,6 +457,7 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
     }
     chart.dispose();
     page.uninstall();
+    Object.assign(global, {setTimeout, clearTimeout});
     return {name, width, height, theme: theme || null, steps: recorded, calls, frames};
 }
 
