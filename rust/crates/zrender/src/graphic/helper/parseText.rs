@@ -231,10 +231,11 @@ pub fn parsePlainText(
 
     // Truncate lines.
     if contentHeight > height && truncateLineOverflow {
-        let lineCount = (height / lineHeight).floor() as usize;
+        let lineCount = (height / lineHeight).floor();
 
-        isTruncated = isTruncated || lines.len() > lineCount;
-        lines.truncate(lineCount);
+        isTruncated = isTruncated || lines.len() as f64 > lineCount;
+        // `lines.slice(0, lineCount)`: a negative number, which a height smaller than the padding has, counts from the end.
+        lines.truncate(if lineCount < 0.0 { lines.len() as f64 + lineCount } else { lineCount } as usize);
         contentHeight = lines.len() as f64 * lineHeight;
 
         // TODO If show ellipse for line truncate

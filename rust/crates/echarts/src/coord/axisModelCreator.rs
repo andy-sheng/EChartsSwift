@@ -65,6 +65,11 @@ impl ComponentModel {
         self.inner::<AxisModelProps>().__ordinalMeta.borrow().clone()
     }
 
+    /// Only for a dimension of a matrix, which makes its categories itself
+    pub fn setOrdinalMeta(&self, ordinalMeta: &Rc<OrdinalMeta>) {
+        self.inner::<AxisModelProps>().__ordinalMeta.replace(Some(ordinalMeta.clone()));
+    }
+
     pub fn needIncludeZero(&self) -> bool {
         !self.option().get("scale").truthy()
     }

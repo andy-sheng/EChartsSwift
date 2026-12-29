@@ -13,6 +13,7 @@ use std::rc::Rc;
 use jsvalue::Str;
 
 use super::{ComponentModel, SeriesModel};
+use crate::coord::matrix::getDimensionModel;
 use crate::coord::parallel::{
     getDimensions, getParallelAxisIndex, COMPONENT_TYPE_PARALLEL, COORD_SYS_TYPE_PARALLEL,
 };
@@ -64,13 +65,14 @@ pub fn getCoordSysInfoBySeries(seriesModel: &SeriesModel) -> Option<SeriesModelC
         return parallel(seriesModel, coordSysName);
     }
     let dims = |dims: &[&'static str]| dims.iter().map(|dim| Str::from(*dim)).collect::<Vec<_>>();
+    if coordSysName == *"matrix" {
+        return matrix(seriesModel, coordSysName);
+    }
     // TODO: refactor them to static member of each coord sys, rather than hard code here.
     let (coordSysDims, axisTypes): (_, &[&str]) = match &*coordSysName {
         "cartesian2d" => (dims(&["x", "y"]), &["xAxis", "yAxis"]),
         "singleAxis" => (dims(&["single"]), &["singleAxis"]),
         "geo" => (dims(&["lng", "lat"]), &[]),
-        // TODO: the category axes of a matrix, see `getDimensionModel`
-        "matrix" => (dims(&["x", "y"]), &[]),
         _ => return None,
     };
     let axisMap = coordSysDims.iter().zip(axisTypes).filter_map(|(dim, axisType)| {
@@ -93,6 +95,17 @@ fn parallel(seriesModel: &SeriesModel, coordSysName: Str) -> Option<SeriesModelC
     let axisMap = coordSysDims.iter().zip(getParallelAxisIndex(&parallelModel)).filter_map(|(axisDim, axisIndex)| {
         Some((axisDim.clone(), ecModel.getComponent("parallelAxis", Some(axisIndex))?))
     });
+    let axisMap = axisMap.collect();
+    Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })
+}
+
+/// upstream: `fetchers.matrix`
+fn matrix(seriesModel: &SeriesModel, coordSysName: Str) -> Option<SeriesModelCoordSysInfo> {
+    // (Upstream throws an error if there is no such component.)
+    let matrixModel = seriesModel.getReferringComponents("matrix", SINGLE_REFERRING).models.into_iter().next()?;
+
+    let coordSysDims: Vec<Str> = vec!["x".into(), "y".into()];
+    let axisMap = coordSysDims.iter().enumerate().map(|(dimIdx, dim)| (dim.clone(), getDimensionModel(&matrixModel, dimIdx)));
     let axisMap = axisMap.collect();
     Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })
 }

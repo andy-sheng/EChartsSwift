@@ -40,7 +40,7 @@ pub fn installAll() {
         // TODO: singleAxis
         component::parallel::install,
         component::calendar::install,
-        // TODO: matrix
+        component::matrix::install,
         // TODO: graphic
         component::toolbox::install,
         component::tooltip::install,
