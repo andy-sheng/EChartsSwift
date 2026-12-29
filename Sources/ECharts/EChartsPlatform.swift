@@ -1,7 +1,7 @@
 // ECharts — what the Rust core needs from Apple platforms. Hand-written, not a translation.
 //
 // The Rust core calls back through per-thread C function pointers (`ech_platform`): the time, text
-// widths, image sizes, logging, links, timers and option callbacks. Everything here runs on the main
+// widths, image sizes, logging, links, timers and the functions of options. Everything here runs on the main
 // thread, where the charts live.
 
 import Foundation
@@ -17,10 +17,6 @@ import UIKit
 #elseif canImport(AppKit)
 import AppKit
 #endif
-
-/// A function inside an option, like a `formatter`. The core calls it with the upstream arguments as
-/// JSON values (dictionaries, arrays, strings, numbers); what it returns goes back the same way.
-public typealias EChartsFunction = ([Any]) -> Any?
 
 public enum EChartsPlatform {
 
@@ -63,10 +59,11 @@ public enum EChartsPlatform {
             schedule_timer: { _, id, delay in EChartsPlatform.schedule(id: id, delay: delay) },
             cancel_timer: { _, id in EChartsPlatform.cancel(id: id) },
             call: { _, id, arguments, result in
-                guard let json = CallbackRegistry.invoke(id, argumentsJSON: arguments.map { String(cString: $0) }),
-                      let result else { return }
-                json.withCString { ech_return_string(result, $0) }
-            }
+                guard let function = CallbackRegistry.function(id),
+                      let returned = function(ValueReader.read(arguments) as? [Any] ?? []) else { return }
+                ValueWriter.with(returned) { ech_return_value(result, $0) }
+            },
+            release: { _, id in CallbackRegistry.remove(id) }
         )
         ech_set_platform(&platform)
     }()
@@ -89,36 +86,6 @@ public enum EChartsPlatform {
 
     static func cancel(id: Double) {
         pending.removeValue(forKey: id)?.cancel()
-    }
-}
-
-/// The functions inside options, under the ids that went over the border as `{"$callback": id}`.
-enum CallbackRegistry {
-
-    private static var functions: [Double: EChartsFunction] = [:]
-    private static var nextId: Double = 1
-
-    /// Keeps the function and returns the id to send instead of it.
-    static func register(_ function: @escaping EChartsFunction) -> Double {
-        let id = nextId
-        nextId += 1
-        functions[id] = function
-        return id
-    }
-
-    /// A chart that is disposed lets go of the functions of its options.
-    static func remove(_ ids: [Double]) {
-        for id in ids {
-            functions[id] = nil
-        }
-    }
-
-    /// The core calls function `id` with a JSON array of arguments; the result goes back as JSON.
-    static func invoke(_ id: Double, argumentsJSON: String?) -> String? {
-        guard let function = functions[id] else { return nil }
-        let arguments = argumentsJSON.flatMap(OptionJSON.decode) as? [Any] ?? []
-        guard let result = function(arguments) else { return nil }
-        return OptionJSON.encodeFragment(result)
     }
 }
 

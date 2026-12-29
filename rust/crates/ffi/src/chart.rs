@@ -2,19 +2,20 @@
 //!
 //! A chart lives on the thread that created it; every function of this file must be called on it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CStr};
 use std::rc::Rc;
 
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ECharts, ResizeOpts, SetOptionOpts};
 use echarts::data::helper::transform::registerExternalTransform;
 use jsvalue::{obj, Str, Value};
-use zrender::core::{platform, HandlerId};
+use zrender::core::HandlerId;
+use zrender::ElementEvent;
 
+use crate::functions::{forget_kept, host_function, Owner};
 use crate::host::{AnimationLoop, Button, FrameClock, HostHandlerProxy, PointerInput, Sample, TouchPhase, TouchSample};
-use crate::json::{presentable, revive, to_host_json, typed_array};
-use crate::platform::call_host;
-use crate::{c_str, guarded, to_c_string};
+use crate::value::{encode, encode_data, returned, typed_array, EchValue};
+use crate::{c_str, guarded};
 
 /// `ech_chart_host` of the header: how one chart reaches its view. Every function gets the `ctx` back
 /// as its first argument and is called on the thread of the chart.
@@ -30,35 +31,49 @@ pub struct EchChartHost {
     pub wants_frames: Option<unsafe extern "C" fn(ctx: *mut c_void, wanted: bool)>,
     /// Shows a CSS cursor name like `"pointer"` or `"default"`. Only mouse platforms need it.
     pub set_cursor: Option<unsafe extern "C" fn(ctx: *mut c_void, cursor: *const c_char)>,
-    /// An event that `ech_chart_on` subscribed. `params` is JSON.
-    pub event:
-        Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, name: *const c_char, params_json: *const c_char)>,
+    /// An event that `ech_chart_on` subscribed. A function in `params`, like `event.stop`, works until the end of this
+    /// call.
+    pub event: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, name: *const c_char, params: EchValue)>,
+}
+
+/// The host of a chart until the chart is destroyed. The core can still be busy then, when a callback has destroyed it.
+struct HostOfChart {
+    host: EchChartHost,
+    is_alive: Cell<bool>,
+}
+
+impl HostOfChart {
+    fn call<F>(&self, function: impl FnOnce(&EchChartHost) -> Option<F>, call: impl FnOnce(F, *mut c_void)) {
+        if self.is_alive.get() {
+            if let Some(function) = function(&self.host) {
+                call(function, self.host.ctx);
+            }
+        }
+    }
 }
 
 /// The clock of [`AnimationLoop`]: the host drives it by calling `ech_chart_frame` while `wants_frames`
 /// is on. The tick lands in `on_frame`, which `ech_chart_frame` shares.
 struct HostClock {
-    host: EchChartHost,
+    host: Rc<HostOfChart>,
     on_frame: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl FrameClock for HostClock {
     fn start(&self, on_frame: Box<dyn Fn()>) {
         *self.on_frame.borrow_mut() = Some(on_frame.into());
-        if let Some(wants_frames) = self.host.wants_frames {
-            unsafe { wants_frames(self.host.ctx, true) };
-        }
+        self.host.call(|host| host.wants_frames, |wants_frames, ctx| unsafe { wants_frames(ctx, true) });
     }
 
     fn stop(&self) {
         self.on_frame.borrow_mut().take();
-        if let Some(wants_frames) = self.host.wants_frames {
-            unsafe { wants_frames(self.host.ctx, false) };
-        }
+        self.host.call(|host| host.wants_frames, |wants_frames, ctx| unsafe { wants_frames(ctx, false) });
     }
 }
 
 struct Listener {
+    /// Whether it is one of the ZRender
+    of_zr: bool,
     event: Str,
     /// The id of the host.
     id: f64,
@@ -68,40 +83,23 @@ struct Listener {
 /// `ech_chart` of the header.
 pub struct EchChart {
     chart: Rc<ECharts>,
-    host: EchChartHost,
+    host: Rc<HostOfChart>,
     input: Rc<PointerInput>,
     animation_loop: Rc<AnimationLoop>,
     on_frame: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     listeners: RefCell<Vec<Listener>>,
 }
 
-/// A name, or JSON when it starts like JSON, or undefined when null.
-unsafe fn name_or_json(text: *const c_char) -> Value {
+/// A list of names that are separated by commas
+///
+/// # Safety
+/// `text` is NUL-terminated or null.
+unsafe fn names_of(text: *const c_char) -> Vec<Str> {
     if text.is_null() {
-        return Value::Undefined;
+        return Vec::new();
     }
-    let Ok(text) = (unsafe { CStr::from_ptr(text) }).to_str() else { return Value::Undefined };
-    match text.trim_start().starts_with(['{', '[']) {
-        true => parse_logged(text).unwrap_or(Value::Undefined),
-        false => Value::str(text),
-    }
-}
-
-fn parse_logged(json: &str) -> Option<Value> {
-    match jsvalue::parse(json) {
-        Ok(value) => Some(value),
-        Err(error) => {
-            platform::log(&format!("Not JSON: {error:?}"));
-            None
-        }
-    }
-}
-
-unsafe fn parse_arg(json: *const c_char) -> Option<Value> {
-    if json.is_null() {
-        return None;
-    }
-    parse_logged((unsafe { CStr::from_ptr(json) }).to_str().ok()?)
+    let list = (unsafe { CStr::from_ptr(text) }).to_str().unwrap_or_default();
+    list.split(',').map(str::trim).filter(|name| !name.is_empty()).map(Str::new).collect()
 }
 
 /// `modifiers`: 1 shift, 2 ctrl, 4 alt.
@@ -117,46 +115,83 @@ fn sample(x: f64, y: f64, modifiers: u32, click_count: u32) -> Sample {
 }
 
 impl EchChart {
+    /// The chart stays as long as the result, also when a callback destroys it.
+    ///
     /// # Safety
     /// `chart` came from `ech_chart_create` and `ech_chart_destroy` was not called.
-    unsafe fn get<'a>(chart: *mut EchChart) -> Option<&'a EchChart> {
-        unsafe { chart.as_ref() }
+    unsafe fn get(chart: *mut EchChart) -> Option<Rc<EchChart>> {
+        if chart.is_null() {
+            return None;
+        }
+        // SAFETY: `ech_chart_create` has made the pointer from an `Rc`, which lives until `ech_chart_destroy`.
+        unsafe {
+            Rc::increment_strong_count(chart);
+            Some(Rc::from_raw(chart))
+        }
+    }
+
+    /// # Safety
+    /// `name` is NUL-terminated or null.
+    unsafe fn off(&self, of_zr: bool, name: *const c_char, id: f64) {
+        let name = match name.is_null() {
+            true => None,
+            false => (unsafe { CStr::from_ptr(name) }).to_str().ok(),
+        };
+        self.listeners.borrow_mut().retain(|listener| {
+            let matches = listener.of_zr == of_zr
+                && name.is_none_or(|name| *listener.event == *name)
+                && (id < 0.0 || listener.id == id);
+            if matches && of_zr {
+                self.chart.getZr().handler.events.off(Some(&listener.event), Some(listener.handler));
+            } else if matches {
+                self.chart.off(Some(&listener.event), Some(listener.handler));
+            }
+            !matches
+        });
+    }
+
+    /// Who the functions in its options belong to
+    fn owner(&self) -> Owner {
+        self as *const EchChart as usize
     }
 }
 
 /// Creates a chart that draws `width` × `height` points at `scale` pixels per point. `theme` and
-/// `locale` are a registered name, a JSON object, or null.
+/// `locale` are a registered name, an object, or nothing.
 ///
 /// # Safety
-/// `host` points to an `ech_chart_host`, which is copied. The strings are NUL-terminated UTF-8 or null.
+/// `host` points to an `ech_chart_host`, which is copied. The values are readable.
 #[no_mangle]
 pub unsafe extern "C" fn ech_chart_create(
-    host: *const EchChartHost, width: f64, height: f64, scale: f64, theme: *const c_char, locale: *const c_char,
+    host: *const EchChartHost, width: f64, height: f64, scale: f64, theme: EchValue, locale: EchValue,
 ) -> *mut EchChart {
     crate::install_panic_hook();
     guarded(std::ptr::null_mut(), || {
         if host.is_null() {
             return std::ptr::null_mut();
         }
-        let host = unsafe { *host };
+        let host = Rc::new(HostOfChart { host: unsafe { *host }, is_alive: Cell::new(true) });
         echarts::installAll();
 
+        let of_painter = host.clone();
         let painter = drawlist::DrawListPainter::new(width, height, scale, move |frame: &[u32]| {
-            if let Some(present) = host.present {
-                unsafe { present(host.ctx, frame.as_ptr(), frame.len()) };
-            }
+            of_painter.call(
+                |host| host.present,
+                |present, ctx| unsafe { present(ctx, frame.as_ptr(), frame.len()) },
+            );
         });
-        let theme = unsafe { name_or_json(theme) };
-        let locale = unsafe { name_or_json(locale) };
+        let theme = unsafe { theme.read(0) }.unwrap_or_default();
+        let locale = unsafe { locale.read(0) }.unwrap_or_default();
         let chart = init(Box::new(painter), &theme, EChartsInitOpts { locale, ..Default::default() });
         let zr = chart.getZr().clone();
 
-        if let Some(set_cursor) = host.set_cursor {
-            zr.handler.onCursor(move |cursor| {
-                let cursor = c_str(cursor);
-                unsafe { set_cursor(host.ctx, cursor.as_ptr()) };
-            });
-        }
+        let of_cursor = host.clone();
+        zr.handler.onCursor(move |cursor| {
+            of_cursor.call(
+                |host| host.set_cursor,
+                |set_cursor, ctx| unsafe { set_cursor(ctx, c_str(cursor).as_ptr()) },
+            );
+        });
 
         let weak = Rc::downgrade(&zr);
         let input = Rc::new(PointerInput::new(HostHandlerProxy::new(&zr), move || {
@@ -177,24 +212,19 @@ pub unsafe extern "C" fn ech_chart_create(
             Box::new(move || input.flush_pending_move())
         };
         let animation_loop = AnimationLoop::new(
-            Box::new(HostClock { host, on_frame: on_frame.clone() }),
+            Box::new(HostClock { host: host.clone(), on_frame: on_frame.clone() }),
             &zr.animation,
             Some(before_step),
         );
         animation_loop.start();
 
-        Box::into_raw(Box::new(EchChart {
-            chart,
-            host,
-            input,
-            animation_loop,
-            on_frame,
-            listeners: RefCell::default(),
-        }))
+        let chart = EchChart { chart, host, input, animation_loop, on_frame, listeners: RefCell::default() };
+        Rc::into_raw(Rc::new(chart)).cast_mut()
     })
 }
 
-/// Destroys the chart. The pointer is gone afterwards.
+/// Destroys the chart. The pointer is gone afterwards, and the host is not called for this chart any more. A callback of the
+/// chart can do this too.
 ///
 /// # Safety
 /// `chart` came from `ech_chart_create` and is destroyed once.
@@ -203,10 +233,13 @@ pub unsafe extern "C" fn ech_chart_destroy(chart: *mut EchChart) {
     if chart.is_null() {
         return;
     }
-    let chart = unsafe { Box::from_raw(chart) };
     guarded((), || {
+        // SAFETY: promised by the host
+        let chart = unsafe { Rc::from_raw(chart) };
         chart.animation_loop.stop();
+        chart.host.is_alive.set(false);
         chart.chart.dispose();
+        forget_kept(chart.owner());
     });
 }
 
@@ -214,35 +247,28 @@ pub const ECH_NOT_MERGE: u32 = 1;
 pub const ECH_LAZY_UPDATE: u32 = 2;
 pub const ECH_SILENT: u32 = 4;
 
-/// Sets the option from JSON. `flags`: `ECH_NOT_MERGE` 1, `ECH_LAZY_UPDATE` 2, `ECH_SILENT` 4.
-/// `replace_merge` names main types separated by commas, like `"series,xAxis"`, or is null.
-/// A function inside the option is sent as `{"$callback": id}`; the core calls it back through
-/// `call` of the platform. A typed array is sent as `{"$typed": [1, 2, …]}`, where `null` is `NaN`.
+/// Sets the option. `flags`: `ECH_NOT_MERGE` 1, `ECH_LAZY_UPDATE` 2, `ECH_SILENT` 4. `replace_merge` names main types
+/// separated by commas, like `"series,xAxis"`, or is null.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; the strings are NUL-terminated UTF-8 or null.
+/// `chart` is a live chart of this thread; `option` is readable; `replace_merge` is NUL-terminated UTF-8 or null.
 #[no_mangle]
 pub unsafe extern "C" fn ech_chart_set_option(
-    chart: *mut EchChart, option_json: *const c_char, flags: u32, replace_merge: *const c_char,
+    chart: *mut EchChart, option: EchValue, flags: u32, replace_merge: *const c_char,
 ) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        let Some(option) = (unsafe { parse_arg(option_json) }) else { return };
-        let option = revive(&option);
-        let replace_merge = match replace_merge.is_null() {
-            true => Vec::new(),
-            false => (unsafe { CStr::from_ptr(replace_merge) })
-                .to_str()
-                .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(Str::new).collect())
-                .unwrap_or_default(),
-        };
+        let Some(option) = (unsafe { option.read(chart.owner()) }) else { return };
+        if flags & ECH_NOT_MERGE != 0 {
+            forget_kept(chart.owner());
+        }
         chart.chart.setOption(
             option,
             SetOptionOpts {
                 notMerge: flags & ECH_NOT_MERGE != 0,
                 lazyUpdate: flags & ECH_LAZY_UPDATE != 0,
                 silent: flags & ECH_SILENT != 0,
-                replaceMerge: replace_merge,
+                replaceMerge: unsafe { names_of(replace_merge) },
                 transition: Value::Undefined,
             },
         );
@@ -251,23 +277,23 @@ pub unsafe extern "C" fn ech_chart_set_option(
 
 /// `appendData`: more data for a series, while the chart shows or still paints the data before. Only the new
 /// data is painted, which upstream supports for the series with progressive rendering; the extents of the
-/// axes stay as they are until the next update. `data_json` is a list of items, or an object of columns for
+/// axes stay as they are until the next update. `data` is a list of items, or an object of columns for
 /// a dataset of columns.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `data_json` is NUL-terminated UTF-8.
+/// `chart` is a live chart of this thread; `data` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_append_data(chart: *mut EchChart, series_index: u32, data_json: *const c_char) {
+pub unsafe extern "C" fn ech_chart_append_data(chart: *mut EchChart, series_index: u32, data: EchValue) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        let Some(data) = (unsafe { parse_arg(data_json) }) else { return };
-        append_data(chart, series_index, revive(&data));
+        let Some(data) = (unsafe { data.read(chart.owner()) }) else { return };
+        append_data(&chart, series_index, data);
     })
 }
 
-/// `appendData` with a typed array, without JSON: the values of the first item, then the ones of the second and
-/// so on, or the flat coordinates of a `lines` series. The data of the series has to be a typed array as well,
-/// `{"$typed": []}` in the option for an empty one, with the `dimensions` of the items next to it.
+/// `appendData` with a typed array: the values of the first item, then the ones of the second and so on, or the flat
+/// coordinates of a `lines` series. The data of the series has to be a typed array as well, which can be empty, with
+/// the `dimensions` of the items next to it.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread; `numbers` points to `count` doubles, which are copied.
@@ -281,7 +307,7 @@ pub unsafe extern "C" fn ech_chart_append_numbers(
             return;
         }
         let numbers = unsafe { std::slice::from_raw_parts(numbers, count) };
-        append_data(chart, series_index, typed_array(numbers.to_vec()));
+        append_data(&chart, series_index, typed_array(numbers.to_vec()));
     })
 }
 
@@ -289,31 +315,70 @@ fn append_data(chart: &EchChart, series_index: u32, data: Value) {
     chart.chart.appendData(&obj! { seriesIndex: f64::from(series_index), data: data }.into());
 }
 
-/// The present option as JSON. Free it with `ech_string_free`. A function inside the option, such as a
-/// revived `$callback`, is written as `null`.
+/// The present option. A function in it is the one that the host has given.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_get_option(chart: *mut EchChart) -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return std::ptr::null_mut() };
-        to_c_string(to_host_json(&chart.chart.getOption()))
+pub unsafe extern "C" fn ech_chart_get_option(chart: *mut EchChart) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        encode_data(&chart.chart.getOption())
+    }))
+}
+
+/// The description of the chart that the component `aria` has made for accessibility, nothing without one.
+///
+/// # Safety
+/// `chart` is a live chart of this thread.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_aria_label(chart: *mut EchChart) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let label = chart.chart.getZr().attributes.borrow().at("aria-label").clone();
+        if label.as_str().is_some() { encode_data(&label) } else { Vec::new() }
+    }))
+}
+
+/// `clear()`: removes all components and series.
+///
+/// # Safety
+/// `chart` is a live chart of this thread.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_clear(chart: *mut EchChart) {
+    guarded((), || {
+        if let Some(chart) = unsafe { EchChart::get(chart) } {
+            forget_kept(chart.owner());
+            chart.chart.clear();
+        }
     })
 }
 
-/// The description of the chart that the component `aria` has made for accessibility, null without one.
-/// Free it with `ech_string_free`.
+/// The width of the chart in points
 ///
 /// # Safety
 /// `chart` is a live chart of this thread.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_get_aria_label(chart: *mut EchChart) -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return std::ptr::null_mut() };
-        let label = chart.chart.getZr().attributes.borrow().at("aria-label").clone();
-        label.as_str().map_or(std::ptr::null_mut(), |label| to_c_string(label.to_string()))
-    })
+pub unsafe extern "C" fn ech_chart_get_width(chart: *mut EchChart) -> f64 {
+    guarded(0.0, || unsafe { EchChart::get(chart) }.map_or(0.0, |chart| chart.chart.getWidth()))
+}
+
+/// The height of the chart in points
+///
+/// # Safety
+/// `chart` is a live chart of this thread.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_height(chart: *mut EchChart) -> f64 {
+    guarded(0.0, || unsafe { EchChart::get(chart) }.map_or(0.0, |chart| chart.chart.getHeight()))
+}
+
+/// The pixels per point
+///
+/// # Safety
+/// `chart` is a live chart of this thread.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_device_pixel_ratio(chart: *mut EchChart) -> f64 {
+    guarded(0.0, || unsafe { EchChart::get(chart) }.map_or(0.0, |chart| chart.chart.getDevicePixelRatio()))
 }
 
 /// Resizes to `width` × `height` points at `scale` pixels per point.
@@ -364,42 +429,34 @@ pub unsafe extern "C" fn ech_chart_set_visible(chart: *mut EchChart, visible: bo
 /// Dispatches an action like `{"type": "highlight", "seriesIndex": 0}`.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `payload_json` is NUL-terminated UTF-8.
+/// `chart` is a live chart of this thread; `payload` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_dispatch_action(
-    chart: *mut EchChart, payload_json: *const c_char, silent: bool, flush: bool,
-) {
+pub unsafe extern "C" fn ech_chart_dispatch_action(chart: *mut EchChart, payload: EchValue, silent: bool, flush: bool) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        let Some(payload) = (unsafe { parse_arg(payload_json) }) else { return };
+        let Some(payload) = (unsafe { payload.read(chart.owner()) }) else { return };
         chart.chart.dispatchAction(payload, DispatchActionOpt { silent, flush });
     })
 }
 
-/// Subscribes the event `name`, such as `"click"`. `query_json` narrows it as upstream does — a string
-/// like `"\"series.line\""` or an object like `{"seriesIndex": 1}` — or is null. The host hears it
+/// Subscribes the event `name`, such as `"click"`. `query` narrows it as upstream does — a string like
+/// `"series.line"` or an object like `{"seriesIndex": 1}` — or is nothing. The host hears it
 /// through `event` of `ech_chart_host`, with the `id` it chose here.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; the strings are NUL-terminated UTF-8 or null.
+/// `chart` is a live chart of this thread; `name` is NUL-terminated UTF-8; `query` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_on(chart: *mut EchChart, name: *const c_char, query_json: *const c_char, id: f64) {
+pub unsafe extern "C" fn ech_chart_on(chart: *mut EchChart, name: *const c_char, query: EchValue, id: f64) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
         if name.is_null() {
             return;
         }
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
-        let query = unsafe { parse_arg(query_json) }.unwrap_or_default();
-        let host = chart.host;
-        let event_name = c_str(name);
-        let handler = chart.chart.on(name, query, move |params| {
-            if let Some(event) = host.event {
-                let params = c_str(&to_host_json(params));
-                unsafe { event(host.ctx, id, event_name.as_ptr(), params.as_ptr()) };
-            }
-        });
-        chart.listeners.borrow_mut().push(Listener { event: Str::new(name), id, handler });
+        let query = unsafe { query.read(chart.owner()) }.unwrap_or_default();
+        let on_event = send_event(&chart, name, id);
+        let handler = chart.chart.on(name, query, on_event);
+        chart.listeners.borrow_mut().push(Listener { of_zr: false, event: Str::new(name), id, handler });
     })
 }
 
@@ -411,18 +468,59 @@ pub unsafe extern "C" fn ech_chart_on(chart: *mut EchChart, name: *const c_char,
 pub unsafe extern "C" fn ech_chart_off(chart: *mut EchChart, name: *const c_char, id: f64) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        let name = match name.is_null() {
-            true => None,
-            false => (unsafe { CStr::from_ptr(name) }).to_str().ok(),
-        };
-        chart.listeners.borrow_mut().retain(|listener| {
-            let matches = name.is_none_or(|name| *listener.event == *name) && (id < 0.0 || listener.id == id);
-            if matches {
-                chart.chart.off(Some(&listener.event), Some(listener.handler));
-            }
-            !matches
-        });
+        unsafe { chart.off(false, name, id) };
     })
+}
+
+/// `getZr().on(name)`: the events of the whole canvas, also where there is no element: `"click"`, `"dblclick"`,
+/// `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`, `"contextmenu"`, `"pinch"`, `"rendered"`
+/// and so on. The host hears it through `event` of `ech_chart_host`, with the `id` it chose here. The event has
+/// `offsetX`, `offsetY`, `which`, `wheelDelta`, and `target` and `topTarget` if there is an element at the point.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `name` is NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_zr_on(chart: *mut EchChart, name: *const c_char, id: f64) {
+    guarded((), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        if name.is_null() {
+            return;
+        }
+        let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
+        let on_event = send_event(&chart, name, id);
+        let handler = chart.chart.getZr().handler.events.on(Str::new(name), move |event: &ElementEvent| {
+            on_event(&Value::Native(Rc::new(event.clone())));
+        });
+        chart.listeners.borrow_mut().push(Listener { of_zr: true, event: Str::new(name), id, handler });
+    })
+}
+
+/// Unsubscribes from the ZRender. `name` null means every event that the host has subscribed there; `id` below zero
+/// means every handler of the name.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `name` is NUL-terminated UTF-8 or null.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_zr_off(chart: *mut EchChart, name: *const c_char, id: f64) {
+    guarded((), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        unsafe { chart.off(true, name, id) };
+    })
+}
+
+/// A handler that sends the params of an event to the host
+fn send_event(chart: &EchChart, name: &str, id: f64) -> impl Fn(&Value) + 'static {
+    let host = chart.host.clone();
+    let name = c_str(name);
+    move |params: &Value| {
+        host.call(
+            |host| host.event,
+            |event, ctx| {
+                let params = encode(params);
+                unsafe { event(ctx, id, name.as_ptr(), EchValue::of(&params)) };
+            },
+        );
+    }
 }
 
 // ------------------------------------------------------------------ Input
@@ -563,70 +661,97 @@ pub unsafe extern "C" fn ech_chart_touch(
 
 // ------------------------------------------------------------------ Coordinates
 
-/// `convertToPixel`: from the coordinates of `finder_json`, like `{"seriesIndex": 0}`, to points.
-/// `value_json` is the value as JSON; the result is JSON. Free it with `ech_string_free`.
+/// `convertToPixel`: from the coordinates of `finder`, like `{"seriesIndex": 0}`, to points. `opt` is nothing or
+/// what the coordinate system takes, like `{"clamp": 1}` of a matrix.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; the strings are NUL-terminated UTF-8.
+/// `chart` is a live chart of this thread; the values are readable.
 #[no_mangle]
 pub unsafe extern "C" fn ech_chart_convert_to_pixel(
-    chart: *mut EchChart, finder_json: *const c_char, value_json: *const c_char,
-) -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return std::ptr::null_mut() };
-        let (Some(finder), Some(value)) = (unsafe { parse_arg(finder_json) }, unsafe { parse_arg(value_json) })
-        else {
-            return std::ptr::null_mut();
-        };
-        to_c_string(to_host_json(&chart.chart.convertToPixel(&finder, &value, &Value::Undefined)))
-    })
+    chart: *mut EchChart, finder: EchValue, value: EchValue, opt: EchValue,
+) -> EchValue {
+    unsafe { convert(chart, [finder, value, opt], ECharts::convertToPixel) }
 }
 
-/// `convertFromPixel`: from points back into the coordinates of the finder. The result is JSON; free it
-/// with `ech_string_free`.
+/// `convertToLayout`: from the coordinates of the finder to where a component or a series is laid out, like
+/// `{"rect": …, "contentRect": …}` of a cell of a calendar or a matrix.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; the strings are NUL-terminated UTF-8.
+/// `chart` is a live chart of this thread; the values are readable.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_convert_to_layout(
+    chart: *mut EchChart, finder: EchValue, value: EchValue, opt: EchValue,
+) -> EchValue {
+    unsafe { convert(chart, [finder, value, opt], ECharts::convertToLayout) }
+}
+
+/// `convertFromPixel`: from points back into the coordinates of the finder.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; the values are readable.
 #[no_mangle]
 pub unsafe extern "C" fn ech_chart_convert_from_pixel(
-    chart: *mut EchChart, finder_json: *const c_char, value_json: *const c_char,
-) -> *mut c_char {
-    guarded(std::ptr::null_mut(), || {
-        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return std::ptr::null_mut() };
-        let (Some(finder), Some(value)) = (unsafe { parse_arg(finder_json) }, unsafe { parse_arg(value_json) })
-        else {
-            return std::ptr::null_mut();
-        };
-        to_c_string(to_host_json(&chart.chart.convertFromPixel(&finder, &value, &Value::Undefined)))
-    })
+    chart: *mut EchChart, finder: EchValue, value: EchValue, opt: EchValue,
+) -> EchValue {
+    unsafe { convert(chart, [finder, value, opt], ECharts::convertFromPixel) }
+}
+
+/// # Safety
+/// `chart` is a live chart of this thread; the values are readable.
+unsafe fn convert(
+    chart: *mut EchChart, [finder, value, opt]: [EchValue; 3],
+    convert: fn(&ECharts, &Value, &Value, &Value) -> Value,
+) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let Some(finder) = (unsafe { finder.read(0) }) else { return Vec::new() };
+        let value = unsafe { value.read(0) }.unwrap_or_default();
+        let opt = unsafe { opt.read(0) }.unwrap_or_default();
+        encode_data(&convert(&chart.chart, &finder, &value, &opt))
+    }))
+}
+
+/// `getVisual`: the `"color"`, `"symbol"` or `"symbolSize"` and so on of a series, or of an item if `finder` has a
+/// `dataIndex`.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `finder` is readable; `visual_type` is NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_visual(
+    chart: *mut EchChart, finder: EchValue, visual_type: *const c_char,
+) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let Some(finder) = (unsafe { finder.read(0) }) else { return Vec::new() };
+        let Ok(visual_type) = (unsafe { CStr::from_ptr(visual_type) }).to_str() else { return Vec::new() };
+        encode_data(&chart.chart.getVisual(&finder, visual_type))
+    }))
 }
 
 /// Whether the point lies inside what the finder names, like `{"gridIndex": 0}`.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `finder_json` is NUL-terminated UTF-8.
+/// `chart` is a live chart of this thread; `finder` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_contain_pixel(
-    chart: *mut EchChart, finder_json: *const c_char, x: f64, y: f64,
-) -> bool {
+pub unsafe extern "C" fn ech_chart_contain_pixel(chart: *mut EchChart, finder: EchValue, x: f64, y: f64) -> bool {
     guarded(false, || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return false };
-        let Some(finder) = (unsafe { parse_arg(finder_json) }) else { return false };
+        let Some(finder) = (unsafe { finder.read(0) }) else { return false };
         chart.chart.containPixel(&finder, [x, y])
     })
 }
 
 // ------------------------------------------------------------------ Loading, theme, group
 
-/// Shows the loading animation. `cfg_json` like `{"text": "loading"}`, or null for the default.
+/// Shows the loading animation. `cfg` like `{"text": "loading"}`, or nothing for the default.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `cfg_json` is NUL-terminated UTF-8 or null.
+/// `chart` is a live chart of this thread; `cfg` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_show_loading(chart: *mut EchChart, cfg_json: *const c_char) {
+pub unsafe extern "C" fn ech_chart_show_loading(chart: *mut EchChart, cfg: EchValue) {
     guarded((), || {
         if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.chart.showLoading(&unsafe { parse_arg(cfg_json) }.unwrap_or_default());
+            chart.chart.showLoading(&unsafe { cfg.read(chart.owner()) }.unwrap_or_default());
         }
     })
 }
@@ -644,15 +769,15 @@ pub unsafe extern "C" fn ech_chart_hide_loading(chart: *mut EchChart) {
     })
 }
 
-/// Changes the theme: a registered name or a JSON object.
+/// Changes the theme: a registered name or an object.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `theme` is NUL-terminated UTF-8 or null.
+/// `chart` is a live chart of this thread; `theme` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_set_theme(chart: *mut EchChart, theme: *const c_char) {
+pub unsafe extern "C" fn ech_chart_set_theme(chart: *mut EchChart, theme: EchValue) {
     guarded((), || {
         if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.chart.setTheme(&unsafe { name_or_json(theme) }, None);
+            chart.chart.setTheme(&unsafe { theme.read(chart.owner()) }.unwrap_or_default(), None);
         }
     })
 }
@@ -704,35 +829,35 @@ pub unsafe extern "C" fn ech_disconnect(group: *const c_char) {
 /// Registers a theme for this thread, to be named at `ech_chart_create` or `ech_chart_set_theme`.
 ///
 /// # Safety
-/// The strings are NUL-terminated UTF-8.
+/// `name` is NUL-terminated UTF-8; `theme` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_register_theme(name: *const c_char, theme_json: *const c_char) {
+pub unsafe extern "C" fn ech_register_theme(name: *const c_char, theme: EchValue) {
     guarded((), || {
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
-        let Some(theme) = (unsafe { parse_arg(theme_json) }) else { return };
+        let Some(theme) = (unsafe { theme.read(0) }) else { return };
         echarts::core::registerTheme(name, theme);
     })
 }
 
 /// Registers the texts of a language for this thread, to be named at `ech_chart_create`, where the name is not
-/// case-sensitive. What `locale_json` leaves out is English. EN and ZH are always there.
+/// case-sensitive. What `locale` leaves out is English. EN and ZH are always there.
 ///
 /// # Safety
-/// The strings are NUL-terminated UTF-8.
+/// `name` is NUL-terminated UTF-8; `locale` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_register_locale(name: *const c_char, locale_json: *const c_char) {
+pub unsafe extern "C" fn ech_register_locale(name: *const c_char, locale: EchValue) {
     guarded((), || {
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
-        let Some(locale) = (unsafe { parse_arg(locale_json) }) else { return };
+        let Some(locale) = (unsafe { locale.read(0) }) else { return };
         echarts::core::registerLocale(name, locale);
     })
 }
 
 /// Registers a transform for the datasets of this thread, whose name has a namespace like `"ecStat:regression"`. The
-/// core calls it through `call` of the platform with `[{"upstreamList": [source, …], "config": …}]`, and it returns
-/// `{"data": rows, "dimensions": […]}` or a list of them. A source is `{"sourceFormat": "arrayRows" | "objectRows" | …,
-/// "startIndex": n, "data": rows, "dimensions": [{"index", "name", "displayName"}]}`; its first `startIndex` rows are the
-/// header.
+/// core calls the function `id` of the host with one argument, `{"upstream": source, "upstreamList": [source, …],
+/// "config": …}`, and it returns `{"data": rows, "dimensions": […]}` or a list of them. A source has `sourceFormat`,
+/// `"arrayRows"` or `"objectRows"`, and the functions `cloneRawData()`, `count()`, `getRawDataItem(index)`,
+/// `retrieveValue(index, dimensionIndex)`, `getDimensionInfo(dimension)`, `cloneAllDimensionInfo()` and so on.
 ///
 /// # Safety
 /// `type_` is NUL-terminated UTF-8.
@@ -740,24 +865,22 @@ pub unsafe extern "C" fn ech_register_locale(name: *const c_char, locale_json: *
 pub unsafe extern "C" fn ech_register_transform(type_: *const c_char, id: f64) {
     guarded((), || {
         let Ok(type_) = (unsafe { CStr::from_ptr(type_) }).to_str() else { return };
-        registerExternalTransform(type_, move |params| {
-            let arguments = Value::from(vec![presentable(&params.toValue())]);
-            Ok(call_host(id, &arguments.to_json()))
-        });
+        let Value::Func(transform) = host_function(id, 0) else { return };
+        registerExternalTransform(type_, move |params| Ok((transform.0)(&[params.toValue()])));
     })
 }
 
-/// Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map_json` is a GeoJSON,
+/// Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map` is a GeoJSON,
 /// `{"geoJSON": …, "specialAreas": …}`, or `{"svg": "<svg …"}` for a map whose regions are the elements of an SVG with a
 /// `name`. A map with the same name is replaced for the charts that get an option after it.
 ///
 /// # Safety
-/// The strings are NUL-terminated UTF-8.
+/// `name` is NUL-terminated UTF-8; `map` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_register_map(name: *const c_char, map_json: *const c_char) {
+pub unsafe extern "C" fn ech_register_map(name: *const c_char, map: EchValue) {
     guarded((), || {
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
-        let Some(map) = (unsafe { parse_arg(map_json) }) else { return };
+        let Some(map) = (unsafe { map.read(0) }) else { return };
         // (`specialAreas` can also be a member of the map.)
         echarts::core::registerMap(name, &map, &Value::Undefined);
     })

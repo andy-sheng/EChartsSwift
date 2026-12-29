@@ -641,7 +641,7 @@ function record([el, painted]) {
 
 /**
  * Every call of an external transform is recorded in its order as [parameters, result]. The parameters are what
- * `ExternalDataTransformParam::toValue` gives.
+ * a transform can read with the functions of the sources.
  */
 function recordTransform(external, transforms) {
     const list = transforms[external.type] = [];

@@ -2,15 +2,20 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CStr, CString};
+use std::panic::AssertUnwindSafe;
+use std::rc::Rc;
 
 use echarts_ffi::{
-    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
+    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_to_pixel,
+    ech_chart_clear, ech_chart_create, ech_chart_destroy, ech_chart_frame, ech_chart_get_device_pixel_ratio,
+    ech_chart_get_height, ech_chart_get_visual, ech_chart_get_width, ech_chart_mouse_exit, ech_chart_zr_off,
+    ech_chart_zr_on,
     ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_down, ech_chart_mouse_move, ech_chart_mouse_up,
     ech_chart_off, ech_chart_on, ech_chart_resize, ech_chart_set_option, ech_chart_touch, ech_chart_wheel,
-    ech_image_loaded, ech_register_locale, ech_register_map, ech_register_theme, ech_register_transform, ech_return_string,
-    ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
+    ech_function_call, ech_image_loaded, ech_register_locale, ech_register_map, ech_register_theme, ech_register_transform,
+    ech_return_value, ech_set_platform, ech_timer_fired, EchChart, EchChartHost, EchPlatform, EchValue,
 };
-use jsvalue::Value;
+use jsvalue::{obj, Value};
 
 #[derive(Default)]
 struct Host {
@@ -18,14 +23,16 @@ struct Host {
     frames: RefCell<Vec<Vec<u32>>>,
     wants_frames: Cell<bool>,
     cursors: RefCell<Vec<String>>,
-    events: RefCell<Vec<(f64, String, String)>>,
+    events: RefCell<Vec<(f64, String, Value)>>,
+    on_event: RefCell<Option<Rc<dyn Fn(&Value)>>>,
     logs: RefCell<Vec<String>>,
-    calls: RefCell<Vec<(f64, String)>>,
-    call_result: RefCell<Option<CString>>,
-    /// The result of a call from its arguments, instead of `call_result`
-    answer: RefCell<Option<fn(&Value) -> Value>>,
+    calls: RefCell<Vec<(f64, Value)>>,
+    /// The result of a call from its id and its arguments
+    answer: RefCell<Option<Rc<dyn Fn(f64, &Value) -> Value>>>,
+    released: RefCell<Vec<f64>>,
     timers: RefCell<Vec<(f64, f64)>>,
     cancelled: RefCell<Vec<f64>>,
+    reader: Reader,
 }
 
 fn host_of<'a>(ctx: *mut c_void) -> &'a Host {
@@ -68,17 +75,113 @@ unsafe extern "C" fn cancel_timer(ctx: *mut c_void, id: f64) {
     host_of(ctx).cancelled.borrow_mut().push(id);
 }
 
-unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments_json: *const c_char, result: *mut c_void) {
+/// Reads the binary form as the header describes it. A function of the core is `{"$function": number}` here, and one of
+/// the host `{"$callback": id}`, so that a test can send it back as JSON text.
+#[derive(Default)]
+struct Reader {
+    turn: Cell<u32>,
+    kept: RefCell<Vec<Value>>,
+    stores: RefCell<Vec<u32>>,
+}
+
+impl Reader {
+    fn read(&self, value: EchValue) -> Value {
+        if value.bytes.is_null() {
+            return Value::Undefined;
+        }
+        let mut rest = unsafe { std::slice::from_raw_parts(value.bytes, value.length) };
+        let value = self.value(&mut rest);
+        assert!(rest.is_empty(), "{} bytes are left", rest.len());
+        value
+    }
+
+    fn value(&self, rest: &mut &[u8]) -> Value {
+        fn take<const N: usize>(rest: &mut &[u8]) -> [u8; N] {
+            let (taken, after) = rest.split_first_chunk::<N>().unwrap();
+            *rest = after;
+            *taken
+        }
+        let count = |rest: &mut &[u8]| u32::from_le_bytes(take(rest));
+        let number = |rest: &mut &[u8]| f64::from_le_bytes(take(rest));
+        let string = |rest: &mut &[u8]| {
+            let length = count(rest) as usize;
+            let (taken, after) = rest.split_at(length);
+            *rest = after;
+            std::str::from_utf8(taken).unwrap().to_string()
+        };
+        let members = |rest: &mut &[u8]| {
+            let members = (0..count(rest)).map(|_| (string(rest), self.value(rest)));
+            Value::from(members.collect::<jsvalue::Object>())
+        };
+        let begin_turn = |rest: &mut &[u8]| {
+            let turn = count(rest);
+            if self.turn.replace(turn) != turn {
+                self.kept.borrow_mut().clear();
+                self.stores.borrow_mut().clear();
+            }
+            count(rest)
+        };
+        match take::<1>(rest)[0] {
+            0x80 => Value::Undefined,
+            0x81 => Value::Null,
+            0x82 => false.into(),
+            0x83 => true.into(),
+            0x84 => number(rest).into(),
+            0x85 => string(rest).into(),
+            0x86 => (0..count(rest)).map(|_| self.value(rest)).collect::<Vec<_>>().into(),
+            0x87 => members(rest),
+            0x88 | 0x89 => (0..count(rest)).map(|_| Value::from(number(rest))).collect::<Vec<_>>().into(),
+            0x8a => jsvalue::Object::from_iter([("$function", number(rest))]).into(),
+            0x8b => jsvalue::Object::from_iter([("$callback", number(rest))]).into(),
+            0x8c => {
+                let index = begin_turn(rest) as usize;
+                let object = members(rest);
+                let mut kept = self.kept.borrow_mut();
+                let length = kept.len().max(index + 1);
+                kept.resize(length, Value::Undefined);
+                kept[index] = object.clone();
+                object
+            }
+            0x8d => {
+                let index = begin_turn(rest) as usize;
+                self.kept.borrow()[index].clone()
+            }
+            0x8e => {
+                let index = begin_turn(rest);
+                self.stores.borrow_mut().push(index);
+                obj! { store: index }.into()
+            }
+            tag => panic!("the tag {tag:#x}"),
+        }
+    }
+}
+
+/// JSON text as a value of the interface. It has to live until the call returns.
+fn json(text: &str) -> EchValue {
+    EchValue { bytes: text.as_ptr(), length: text.len() }
+}
+
+unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments: EchValue, result: *mut c_void) {
     let host = host_of(ctx);
-    let arguments = string_of(arguments_json);
-    if let Some(answer) = *host.answer.borrow() {
-        let returned = c(&answer(&jsvalue::parse(&arguments).unwrap()).to_json());
-        unsafe { ech_return_string(result, returned.as_ptr()) };
+    let arguments = host.reader.read(arguments);
+    host.calls.borrow_mut().push((id, arguments.clone()));
+    let answer = host.answer.borrow().clone();
+    if let Some(answer) = answer {
+        // (A panic must not leave this function. The hook of the platform has logged it.)
+        let returned = std::panic::catch_unwind(AssertUnwindSafe(|| answer(id, &arguments))).unwrap_or_default().to_json();
+        unsafe { ech_return_value(result, json(&returned)) };
     }
-    host.calls.borrow_mut().push((id, arguments));
-    if let Some(returned) = &*host.call_result.borrow() {
-        unsafe { ech_return_string(result, returned.as_ptr()) };
-    }
+}
+
+/// Calls a function of the core like a host does. (The results of these tests have no objects with functions.)
+fn call_function(function: &Value, arguments: &[Value]) -> Value {
+    let number = function.get("$function").as_f64().unwrap_or_else(|| panic!("a function: {function:?}"));
+    let arguments = Value::from(arguments.to_vec()).to_json();
+    Reader::default().read(unsafe { ech_function_call(number, json(&arguments)) })
+}
+
+unsafe extern "C" fn release(ctx: *mut c_void, id: f64) {
+    host_of(ctx).released.borrow_mut().push(id);
 }
 
 unsafe extern "C" fn present(ctx: *mut c_void, words: *const u32, count: usize) {
@@ -94,11 +197,21 @@ unsafe extern "C" fn set_cursor(ctx: *mut c_void, cursor: *const c_char) {
     host_of(ctx).cursors.borrow_mut().push(string_of(cursor));
 }
 
-unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, params_json: *const c_char) {
-    host_of(ctx).events.borrow_mut().push((id, string_of(name), string_of(params_json)));
+unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, params: EchValue) {
+    let host = host_of(ctx);
+    let (name, params) = (string_of(name), host.reader.read(params));
+    host.events.borrow_mut().push((id, name, params.clone()));
+    let on_event = host.on_event.borrow().clone();
+    if let Some(on_event) = on_event {
+        on_event(&params);
+    }
 }
 
 impl Host {
+    fn answers(&self, answer: impl Fn(f64, &Value) -> Value + 'static) {
+        *self.answer.borrow_mut() = Some(Rc::new(answer));
+    }
+
     fn ctx(&self) -> *mut c_void {
         (self as *const Host as *mut Host).cast()
     }
@@ -114,6 +227,7 @@ impl Host {
             schedule_timer: Some(schedule_timer),
             cancel_timer: Some(cancel_timer),
             call: Some(call),
+            release: Some(release),
         }
     }
 
@@ -127,11 +241,11 @@ impl Host {
         }
     }
 
-    fn create(&self, theme: Option<&CString>) -> *mut EchChart {
+    /// `theme` is JSON.
+    fn create(&self, theme: Option<&str>) -> *mut EchChart {
         unsafe {
             ech_set_platform(&self.platform());
-            let theme = theme.map_or(std::ptr::null(), |theme| theme.as_ptr());
-            ech_chart_create(&self.chart_host(), 400.0, 300.0, 1.0, theme, std::ptr::null())
+            ech_chart_create(&self.chart_host(), 400.0, 300.0, 1.0, json(theme.unwrap_or("")), EchValue::NONE)
         }
     }
 
@@ -158,16 +272,21 @@ const BARS: &str = r#"{
 }"#;
 
 fn set_option(chart: *mut EchChart, option: &str) {
-    unsafe { ech_chart_set_option(chart, c(option).as_ptr(), 0, std::ptr::null()) };
+    unsafe { ech_chart_set_option(chart, json(option), 0, std::ptr::null()) };
+}
+
+fn option_of(chart: *mut EchChart) -> Value {
+    Reader::default().read(unsafe { ech_chart_get_option(chart) })
+}
+
+fn converted(chart: *mut EchChart, finder: &str, value: &str) -> Value {
+    Reader::default().read(unsafe { ech_chart_convert_to_pixel(chart, json(finder), json(value), EchValue::NONE) })
 }
 
 /// The pixel of a data value, through the border.
 fn pixel_of(chart: *mut EchChart, value: &str) -> [f64; 2] {
-    let json = unsafe { ech_chart_convert_to_pixel(chart, c(r#"{"seriesIndex": 0}"#).as_ptr(), c(value).as_ptr()) };
-    assert!(!json.is_null());
-    let parsed = jsvalue::parse(&string_of(json)).unwrap();
-    unsafe { ech_string_free(json) };
-    [parsed.at(0).as_f64().unwrap(), parsed.at(1).as_f64().unwrap()]
+    let pixel = converted(chart, r#"{"seriesIndex": 0}"#, value);
+    [pixel.at(0).as_f64().unwrap(), pixel.at(1).as_f64().unwrap()]
 }
 
 #[test]
@@ -190,16 +309,13 @@ fn a_chart_lives_and_draws_through_the_border() {
     host.run_frames(chart);
     assert!(host.frames.borrow().len() > frames, "the resize painted a new frame");
 
-    let option = unsafe { ech_chart_get_option(chart) };
-    assert!(string_of(option).contains("\"bar\""), "getOption returns the option as JSON");
-    unsafe { ech_string_free(option) };
+    assert!(option_of(chart).get("series").at(0).get("type").is("bar"));
 
-    assert!(unsafe { ech_chart_get_aria_label(chart) }.is_null(), "no description without `aria`");
+    assert!(unsafe { ech_chart_get_aria_label(chart) }.bytes.is_null(), "no description without `aria`");
     set_option(chart, r#"{"aria": {"enabled": true}, "title": {"text": "Sales"}}"#);
     host.run_frames(chart);
-    let label = unsafe { ech_chart_get_aria_label(chart) };
-    assert!(string_of(label).contains("Sales"), "the description of `aria`");
-    unsafe { ech_string_free(label) };
+    let label = Reader::default().read(unsafe { ech_chart_get_aria_label(chart) });
+    assert!(label.as_str().unwrap().contains("Sales"), "the description of `aria`");
 
     unsafe { ech_chart_destroy(chart) };
     assert!(!host.wants_frames.get(), "destroying stops the clock");
@@ -218,15 +334,10 @@ fn appended_data_is_painted_in_the_next_frames() {
     );
     host.run_frames(chart);
     let frames = host.frames.borrow().len();
-    let data = |series: usize| {
-        let option = unsafe { ech_chart_get_option(chart) };
-        let parsed = jsvalue::parse(&string_of(option)).unwrap();
-        unsafe { ech_string_free(option) };
-        parsed.get("series").at(series).get("data").to_json()
-    };
+    let data = |series: usize| option_of(chart).get("series").at(series).get("data").to_json();
     assert_eq!((data(0), data(1)), ("[[1,1]]".into(), "[2,2,null,3]".into()));
 
-    unsafe { ech_chart_append_data(chart, 0, c(r#"[{"value": [4, 4], "name": "a"}, [5, 5]]"#).as_ptr()) };
+    unsafe { ech_chart_append_data(chart, 0, json(r#"[{"value": [4, 4], "name": "a"}, [5, 5]]"#)) };
     assert!(host.wants_frames.get(), "appendData starts the clock");
     host.run_frames(chart);
     assert_eq!(data(0), r#"[[1,1],{"value":[4,4],"name":"a"},[5,5]]"#);
@@ -236,22 +347,21 @@ fn appended_data_is_painted_in_the_next_frames() {
     host.run_frames(chart);
     assert_eq!(host.frames.borrow().len(), frames + 2, "each of them is painted");
 
-    unsafe { ech_chart_on(chart, c("click").as_ptr(), std::ptr::null(), 1.0) };
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0) };
     click(&host, chart, pixel_of(chart, "[4, 4]"));
     click(&host, chart, pixel_of(chart, "[7, 7]"));
     let clicked: Vec<_> = (host.events.borrow().iter())
-        .map(|(.., params)| jsvalue::parse(params).unwrap())
-        .map(|params| (params.get("seriesIndex").to_number(), params.get("dataIndex").to_number()))
+        .map(|(.., params)| (params.get("seriesIndex").to_number(), params.get("dataIndex").to_number()))
         .collect();
     assert_eq!(clicked, [(0.0, 1.0), (1.0, 3.0)]);
 
     // Nothing of these stops the chart.
     unsafe {
-        ech_chart_append_data(chart, 7, c("[1]").as_ptr());
-        ech_chart_append_data(chart, 0, c("[1").as_ptr());
-        ech_chart_append_data(chart, 0, std::ptr::null());
+        ech_chart_append_data(chart, 7, json("[1]"));
+        ech_chart_append_data(chart, 0, json("[1"));
+        ech_chart_append_data(chart, 0, EchValue::NONE);
         ech_chart_append_numbers(chart, 0, std::ptr::null(), 0);
-        ech_chart_append_data(std::ptr::null_mut(), 0, c("[1]").as_ptr());
+        ech_chart_append_data(std::ptr::null_mut(), 0, json("[1]"));
     }
     host.run_frames(chart);
     assert!(!host.logs.borrow().iter().any(|log| log.contains("panicked")), "{:?}", host.logs.borrow());
@@ -261,7 +371,7 @@ fn appended_data_is_painted_in_the_next_frames() {
 #[test]
 fn a_callback_in_the_option_crosses_the_border_both_ways() {
     let host = Host::default();
-    *host.call_result.borrow_mut() = Some(c("\"L\""));
+    host.answers(|_, _| "L".into());
     let chart = host.create(None);
 
     set_option(
@@ -279,7 +389,7 @@ fn a_callback_in_the_option_crosses_the_border_both_ways() {
     assert!(!calls.is_empty(), "the axis label formatter was called through the host");
     let (id, arguments) = &calls[0];
     assert_eq!(*id, 7.0);
-    assert!(arguments.starts_with("[\"a\""), "the category and its index went over as JSON: {arguments}");
+    assert!(arguments.at(0).is("a") && arguments.at(1).as_f64() == Some(0.0), "the category and its index: {arguments:?}");
 
     unsafe { ech_chart_destroy(chart) };
 }
@@ -301,7 +411,6 @@ fn a_handler_of_a_graphic_element_gets_the_event_and_the_element() {
     let calls = host.calls.borrow();
     let (id, arguments) = &calls[0];
     assert_eq!((*id, calls.len()), (5.0, 1));
-    let arguments = jsvalue::parse(arguments).unwrap();
     let (event, element) = (arguments.at(0), arguments.at(1));
     assert!(event.get("type").is("mousemove") && event.get("offsetX").as_f64() == Some(25.0));
     assert!(event.get("target").get("name").is("button") && element.get("id").is("r"));
@@ -311,10 +420,26 @@ fn a_handler_of_a_graphic_element_gets_the_event_and_the_element() {
 }
 
 #[test]
-fn a_transform_of_the_host_gets_the_rows_and_returns_others() {
+fn a_transform_of_the_host_reads_the_source_and_returns_rows() {
     let host = Host::default();
-    let rows = r#"{"dimensions": ["name", "sum"], "data": [["x", 5], ["y", 7], ["z", 9]]}"#;
-    *host.call_result.borrow_mut() = Some(c(rows));
+    host.answers(|_, arguments| {
+        let params = arguments.at(0);
+        assert_eq!(params.get("config"), &obj! { by: "name" }.into());
+        let source = params.get("upstream");
+        assert!(source.get("sourceFormat").is("arrayRows"));
+        let call = |method: &str, arguments: &[Value]| call_function(source.get(method), arguments);
+        let expected = r#"[["name", "a", "b"], ["x", 1, 4], ["y", 2, 5]]"#;
+        assert_eq!(call("cloneRawData", &[]), jsvalue::parse(expected).unwrap());
+        assert_eq!(call("getDimensionInfo", &["b".into()]), obj! { index: 2, name: "b", displayName: "b" }.into());
+        assert_eq!(call("cloneAllDimensionInfo", &[]).as_array().unwrap().len(), 3);
+        let count = call("count", &[]).to_number() as usize;
+        let row = |index: usize| {
+            let value = |dimension: usize| call("retrieveValue", &[index.into(), dimension.into()]);
+            Value::from(vec![value(0), (value(1).to_number() + value(2).to_number()).into()])
+        };
+        let dimensions: Vec<Value> = vec!["name".into(), "sum".into()];
+        obj! { dimensions: dimensions, data: (0..count).map(row).collect::<Vec<_>>() }.into()
+    });
     let chart = host.create(None);
     unsafe { ech_register_transform(c("my:sum").as_ptr(), 11.0) };
 
@@ -323,7 +448,7 @@ fn a_transform_of_the_host_gets_the_rows_and_returns_others() {
         r#"{
             "animation": false, "xAxis": {"type": "category"}, "yAxis": {},
             "dataset": [
-                {"source": [["name", "a"], ["x", 1]]},
+                {"source": [["name", "a", "b"], ["x", 1, 4], ["y", 2, 5]]},
                 {"transform": {"type": "my:sum", "config": {"by": "name"}}}
             ],
             "series": [{"type": "bar", "datasetIndex": 1}]
@@ -332,14 +457,241 @@ fn a_transform_of_the_host_gets_the_rows_and_returns_others() {
     host.run_frames(chart);
 
     let calls = host.calls.borrow();
-    let source = r#"{"sourceFormat":"arrayRows","startIndex":1,"data":[["name","a"],["x",1]],"dimensions":"#;
-    let (id, arguments) = &calls[0];
-    assert_eq!((*id, calls.len()), (11.0, 1));
-    assert!(arguments.starts_with(&format!(r#"[{{"upstreamList":[{source}"#)), "{arguments}");
-    assert!(arguments.ends_with(r#""config":{"by":"name"}}]"#), "{arguments}");
+    assert_eq!((calls[0].0, calls.len()), (11.0, 1));
+    let option = option_of(chart);
     drop(calls);
-    let [_, high] = pixel_of(chart, r#"["z", 9]"#);
+    assert!(option.get("dataset").at(1).is_object());
+    let [_, high] = pixel_of(chart, r#"["y", 7]"#);
     assert!((0.0..200.0).contains(&high), "the axis covers the result of the transform");
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+const CUSTOM: &str = r#"{
+    "animation": false, "xAxis": {"type": "category", "data": ["a", "b", "c"]}, "yAxis": {},
+    "series": [{"type": "custom", "data": [3, 1, 2], "renderItem": {"$callback": 21}}]
+}"#;
+
+#[test]
+fn render_item_calls_the_functions_of_its_api() {
+    let host = Host::default();
+    // What `renderItem` has heard from the api, for each item
+    let heard: Rc<RefCell<Vec<[Value; 5]>>> = Rc::default();
+    let log = heard.clone();
+    host.answers(move |_, arguments| {
+        let (params, api) = (arguments.at(0), arguments.at(1));
+        let call = |method: &str, arguments: &[Value]| call_function(api.get(method), arguments);
+        assert_eq!(params.get("coordSys").get("type"), &"cartesian2d".into());
+        let value = [call("value", &[0.into()]), call("value", &[1.into()])];
+        let top = call("coord", &[value.to_vec().into()]);
+        let size = call("size", &[vec![1.into(), value[1].clone()].into()]);
+        let bars = call("barLayout", &[obj! { count: 1 }.into()]);
+        let width = bars.at(0).get("width").to_number();
+        let rect = obj! {
+            x: top.at(0).to_number() - width / 2.0, y: top.at(1).clone(), width: width, height: size.at(1).clone()
+        };
+        log.borrow_mut().push([params.get("dataIndex").clone(), value[1].clone(), top, size, call("visual", &["color".into()])]);
+        obj! { type: "rect", shape: rect, style: call("style", &[]) }.into()
+    });
+    let chart = host.create(None);
+    set_option(chart, CUSTOM);
+    host.run_frames(chart);
+
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+    for (index, [dataIndex, value, top, size, color]) in heard.borrow().iter().enumerate() {
+        assert_eq!((dataIndex.as_f64(), value.as_f64()), (Some(index as f64), Some([3.0, 1.0, 2.0][index])));
+        let [x, y] = pixel_of(chart, &format!("[{index}, {}]", value.to_number()));
+        assert_eq!(top, &Value::from(vec![x, y]));
+        let [_, bottom] = pixel_of(chart, "[0, 0]");
+        assert!((size.at(1).to_number() - (bottom - y)).abs() < 1e-9);
+        assert!(color.is("#5070dd"), "{color:?}");
+    }
+    assert_eq!(heard.borrow().len(), 3);
+    // The rectangles are where the bars of a bar series are.
+    let [x, y] = pixel_of(chart, "[0, 1.5]");
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0) };
+    assert_eq!(click(&host, chart, [x, y]), ["a"]);
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_function_of_an_argument_that_is_called_too_late_returns_nothing() {
+    let host = Host::default();
+    let saved: Rc<RefCell<Value>> = Rc::default();
+    let save = saved.clone();
+    host.answers(move |_, arguments| {
+        *save.borrow_mut() = arguments.at(1).get("value").clone();
+        assert_eq!(call_function(&save.borrow(), &[1.into(), 0.into()]), 3.into());
+        Value::Null
+    });
+    let chart = host.create(None);
+    set_option(chart, CUSTOM);
+    host.run_frames(chart);
+
+    assert_eq!(call_function(&saved.borrow(), &[1.into(), 0.into()]), Value::Undefined);
+    assert!(host.logs.borrow()[0].contains("called after the callback"), "{:?}", host.logs.borrow());
+    let elsewhere = saved.borrow().to_json();
+    std::thread::spawn(move || {
+        let function = jsvalue::parse(&elsewhere).unwrap();
+        assert_eq!(call_function(&function, &[1.into(), 0.into()]), Value::Undefined);
+    })
+    .join()
+    .unwrap();
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn during_changes_its_element() {
+    let host = Host::default();
+    let last: Rc<Cell<f64>> = Rc::default();
+    let widest = last.clone();
+    host.answers(move |id, arguments| match id {
+        21.0 => {
+            let shape = obj! { x: 10, y: 10, width: 20, height: 20 };
+            let during = jsvalue::parse(r#"{"$callback": 22}"#).unwrap();
+            obj! {
+                type: "rect", shape: shape, x: 100, enterFrom: obj! { x: 0 }, enterAnimation: obj! { duration: 100 },
+                during: during
+            }
+            .into()
+        }
+        _ => {
+            let api = arguments.at(0);
+            let x = call_function(api.get("getTransform"), &["x".into()]).to_number();
+            widest.set(x);
+            call_function(api.get("setShape"), &["width".into(), (20.0 + x).into()]);
+            assert_eq!(call_function(api.get("getShape"), &["width".into()]), (20.0 + x).into());
+            Value::Null
+        }
+    });
+    let chart = host.create(None);
+    set_option(chart, &CUSTOM.replace("\"animation\": false,", "").replace("[3, 1, 2]", "[3]"));
+    host.run_frames(chart);
+    assert!(host.calls.borrow().iter().filter(|(id, _)| *id == 22.0).count() > 3);
+    assert_eq!(last.get(), 100.0);
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+
+    unsafe { ech_chart_destroy(chart) };
+    let mut released = host.released.borrow().clone();
+    released.sort_by(f64::total_cmp);
+    assert!(released.starts_with(&[21.0, 22.0]), "the functions of the chart, and that of its element: {released:?}");
+}
+
+#[test]
+fn the_callback_of_a_tooltip_works_later() {
+    let host = Host::default();
+    let given: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let log = given.clone();
+    host.answers(move |_, arguments| {
+        *log.borrow_mut() = arguments.as_array().unwrap().to_vec();
+        "loading".into()
+    });
+    let chart = host.create(None);
+    let option = BARS.replacen('{', r#"{"tooltip": {"formatter": {"$callback": 5}},"#, 1);
+    set_option(chart, &option);
+    host.run_frames(chart);
+
+    let [x, y] = pixel_of(chart, "[0, 1.5]");
+    unsafe { ech_chart_mouse_move(chart, x, y, 0, 0) };
+    host.run_frames(chart);
+    unsafe { ech_chart_frame(chart) };
+    let [params, ticket, callback] = <[Value; 3]>::try_from(given.borrow().clone()).unwrap();
+    assert!(params.get("name").is("a"));
+    let frames = host.frames.borrow().len();
+    call_function(&callback, &[ticket.clone(), "a much longer text than before".into()]);
+    host.run_frames(chart);
+    assert!(host.frames.borrow().len() > frames, "the new content was painted");
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+
+    unsafe { ech_chart_destroy(chart) };
+    call_function(&callback, &[ticket, "too late".into()]);
+    assert_eq!(host.logs.borrow().len(), 1);
+    assert_eq!(*host.released.borrow(), [5.0]);
+}
+
+#[test]
+fn the_host_can_forget_a_function_that_was_replaced() {
+    let host = Host::default();
+    host.answers(|id, _| Value::from(id).to_js_string().into());
+    let chart = host.create(None);
+    let labels = |id: u32| format!(r#"{{"xAxis": {{"axisLabel": {{"formatter": {{"$callback": {id}}}}}}}}}"#);
+    set_option(chart, BARS);
+    for id in 1..=3 {
+        set_option(chart, &labels(id));
+        host.run_frames(chart);
+    }
+    assert_eq!(*host.released.borrow(), [1.0, 2.0]);
+    unsafe { ech_chart_destroy(chart) };
+    assert_eq!(*host.released.borrow(), [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn a_callback_can_destroy_its_chart() {
+    // An event
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(chart, BARS);
+    host.run_frames(chart);
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0) };
+    let bar = pixel_of(chart, "[0, 1.5]");
+    *host.on_event.borrow_mut() = Some(Rc::new(move |_| unsafe { ech_chart_destroy(chart) }));
+    unsafe {
+        ech_chart_mouse_down(chart, bar[0], bar[1], 1, 0);
+        ech_chart_mouse_up(chart, bar[0], bar[1], 1, 0, 1);
+    }
+    assert_eq!(host.events.borrow().len(), 1);
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+
+    // A function of the option, in the middle of an update
+    let host = Host::default();
+    let chart = host.create(None);
+    host.answers(move |_, _| {
+        unsafe { ech_chart_destroy(chart) };
+        "label".into()
+    });
+    // (The second label would destroy it again.)
+    set_option(chart, r#"{"xAxis": {"data": ["a"], "axisLabel": {"formatter": {"$callback": 9}, "interval": 0}}, "yAxis": {"show": false},
+        "title": {"text": "t"}, "series": {"type": "bar", "data": [1]}}"#);
+    assert_eq!(host.frames.borrow().len(), 0);
+}
+
+#[test]
+fn a_projection_with_a_stream_calls_back_after_it_has_returned() {
+    let host = Host::default();
+    let out: Rc<RefCell<Value>> = Rc::default();
+    let points: Rc<Cell<usize>> = Rc::default();
+    let count = points.clone();
+    host.answers(move |id, arguments| match id {
+        1.0 => vec![arguments.at(0).at(0).clone(), (-arguments.at(0).at(1).to_number()).into()].into(),
+        // The stream, whose functions call those of the argument of this function
+        3.0 => {
+            *out.borrow_mut() = arguments.at(0).clone();
+            let functions = r#"{"polygonStart": {"$callback": 10}, "polygonEnd": {"$callback": 11}, "lineStart":
+                {"$callback": 12}, "lineEnd": {"$callback": 13}, "point": {"$callback": 14}}"#;
+            jsvalue::parse(functions).unwrap()
+        }
+        14.0 => {
+            count.set(count.get() + 1);
+            let y = -arguments.at(1).to_number();
+            call_function(out.borrow().get("point"), &[arguments.at(0).clone(), y.into()])
+        }
+        id => {
+            let names = ["polygonStart", "polygonEnd", "lineStart", "lineEnd"];
+            call_function(out.borrow().get(names[id as usize - 10]), &[])
+        }
+    });
+    let chart = host.create(None);
+    unsafe { ech_register_map(c("squares").as_ptr(), json(SQUARES)) };
+    set_option(
+        chart,
+        r#"{"animation": false, "geo": {"map": "squares", "projection": {
+            "project": {"$callback": 1}, "unproject": {"$callback": 1}, "stream": {"$callback": 3}}}}"#,
+    );
+    host.run_frames(chart);
+    assert_eq!(points.get(), 10, "the points of both squares");
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
 
     unsafe { ech_chart_destroy(chart) };
 }
@@ -351,7 +703,7 @@ fn events_are_subscribed_and_unsubscribed() {
     set_option(chart, BARS);
     host.run_frames(chart);
 
-    unsafe { ech_chart_on(chart, c("click").as_ptr(), std::ptr::null(), 42.0) };
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 42.0) };
     let [x, y] = pixel_of(chart, "[0, 1.5]");
     let tap = [1.0, x, y];
     unsafe {
@@ -363,7 +715,7 @@ fn events_are_subscribed_and_unsubscribed() {
         let click = events.iter().find(|(_, name, _)| name == "click");
         let (id, _, params) = click.expect("a tap on a bar clicks");
         assert_eq!(*id, 42.0);
-        assert!(params.contains("\"seriesIndex\""), "the params are JSON: {params}");
+        assert_eq!(params.get("seriesIndex").as_f64(), Some(0.0), "{params:?}");
     }
 
     host.events.borrow_mut().clear();
@@ -374,6 +726,122 @@ fn events_are_subscribed_and_unsubscribed() {
     }
     assert!(host.events.borrow().is_empty(), "off unsubscribed the handler");
 
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn an_event_has_the_event_of_the_element_and_the_zrender_has_events_too() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(chart, BARS);
+    host.run_frames(chart);
+    let [x, y] = pixel_of(chart, "[0, 1.5]");
+    unsafe {
+        ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0);
+        ech_chart_zr_on(chart, c("click").as_ptr(), 2.0);
+        ech_chart_zr_on(chart, c("globalout").as_ptr(), 3.0);
+        ech_chart_zr_on(chart, c("rendered").as_ptr(), 4.0);
+    }
+    click(&host, chart, [x, y]);
+    click(&host, chart, [398.0, 2.0]);
+    unsafe { ech_chart_mouse_exit(chart, 401.0, 2.0, false) };
+    let events = host.events.take();
+    let of = |id: f64| events.iter().filter(|event| event.0 == id).map(|(.., params)| params).collect::<Vec<_>>();
+
+    let [params] = of(1.0)[..] else { panic!("one click hit a bar") };
+    let event = params.get("event");
+    assert!(event.get("type").is("click") && event.get("which").as_f64() == Some(1.0), "{event:?}");
+    assert_eq!((event.get("offsetX").as_f64(), event.get("offsetY").as_f64()), (Some(x), Some(y)));
+    let [on_bar, on_nothing] = of(2.0)[..] else { panic!("both clicks are clicks on the canvas") };
+    assert!(on_bar.get("target").is_object() && !on_nothing.get("target").truthy());
+    assert_eq!((on_nothing.get("offsetX").as_f64(), on_nothing.get("offsetY").as_f64()), (Some(398.0), Some(2.0)));
+    assert_eq!(of(3.0).len(), 1);
+    assert!(of(4.0)[0].get("elapsedTime").as_f64().is_some());
+
+    unsafe { ech_chart_zr_off(chart, std::ptr::null(), -1.0) };
+    click(&host, chart, [x, y]);
+    assert_eq!(host.events.borrow().iter().map(|event| event.0).collect::<Vec<_>>(), [1.0]);
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_chart_has_a_size_and_can_be_cleared() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(chart, BARS);
+    unsafe {
+        assert_eq!((ech_chart_get_width(chart), ech_chart_get_height(chart)), (400.0, 300.0));
+        ech_chart_resize(chart, 500.0, 200.0, 2.0);
+        assert_eq!((ech_chart_get_width(chart), ech_chart_get_height(chart)), (500.0, 200.0));
+        assert_eq!(ech_chart_get_device_pixel_ratio(chart), 2.0);
+        let color = Reader::default().read(ech_chart_get_visual(chart, json(r#"{"seriesIndex": 0}"#), c("color").as_ptr()));
+        assert_eq!(color, "#5070dd".into());
+        ech_chart_clear(chart);
+    }
+    assert_eq!(option_of(chart).get("series"), &Vec::<Value>::new().into());
+    set_option(chart, BARS);
+    assert!(option_of(chart).get("series").at(0).get("type").is("bar"));
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn an_option_can_be_set_again_with_its_functions() {
+    let host = Host::default();
+    host.answers(|_, arguments| format!("<{}>", arguments.at(0).to_js_string()).into());
+    let chart = host.create(None);
+    let option = BARS.replacen("\"c\"]", "\"c\"], \"axisLabel\": {\"formatter\": {\"$callback\": 8}}", 1);
+    set_option(chart, &option);
+    host.run_frames(chart);
+    let option = option_of(chart);
+    assert_eq!(option.get("xAxis").at(0).get("axisLabel").get("formatter").to_json(), r#"{"$callback":8}"#);
+
+    host.calls.borrow_mut().clear();
+    let other = host.create(None);
+    set_option(other, &option.to_json());
+    host.run_frames(other);
+    assert!(host.calls.borrow().iter().all(|(id, _)| *id == 8.0) && !host.calls.borrow().is_empty());
+    unsafe {
+        ech_chart_destroy(chart);
+        ech_chart_destroy(other);
+    }
+}
+
+#[test]
+fn numbers_that_json_does_not_have_cross_in_both_directions() {
+    let host = Host::default();
+    let chart = host.create(None);
+    // {"xAxis": {"max": Infinity}, "yAxis": {}, "series": {"type": "line", "data": [1, NaN, 3]}}
+    let mut option = Vec::new();
+    let string = |out: &mut Vec<u8>, text: &str| {
+        out.extend((text.len() as u32).to_le_bytes());
+        out.extend(text.as_bytes());
+    };
+    let numbers = |out: &mut Vec<u8>, numbers: &[f64]| numbers.iter().for_each(|number| out.extend(number.to_le_bytes()));
+    option.extend([0x87, 3, 0, 0, 0]);
+    string(&mut option, "xAxis");
+    option.extend([0x87, 1, 0, 0, 0]);
+    string(&mut option, "max");
+    option.push(0x84);
+    numbers(&mut option, &[f64::INFINITY]);
+    string(&mut option, "yAxis");
+    option.extend([0x87, 0, 0, 0, 0]);
+    string(&mut option, "series");
+    option.extend([0x87, 2, 0, 0, 0]);
+    string(&mut option, "type");
+    option.push(0x85);
+    string(&mut option, "line");
+    string(&mut option, "data");
+    option.extend([0x88, 3, 0, 0, 0]);
+    numbers(&mut option, &[1.0, f64::NAN, 3.0]);
+    let value = EchValue { bytes: option.as_ptr(), length: option.len() };
+    unsafe { ech_chart_set_option(chart, value, 0, std::ptr::null()) };
+
+    let option = option_of(chart);
+    assert_eq!(option.get("xAxis").at(0).get("max").as_f64(), Some(f64::INFINITY));
+    assert!(option.get("series").at(0).get("data").at(1).to_number().is_nan());
+    assert_eq!(host.logs.borrow().len(), 0, "{:?}", host.logs.borrow());
     unsafe { ech_chart_destroy(chart) };
 }
 
@@ -400,8 +868,8 @@ fn input_reports_whether_the_chart_used_it() {
     unsafe { ech_chart_frame(chart) };
     assert!(host.cursors.borrow().iter().any(|cursor| cursor == "pointer"), "{:?}", host.cursors.borrow());
 
-    assert!(unsafe { ech_chart_contain_pixel(chart, c(r#"{"gridIndex": 0}"#).as_ptr(), x, y) });
-    assert!(!unsafe { ech_chart_contain_pixel(chart, c(r#"{"gridIndex": 0}"#).as_ptr(), 2.0, 2.0) });
+    assert!(unsafe { ech_chart_contain_pixel(chart, json(r#"{"gridIndex": 0}"#), x, y) });
+    assert!(!unsafe { ech_chart_contain_pixel(chart, json(r#"{"gridIndex": 0}"#), 2.0, 2.0) });
 
     unsafe { ech_chart_destroy(chart) };
 }
@@ -411,9 +879,9 @@ fn a_theme_is_registered_by_name() {
     let host = Host::default();
     unsafe {
         ech_set_platform(&host.platform());
-        ech_register_theme(c("night").as_ptr(), c(r##"{"backgroundColor": "#123456"}"##).as_ptr());
+        ech_register_theme(c("night").as_ptr(), json(r##"{"backgroundColor": "#123456"}"##));
     }
-    let chart = host.create(Some(&c("night")));
+    let chart = host.create(Some("\"night\""));
     set_option(chart, BARS);
     host.run_frames(chart);
     assert!(!host.frames.borrow().is_empty());
@@ -426,30 +894,23 @@ fn a_locale_is_registered_by_name_or_given() {
     let label = |locale: &str| {
         let chart = unsafe {
             ech_set_platform(&host.platform());
-            ech_chart_create(&host.chart_host(), 400.0, 300.0, 1.0, std::ptr::null(), c(locale).as_ptr())
+            ech_chart_create(&host.chart_host(), 400.0, 300.0, 1.0, EchValue::NONE, json(locale))
         };
         set_option(chart, r#"{"aria": {}, "series": [{"type": "pie", "data": [1]}]}"#);
-        let label = unsafe { ech_chart_get_aria_label(chart) };
-        let text = string_of(label);
-        unsafe {
-            ech_string_free(label);
-            ech_chart_destroy(chart);
-        }
-        text
+        let label = Reader::default().read(unsafe { ech_chart_get_aria_label(chart) });
+        unsafe { ech_chart_destroy(chart) };
+        label.to_js_string()
     };
     let german = r#"{"series": {"typeNames": {"pie": "Tortendiagramm"}}}"#;
-    assert!(label("De").contains("with type Pie chart"), "{}", label("De"));
-    unsafe { ech_register_locale(c("dE").as_ptr(), c(german).as_ptr()) };
-    assert!(label("De").contains("with type Tortendiagramm"), "{}", label("De"));
+    assert!(label("\"De\"").contains("with type Pie chart"), "{}", label("\"De\""));
+    unsafe { ech_register_locale(c("dE").as_ptr(), json(german)) };
+    assert!(label("\"De\"").contains("with type Tortendiagramm"), "{}", label("\"De\""));
     assert!(label(german).contains("with type Tortendiagramm"), "{}", label(german));
 }
 
 /// The pixel of a region in the geo of the chart. `None` if there is no such region.
 fn pixel_of_region(chart: *mut EchChart, name: &str) -> Option<[f64; 2]> {
-    let name = format!("\"{name}\"");
-    let json = unsafe { ech_chart_convert_to_pixel(chart, c(r#"{"geoIndex": 0}"#).as_ptr(), c(&name).as_ptr()) };
-    let pixel = jsvalue::parse(&string_of(json)).ok()?;
-    unsafe { ech_string_free(json) };
+    let pixel = converted(chart, r#"{"geoIndex": 0}"#, &format!("\"{name}\""));
     Some([pixel.at(0).as_f64()?, pixel.at(1).as_f64()?])
 }
 
@@ -462,7 +923,7 @@ fn click(host: &Host, chart: *mut EchChart, [x, y]: [f64; 2]) -> Vec<String> {
     }
     host.run_frames(chart);
     let events = host.events.borrow();
-    events.iter().map(|(.., params)| jsvalue::parse(params).unwrap().get("name").to_js_string().to_string()).collect()
+    events.iter().map(|(.., params)| params.get("name").to_js_string().to_string()).collect()
 }
 
 /// Two squares next to each other
@@ -478,8 +939,8 @@ fn a_map_of_geo_json_is_shown_by_a_geo_and_a_series() {
     let host = Host::default();
     let chart = host.create(None);
     unsafe {
-        ech_register_map(c("squares").as_ptr(), c(SQUARES).as_ptr());
-        ech_chart_on(chart, c("click").as_ptr(), std::ptr::null(), 1.0);
+        ech_register_map(c("squares").as_ptr(), json(SQUARES));
+        ech_chart_on(chart, c("click").as_ptr(), EchValue::NONE, 1.0);
     }
 
     set_option(
@@ -498,10 +959,10 @@ fn a_map_of_geo_json_is_shown_by_a_geo_and_a_series() {
     assert_eq!(click(&host, chart, west), ["west"]);
     assert_eq!(click(&host, chart, east), ["west", "east"]);
     let (.., params) = host.events.borrow()[0].clone();
-    assert!(params.contains(r#""seriesType":"map""#) && params.contains(r#""value":3"#), "{params}");
+    assert!(params.get("seriesType").is("map") && params.get("value").as_f64() == Some(3.0), "{params:?}");
 
     // Another map with the same name is for the next option.
-    unsafe { ech_register_map(c("squares").as_ptr(), c(&SQUARES.replace("east", "north")).as_ptr()) };
+    unsafe { ech_register_map(c("squares").as_ptr(), json(&SQUARES.replace("east", "north"))) };
     set_option(chart, r#"{"geo": {"map": "squares"}}"#);
     host.run_frames(chart);
     assert_eq!(pixel_of_region(chart, "north"), Some(east));
@@ -514,12 +975,12 @@ fn a_map_of_geo_json_is_shown_by_a_geo_and_a_series() {
 fn the_projection_of_a_map_crosses_the_border() {
     let host = Host::default();
     // Twice as wide as the coordinates, and north is up.
-    *host.answer.borrow_mut() = Some(|arguments| {
+    host.answers(|_, arguments| {
         let point = arguments.at(0);
         vec![point.at(0).to_number() * 2.0, -point.at(1).to_number()].into()
     });
     let chart = host.create(None);
-    unsafe { ech_register_map(c("squares").as_ptr(), c(SQUARES).as_ptr()) };
+    unsafe { ech_register_map(c("squares").as_ptr(), json(SQUARES)) };
 
     set_option(
         chart,
@@ -530,7 +991,7 @@ fn the_projection_of_a_map_crosses_the_border() {
     );
     host.run_frames(chart);
 
-    assert!(host.calls.borrow().iter().all(|(id, arguments)| *id == 5.0 && arguments.starts_with("[[")));
+    assert!(host.calls.borrow().iter().all(|(id, arguments)| *id == 5.0 && arguments.at(0).is_array()));
     // The map is four times as wide as high.
     assert_eq!(pixel_of_region(chart, "west"), Some([100.0, 150.0]));
     assert_eq!(pixel_of_region(chart, "east"), Some([300.0, 150.0]));
@@ -546,8 +1007,8 @@ fn a_map_of_an_svg_is_shown_and_its_regions_are_clicked() {
         <rect name='seat' x='20' y='20' width='40' height='40'/><circle name='door' cx='150' cy='50' r='20'/></svg>"#;
     let map = jsvalue::obj! { svg: svg };
     unsafe {
-        ech_register_map(c("room").as_ptr(), c(&Value::from(map).to_json()).as_ptr());
-        ech_chart_on(chart, c("geoselectchanged").as_ptr(), std::ptr::null(), 1.0);
+        ech_register_map(c("room").as_ptr(), json(&Value::from(map).to_json()));
+        ech_chart_on(chart, c("geoselectchanged").as_ptr(), EchValue::NONE, 1.0);
     }
 
     set_option(
@@ -571,7 +1032,7 @@ fn a_map_of_an_svg_is_shown_and_its_regions_are_clicked() {
 fn a_map_that_does_not_exist_is_logged() {
     let host = Host::default();
     let chart = host.create(None);
-    unsafe { ech_register_map(c("broken").as_ptr(), c("{").as_ptr()) };
+    unsafe { ech_register_map(c("broken").as_ptr(), json("{")) };
     assert_eq!(host.logs.borrow().len(), 1, "{:?}", host.logs.borrow());
 
     set_option(chart, r#"{"geo": {"map": "broken"}, "title": {"text": "still here"}}"#);

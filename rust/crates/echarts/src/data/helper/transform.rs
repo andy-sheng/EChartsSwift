@@ -7,10 +7,11 @@ use std::rc::Rc;
 use jsvalue::{obj, Str, Value};
 
 use super::dataProvider::{getRawSourceValue, DefaultDataProvider};
+use super::dataValueHelper::parseDataValue;
 use crate::data::{createSource, detectSourceFormat, Source, SourceMetaRawOption};
 use crate::util::log::{log, makePrintable};
 use crate::util::model::normalizeToArray;
-use crate::util::types::{SeriesLayoutBy, SourceFormat};
+use crate::util::types::{DimensionType, SeriesLayoutBy, SourceFormat};
 
 /// It returns `{data, dimensions}` or a list of them.
 ///
@@ -28,7 +29,7 @@ use crate::util::types::{SeriesLayoutBy, SourceFormat};
 pub type ExternalDataTransform = Rc<dyn Fn(&ExternalDataTransformParam) -> Result<Value, String>>;
 
 pub struct ExternalDataTransformParam {
-    pub upstreamList: Vec<ExternalSource>,
+    pub upstreamList: Vec<Rc<ExternalSource>>,
     pub config: Value,
 }
 
@@ -39,21 +40,10 @@ impl ExternalDataTransformParam {
         &self.upstreamList[0]
     }
 
-    /// The parameter as data, `{upstreamList, config}`, for the function of a host. A source of it is
-    /// `{sourceFormat, startIndex, data, dimensions}`, where the first `startIndex` items of `data` are the header. All
-    /// methods of `ExternalSource` can be written with that.
+    /// The parameter as an object for a function of a host, with the names of upstream
     pub fn toValue(&self) -> Value {
-        let source = |source: &ExternalSource| -> Value {
-            obj! {
-                sourceFormat: source.sourceFormat().as_str(),
-                startIndex: source._source.startIndex,
-                data: source._source.data.borrow().clone(),
-                dimensions: source.cloneAllDimensionInfo()
-            }
-            .into()
-        };
-        let upstreamList: Vec<Value> = self.upstreamList.iter().map(source).collect();
-        obj! { upstreamList: upstreamList, config: self.config.clone() }.into()
+        let upstreamList: Vec<Value> = self.upstreamList.iter().map(|source| source.toValue()).collect();
+        obj! { upstream: upstreamList[0].clone(), upstreamList: upstreamList, config: self.config.clone() }.into()
     }
 }
 
@@ -63,6 +53,18 @@ pub struct ExternalDimensionDefinition {
     pub index: usize,
     pub name: Option<Str>,
     pub displayName: Option<Str>,
+}
+
+impl ExternalDimensionDefinition {
+    fn toValue(&self) -> Value {
+        let mut info = obj! { index: self.index };
+        for (key, value) in [("name", &self.name), ("displayName", &self.displayName)] {
+            if let Some(value) = value {
+                info.set(key, value.clone());
+            }
+        }
+        info.into()
+    }
 }
 
 /// This structure will be exposed to users.
@@ -81,6 +83,48 @@ pub struct ExternalSource {
 }
 
 impl ExternalSource {
+    /// The source with its methods, for `ExternalDataTransformParam::toValue`
+    fn toValue(self: &Rc<Self>) -> Value {
+        let method = |call: fn(&ExternalSource, &[Value]) -> Value| {
+            let this = self.clone();
+            Value::func(move |args| call(&this, args))
+        };
+        fn index(args: &[Value], position: usize) -> Option<usize> {
+            args.get(position).map(Value::to_number).filter(|index| *index >= 0.0).map(|index| index as usize)
+        }
+        let rawData = |this: &ExternalSource, _: &[Value]| {
+            this.getRawData().unwrap_or_else(|error| {
+                log(&error);
+                Value::Undefined
+            })
+        };
+        let retrieveValueFromItem = |this: &ExternalSource, args: &[Value]| match (args.first(), index(args, 1)) {
+            (Some(dataItem), Some(dimIndex)) => this.retrieveValueFromItem(dataItem, dimIndex),
+            _ => Value::Undefined,
+        };
+        obj! {
+            sourceFormat: self.sourceFormat().as_str(),
+            getRawData: method(rawData),
+            getRawDataItem: method(|this, args| index(args, 0).map(|index| this.getRawDataItem(index)).into()),
+            cloneRawData: method(rawData),
+            getDimensionInfo: method(|this, args| {
+                args.first().and_then(|dim| this.getDimensionInfo(dim)).map(ExternalDimensionDefinition::toValue).into()
+            }),
+            cloneAllDimensionInfo: method(|this, _| this.cloneAllDimensionInfo()),
+            count: method(|this, _| this.count().into()),
+            retrieveValue: method(|this, args| match (index(args, 0), index(args, 1)) {
+                (Some(dataIndex), Some(dimIndex)) => this.retrieveValue(dataIndex, dimIndex),
+                _ => Value::Undefined,
+            }),
+            retrieveValueFromItem: method(retrieveValueFromItem),
+            convertValue: method(|_, args| {
+                let [rawVal, dimInfo] = [0, 1].map(|index| args.get(index).unwrap_or(&Value::Undefined));
+                parseDataValue(rawVal, DimensionType::parse(dimInfo.get("type")))
+            }),
+        }
+        .into()
+    }
+
     pub fn sourceFormat(&self) -> SourceFormat {
         self._source.sourceFormat
     }
@@ -123,16 +167,7 @@ impl ExternalSource {
     /// Otherwise, `dimensionInfoAll` is determined by data columns.
     /// @return Always return an array (even empty array). An item is `{index, name, displayName}`.
     pub fn cloneAllDimensionInfo(&self) -> Value {
-        let info = |dim: &ExternalDimensionDefinition| {
-            let mut info = obj! { index: dim.index };
-            for (key, value) in [("name", &dim.name), ("displayName", &dim.displayName)] {
-                if let Some(value) = value {
-                    info.set(key, value.clone());
-                }
-            }
-            Value::from(info)
-        };
-        self._dimensions.iter().map(info).collect::<Vec<_>>().into()
+        self._dimensions.iter().map(ExternalDimensionDefinition::toValue).collect::<Vec<_>>().into()
     }
 
     pub fn count(&self) -> usize {
@@ -156,7 +191,7 @@ impl ExternalSource {
     }
 }
 
-fn createExternalSource(internalSource: &Rc<Source>) -> Result<ExternalSource, String> {
+fn createExternalSource(internalSource: &Rc<Source>) -> Result<Rc<ExternalSource>, String> {
     if internalSource.seriesLayoutBy != SeriesLayoutBy::Column {
         // For the logic simplicity in transformer, only 'culumn' is
         // supported in data transform. Otherwise, the `dimensionsDefine`
@@ -202,12 +237,12 @@ fn createExternalSource(internalSource: &Rc<Source>) -> Result<ExternalSource, S
         }
     }
 
-    Ok(ExternalSource {
+    Ok(Rc::new(ExternalSource {
         _provider: DefaultDataProvider::new(internalSource.clone(), dimensions.len()),
         _source: internalSource.clone(),
         _dimensions: dimensions,
         _dimsByName: dimsByName,
-    })
+    }))
 }
 
 thread_local! {

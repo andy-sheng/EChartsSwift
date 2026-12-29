@@ -78,9 +78,14 @@ final class EChartsChartTests: CoreTestCase {
     }
 
     func testATransformOfTheHostAndTheAriaLabel() throws {
-        var given: [String: Any] = [:]
+        var config: [String: Any]?
+        var rows: [[Any]]?
+        var dimension: [String: Any]?
         EChartsChart.registerTransform("test:sum") { params in
-            given = params
+            config = params["config"] as? [String: Any]
+            let source = params["upstream"] as? [String: Any]
+            rows = source?.call("cloneRawData") as? [[Any]]
+            dimension = source?.call("getDimensionInfo", 1) as? [String: Any]
             return ["dimensions": ["name", "sum"], "data": [["x", 5], ["y", 7]]] as [String: Any]
         }
         let chart = try make(Captured())
@@ -95,10 +100,9 @@ final class EChartsChartTests: CoreTestCase {
             "series": [["type": "bar", "datasetIndex": 1] as [String: Any]]
         ])
         runFrames(chart)
-        XCTAssertEqual((given["config"] as? [String: Any])?["by"] as? String, "name")
-        let source = try XCTUnwrap((given["upstreamList"] as? [[String: Any]])?.first)
-        XCTAssertEqual(source["startIndex"] as? Int, 1)
-        XCTAssertEqual((source["data"] as? [[Any]])?.count, 2)
+        XCTAssertEqual(config?["by"] as? String, "name")
+        XCTAssertEqual(rows?.count, 2)
+        XCTAssertEqual(dimension?["name"] as? String, "a")
         XCTAssertTrue(chart.ariaLabel?.contains("the data for y is 1, 7") ?? false, chart.ariaLabel ?? "none")
         chart.dispose()
     }
@@ -112,6 +116,279 @@ final class EChartsChartTests: CoreTestCase {
             XCTAssertTrue(chart.ariaLabel?.contains("with type Tortendiagramm") ?? false, chart.ariaLabel ?? "none")
             chart.dispose()
         }
+    }
+
+    private func click(_ chart: EChartsChart, _ x: Double, _ y: Double) {
+        chart.mouseMoved(x: x, y: y)
+        chart.mouseDown(x: x, y: y)
+        chart.mouseUp(x: x, y: y)
+        runFrames(chart)
+    }
+
+    func testRenderItemCallsTheFunctionsOfItsApi() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        var boxes: [[Double]] = []
+        var contexts: [Int] = []
+        let renderItem: EChartsFunction = { arguments in
+            guard let params = arguments[0] as? [String: Any], let api = arguments[1] as? [String: Any],
+                  let top = api.call("coord", [api.call("value", 0), api.call("value", 1)]) as? [Double],
+                  let size = api.call("size", [1, api.call("value", 1)]) as? [Double],
+                  let context = params["context"] as? NSMutableDictionary else { return nil }
+            contexts.append(context["count"] as? Int ?? 0)
+            context["count"] = contexts.count
+            boxes.append([top[0], top[1], size[1]])
+            return [
+                "type": "rect",
+                "shape": ["x": top[0] - 10, "y": top[1], "width": 20, "height": size[1]],
+                "style": api.call("style", ["fill": "#ff0000"]) ?? [:]
+            ] as [String: Any]
+        }
+        var option = bars
+        option["series"] = [["type": "custom", "data": [3, 1, 2], "renderItem": renderItem] as [String: Any]]
+        chart.setOption(option)
+        runFrames(chart)
+        XCTAssertEqual(boxes.count, 3)
+        XCTAssertEqual(contexts, [0, 1, 2], "`params.context` is the same for all items")
+        for (index, value) in [3.0, 1, 2].enumerated() where index < boxes.count {
+            let point = chart.convertToPixel(finder: ["seriesIndex": 0], value: [Double(index), value]) as? [Double]
+            XCTAssertEqual(point, Array(boxes[index].prefix(2)))
+        }
+
+        var clicks = 0
+        chart.on("click") { _ in clicks += 1 }
+        click(chart, boxes[0][0], boxes[0][1] + 5)
+        XCTAssertEqual(clicks, 1, "the rectangle is where it was put")
+    }
+
+    func testAFunctionOfAnArgumentThatIsCalledTooLateReturnsNothing() throws {
+        let before = EChartsPlatform.log
+        defer { EChartsPlatform.log = before }
+        var logs: [String] = []
+        EChartsPlatform.log = { logs.append($0) }
+        let chart = try make(Captured())
+        var saved: EChartsFunction?
+        let renderItem: EChartsFunction = { arguments in
+            saved = (arguments[1] as? [String: Any])?["value"] as? EChartsFunction
+            XCTAssertNotNil(saved?([1]))
+            return nil
+        }
+        var option = bars
+        option["series"] = [["type": "custom", "data": [3], "renderItem": renderItem] as [String: Any]]
+        chart.setOption(option)
+        runFrames(chart)
+        XCTAssertEqual(logs, [])
+        XCTAssertNil(try XCTUnwrap(saved)([1]))
+        XCTAssertEqual(logs.count, 1)
+        chart.dispose()
+        XCTAssertNil(try XCTUnwrap(saved)([1]))
+    }
+
+    func testDuringChangesItsElement() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        var last = 0.0
+        let during: EChartsFunction = { arguments in
+            guard let api = arguments[0] as? [String: Any] else { return nil }
+            last = api.call("getTransform", "x") as? Double ?? 0
+            api.call("setShape", "width", 20 + last)
+            XCTAssertEqual(api.call("getShape", "width") as? Double, 20 + last)
+            return nil
+        }
+        let renderItem: EChartsFunction = { _ in
+            [
+                "type": "rect", "x": 100, "shape": ["x": 10, "y": 10, "width": 20, "height": 20],
+                "enterFrom": ["x": 0], "enterAnimation": ["duration": 100], "during": during
+            ] as [String: Any]
+        }
+        chart.setOption([
+            "xAxis": [:] as [String: Any], "yAxis": [:] as [String: Any],
+            "series": ["type": "custom", "data": [1], "renderItem": renderItem] as [String: Any]
+        ])
+        let end = Date(timeIntervalSinceNow: 2)
+        while last < 100, Date() < end { chart.frame() }
+        XCTAssertEqual(last, 100)
+    }
+
+    func testTheCallbackOfATooltipShowsAContentLater() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        var given: (ticket: Any, callback: EChartsFunction)?
+        var option = bars
+        option["tooltip"] = ["formatter": { arguments in
+            if arguments.count > 2, let callback = arguments[2] as? EChartsFunction { given = (arguments[1], callback) }
+            return "loading"
+        } as EChartsFunction]
+        chart.setOption(option)
+        runFrames(chart)
+        let pixel = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
+        chart.mouseMoved(x: pixel[0], y: pixel[1])
+        runFrames(chart)
+        chart.frame()
+        let (ticket, callback) = try XCTUnwrap(given)
+        let painted = captured.images.count
+        XCTAssertNil(callback([ticket, "a much longer text than before"]))
+        runFrames(chart)
+        XCTAssertGreaterThan(captured.images.count, painted, "the new content was painted")
+        chart.dispose()
+    }
+
+    func testAnOptionCanBeSetAgainWithItsFunctions() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        var calls = 0
+        let formatter: EChartsFunction = { _ in
+            calls += 1
+            return "L"
+        }
+        var option = bars
+        option["xAxis"] = ["data": ["a", "b", "c"], "axisLabel": ["formatter": formatter]] as [String: Any]
+        chart.setOption(option)
+        runFrames(chart)
+        let registered = CallbackRegistry.count
+        for _ in 0..<3 {
+            calls = 0
+            chart.setOption(try XCTUnwrap(chart.option), notMerge: true)
+            runFrames(chart)
+            XCTAssertGreaterThan(calls, 2)
+            XCTAssertEqual(CallbackRegistry.count, registered, "the function that was replaced is forgotten")
+        }
+    }
+
+    func testNumbersThatJSONDoesNotHave() throws {
+        let chart = try make(Captured())
+        defer { chart.dispose() }
+        chart.setOption([
+            "xAxis": ["type": "category"], "yAxis": ["max": Double.infinity],
+            "series": ["type": "line", "data": [1, Double.nan, 3, -Double.infinity]] as [String: Any]
+        ])
+        let option = try XCTUnwrap(chart.option)
+        XCTAssertEqual((option["yAxis"] as? [[String: Any]])?.first?["max"] as? Double, .infinity)
+        let data = try XCTUnwrap((option["series"] as? [[String: Any]])?.first?["data"] as? [Double])
+        XCTAssertTrue(data[1].isNaN)
+        XCTAssertEqual(data[3], -.infinity)
+    }
+
+    func testTheEventOfAnElementAndTheEventsOfTheCanvas() throws {
+        let chart = try make(Captured())
+        chart.setOption(bars)
+        runFrames(chart)
+        let bar = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
+        var events: [[String: Any]] = []
+        var onCanvas: [[String: Any]] = []
+        var outs = 0
+        chart.on("click") { events.append($0["event"] as? [String: Any] ?? [:]) }
+        chart.zr.on("click") { onCanvas.append($0) }
+        chart.zr.on("globalout") { _ in outs += 1 }
+
+        click(chart, bar[0], bar[1])
+        click(chart, 398, 2)
+        chart.mouseExited(x: 401, y: 2)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0]["type"] as? String, "click")
+        XCTAssertEqual(events[0]["which"] as? Int, 1)
+        XCTAssertEqual([events[0]["offsetX"] as? Double, events[0]["offsetY"] as? Double], bar)
+        XCTAssertEqual(onCanvas.count, 2)
+        XCTAssertNotNil(onCanvas[0]["target"])
+        XCTAssertNil(onCanvas[1]["target"])
+        XCTAssertEqual(onCanvas[1]["offsetX"] as? Double, 398)
+        XCTAssertEqual(outs, 1)
+
+        chart.zr.off("click")
+        click(chart, bar[0], bar[1])
+        XCTAssertEqual([events.count, onCanvas.count], [2, 2], "the events of the chart stay")
+        chart.dispose()
+    }
+
+    func testTheSizeAndClear() throws {
+        let chart = try make(Captured())
+        chart.setOption(bars)
+        XCTAssertEqual([chart.width, chart.height, chart.devicePixelRatio], [400, 300, 1])
+        chart.resize(width: 500, height: 200, scale: 2)
+        XCTAssertEqual([chart.width, chart.height, chart.devicePixelRatio], [500, 200, 2])
+        XCTAssertEqual(chart.getVisual(finder: ["seriesIndex": 0], visualType: "color") as? String, "#5070dd")
+        chart.clear()
+        XCTAssertEqual((chart.option?["series"] as? [Any])?.count, 0)
+        chart.dispose()
+        XCTAssertEqual(chart.width, 0)
+        chart.clear()
+    }
+
+    func testAMapAndAThemeAreRegistered() throws {
+        func region(_ name: String, _ x: Double) -> [String: Any] {
+            let square = [[[x, 0], [x + 10, 0], [x + 10, 10], [x, 10], [x, 0]]]
+            return ["type": "Feature", "properties": ["name": name],
+                    "geometry": ["type": "Polygon", "coordinates": square] as [String: Any]]
+        }
+        EChartsChart.registerMap("test-squares", [
+            "type": "FeatureCollection", "features": [region("west", 0), region("east", 10)]
+        ])
+        EChartsChart.registerMap("test-svg", ["svg": """
+            <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100'><rect width='200' height='100' fill='#eee'/>
+            <rect name='seat' x='20' y='20' width='40' height='40'/></svg>
+            """])
+        EChartsChart.registerTheme("test-theme", ["color": ["#123456"]])
+
+        let chart = try XCTUnwrap(EChartsChart(width: 400, height: 300, scale: 1, theme: "test-theme"))
+        defer { chart.dispose() }
+        chart.setOption(["geo": ["map": "test-squares"], "series": ["type": "pie", "data": [1]] as [String: Any]])
+        let color = chart.getVisual(finder: ["seriesIndex": 0, "dataIndex": 0], visualType: "color")
+        XCTAssertEqual(color as? String, "#123456")
+        let west = try XCTUnwrap(chart.convertToPixel(finder: "geo", value: "west") as? [Double])
+        let east = try XCTUnwrap(chart.convertToPixel(finder: "geo", value: "east") as? [Double])
+        XCTAssertLessThan(west[0], east[0])
+
+        let map = try JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": [region("only", 0)]])
+        EChartsChart.registerMap("test-json", json: String(decoding: map, as: UTF8.self))
+        chart.setOption(["geo": ["map": "test-json"]])
+        XCTAssertNotNil(chart.convertToPixel(finder: "geo", value: "only") as? [Double])
+
+        chart.setOption(["geo": ["map": "test-svg", "left": 0, "right": 0, "top": 50, "bottom": 50] as [String: Any]])
+        XCTAssertEqual(chart.convertToPixel(finder: "geo", value: "seat") as? [Double], [80, 130])
+    }
+
+    func testTheFunctionsOfAChartAreForgottenWithIt() throws {
+        final class Resource {}
+        weak var ofOption: Resource?
+        weak var ofItem: Resource?
+        weak var ofEvent: Resource?
+        let registered = CallbackRegistry.count
+        try autoreleasepool {
+            let chart = try make(Captured())
+            let (option, item, event) = (Resource(), Resource(), Resource())
+            (ofOption, ofItem, ofEvent) = (option, item, event)
+            chart.on("click") { _ in _ = event }
+            let during: EChartsFunction = { _ in
+                _ = item
+                return nil
+            }
+            let renderItem: EChartsFunction = { _ in
+                _ = option
+                return ["type": "rect", "shape": ["width": 9, "height": 9], "during": during] as [String: Any]
+            }
+            chart.setOption([
+                "xAxis": [:] as [String: Any], "yAxis": [:] as [String: Any], "tooltip": [:] as [String: Any],
+                "series": ["type": "custom", "data": [1, 2], "renderItem": renderItem] as [String: Any]
+            ])
+            runFrames(chart)
+            XCTAssertEqual(CallbackRegistry.count, registered + 3)
+            chart.dispose()
+        }
+        XCTAssertEqual(CallbackRegistry.count, registered)
+        XCTAssertNil(ofOption)
+        XCTAssertNil(ofItem)
+        XCTAssertNil(ofEvent)
+    }
+
+    func testAChartCanBeDisposedInItsCallback() throws {
+        let chart = try make(Captured())
+        chart.setOption(bars)
+        runFrames(chart)
+        let bar = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
+        chart.on("click") { _ in chart.dispose() }
+        chart.mouseDown(x: bar[0], y: bar[1])
+        chart.mouseUp(x: bar[0], y: bar[1])
+        XCTAssertTrue(chart.isDisposed)
     }
 
     func testAppendedDataIsPaintedInTheNextFrames() throws {

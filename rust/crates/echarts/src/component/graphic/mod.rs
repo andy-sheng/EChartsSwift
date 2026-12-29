@@ -5,6 +5,8 @@ mod graphicModel;
 #[path = "GraphicView.rs"]
 mod graphicView;
 
+pub use graphicView::eventOfHandler;
+
 use jsvalue::{obj, Object, Value};
 
 use crate::extension::registerPreprocessor;

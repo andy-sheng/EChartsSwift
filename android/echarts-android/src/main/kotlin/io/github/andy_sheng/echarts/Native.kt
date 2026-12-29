@@ -1,5 +1,5 @@
 // The Kotlin face of the C interface. rust/crates/ffi/src/jni.rs is written against these names and
-// signatures — keep them in sync.
+// signatures — keep them in sync. A `ByteArray` is a value: JSON text, or the binary form of ValueCoding.kt.
 
 package io.github.andy_sheng.echarts
 
@@ -26,9 +26,12 @@ interface Platform {
     /** Takes back a [scheduleTimer] that has not fired. */
     fun cancelTimer(id: Double)
 
-    /** Calls the option callback kept under [id], with the arguments as a JSON array; the result goes
-     * back as JSON, or null for `undefined`. */
-    fun call(id: Double, argumentsJson: String): String?
+    /** Calls the function of the app that is kept under [id]. [arguments] is a list; null as the result is
+     * `undefined`. */
+    fun call(id: Double, arguments: ByteArray): ByteArray?
+
+    /** The core has no use for the function [id] any more. */
+    fun release(id: Double)
 }
 
 /** How one chart reaches its view. Every call arrives on the thread of the chart. */
@@ -44,8 +47,8 @@ interface ChartHost {
     /** Shows a CSS cursor name like `"pointer"`. Only mouse platforms need it. */
     fun setCursor(cursor: String)
 
-    /** An event that [Native.on] subscribed; `paramsJson` is JSON. */
-    fun onEvent(id: Double, name: String, paramsJson: String)
+    /** An event that [Native.on] or [Native.zrOn] subscribed. */
+    fun onEvent(id: Double, name: String, params: ByteArray)
 }
 
 /** The functions of rust/crates/ffi, one to one. [EChartsChart] and [EChartsView] are the Kotlin API
@@ -64,23 +67,31 @@ object Native {
 
     /** A chart of `width` × `height` units at `scale` pixels per unit. 0 when creation failed. */
     external fun create(
-        host: ChartHost, width: Double, height: Double, scale: Double, theme: String?, locale: String?
+        host: ChartHost, width: Double, height: Double, scale: Double, theme: ByteArray?, locale: ByteArray?
     ): Long
 
     external fun destroy(chart: Long)
-    external fun setOption(chart: Long, json: String, flags: Int, replaceMerge: String?)
-    external fun appendData(chart: Long, seriesIndex: Int, dataJson: String)
+    external fun setOption(chart: Long, option: ByteArray?, flags: Int, replaceMerge: String?)
+    external fun appendData(chart: Long, seriesIndex: Int, data: ByteArray?)
 
-    /** [numbers] are copied and do not go through JSON. The data of the series has to be an [EChartsTypedArray]. */
+    /** [numbers] are copied. The data of the series has to be an [EChartsTypedArray]. */
     external fun appendNumbers(chart: Long, seriesIndex: Int, numbers: DoubleArray)
-    external fun getOption(chart: Long): String?
-    external fun getAriaLabel(chart: Long): String?
+    external fun getOption(chart: Long): ByteArray?
+    external fun getAriaLabel(chart: Long): ByteArray?
+    external fun clear(chart: Long)
+    external fun getWidth(chart: Long): Double
+    external fun getHeight(chart: Long): Double
+    external fun getDevicePixelRatio(chart: Long): Double
     external fun resize(chart: Long, width: Double, height: Double, scale: Double)
     external fun frame(chart: Long)
     external fun setVisible(chart: Long, visible: Boolean)
-    external fun dispatchAction(chart: Long, json: String, silent: Boolean, flush: Boolean)
-    external fun on(chart: Long, name: String, queryJson: String?, id: Double)
+    external fun dispatchAction(chart: Long, payload: ByteArray?, silent: Boolean, flush: Boolean)
+    external fun on(chart: Long, name: String, query: ByteArray?, id: Double)
     external fun off(chart: Long, name: String?, id: Double)
+
+    /** The events of the whole canvas */
+    external fun zrOn(chart: Long, name: String, id: Double)
+    external fun zrOff(chart: Long, name: String?, id: Double)
 
     // Input. Units of the chart, y down. which: 0 none, 1 left, 2 middle, 3 right.
     // modifiers: 1 shift, 2 ctrl, 4 alt.
@@ -100,24 +111,30 @@ object Native {
         chart: Long, phase: Int, touches: DoubleArray, clickCount: Int, which: Int, modifiers: Int
     ): Boolean
 
-    external fun convertToPixel(chart: Long, finderJson: String, valueJson: String): String?
-    external fun convertFromPixel(chart: Long, finderJson: String, valueJson: String): String?
-    external fun containPixel(chart: Long, finderJson: String, x: Double, y: Double): Boolean
-    external fun showLoading(chart: Long, cfgJson: String?)
+    external fun convertToPixel(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?
+    external fun convertToLayout(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?
+    external fun convertFromPixel(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?
+    external fun getVisual(chart: Long, finder: ByteArray, visualType: String): ByteArray?
+    external fun containPixel(chart: Long, finder: ByteArray, x: Double, y: Double): Boolean
+    external fun showLoading(chart: Long, cfg: ByteArray?)
     external fun hideLoading(chart: Long)
-    external fun setTheme(chart: Long, theme: String?)
+    external fun setTheme(chart: Long, theme: ByteArray?)
     external fun setGroup(chart: Long, group: String?)
 
     external fun connect(group: String)
     external fun disconnect(group: String)
-    external fun registerTheme(name: String, themeJson: String)
-    external fun registerLocale(name: String, localeJson: String)
+    external fun registerTheme(name: String, theme: ByteArray)
+    external fun registerLocale(name: String, locale: ByteArray)
 
-    /** The transform is the callback [id] of the [Platform]. */
+    /** The transform is the function [id] of the [Platform]. */
     external fun registerTransform(type: String, id: Double)
 
     /** A GeoJSON, or `{"svg": "<svg …"}`. */
-    external fun registerMap(name: String, mapJson: String)
+    external fun registerMap(name: String, map: ByteArray)
+
+    /** Calls a function of the core that was in a value, by its [number]. It works until the outermost call of
+     * this object that led to the value returns. */
+    external fun callFunction(number: Double, arguments: ByteArray): ByteArray?
 
     /** The delay of a [Platform.scheduleTimer] has passed. */
     external fun timerFired(id: Double)

@@ -21,6 +21,24 @@ use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
 use zrender::{El, PainterBase};
 
+/// What a transform can read from its parameter with the functions of the sources, as `dump-charts.js` has it
+fn recorded(params: &Value) -> Value {
+    let read = |source: &Value| -> Value {
+        let call = |method: &str, args: &[Value]| (source.get(method).as_func().unwrap().0)(args);
+        let data = call("cloneRawData", &[]);
+        let startIndex = data.as_array().unwrap().len() - call("count", &[]).to_number() as usize;
+        let dimensions = call("cloneAllDimensionInfo", &[]);
+        for dimension in dimensions.as_array().unwrap() {
+            assert_eq!(&call("getDimensionInfo", &[dimension.get("name").clone()]), dimension);
+        }
+        let sourceFormat = source.get("sourceFormat").clone();
+        obj! { sourceFormat: sourceFormat, startIndex: startIndex, data: data, dimensions: dimensions }.into()
+    };
+    let upstreamList: Vec<Value> = params.get("upstreamList").as_array().unwrap().iter().map(read).collect();
+    assert_eq!(read(params.get("upstream")), upstreamList[0]);
+    obj! { upstreamList: upstreamList, config: params.get("config").clone() }.into()
+}
+
 #[derive(Default)]
 struct Painted {
     size: Cell<[f64; 2]>,
@@ -605,7 +623,7 @@ fn run(case: &Value) -> Result<(), String> {
         let callbacks = callbacks.clone();
         registerExternalTransform(name, move |params| {
             let call = rest.borrow_mut().next().ok_or("called more often than in upstream")?;
-            let params = params.toValue();
+            let params = recorded(&params.toValue());
             if !same(&params, call.at(0)) {
                 let expected = call.at(0).to_json();
                 callbacks.error(format!("transform with {}\n    instead of {expected}", params.to_json()));

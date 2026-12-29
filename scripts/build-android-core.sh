@@ -4,6 +4,7 @@
 #
 #   scripts/build-android-core.sh [--debug]
 #
+# ABI=arm64-v8a or ABI=x86_64 builds only that one, for the device at hand.
 # Needs rustup with the Android targets (missing ones are added) and the NDK; NDK= overrides its path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,7 +28,8 @@ build() { # <rust target> <abi> <clang prefix>
     cp "rust/target/$target/$PROFILE/libecharts_ffi.so" "android/echarts-android/src/main/jniLibs/$abi/"
 }
 
-build aarch64-linux-android arm64-v8a aarch64-linux-android
-build x86_64-linux-android x86_64 x86_64-linux-android
+only() { [[ -z "${ABI:-}" || "${ABI}" == "$1" ]]; }
+only arm64-v8a && build aarch64-linux-android arm64-v8a aarch64-linux-android
+only x86_64 && build x86_64-linux-android x86_64 x86_64-linux-android
 
 echo "android/echarts-android/src/main/jniLibs is ready"

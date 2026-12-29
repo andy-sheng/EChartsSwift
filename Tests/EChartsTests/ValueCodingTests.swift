@@ -1,0 +1,102 @@
+// Values between Swift and the core. rust/crates/ffi/src/value.rs tests the other side.
+
+#if os(macOS)
+import CECharts
+import CoreGraphics
+@testable import ECharts
+import XCTest
+
+final class ValueCodingTests: XCTestCase {
+
+    /// The value as the core would send it back. (A core that is not built is not needed.)
+    private func roundTrip(_ value: Any) -> Any? {
+        return ValueWriter.with(value) { ValueReader.read($0) }
+    }
+
+    func testTheTypesOfSwiftBecomeValuesOfJavaScript() throws {
+        let date = Date(timeIntervalSince1970: 1.5)
+        let value: [String: Any] = [
+            "int": 3, "double": 1.5, "float": Float(0.5), "cgFloat": CGFloat(2), "int8": Int8(-1), "true": true,
+            "nsTrue": NSNumber(value: true), "nsOne": NSNumber(value: 1), "null": NSNull(), "date": date,
+            "string": "ä€😀", "substring": "abc".dropFirst(), "nsString": NSString("n"),
+            "none": Optional<Int>.none as Any, "some": Optional<Int>.some(4) as Any,
+            "doubles": [1.0, .nan, .infinity, -.infinity], "ints": [1, 2], "nested": [[1.0, 2.0], [3.0]],
+            "mixed": ["a", 1, NSNull()] as [Any], "options": [1, nil] as [Int?],
+            "typed": EChartsTypedArray([1, 2]), "strings": ["k": "v"],
+            "nsArray": NSArray(array: [1, "b"]), "nsDictionary": NSDictionary(dictionary: ["c": 1])
+        ]
+        let back = try XCTUnwrap(roundTrip(value) as? [String: Any])
+        XCTAssertEqual(back["int"] as? Int, 3)
+        XCTAssertEqual(back["int"] as? Double, 3, "a number is an integer and a double, as with JSON")
+        XCTAssertEqual("\(back["int"] ?? "")", "3")
+        XCTAssertEqual(back["double"] as? Double, 1.5)
+        XCTAssertEqual(back["float"] as? Double, 0.5)
+        XCTAssertEqual(back["cgFloat"] as? Double, 2)
+        XCTAssertEqual(back["int8"] as? Int, -1)
+        XCTAssertEqual(back["true"] as? Bool, true)
+        XCTAssertTrue(type(of: try XCTUnwrap(back["nsTrue"])) == Bool.self)
+        XCTAssertFalse(type(of: try XCTUnwrap(back["nsOne"])) == Bool.self)
+        XCTAssertTrue(back["null"] is NSNull)
+        XCTAssertEqual(back["date"] as? Double, 1500)
+        XCTAssertEqual(back["string"] as? String, "ä€😀")
+        XCTAssertEqual(back["substring"] as? String, "bc")
+        XCTAssertEqual(back["nsString"] as? String, "n")
+        XCTAssertTrue(back["none"] is NSNull)
+        XCTAssertEqual(back["some"] as? Int, 4)
+        let doubles = try XCTUnwrap(back["doubles"] as? [Double])
+        XCTAssertTrue(doubles[1].isNaN)
+        XCTAssertEqual([doubles[0], doubles[2], doubles[3]], [1, .infinity, -.infinity])
+        XCTAssertEqual(back["ints"] as? [Int], [1, 2])
+        XCTAssertEqual(back["nested"] as? [[Double]], [[1, 2], [3]])
+        XCTAssertEqual((back["mixed"] as? [Any])?.count, 3)
+        XCTAssertTrue((back["options"] as? [Any])?[1] is NSNull)
+        XCTAssertEqual(back["typed"] as? EChartsTypedArray, EChartsTypedArray([1, 2]))
+        XCTAssertEqual(back["strings"] as? [String: String], ["k": "v"])
+        XCTAssertEqual((back["nsArray"] as? [Any])?.last as? String, "b")
+        XCTAssertEqual(back["nsDictionary"] as? [String: Int], ["c": 1])
+
+        XCTAssertNil(ValueWriter.with(nil) { ValueReader.read($0) })
+        XCTAssertEqual(roundTrip("text") as? String, "text")
+        XCTAssertEqual(roundTrip([:] as [String: Any]) as? [String: Int], [:])
+        XCTAssertEqual(roundTrip([] as [Any]) as? [Int], [])
+    }
+
+    func testTheKeysKeepTheirOrder() {
+        func bytes(_ value: Any) -> [UInt8] {
+            return ValueWriter.with(value) { Array(UnsafeBufferPointer(start: $0.bytes, count: $0.length)) }
+        }
+        let object: KeyValuePairs<String, Any> = ["z": 1, "a": 2]
+        XCTAssertEqual(bytes(object)[9], UInt8(ascii: "z"))
+        XCTAssertEqual(bytes(["z": 1, "a": 2] as [String: Any])[9], UInt8(ascii: "a"), "sorted, not random")
+        XCTAssertEqual(bytes(["z": 1, "a": 2])[9], UInt8(ascii: "a"))
+    }
+
+    func testAFunctionStaysUntilItIsReleased() throws {
+        let count = CallbackRegistry.count
+        let function = try XCTUnwrap(roundTrip(["f": { args in args.count } as EChartsFunction]) as? [String: Any])
+        XCTAssertEqual(function.call("f", 1, 2) as? Int, 2)
+        let text = try XCTUnwrap(roundTrip({ (args: [Any]) -> String in "\(args[0])!" }) as? EChartsFunction)
+        XCTAssertEqual(text(["a"]) as? String, "a!", "a closure can say what it returns")
+        let list = try XCTUnwrap(roundTrip({ (args: [Any]) -> Any? in args } as EChartsFunction) as? EChartsFunction)
+        let three: Any? = NSNumber(value: 3)
+        let given = ["f": list].call("f", [three, 1]) as? [[Any]]
+        XCTAssertEqual(given?.count, 1, "a list is one argument")
+        XCTAssertEqual(given?.first?.count, 2)
+        XCTAssertEqual(CallbackRegistry.count, count + 3)
+    }
+
+    func testWhatHasNoValueIsLeftOutWithALog() throws {
+        let before = EChartsPlatform.log
+        defer { EChartsPlatform.log = before }
+        var logs: [String] = []
+        EChartsPlatform.log = { logs.append($0) }
+        let back = try XCTUnwrap(roundTrip([IndexPath(index: 1), 2] as [Any]) as? [Any])
+        XCTAssertTrue(back[0] is NSNull)
+        XCTAssertEqual(back[1] as? Int, 2)
+        XCTAssertEqual(logs.count, 1)
+        XCTAssertTrue(logs[0].contains("IndexPath"), logs[0])
+        XCTAssertNil(["a": 1].call("missing"))
+    }
+}
+
+#endif

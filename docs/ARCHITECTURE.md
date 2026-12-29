@@ -4,7 +4,7 @@ The chart core is one Rust library for all platforms. A platform only has to mea
 commands, and pass on input and time.
 
 ```
- option (JSON + callbacks)                    pointer, wheel, frame, resize
+ option (values + functions)                 pointer, wheel, frame, resize
             │                                              │
             ▼                                              ▼
  ┌───────────────────────── rust/crates ─────────────────────────┐
@@ -36,9 +36,12 @@ commands, and pass on input and time.
 `rust/crates/ffi` is the C interface (`include/echarts.h`), a static library for Apple platforms and a `cdylib` with JNI
 for Android. The host installs a platform once per thread (text measuring, image sizes, timers, log, links, option
 callbacks) and gives each chart a host (a frame as one array of words, start and stop of the animation frames, cursor,
-events). Options cross as JSON; a function inside an option goes over as `{"$callback": id}` and is called back with its
-arguments as JSON. The typed array of a series goes over as `{"$typed": [1, 2, …]}`; many numbers are better given to an
-empty one with `appendData`, which takes them without JSON. A panic in the core is caught at the border, logged, and does not kill the app.
+events). A value, like an option, an argument or a result, crosses in a binary form (`ech_value` in the header), because a
+custom series calls the host for each item, and because JSON has no `NaN`, no `Infinity` and no functions; a host can also
+send JSON text. A function of the app goes over as a number, and the core tells the host when it has no use for it any
+more. A function of the core that an argument has, like `api.coord` of a `renderItem`, goes over as a number too, which
+works until the call of the host that led there returns. A panic in the core is caught at the border, logged, and does not
+kill the app.
 
 The hosts, from bottom to top:
 

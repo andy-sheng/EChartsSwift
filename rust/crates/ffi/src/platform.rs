@@ -4,11 +4,13 @@
 //! before it creates charts on the thread. A `NULL` function keeps the built-in default of the core.
 
 use std::cell::Cell;
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CStr};
 
 use jsvalue::Value;
 use zrender::core::platform::{self, setPlatformAPI, Platform};
 
+use crate::functions::{call_exported, Owner};
+use crate::value::{encode, encode_arguments, returned, EchValue};
 use crate::{c_str, guarded};
 
 /// `ech_platform` of the header. Every function gets the `ctx` back as its first argument.
@@ -35,11 +37,11 @@ pub struct EchPlatform {
     pub schedule_timer: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, delay: f64)>,
     /// Takes back a `schedule_timer` that has not fired.
     pub cancel_timer: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64)>,
-    /// Calls the option callback the host keeps under `id`, with the arguments as a JSON array. The host
-    /// puts the result into `result` with `ech_return_string`, or leaves it alone for `undefined`.
-    pub call: Option<
-        unsafe extern "C" fn(ctx: *mut c_void, id: f64, arguments_json: *const c_char, result: *mut c_void),
-    >,
+    /// Calls the function the host keeps under `id`. The arguments are an array; the host puts the result into `result`
+    /// with `ech_return_value`, or leaves it alone for `undefined`.
+    pub call: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, arguments: EchValue, result: *mut c_void)>,
+    /// The core does not need the function `id` of the host any more, which can forget it.
+    pub release: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64)>,
 }
 
 thread_local!(static HOST: Cell<Option<EchPlatform>> = const { Cell::new(None) });
@@ -101,35 +103,57 @@ pub unsafe extern "C" fn ech_set_platform(host: *const EchPlatform) {
     });
 }
 
-/// Calls the option callback `id` of the host of this thread. `undefined` without a host.
-pub(crate) fn call_host(id: f64, arguments_json: &str) -> Value {
-    let Some(call) = HOST.get().and_then(|host| host.call) else { return Value::Undefined };
-    let ctx = HOST.get().map_or(std::ptr::null_mut(), |host| host.ctx);
-    let arguments = c_str(arguments_json);
-    let mut result: Option<String> = None;
-    // SAFETY: the host promised the function; `result` lives across the call and only
-    // `ech_return_string` writes into it.
-    unsafe { call(ctx, id, arguments.as_ptr(), (&mut result as *mut Option<String>).cast()) };
-    match result {
-        Some(json) => jsvalue::parse(&json).unwrap_or_else(|error| {
-            platform::log(&format!("The result of callback {id} is not JSON: {error:?}"));
-            Value::Undefined
-        }),
-        None => Value::Undefined,
+/// The `result` of a `call`
+struct ResultSlot {
+    owner: Owner,
+    value: Value,
+}
+
+/// Calls the function `id` of the host of this thread. `undefined` without a host.
+pub(crate) fn call_host(id: f64, arguments: &[Value], owner: Owner) -> Value {
+    let Some((host, call)) = HOST.get().and_then(|host| Some((host, host.call?))) else { return Value::Undefined };
+    let arguments = encode_arguments(arguments);
+    let mut result = ResultSlot { owner, value: Value::Undefined };
+    // SAFETY: the host promised the function; `result` lives across the call and only `ech_return_value` writes into it.
+    unsafe { call(host.ctx, id, EchValue::of(&arguments), (&mut result as *mut ResultSlot).cast()) };
+    result.value
+}
+
+/// Tells the host that the core has no use for its function `id` any more.
+pub(crate) fn release_host_function(id: f64) {
+    if let Some((host, release)) = HOST.get().and_then(|host| Some((host, host.release?))) {
+        unsafe { release(host.ctx, id) };
     }
 }
 
-/// The host returns a UTF-8 string from a callback, inside the call that handed it the `result` slot.
+/// The host returns a value from a function, inside of the `call` that handed it the `result`.
 ///
 /// # Safety
-/// `result` is the untouched slot of the current `call`; `utf8` is a NUL-terminated UTF-8 string or null.
+/// `result` is that of the current `call`; `value` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_return_string(result: *mut c_void, utf8: *const c_char) {
-    if result.is_null() || utf8.is_null() {
+pub unsafe extern "C" fn ech_return_value(result: *mut c_void, value: EchValue) {
+    if result.is_null() {
         return;
     }
-    let slot = unsafe { &mut *result.cast::<Option<String>>() };
-    *slot = unsafe { CStr::from_ptr(utf8) }.to_str().ok().map(String::from);
+    // SAFETY: `call_host` waits for the host, and nothing else has the slot.
+    let slot = unsafe { &mut *result.cast::<ResultSlot>() };
+    slot.value = guarded(Value::Undefined, || unsafe { value.read(slot.owner) }.unwrap_or_default());
+}
+
+/// Calls a function of the core that was an argument of a function of the host, or a member of one. `arguments` is an
+/// array. The result is valid until the next call of this interface on the thread.
+///
+/// It works until the call of the host into the core that led to the function of the host, like `ech_chart_set_option` or
+/// `ech_chart_frame`, has returned. After that it logs a message and the result is `undefined`.
+///
+/// # Safety
+/// `arguments` is readable.
+#[no_mangle]
+pub unsafe extern "C" fn ech_function_call(number: f64, arguments: EchValue) -> EchValue {
+    returned(guarded(Vec::new(), || {
+        let arguments = unsafe { arguments.read(0) }.unwrap_or_default();
+        encode(&call_exported(number, arguments.as_array().unwrap_or_default()))
+    }))
 }
 
 /// The delay of a `schedule_timer` has passed. A cancelled or unknown id does nothing.
@@ -150,15 +174,4 @@ pub unsafe extern "C" fn ech_image_loaded(src: *const c_char) -> bool {
     }
     let Ok(src) = (unsafe { CStr::from_ptr(src) }).to_str() else { return false };
     guarded(false, || zrender::graphic::helper::image::imageLoaded(src))
-}
-
-/// Frees a string returned by this interface, such as by `ech_chart_get_option`.
-///
-/// # Safety
-/// `string` came from this interface and is freed once.
-#[no_mangle]
-pub unsafe extern "C" fn ech_string_free(string: *mut c_char) {
-    if !string.is_null() {
-        drop(unsafe { CString::from_raw(string) });
-    }
 }

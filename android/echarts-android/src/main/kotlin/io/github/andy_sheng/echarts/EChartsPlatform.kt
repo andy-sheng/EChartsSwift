@@ -1,4 +1,4 @@
-// What the core needs from Android: text widths, images, timers, logging, links, option callbacks.
+// What the core needs from Android: text widths, images, timers, logging, links, the functions of options.
 // Everything runs on the thread of the charts, normally the main looper.
 
 package io.github.andy_sheng.echarts
@@ -15,10 +15,6 @@ import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import java.io.File
-
-/** A function inside an option, like a `formatter`. The core calls it with the upstream arguments as
- * JSON values (maps, lists, strings, numbers); what it returns goes back the same way. */
-typealias EChartsFunction = (List<Any?>) -> Any?
 
 /** The [Platform] of Android. [EChartsChart] installs one; give it a [Context] so links open. */
 open class EChartsPlatform(private val context: Context? = null) : Platform {
@@ -63,7 +59,13 @@ open class EChartsPlatform(private val context: Context? = null) : Platform {
         pending.remove(id)?.let(handler::removeCallbacks)
     }
 
-    override fun call(id: Double, argumentsJson: String): String? = CallbackRegistry.invoke(id, argumentsJson)
+    override fun call(id: Double, arguments: ByteArray): ByteArray? {
+        val function = CallbackRegistry.function(id) ?: return null
+        val result = function(ValueReader.decode(arguments) as? List<*> ?: emptyList<Any?>())
+        return if (result == null || result == Unit) null else ValueWriter.encode(result)
+    }
+
+    override fun release(id: Double) = CallbackRegistry.remove(id)
 }
 
 /** `"italic bold 12px sans-serif"` onto a [Paint]: size in the units of the chart, family and style. */
@@ -152,31 +154,5 @@ object EChartsImages {
         }
     } catch (_: Exception) {
         null
-    }
-}
-
-/** The functions inside options, under the ids that went over the border as `{"$callback": id}`. */
-internal object CallbackRegistry {
-
-    private val functions = HashMap<Double, EChartsFunction>()
-    private var nextId = 1.0
-
-    fun register(function: EChartsFunction): Double {
-        val id = nextId
-        nextId += 1
-        functions[id] = function
-        return id
-    }
-
-    /** A chart that is disposed lets go of the functions of its options. */
-    fun remove(ids: List<Double>) {
-        for (id in ids) functions.remove(id)
-    }
-
-    fun invoke(id: Double, argumentsJson: String): String? {
-        val function = functions[id] ?: return null
-        val arguments = OptionJson.decode(argumentsJson) as? List<Any?> ?: emptyList()
-        val result = function(arguments) ?: return null
-        return OptionJson.encodeFragment(result)
     }
 }

@@ -17,6 +17,45 @@
 extern "C" {
 #endif
 
+/* ------------------------------------------------------------------ Values */
+
+/* A value of JavaScript that crosses the border: an option, the arguments of a callback, a result. NULL bytes are
+ * `undefined`, or nothing. The bytes have to live until the call returns; those of a result of this interface live
+ * until the next call of the interface on the thread.
+ *
+ * The host can write JSON text. There a function is {"$callback": id}, and a typed array {"$typed": [1, 2, ...]}, where
+ * null is NaN.
+ *
+ * The core writes a binary form, and the host can too: numbers do not become text, and there are NaN, Infinity,
+ * undefined and functions. It begins with a byte that JSON never begins with. All numbers are little endian and not
+ * aligned; `count` is a uint32_t, and a string is its count of bytes and the UTF-8.
+ *
+ *   0x80                      undefined
+ *   0x81                      null
+ *   0x82                      false
+ *   0x83                      true
+ *   0x84 double               a number
+ *   0x85 string               a string
+ *   0x86 count value...       an array
+ *   0x87 count (string value)...   an object
+ *   0x88 count double...      an array that has only numbers
+ *   0x89 count double...      a typed array
+ *   0x8A double               a function of the core: call it with ech_function_call
+ *   0x8B double               a function of the host, by the id that the host gave it
+ *
+ * The core also writes these. A turn is one call of the host into the core, with all that happens inside of it.
+ *
+ *   0x8C turn number count (string value)...   an object that the host remembers under this number (uint32_t both),
+ *                                              until it sees another turn
+ *   0x8D turn number          the object of 0x8C again
+ *   0x8E turn number          an object that belongs to the host, for `params.context` of a `renderItem`: empty when
+ *                             the host sees the number for the first time in the turn, and the same one afterwards
+ */
+typedef struct ech_value {
+    const uint8_t *bytes;
+    size_t length;
+} ech_value;
+
 /* ------------------------------------------------------------------ The platform of a thread */
 
 /* What the core needs from the system. Every function gets `ctx` back as its first argument and is
@@ -38,16 +77,28 @@ typedef struct ech_platform {
     void (*schedule_timer)(void *ctx, double id, double delay);
     /* Takes back a schedule_timer that has not fired. */
     void (*cancel_timer)(void *ctx, double id);
-    /* Calls the option callback the host keeps under `id`, with the arguments as a JSON array. Put the
-     * JSON result into `result` with ech_return_string, or leave it alone for `undefined`. */
-    void (*call)(void *ctx, double id, const char *arguments_json, void *result);
+    /* Calls the function that the host keeps under `id`, which came with an option or with the result of another
+     * function. `arguments` is an array. Put the result into `result` with ech_return_value, or leave it alone for
+     * `undefined`. The function can call back into this interface, and it can destroy its chart. */
+    void (*call)(void *ctx, double id, ech_value arguments, void *result);
+    /* The core has no use for the function `id` any more: the option was replaced, or the chart destroyed. The host can
+     * forget it. */
+    void (*release)(void *ctx, double id);
 } ech_platform;
 
 /* Installs the platform functions for this thread, copying the struct. NULL restores all defaults. */
 void ech_set_platform(const ech_platform *platform);
 
-/* Returns a UTF-8 string from inside `call`: `result` is the slot that `call` was handed. */
-void ech_return_string(void *result, const char *utf8);
+/* Returns a value from inside `call`: `result` is the slot that `call` was handed. */
+void ech_return_value(void *result, ech_value value);
+
+/* Calls a function of the core that the host found in a value. `arguments` is an array.
+ *
+ * It works until the outermost call of the host into the core, like ech_chart_set_option or ech_chart_frame, returns.
+ * After that it logs a message and returns nothing. A function that was itself an argument, not a member of one, like
+ * the callback of an asynchronous `formatter` of a tooltip, works until the same function of the host is called again,
+ * the option is replaced, or the chart is destroyed. */
+ech_value ech_function_call(double number, ech_value arguments);
 
 /* The delay of a schedule_timer has passed. A cancelled or unknown id does nothing. */
 void ech_timer_fired(double id);
@@ -55,9 +106,6 @@ void ech_timer_fired(double id);
 /* The size of an image that image_size could not give is known now: the charts that show it lay it out
  * and paint it again. Returns whether any chart of this thread was waiting for it. */
 bool ech_image_loaded(const char *src);
-
-/* Frees a string returned by this interface, such as by ech_chart_get_option. */
-void ech_string_free(char *string);
 
 /* ------------------------------------------------------------------ One chart */
 
@@ -76,16 +124,17 @@ typedef struct ech_chart_host {
     void (*wants_frames)(void *ctx, bool wanted);
     /* Shows a CSS cursor name like "pointer" or "default". Only mouse platforms need it. */
     void (*set_cursor)(void *ctx, const char *cursor);
-    /* An event that ech_chart_on subscribed. `params_json` is JSON. */
-    void (*event)(void *ctx, double id, const char *name, const char *params_json);
+    /* An event that ech_chart_on or ech_chart_zr_on subscribed. */
+    void (*event)(void *ctx, double id, const char *name, ech_value params);
 } ech_chart_host;
 
 /* Creates a chart that draws width × height points at `scale` pixels per point. `theme` and `locale`
- * are a registered name, a JSON object, or NULL. The host struct is copied. */
+ * are a registered name, an object, or nothing. The host struct is copied. */
 ech_chart *ech_chart_create(const ech_chart_host *host, double width, double height, double scale,
-                            const char *theme, const char *locale);
+                            ech_value theme, ech_value locale);
 
-/* Destroys the chart. The pointer is gone afterwards. */
+/* Destroys the chart. The pointer is gone afterwards, and the host is not called for it any more. A callback of
+ * the chart can do this too. */
 void ech_chart_destroy(ech_chart *chart);
 
 enum {
@@ -94,31 +143,34 @@ enum {
     ECH_SILENT = 4,
 };
 
-/* Sets the option from JSON. `replace_merge` names main types separated by commas, like "series,xAxis",
- * or is NULL. A function inside the option is sent as {"$callback": id}; the core calls it back through
- * `call` of the platform. A typed array is sent as {"$typed": [1, 2, ...]}, where null is NaN. */
-void ech_chart_set_option(ech_chart *chart, const char *option_json, uint32_t flags,
-                          const char *replace_merge);
+/* Sets the option. `replace_merge` names main types separated by commas, like "series,xAxis", or is NULL. */
+void ech_chart_set_option(ech_chart *chart, ech_value option, uint32_t flags, const char *replace_merge);
 
 /* appendData: more data for a series, while the chart shows or still paints the data before. Only the new
  * data is painted, which ECharts supports for the series with progressive rendering; the extents of the axes
- * stay as they are until the next update. `data_json` is a list of items, or an object of columns for a
- * dataset of columns. */
-void ech_chart_append_data(ech_chart *chart, uint32_t series_index, const char *data_json);
+ * stay as they are until the next update. `data` is a list of items, or an object of columns for a dataset of
+ * columns. */
+void ech_chart_append_data(ech_chart *chart, uint32_t series_index, ech_value data);
 
-/* appendData with a typed array, without JSON: the values of the first item, then the ones of the second and
- * so on, or the flat coordinates of a `lines` series. The data of the series has to be a typed array as well,
- * {"$typed": []} in the option for an empty one, with the `dimensions` of the items next to it. The numbers
- * are copied. */
+/* appendData with a typed array: the values of the first item, then the ones of the second and so on, or the
+ * flat coordinates of a `lines` series. The data of the series has to be a typed array as well, which can be
+ * empty, with the `dimensions` of the items next to it. The numbers are copied. */
 void ech_chart_append_numbers(ech_chart *chart, uint32_t series_index, const double *numbers, size_t count);
 
-/* The present option as JSON; free it with ech_string_free. A function inside the option, such as a
- * revived $callback, is written as null. */
-char *ech_chart_get_option(ech_chart *chart);
+/* The present option, which can be set again: a function in it is the one that the host has given. */
+ech_value ech_chart_get_option(ech_chart *chart);
 
-/* The description of the chart that the component `aria` of the option has made for accessibility, or
- * NULL without one; free it with ech_string_free. */
-char *ech_chart_get_aria_label(ech_chart *chart);
+/* The description of the chart that the component `aria` of the option has made for accessibility, a string, or
+ * nothing without one. */
+ech_value ech_chart_get_aria_label(ech_chart *chart);
+
+/* Removes all components and series. */
+void ech_chart_clear(ech_chart *chart);
+
+/* The size of the chart in points, and the pixels per point. */
+double ech_chart_get_width(ech_chart *chart);
+double ech_chart_get_height(ech_chart *chart);
+double ech_chart_get_device_pixel_ratio(ech_chart *chart);
 
 /* Resizes to width × height points at `scale` pixels per point. */
 void ech_chart_resize(ech_chart *chart, double width, double height, double scale);
@@ -132,15 +184,25 @@ void ech_chart_frame(ech_chart *chart);
 void ech_chart_set_visible(ech_chart *chart, bool visible);
 
 /* Dispatches an action like {"type": "highlight", "seriesIndex": 0}. */
-void ech_chart_dispatch_action(ech_chart *chart, const char *payload_json, bool silent, bool flush);
+void ech_chart_dispatch_action(ech_chart *chart, ech_value payload, bool silent, bool flush);
 
-/* Subscribes the event `name`, such as "click". `query_json` narrows it as upstream does — a string
- * like "\"series.line\"" or an object like {"seriesIndex": 1} — or is NULL. The host hears it through
- * `event` of ech_chart_host, with the `id` it chose here. */
-void ech_chart_on(ech_chart *chart, const char *name, const char *query_json, double id);
+/* Subscribes the event `name`, such as "click". `query` narrows it as upstream does — a string like
+ * "series.line" or an object like {"seriesIndex": 1} — or is nothing. The host hears it through `event` of
+ * ech_chart_host, with the `id` it chose here. The params of a mouse event have an `event` like those of
+ * ech_chart_zr_on. */
+void ech_chart_on(ech_chart *chart, const char *name, ech_value query, double id);
 
 /* Unsubscribes. `name` NULL means every event; `id` below zero means every handler of the name. */
 void ech_chart_off(ech_chart *chart, const char *name, double id);
+
+/* getZr().on(name): the events of the whole canvas, also where there is no element: "click", "dblclick",
+ * "mousedown", "mousemove", "mouseup", "mousewheel", "globalout", "contextmenu", "pinch", "rendered" and so on.
+ * They come through `event` of ech_chart_host as well. An event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
+ * function `stop`, and `target` and `topTarget` if there is an element at the point. */
+void ech_chart_zr_on(ech_chart *chart, const char *name, double id);
+
+/* Unsubscribes from the canvas, as ech_chart_off does. */
+void ech_chart_zr_off(ech_chart *chart, const char *name, double id);
 
 /* ------------------------------------------------------------------ Input
  * Coordinates are in the points of the chart, y down. which: 0 none, 1 left, 2 middle, 3 right.
@@ -184,26 +246,34 @@ bool ech_chart_touch(ech_chart *chart, uint32_t phase, const double *touches, si
 
 /* ------------------------------------------------------------------ Coordinates */
 
-/* convertToPixel: from the coordinates of the finder, like {"seriesIndex": 0}, to points. `value_json`
- * is the value as JSON; the result is JSON. Free it with ech_string_free. */
-char *ech_chart_convert_to_pixel(ech_chart *chart, const char *finder_json, const char *value_json);
+/* convertToPixel: from the coordinates of the finder, like {"seriesIndex": 0}, to points. `opt` is what the
+ * coordinate system takes, or nothing. */
+ech_value ech_chart_convert_to_pixel(ech_chart *chart, ech_value finder, ech_value value, ech_value opt);
 
-/* convertFromPixel: from points back into the coordinates of the finder. Free with ech_string_free. */
-char *ech_chart_convert_from_pixel(ech_chart *chart, const char *finder_json, const char *value_json);
+/* convertToLayout: from the coordinates of the finder to where a component or a series is laid out, like
+ * {"rect": …, "contentRect": …} of a cell of a calendar or a matrix. */
+ech_value ech_chart_convert_to_layout(ech_chart *chart, ech_value finder, ech_value value, ech_value opt);
+
+/* convertFromPixel: from points back into the coordinates of the finder. */
+ech_value ech_chart_convert_from_pixel(ech_chart *chart, ech_value finder, ech_value value, ech_value opt);
+
+/* getVisual: the "color", "symbol", "symbolSize" and so on of a series, or of an item if the finder has a
+ * `dataIndex`. */
+ech_value ech_chart_get_visual(ech_chart *chart, ech_value finder, const char *visual_type);
 
 /* Whether the point lies inside what the finder names, like {"gridIndex": 0}. */
-bool ech_chart_contain_pixel(ech_chart *chart, const char *finder_json, double x, double y);
+bool ech_chart_contain_pixel(ech_chart *chart, ech_value finder, double x, double y);
 
 /* ------------------------------------------------------------------ Loading, theme, group */
 
-/* Shows the loading animation. cfg_json like {"text": "loading"}, or NULL for the default. */
-void ech_chart_show_loading(ech_chart *chart, const char *cfg_json);
+/* Shows the loading animation. `cfg` like {"text": "loading"}, or nothing for the default. */
+void ech_chart_show_loading(ech_chart *chart, ech_value cfg);
 
 /* Hides the loading animation. */
 void ech_chart_hide_loading(ech_chart *chart);
 
-/* Changes the theme: a registered name or a JSON object. */
-void ech_chart_set_theme(ech_chart *chart, const char *theme);
+/* Changes the theme: a registered name or an object. */
+void ech_chart_set_theme(ech_chart *chart, ech_value theme);
 
 /* Puts the chart into a group for ech_connect. NULL leaves the group. */
 void ech_chart_set_group(ech_chart *chart, const char *group);
@@ -215,26 +285,26 @@ void ech_connect(const char *group);
 void ech_disconnect(const char *group);
 
 /* Registers a theme for this thread, to be named at ech_chart_create or ech_chart_set_theme. */
-void ech_register_theme(const char *name, const char *theme_json);
+void ech_register_theme(const char *name, ech_value theme);
 
 /* Registers the texts of a language for this thread, to be named at ech_chart_create, where the name is not
  * case-sensitive. EN and ZH are always there. The object is the one of a file in `src/i18n` of ECharts, like
  * {"time": {"month": [...], ...}, "legend": ..., "toolbox": ..., "series": ..., "aria": ...}; what it leaves
  * out is English. */
-void ech_register_locale(const char *name, const char *locale_json);
+void ech_register_locale(const char *name, ech_value locale);
 
-/* Registers a transform for the datasets of this thread, whose name has a namespace like
- * "ecStat:regression". The core calls it through `call` of the platform with the `id`. The arguments are
- * [{"upstreamList": [source, ...], "config": ...}], and the result is {"data": rows, "dimensions": [...]}
- * or a list of them. A source is {"sourceFormat": "arrayRows" or "objectRows", "startIndex": n,
- * "data": rows, "dimensions": [{"index", "name", "displayName"}, ...]}, where the first `startIndex` rows
- * are the header. */
+/* Registers a transform for the datasets of this thread, whose name has a namespace like "ecStat:regression".
+ * The core calls it through `call` of the platform with the `id`. The argument is {"upstream": source,
+ * "upstreamList": [source, ...], "config": ...}, and the result is {"data": rows, "dimensions": [...]} or a list of
+ * them. A source has `sourceFormat`, "arrayRows" or "objectRows", and the functions `cloneRawData()`, `count()`,
+ * `getRawDataItem(index)`, `retrieveValue(index, dimensionIndex)`, `getDimensionInfo(dimension)`,
+ * `cloneAllDimensionInfo()` and so on. */
 void ech_register_transform(const char *type, double id);
 
-/* Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map_json` is a
- * GeoJSON, {"geoJSON": …, "specialAreas": …}, or {"svg": "<svg …"} for a map whose regions are the elements
- * of an SVG with a `name`. A map with the same name is replaced for the charts that get an option after it. */
-void ech_register_map(const char *name, const char *map_json);
+/* Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map` is a GeoJSON,
+ * {"geoJSON": …, "specialAreas": …}, or {"svg": "<svg …"} for a map whose regions are the elements of an SVG
+ * with a `name`. A map with the same name is replaced for the charts that get an option after it. */
+void ech_register_map(const char *name, ech_value map);
 
 #ifdef __cplusplus
 }

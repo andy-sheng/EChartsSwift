@@ -11,20 +11,25 @@
 pub mod host;
 
 mod chart;
-mod json;
+mod functions;
 mod platform;
+mod value;
 
 #[cfg(target_os = "android")]
 mod jni;
 
 pub use chart::*;
 pub use platform::*;
+pub use value::EchValue;
 
-use std::ffi::{c_char, CString};
+use std::ffi::CString;
 
-/// Runs `f`, catching a panic: the panic hook has logged it, the caller gets `default`.
+/// Runs `f` for a call of the host, catching a panic: the panic hook has logged it, the caller gets `default`.
 pub(crate) fn guarded<T>(default: T, f: impl FnOnce() -> T) -> T {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default)
+    functions::enter();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(default);
+    let _ = std::panic::catch_unwind(functions::leave);
+    result
 }
 
 /// Routes panics into `log` of the platform instead of stderr, which nobody sees on a phone.
@@ -43,9 +48,4 @@ pub(crate) fn c_str(text: &str) -> CString {
         let end = error.nul_position();
         CString::new(&error.into_vec()[..end]).unwrap_or_default()
     })
-}
-
-/// A malloc'd string the host frees with `ech_string_free`.
-pub(crate) fn to_c_string(text: String) -> *mut c_char {
-    c_str(&text).into_raw()
 }

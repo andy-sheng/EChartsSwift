@@ -7,15 +7,21 @@ exports:
     symbols:
       - _ech_chart_append_data
       - _ech_chart_append_numbers
+      - _ech_chart_clear
       - _ech_chart_contain_pixel
       - _ech_chart_convert_from_pixel
+      - _ech_chart_convert_to_layout
       - _ech_chart_convert_to_pixel
       - _ech_chart_create
       - _ech_chart_destroy
       - _ech_chart_dispatch_action
       - _ech_chart_frame
       - _ech_chart_get_aria_label
+      - _ech_chart_get_device_pixel_ratio
+      - _ech_chart_get_height
       - _ech_chart_get_option
+      - _ech_chart_get_visual
+      - _ech_chart_get_width
       - _ech_chart_hide_loading
       - _ech_chart_mouse_down
       - _ech_chart_mouse_exit
@@ -33,15 +39,17 @@ exports:
       - _ech_chart_show_loading
       - _ech_chart_touch
       - _ech_chart_wheel
+      - _ech_chart_zr_off
+      - _ech_chart_zr_on
       - _ech_connect
       - _ech_disconnect
+      - _ech_function_call
       - _ech_image_loaded
       - _ech_register_locale
       - _ech_register_map
       - _ech_register_theme
       - _ech_register_transform
-      - _ech_return_string
+      - _ech_return_value
       - _ech_set_platform
-      - _ech_string_free
       - _ech_timer_fired
 ...

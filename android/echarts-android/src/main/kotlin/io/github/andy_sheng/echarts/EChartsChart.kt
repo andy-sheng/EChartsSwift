@@ -1,4 +1,4 @@
-// One chart over the border: options go in as maps or JSON, frames come back as a bitmap. All calls on
+// One chart over the border: options go in as maps or JSON text, frames come back as a bitmap. All calls on
 // one thread, normally the main one. [EChartsView] wraps this for layouts; use the chart directly for
 // off-screen rendering or a custom view.
 
@@ -25,9 +25,10 @@ class EChartsChart(
     height: Double,
     /** Pixels per chart unit; a view passes the display density so units are dp. */
     scale: Double = 1.0,
-    theme: String? = null,
-    /** `"EN"`, `"ZH"` or a name of [registerLocale], or a JSON object with the texts that differ from the English ones. */
-    locale: String? = null,
+    /** A registered name or a map */
+    theme: Any? = null,
+    /** `"EN"`, `"ZH"` or a name of [registerLocale], or a map with the texts that differ from the English ones */
+    locale: Any? = null,
 ) {
     /** A new frame is drawn into [bitmap]. The same bitmap is reused between frames. */
     var onBitmap: ((Bitmap) -> Unit)? = null
@@ -54,9 +55,11 @@ class EChartsChart(
         }
 
     private var handle = 0L
-    private val callbackIds = ArrayList<Double>()
-    private val listeners = HashMap<Double, (Map<String, Any?>) -> Unit>()
-    private var nextListenerId = 1.0
+
+    private class Listener(val name: String, val ofZRender: Boolean, val handler: (Map<String, Any?>) -> Unit)
+
+    private val listeners = HashMap<Double, Listener>()
+    private var lastListenerId = 0.0
 
     private val host = object : ChartHost {
         override fun present(frame: ByteBuffer) {
@@ -77,16 +80,17 @@ class EChartsChart(
             onCursor?.invoke(cursor)
         }
 
-        override fun onEvent(id: Double, name: String, paramsJson: String) {
-            val params = OptionJson.decode(paramsJson)
+        override fun onEvent(id: Double, name: String, params: ByteArray) {
             @Suppress("UNCHECKED_CAST")
-            listeners[id]?.invoke(params as? Map<String, Any?> ?: emptyMap())
+            listeners[id]?.handler?.invoke(ValueReader.decode(params) as? Map<String, Any?> ?: emptyMap())
         }
     }
 
     init {
         installPlatform(context)
-        handle = Native.create(host, width, height, scale, theme, locale)
+        handle = Native.create(
+            host, width, height, scale, ValueWriter.encodeOrNull(theme), ValueWriter.encodeOrNull(locale)
+        )
     }
 
     val isDisposed: Boolean get() = handle == 0L
@@ -96,9 +100,8 @@ class EChartsChart(
         val chart = handle
         if (chart == 0L) return
         handle = 0
+        // (The core releases the functions of its options.)
         Native.destroy(chart)
-        CallbackRegistry.remove(callbackIds)
-        callbackIds.clear()
         listeners.clear()
         wantsFrames = false
     }
@@ -120,10 +123,8 @@ class EChartsChart(
         silent: Boolean = false,
         replaceMerge: List<String>? = null,
     ) {
-        val registered = ArrayList<Double>()
-        val json = OptionJson.encode(option, registered)
-        callbackIds.addAll(registered)
-        setOptionJson(json, notMerge, lazyUpdate, silent, replaceMerge)
+        if (isDisposed) return
+        set(ValueWriter.encode(option), notMerge, lazyUpdate, silent, replaceMerge)
     }
 
     /** The option as a JSON text, for options that already are one. */
@@ -133,12 +134,16 @@ class EChartsChart(
         lazyUpdate: Boolean = false,
         silent: Boolean = false,
         replaceMerge: List<String>? = null,
+    ) = set(json.toByteArray(), notMerge, lazyUpdate, silent, replaceMerge)
+
+    private fun set(
+        option: ByteArray, notMerge: Boolean, lazyUpdate: Boolean, silent: Boolean, replaceMerge: List<String>?,
     ) {
         var flags = 0
         if (notMerge) flags = flags or Native.NOT_MERGE
         if (lazyUpdate) flags = flags or Native.LAZY_UPDATE
         if (silent) flags = flags or Native.SILENT
-        withChart { Native.setOption(it, json, flags, replaceMerge?.joinToString(",")) }
+        withChart { Native.setOption(it, option, flags, replaceMerge?.joinToString(",")) }
     }
 
     /**
@@ -147,33 +152,42 @@ class EChartsChart(
      * until the next update. [data] is a list of items, or a map of columns for a dataset of columns.
      */
     fun appendData(seriesIndex: Int, data: Any) {
-        val registered = ArrayList<Double>()
-        val json = OptionJson.encode(data, registered)
-        callbackIds.addAll(registered)
-        withChart { Native.appendData(it, seriesIndex, json) }
+        withChart { Native.appendData(it, seriesIndex, ValueWriter.encode(data)) }
     }
 
     /**
-     * The same for a typed array, without JSON: the values of the first item, then the ones of the second and so on,
-     * or the flat coordinates of a `lines` series. The data of the series in the option has to be an
-     * [EChartsTypedArray] as well, which can be empty, with the `dimensions` of the items next to it.
+     * The same for a typed array: the values of the first item, then the ones of the second and so on, or the flat
+     * coordinates of a `lines` series. The data of the series in the option has to be an [EChartsTypedArray] as well,
+     * which can be empty, with the `dimensions` of the items next to it.
      */
     fun appendData(seriesIndex: Int, numbers: DoubleArray) {
         withChart { Native.appendNumbers(it, seriesIndex, numbers) }
     }
 
-    /** The current option. Functions that went in come back as null. */
+    /** The present option, which can be set again. A function in it is the one of the app. */
+    @Suppress("UNCHECKED_CAST")
     val option: Map<String, Any?>?
-        get() = withChart(null) { chart ->
-            @Suppress("UNCHECKED_CAST")
-            Native.getOption(chart)?.let { OptionJson.decode(it) as? Map<String, Any?> }
-        }
+        get() = withChart(null) { ValueReader.decode(Native.getOption(it)) as? Map<String, Any?> }
+
+    /** Removes all components and series. */
+    fun clear() {
+        withChart { Native.clear(it) }
+    }
 
     /** The description of the chart for accessibility that the component `aria` of the option has made. */
     val ariaLabel: String?
-        get() = withChart(null) { Native.getAriaLabel(it) }
+        get() = withChart(null) { ValueReader.decode(Native.getAriaLabel(it)) as? String }
 
     // ------------------------------------------------------------------ Life
+
+    /** The width of the chart in its units */
+    val width: Double get() = withChart(0.0) { Native.getWidth(it) }
+
+    /** The height of the chart in its units */
+    val height: Double get() = withChart(0.0) { Native.getHeight(it) }
+
+    /** The pixels per unit */
+    val devicePixelRatio: Double get() = withChart(0.0) { Native.getDevicePixelRatio(it) }
 
     fun resize(width: Double, height: Double, scale: Double) {
         withChart { Native.resize(it, width, height, scale) }
@@ -190,26 +204,59 @@ class EChartsChart(
     }
 
     fun dispatchAction(action: Map<String, Any?>, silent: Boolean = false, flush: Boolean = false) {
-        withChart { Native.dispatchAction(it, OptionJson.encode(action, ArrayList()), silent, flush) }
+        withChart { Native.dispatchAction(it, ValueWriter.encode(action), silent, flush) }
     }
 
     // ------------------------------------------------------------------ Events
 
-    /** Subscribes [handler] to the ECharts event [name]; [query] narrows it like upstream. The result
-     * identifies the subscription for [off]. */
+    /** Subscribes [handler] to the ECharts event [name], like `"click"`; [query] narrows it like upstream. The result
+     * identifies the subscription for [off]. The params of a mouse event have an `event` like those of [zr]. */
     fun on(name: String, query: Any? = null, handler: (Map<String, Any?>) -> Unit): Double {
-        val id = nextListenerId
-        nextListenerId += 1
-        listeners[id] = handler
-        withChart { Native.on(it, name, query?.let(OptionJson::encodeFragment), id) }
+        val id = listen(name, false, handler)
+        withChart { Native.on(it, name, ValueWriter.encodeOrNull(query), id) }
         return id
     }
 
     /** Takes a subscription off: one by its [id], every handler of [name], or everything. */
     fun off(name: String? = null, id: Double = -1.0) {
-        if (id >= 0) listeners.remove(id) else if (name == null) listeners.clear()
         withChart { Native.off(it, name, id) }
+        forget(name, id, false)
     }
+
+    private fun listen(name: String, ofZRender: Boolean, handler: (Map<String, Any?>) -> Unit): Double {
+        lastListenerId += 1
+        listeners[lastListenerId] = Listener(name, ofZRender, handler)
+        return lastListenerId
+    }
+
+    private fun forget(name: String?, id: Double, ofZRender: Boolean) {
+        listeners.entries.removeAll { (key, listener) ->
+            listener.ofZRender == ofZRender && (name == null || listener.name == name) && (id < 0 || key == id)
+        }
+    }
+
+    /** The events of the whole canvas, also where there is no element of a chart, like `getZr()` of ECharts. */
+    inner class ZRenderEvents internal constructor() {
+
+        /**
+         * Subscribes `"click"`, `"dblclick"`, `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`,
+         * `"contextmenu"`, `"rendered"` and so on. The event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
+         * function `stop`, and `target` and `topTarget` if there is an element at the point.
+         */
+        fun on(name: String, handler: (Map<String, Any?>) -> Unit): Double {
+            val id = listen(name, true, handler)
+            withChart { Native.zrOn(it, name, id) }
+            return id
+        }
+
+        /** Takes a subscription off: one by its [id], every handler of [name], or everything. */
+        fun off(name: String? = null, id: Double = -1.0) {
+            withChart { Native.zrOff(it, name, id) }
+            forget(name, id, true)
+        }
+    }
+
+    val zr = ZRenderEvents()
 
     // ------------------------------------------------------------------ Input
     // Coordinates in chart units (dp), y down. which: 0 none, 1 left, 2 middle, 3 right.
@@ -252,31 +299,50 @@ class EChartsChart(
 
     // ------------------------------------------------------------------ Coordinates
 
-    fun convertToPixel(finder: Map<String, Any?>, value: Any?): Any? = convert(finder, value, Native::convertToPixel)
+    /** From the coordinates of [finder], like `mapOf("seriesIndex" to 0)`, to points in the chart. [opt] is what the
+     * coordinate system takes. */
+    fun convertToPixel(finder: Any, value: Any?, opt: Any? = null): Any? =
+        convert(finder, value, opt, Native::convertToPixel)
 
-    fun convertFromPixel(finder: Map<String, Any?>, value: Any?): Any? = convert(finder, value, Native::convertFromPixel)
+    /** From the coordinates of [finder] to where a component or a series is laid out, like the `rect` and the
+     * `contentRect` of a cell of a calendar or a matrix. */
+    fun convertToLayout(finder: Any, value: Any?, opt: Any? = null): Any? =
+        convert(finder, value, opt, Native::convertToLayout)
 
-    private fun convert(finder: Map<String, Any?>, value: Any?, which: (Long, String, String) -> String?): Any? =
-        withChart(null) { chart ->
-            which(chart, OptionJson.encodeFragment(finder), OptionJson.encodeFragment(value))
-                ?.let(OptionJson::decode)
-        }
+    /** From points back into the coordinates of [finder] */
+    fun convertFromPixel(finder: Any, value: Any?, opt: Any? = null): Any? =
+        convert(finder, value, opt, Native::convertFromPixel)
 
-    fun containPixel(finder: Map<String, Any?>, x: Double, y: Double): Boolean =
-        withChart(false) { Native.containPixel(it, OptionJson.encodeFragment(finder), x, y) }
+    private fun convert(
+        finder: Any, value: Any?, opt: Any?, which: (Long, ByteArray, ByteArray, ByteArray?) -> ByteArray?,
+    ): Any? = withChart(null) { chart ->
+        val converted = which(
+            chart, ValueWriter.encode(finder), ValueWriter.encode(value), ValueWriter.encodeOrNull(opt)
+        )
+        ValueReader.decode(converted)
+    }
+
+    /** Whether the point lies inside what [finder] names, like `mapOf("gridIndex" to 0)` */
+    fun containPixel(finder: Any, x: Double, y: Double): Boolean =
+        withChart(false) { Native.containPixel(it, ValueWriter.encode(finder), x, y) }
+
+    /** The `"color"`, `"symbol"` or `"symbolSize"` of a series, or of an item if [finder] has a `dataIndex` */
+    fun getVisual(finder: Any, visualType: String): Any? =
+        withChart(null) { ValueReader.decode(Native.getVisual(it, ValueWriter.encode(finder), visualType)) }
 
     // ------------------------------------------------------------------ Looks
 
     fun showLoading(cfg: Map<String, Any?>? = null) {
-        withChart { Native.showLoading(it, cfg?.let { c -> OptionJson.encodeFragment(c) }) }
+        withChart { Native.showLoading(it, ValueWriter.encodeOrNull(cfg)) }
     }
 
     fun hideLoading() {
         withChart { Native.hideLoading(it) }
     }
 
-    fun setTheme(theme: String?) {
-        withChart { Native.setTheme(it, theme) }
+    /** A registered name or a map */
+    fun setTheme(theme: Any?) {
+        withChart { Native.setTheme(it, ValueWriter.encodeOrNull(theme)) }
     }
 
     // ------------------------------------------------------------------ Frames
@@ -316,7 +382,7 @@ class EChartsChart(
         fun disconnect(group: String) = Native.disconnect(group)
 
         fun registerTheme(name: String, theme: Map<String, Any?>) =
-            Native.registerTheme(name, OptionJson.encode(theme, ArrayList()))
+            Native.registerTheme(name, ValueWriter.encode(theme))
 
         /**
          * Registers the texts of a language, to be named as `locale` at creation, where the name is not case-sensitive.
@@ -324,12 +390,15 @@ class EChartsChart(
          * `{time: {month: […], …}, legend, toolbox, series, aria}`; what it leaves out is English.
          */
         fun registerLocale(name: String, locale: Map<String, Any?>) =
-            Native.registerLocale(name, OptionJson.encode(locale, ArrayList()))
+            Native.registerLocale(name, ValueWriter.encode(locale))
 
         /**
          * Registers a transform for datasets, whose name has a namespace like `"ecStat:regression"`. It gets
-         * `{upstreamList: [source, …], config}` and returns `{data, dimensions}` or a list of them. A source is
-         * `{sourceFormat, startIndex, data, dimensions}`, where the first `startIndex` rows of `data` are the header.
+         * `{upstream: source, upstreamList: [source, …], config}` and returns `{data, dimensions}` or a list of them.
+         *
+         * A source has `sourceFormat`, `"arrayRows"` or `"objectRows"`, and functions: `source.call("cloneRawData")`,
+         * `source.call("count")`, `source.call("retrieveValue", index, dimensionIndex)`,
+         * `source.call("getDimensionInfo", name)`, `source.call("cloneAllDimensionInfo")` and so on.
          */
         fun registerTransform(type: String, transform: (Map<String, Any?>) -> Any?) {
             // It stays as long as the core knows the transform.
@@ -344,6 +413,9 @@ class EChartsChart(
          * Registers a map, to be named as `map` of a `geo` or of a map series before the option is set. [mapJson] is the
          * text of a GeoJSON, or `{"svg": "<svg …"}` for a map whose regions are the elements of an SVG with a `name`.
          */
-        fun registerMap(name: String, mapJson: String) = Native.registerMap(name, mapJson)
+        fun registerMap(name: String, mapJson: String) = Native.registerMap(name, mapJson.toByteArray())
+
+        /** The same with a GeoJSON or `mapOf("svg" to "<svg …")` as a map */
+        fun registerMap(name: String, map: Map<String, Any?>) = Native.registerMap(name, ValueWriter.encode(map))
     }
 }

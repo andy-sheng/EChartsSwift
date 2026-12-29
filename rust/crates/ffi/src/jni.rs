@@ -1,45 +1,67 @@
 //! The JNI face of the C interface, for Android. Hand-written, not a translation.
 //!
 //! The Kotlin side is `io.github.andy_sheng.echarts.Native`: one `external fun` per `ech_*` function, a
-//! `Platform` interface for `ech_platform` and a `ChartHost` interface for `ech_chart_host`. A frame
-//! goes over as one direct `ByteBuffer` around the words of the core — no copy; it is valid only during
-//! `present`. Everything stays on the thread that created the chart, normally the main looper.
+//! `Platform` interface for `ech_platform` and a `ChartHost` interface for `ech_chart_host`. A value is a
+//! `ByteArray`, null for nothing. A frame goes over as one direct `ByteBuffer` around the words of the core — no
+//! copy; it is valid only during `present`. Everything stays on the thread that created the chart, normally the main
+//! looper.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 
-use jni::objects::{GlobalRef, JClass, JDoubleArray, JObject, JString, JValue};
-use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
+use jni::objects::{GlobalRef, JByteArray, JClass, JDoubleArray, JMethodID, JObject, JString, JValue};
+use jni::signature::ReturnType;
+use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 
-use crate::chart::{
-    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_from_pixel, ech_chart_convert_to_pixel, ech_chart_create,
-    ech_chart_destroy, ech_chart_dispatch_action, ech_chart_frame, ech_chart_get_aria_label,
-    ech_chart_get_option, ech_chart_hide_loading,
-    ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off,
-    ech_chart_on, ech_chart_pinch, ech_chart_resize, ech_chart_set_group, ech_chart_set_host_recognizes_pinches,
-    ech_chart_set_option, ech_chart_set_theme, ech_chart_set_visible, ech_chart_show_loading, ech_chart_touch,
-    ech_chart_wheel, ech_connect, ech_disconnect, ech_register_locale, ech_register_map, ech_register_theme,
-    ech_register_transform, EchChart, EchChartHost,
-};
-use crate::platform::{ech_image_loaded, ech_return_string, ech_set_platform, ech_timer_fired, EchPlatform};
+use crate::chart::*;
+use crate::platform::{ech_function_call, ech_image_loaded, ech_return_value, ech_set_platform, ech_timer_fired, EchPlatform};
+use crate::value::EchValue;
 use crate::{c_str, guarded};
 
 /// The `ctx` behind the C function pointers: one Java object and the VM to reach it.
 struct JavaHost {
     vm: JavaVM,
     obj: GlobalRef,
+    /// The methods that were called, by name. Looking one up takes longer than calling it.
+    methods: RefCell<HashMap<&'static str, JMethodID>>,
+}
+
+impl JavaHost {
+    /// Calls a method that returns an object or nothing.
+    fn call<'a>(
+        &self, env: &mut JNIEnv<'a>, name: &'static str, signature: &'static str, arguments: &[JValue],
+    ) -> jni::errors::Result<JObject<'a>> {
+        let known = self.methods.borrow().get(name).copied();
+        let method = match known {
+            Some(method) => method,
+            None => {
+                let class = env.get_object_class(self.obj.as_obj())?;
+                let method = env.get_method_id(class, name, signature)?;
+                self.methods.borrow_mut().insert(name, method);
+                method
+            }
+        };
+        let is_void = signature.ends_with('V');
+        let returns = if is_void { ReturnType::Primitive(jni::signature::Primitive::Void) } else { ReturnType::Object };
+        let arguments: Vec<_> = arguments.iter().map(JValue::as_jni).collect();
+        // SAFETY: the method is one of the class of the object, and the signature is that of the arguments.
+        let result = unsafe { env.call_method_unchecked(self.obj.as_obj(), method, returns, &arguments) }?;
+        if is_void { Ok(JObject::null()) } else { result.l() }
+    }
 }
 
 /// Runs `f` with the env of the current thread and the object, in its own local frame so that the
 /// references of a trampoline that is called thousands of times inside one native call do not pile up.
 /// A Java exception is logged and swallowed: a callback must not break the core mid-update.
 fn with_env<T>(
-    ctx: *mut c_void, default: T, f: impl for<'a> FnOnce(&mut JNIEnv<'a>, &JObject<'a>) -> jni::errors::Result<T>,
+    ctx: *mut c_void, default: T, f: impl for<'a> FnOnce(&mut JNIEnv<'a>, &JavaHost) -> jni::errors::Result<T>,
 ) -> T {
     // SAFETY: `ctx` is the `JavaHost` this module leaked for the struct that carries the trampoline.
     let host = unsafe { &*ctx.cast::<JavaHost>() };
     let Ok(mut env) = host.vm.get_env() else { return default };
-    let result = env.with_local_frame(16, |env| f(env, host.obj.as_obj()));
+    let result = env.with_local_frame(16, |env| f(env, host));
     match result {
         Ok(value) => value,
         Err(_) => {
@@ -74,28 +96,36 @@ fn ptr_of(text: &Option<CString>) -> *const c_char {
     text.as_ref().map_or(std::ptr::null(), |text| text.as_ptr())
 }
 
-/// A Java string of a malloc'd result of the C interface, which is freed here.
-fn return_string(env: &mut JNIEnv, text: *mut c_char) -> jstring {
-    if text.is_null() {
-        return std::ptr::null_mut();
+/// The bytes of a value of the host, to pass on as `EchValue::of`. Empty, which is nothing, for null.
+fn bytes_of(env: &JNIEnv, value: &JByteArray) -> Vec<u8> {
+    if value.is_null() {
+        return Vec::new();
     }
-    let result = env.new_string(unsafe { CStr::from_ptr(text) }.to_string_lossy()).map_or(
-        std::ptr::null_mut(),
-        |string| string.into_raw(),
-    );
-    unsafe { crate::ech_string_free(text) };
-    result
+    env.convert_byte_array(value).unwrap_or_default()
+}
+
+/// The bytes of a value of the core, null for nothing
+fn java_value<'a>(env: &JNIEnv<'a>, value: EchValue) -> jni::errors::Result<JByteArray<'a>> {
+    if value.bytes.is_null() {
+        return Ok(JObject::null().into());
+    }
+    // SAFETY: the bytes live until the next call of the interface.
+    env.byte_array_from_slice(unsafe { std::slice::from_raw_parts(value.bytes, value.length) })
+}
+
+fn return_value(env: &JNIEnv, value: EchValue) -> jbyteArray {
+    java_value(env, value).map_or(std::ptr::null_mut(), JByteArray::into_raw)
 }
 
 // ------------------------------------------------------------------ Platform trampolines
 
 unsafe extern "C" fn measure_text(ctx: *mut c_void, text: *const u16, length: isize, font: *const c_char) -> f64 {
     let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length as usize) });
-    with_env(ctx, 0.0, |env, obj| {
+    with_env(ctx, 0.0, |env, host| {
         let text = java_string(env, &text)?;
         let font = unsafe { java_c_string(env, font) }?;
         env.call_method(
-            obj,
+            host.obj.as_obj(),
             "measureText",
             "(Ljava/lang/String;Ljava/lang/String;)D",
             &[JValue::Object(&text), JValue::Object(&font)],
@@ -105,10 +135,9 @@ unsafe extern "C" fn measure_text(ctx: *mut c_void, text: *const u16, length: is
 }
 
 unsafe extern "C" fn image_size(ctx: *mut c_void, src: *const c_char, size: *mut f64) -> bool {
-    with_env(ctx, false, |env, obj| {
+    with_env(ctx, false, |env, host| {
         let src = unsafe { java_c_string(env, src) }?;
-        let result =
-            env.call_method(obj, "imageSize", "(Ljava/lang/String;)[D", &[JValue::Object(&src)])?.l()?;
+        let result = host.call(env, "imageSize", "(Ljava/lang/String;)[D", &[JValue::Object(&src)])?;
         if result.is_null() {
             return Ok(false);
         }
@@ -121,94 +150,76 @@ unsafe extern "C" fn image_size(ctx: *mut c_void, src: *const c_char, size: *mut
 }
 
 unsafe extern "C" fn log_message(ctx: *mut c_void, message: *const c_char) {
-    with_env(ctx, (), |env, obj| {
+    with_env(ctx, (), |env, host| {
         let message = unsafe { java_c_string(env, message) }?;
-        env.call_method(obj, "log", "(Ljava/lang/String;)V", &[JValue::Object(&message)])?.v()
+        host.call(env, "log", "(Ljava/lang/String;)V", &[JValue::Object(&message)]).map(drop)
     })
 }
 
 unsafe extern "C" fn open_link(ctx: *mut c_void, link: *const c_char, target: *const c_char) {
-    with_env(ctx, (), |env, obj| {
+    with_env(ctx, (), |env, host| {
         let link = unsafe { java_c_string(env, link) }?;
         let target = unsafe { java_c_string(env, target) }?;
-        env.call_method(
-            obj,
-            "openLink",
-            "(Ljava/lang/String;Ljava/lang/String;)V",
-            &[JValue::Object(&link), JValue::Object(&target)],
-        )?
-        .v()
+        let arguments = [JValue::Object(&link), JValue::Object(&target)];
+        host.call(env, "openLink", "(Ljava/lang/String;Ljava/lang/String;)V", &arguments).map(drop)
     })
 }
 
 unsafe extern "C" fn schedule_timer(ctx: *mut c_void, id: f64, delay: f64) {
-    with_env(ctx, (), |env, obj| {
-        env.call_method(obj, "scheduleTimer", "(DD)V", &[JValue::Double(id), JValue::Double(delay)])?.v()
+    with_env(ctx, (), |env, host| {
+        host.call(env, "scheduleTimer", "(DD)V", &[JValue::Double(id), JValue::Double(delay)]).map(drop)
     })
 }
 
 unsafe extern "C" fn cancel_timer(ctx: *mut c_void, id: f64) {
-    with_env(ctx, (), |env, obj| env.call_method(obj, "cancelTimer", "(D)V", &[JValue::Double(id)])?.v())
+    with_env(ctx, (), |env, host| host.call(env, "cancelTimer", "(D)V", &[JValue::Double(id)]).map(drop))
 }
 
-unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments_json: *const c_char, result: *mut c_void) {
-    let returned = with_env(ctx, None, |env, obj| {
-        let arguments = unsafe { java_c_string(env, arguments_json) }?;
-        let value = env
-            .call_method(
-                obj,
-                "call",
-                "(DLjava/lang/String;)Ljava/lang/String;",
-                &[JValue::Double(id), JValue::Object(&arguments)],
-            )?
-            .l()?;
-        if value.is_null() {
-            return Ok(None);
-        }
-        let value: String = env.get_string(&JString::from(value))?.into();
-        Ok(Some(value))
+unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments: EchValue, result: *mut c_void) {
+    let returned = with_env(ctx, Vec::new(), |env, host| {
+        let arguments = java_value(env, arguments)?;
+        let returned = host.call(env, "call", "(D[B)[B", &[JValue::Double(id), JValue::Object(&arguments)])?;
+        Ok(bytes_of(env, &returned.into()))
     });
-    if let Some(json) = returned {
-        let json = c_str(&json);
-        unsafe { ech_return_string(result, json.as_ptr()) };
+    if !returned.is_empty() {
+        unsafe { ech_return_value(result, EchValue::of(&returned)) };
     }
+}
+
+unsafe extern "C" fn release(ctx: *mut c_void, id: f64) {
+    with_env(ctx, (), |env, host| host.call(env, "release", "(D)V", &[JValue::Double(id)]).map(drop))
 }
 
 // ------------------------------------------------------------------ Chart host trampolines
 
 unsafe extern "C" fn present(ctx: *mut c_void, words: *const u32, count: usize) {
-    with_env(ctx, (), |env, obj| {
+    with_env(ctx, (), |env, host| {
         // SAFETY: the buffer wraps the words only for this call; the Kotlin reader does not keep or
         // write it. A direct buffer is the one JNI handover without a copy.
         let buffer = unsafe { env.new_direct_byte_buffer(words.cast_mut().cast::<u8>(), count * 4) }?;
-        env.call_method(obj, "present", "(Ljava/nio/ByteBuffer;)V", &[JValue::Object(&buffer)])?.v()
+        host.call(env, "present", "(Ljava/nio/ByteBuffer;)V", &[JValue::Object(&buffer)]).map(drop)
     })
 }
 
 unsafe extern "C" fn wants_frames(ctx: *mut c_void, wanted: bool) {
-    with_env(ctx, (), |env, obj| {
-        env.call_method(obj, "wantsFrames", "(Z)V", &[JValue::Bool(wanted as u8)])?.v()
+    with_env(ctx, (), |env, host| {
+        host.call(env, "wantsFrames", "(Z)V", &[JValue::Bool(wanted as u8)]).map(drop)
     })
 }
 
 unsafe extern "C" fn set_cursor(ctx: *mut c_void, cursor: *const c_char) {
-    with_env(ctx, (), |env, obj| {
+    with_env(ctx, (), |env, host| {
         let cursor = unsafe { java_c_string(env, cursor) }?;
-        env.call_method(obj, "setCursor", "(Ljava/lang/String;)V", &[JValue::Object(&cursor)])?.v()
+        host.call(env, "setCursor", "(Ljava/lang/String;)V", &[JValue::Object(&cursor)]).map(drop)
     })
 }
 
-unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, params_json: *const c_char) {
-    with_env(ctx, (), |env, obj| {
+unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, params: EchValue) {
+    with_env(ctx, (), |env, host| {
         let name = unsafe { java_c_string(env, name) }?;
-        let params = unsafe { java_c_string(env, params_json) }?;
-        env.call_method(
-            obj,
-            "onEvent",
-            "(DLjava/lang/String;Ljava/lang/String;)V",
-            &[JValue::Double(id), JValue::Object(&name), JValue::Object(&params)],
-        )?
-        .v()
+        let params = java_value(env, params)?;
+        let arguments = [JValue::Double(id), JValue::Object(&name), JValue::Object(&params)];
+        host.call(env, "onEvent", "(DLjava/lang/String;[B)V", &arguments).map(drop)
     })
 }
 
@@ -217,7 +228,7 @@ unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, param
 fn leak_host(env: &mut JNIEnv, obj: &JObject) -> Option<*mut c_void> {
     let vm = env.get_java_vm().ok()?;
     let obj = env.new_global_ref(obj).ok()?;
-    Some(Box::into_raw(Box::new(JavaHost { vm, obj })).cast())
+    Some(Box::into_raw(Box::new(JavaHost { vm, obj, methods: RefCell::default() })).cast())
 }
 
 /// `Native.setPlatform(platform: Platform?)`. Call it once per thread, before the first chart; null
@@ -242,6 +253,7 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setPlatform(
             schedule_timer: Some(schedule_timer),
             cancel_timer: Some(cancel_timer),
             call: Some(call),
+            release: Some(release),
         };
         unsafe { ech_set_platform(&host) };
     })
@@ -249,15 +261,14 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setPlatform(
 
 thread_local! {
     /// The `JavaHost` behind each chart, freed on destroy.
-    static chartHosts: std::cell::RefCell<std::collections::HashMap<jlong, *mut c_void>> =
-        std::cell::RefCell::default();
+    static chartHosts: RefCell<HashMap<jlong, *mut c_void>> = RefCell::default();
 }
 
-/// `Native.create(host: ChartHost, width, height, scale, theme: String?, locale: String?): Long`
+/// `Native.create(host: ChartHost, width, height, scale, theme: ByteArray?, locale: ByteArray?): Long`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_create(
-    mut env: JNIEnv, _class: JClass, host: JObject, width: jdouble, height: jdouble, scale: jdouble, theme: JString,
-    locale: JString,
+    mut env: JNIEnv, _class: JClass, host: JObject, width: jdouble, height: jdouble, scale: jdouble,
+    theme: JByteArray, locale: JByteArray,
 ) -> jlong {
     guarded(0, || {
         let Some(ctx) = leak_host(&mut env, &host) else { return 0 };
@@ -268,9 +279,10 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_create(
             set_cursor: Some(set_cursor),
             event: Some(event),
         };
-        let theme = c_string(&mut env, &theme);
-        let locale = c_string(&mut env, &locale);
-        let chart = unsafe { ech_chart_create(&host, width, height, scale, ptr_of(&theme), ptr_of(&locale)) };
+        let (theme, locale) = (bytes_of(&env, &theme), bytes_of(&env, &locale));
+        let chart = unsafe {
+            ech_chart_create(&host, width, height, scale, EchValue::of(&theme), EchValue::of(&locale))
+        };
         if chart.is_null() {
             drop(unsafe { Box::from_raw(ctx.cast::<JavaHost>()) });
             return 0;
@@ -292,38 +304,63 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_destroy(_env: J
     })
 }
 
-/// `Native.setOption(chart: Long, json: String, flags: Int, replaceMerge: String?)`
+/// `Native.setOption(chart: Long, option: ByteArray?, flags: Int, replaceMerge: String?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setOption(
-    mut env: JNIEnv, _class: JClass, chart: jlong, json: JString, flags: jint, replace_merge: JString,
+    mut env: JNIEnv, _class: JClass, chart: jlong, option: JByteArray, flags: jint, replace_merge: JString,
 ) {
     guarded((), || {
-        let json = c_string(&mut env, &json);
+        let option = bytes_of(&env, &option);
         let replace_merge = c_string(&mut env, &replace_merge);
-        unsafe { ech_chart_set_option(chart as *mut EchChart, ptr_of(&json), flags as u32, ptr_of(&replace_merge)) };
+        let option = EchValue::of(&option);
+        unsafe { ech_chart_set_option(chart as *mut EchChart, option, flags as u32, ptr_of(&replace_merge)) };
     })
 }
 
-/// `Native.getAriaLabel(chart: Long): String?`
+/// `Native.getAriaLabel(chart: Long): ByteArray?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getAriaLabel(
-    mut env: JNIEnv, _class: JClass, chart: jlong,
-) -> jstring {
-    guarded(std::ptr::null_mut(), || {
-        let label = unsafe { ech_chart_get_aria_label(chart as *mut EchChart) };
-        return_string(&mut env, label)
-    })
+    env: JNIEnv, _class: JClass, chart: jlong,
+) -> jbyteArray {
+    return_value(&env, unsafe { ech_chart_get_aria_label(chart as *mut EchChart) })
 }
 
-/// `Native.getOption(chart: Long): String?`
+/// `Native.getOption(chart: Long): ByteArray?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getOption(
-    mut env: JNIEnv, _class: JClass, chart: jlong,
-) -> jstring {
-    guarded(std::ptr::null_mut(), || {
-        let option = unsafe { ech_chart_get_option(chart as *mut EchChart) };
-        return_string(&mut env, option)
-    })
+    env: JNIEnv, _class: JClass, chart: jlong,
+) -> jbyteArray {
+    return_value(&env, unsafe { ech_chart_get_option(chart as *mut EchChart) })
+}
+
+/// `Native.clear(chart: Long)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_clear(_env: JNIEnv, _class: JClass, chart: jlong) {
+    unsafe { ech_chart_clear(chart as *mut EchChart) }
+}
+
+/// `Native.getWidth(chart: Long): Double`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getWidth(
+    _env: JNIEnv, _class: JClass, chart: jlong,
+) -> jdouble {
+    unsafe { ech_chart_get_width(chart as *mut EchChart) }
+}
+
+/// `Native.getHeight(chart: Long): Double`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getHeight(
+    _env: JNIEnv, _class: JClass, chart: jlong,
+) -> jdouble {
+    unsafe { ech_chart_get_height(chart as *mut EchChart) }
+}
+
+/// `Native.getDevicePixelRatio(chart: Long): Double`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getDevicePixelRatio(
+    _env: JNIEnv, _class: JClass, chart: jlong,
+) -> jdouble {
+    unsafe { ech_chart_get_device_pixel_ratio(chart as *mut EchChart) }
 }
 
 /// `Native.resize(chart: Long, width: Double, height: Double, scale: Double)`
@@ -348,14 +385,14 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setVisible(
     unsafe { ech_chart_set_visible(chart as *mut EchChart, visible != 0) }
 }
 
-/// `Native.appendData(chart: Long, seriesIndex: Int, dataJson: String)`
+/// `Native.appendData(chart: Long, seriesIndex: Int, data: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_appendData(
-    mut env: JNIEnv, _class: JClass, chart: jlong, series_index: jint, data_json: JString,
+    env: JNIEnv, _class: JClass, chart: jlong, series_index: jint, data: JByteArray,
 ) {
     guarded((), || {
-        let data = c_string(&mut env, &data_json);
-        unsafe { ech_chart_append_data(chart as *mut EchChart, series_index as u32, ptr_of(&data)) };
+        let data = bytes_of(&env, &data);
+        unsafe { ech_chart_append_data(chart as *mut EchChart, series_index as u32, EchValue::of(&data)) };
     })
 }
 
@@ -376,26 +413,27 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_appendNumbers(
     })
 }
 
-/// `Native.dispatchAction(chart: Long, json: String, silent: Boolean, flush: Boolean)`
+/// `Native.dispatchAction(chart: Long, payload: ByteArray?, silent: Boolean, flush: Boolean)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_dispatchAction(
-    mut env: JNIEnv, _class: JClass, chart: jlong, json: JString, silent: jboolean, flush: jboolean,
+    env: JNIEnv, _class: JClass, chart: jlong, payload: JByteArray, silent: jboolean, flush: jboolean,
 ) {
     guarded((), || {
-        let json = c_string(&mut env, &json);
-        unsafe { ech_chart_dispatch_action(chart as *mut EchChart, ptr_of(&json), silent != 0, flush != 0) };
+        let payload = bytes_of(&env, &payload);
+        let payload = EchValue::of(&payload);
+        unsafe { ech_chart_dispatch_action(chart as *mut EchChart, payload, silent != 0, flush != 0) };
     })
 }
 
-/// `Native.on(chart: Long, name: String, queryJson: String?, id: Double)`
+/// `Native.on(chart: Long, name: String, query: ByteArray?, id: Double)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_on(
-    mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, query_json: JString, id: jdouble,
+    mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, query: JByteArray, id: jdouble,
 ) {
     guarded((), || {
         let name = c_string(&mut env, &name);
-        let query = c_string(&mut env, &query_json);
-        unsafe { ech_chart_on(chart as *mut EchChart, ptr_of(&name), ptr_of(&query), id) };
+        let query = bytes_of(&env, &query);
+        unsafe { ech_chart_on(chart as *mut EchChart, ptr_of(&name), EchValue::of(&query), id) };
     })
 }
 
@@ -407,6 +445,28 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_off(
     guarded((), || {
         let name = c_string(&mut env, &name);
         unsafe { ech_chart_off(chart as *mut EchChart, ptr_of(&name), id) };
+    })
+}
+
+/// `Native.zrOn(chart: Long, name: String, id: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_zrOn(
+    mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, id: jdouble,
+) {
+    guarded((), || {
+        let name = c_string(&mut env, &name);
+        unsafe { ech_chart_zr_on(chart as *mut EchChart, ptr_of(&name), id) };
+    })
+}
+
+/// `Native.zrOff(chart: Long, name: String?, id: Double)` — a negative id means every handler of the name.
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_zrOff(
+    mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, id: jdouble,
+) {
+    guarded((), || {
+        let name = c_string(&mut env, &name);
+        unsafe { ech_chart_zr_off(chart as *mut EchChart, ptr_of(&name), id) };
     })
 }
 
@@ -495,52 +555,79 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_touch(
     })
 }
 
-/// `Native.convertToPixel(chart: Long, finderJson: String, valueJson: String): String?`
+type Convert = unsafe extern "C" fn(*mut EchChart, EchValue, EchValue, EchValue) -> EchValue;
+
+fn convert(env: &JNIEnv, chart: jlong, arguments: [JByteArray; 3], convert: Convert) -> jbyteArray {
+    let [finder, value, opt] = arguments.map(|argument| bytes_of(env, &argument));
+    return_value(env, unsafe {
+        convert(chart as *mut EchChart, EchValue::of(&finder), EchValue::of(&value), EchValue::of(&opt))
+    })
+}
+
+/// `Native.convertToPixel(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_convertToPixel(
-    mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, value_json: JString,
-) -> jstring {
-    guarded(std::ptr::null_mut(), || {
-        let finder = c_string(&mut env, &finder_json);
-        let value = c_string(&mut env, &value_json);
-        let result = unsafe { ech_chart_convert_to_pixel(chart as *mut EchChart, ptr_of(&finder), ptr_of(&value)) };
-        return_string(&mut env, result)
-    })
+    env: JNIEnv, _class: JClass, chart: jlong, finder: JByteArray, value: JByteArray, opt: JByteArray,
+) -> jbyteArray {
+    convert(&env, chart, [finder, value, opt], ech_chart_convert_to_pixel)
 }
 
-/// `Native.convertFromPixel(chart: Long, finderJson: String, valueJson: String): String?`
+/// `Native.convertToLayout(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_convertToLayout(
+    env: JNIEnv, _class: JClass, chart: jlong, finder: JByteArray, value: JByteArray, opt: JByteArray,
+) -> jbyteArray {
+    convert(&env, chart, [finder, value, opt], ech_chart_convert_to_layout)
+}
+
+/// `Native.convertFromPixel(chart: Long, finder: ByteArray, value: ByteArray, opt: ByteArray?): ByteArray?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_convertFromPixel(
-    mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, value_json: JString,
-) -> jstring {
-    guarded(std::ptr::null_mut(), || {
-        let finder = c_string(&mut env, &finder_json);
-        let value = c_string(&mut env, &value_json);
-        let result =
-            unsafe { ech_chart_convert_from_pixel(chart as *mut EchChart, ptr_of(&finder), ptr_of(&value)) };
-        return_string(&mut env, result)
+    env: JNIEnv, _class: JClass, chart: jlong, finder: JByteArray, value: JByteArray, opt: JByteArray,
+) -> jbyteArray {
+    convert(&env, chart, [finder, value, opt], ech_chart_convert_from_pixel)
+}
+
+/// `Native.getVisual(chart: Long, finder: ByteArray, visualType: String): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getVisual(
+    mut env: JNIEnv, _class: JClass, chart: jlong, finder: JByteArray, visual_type: JString,
+) -> jbyteArray {
+    let finder = bytes_of(&env, &finder);
+    let Some(visual_type) = c_string(&mut env, &visual_type) else { return std::ptr::null_mut() };
+    return_value(&env, unsafe {
+        ech_chart_get_visual(chart as *mut EchChart, EchValue::of(&finder), visual_type.as_ptr())
     })
 }
 
-/// `Native.containPixel(chart: Long, finderJson: String, x: Double, y: Double): Boolean`
+/// `Native.callFunction(number: Double, arguments: ByteArray): ByteArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_callFunction(
+    env: JNIEnv, _class: JClass, number: jdouble, arguments: JByteArray,
+) -> jbyteArray {
+    let arguments = bytes_of(&env, &arguments);
+    return_value(&env, unsafe { ech_function_call(number, EchValue::of(&arguments)) })
+}
+
+/// `Native.containPixel(chart: Long, finder: ByteArray, x: Double, y: Double): Boolean`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_containPixel(
-    mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, x: jdouble, y: jdouble,
+    env: JNIEnv, _class: JClass, chart: jlong, finder: JByteArray, x: jdouble, y: jdouble,
 ) -> jboolean {
     guarded(0, || {
-        let finder = c_string(&mut env, &finder_json);
-        unsafe { ech_chart_contain_pixel(chart as *mut EchChart, ptr_of(&finder), x, y) as jboolean }
+        let finder = bytes_of(&env, &finder);
+        unsafe { ech_chart_contain_pixel(chart as *mut EchChart, EchValue::of(&finder), x, y) as jboolean }
     })
 }
 
-/// `Native.showLoading(chart: Long, cfgJson: String?)`
+/// `Native.showLoading(chart: Long, cfg: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_showLoading(
-    mut env: JNIEnv, _class: JClass, chart: jlong, cfg_json: JString,
+    env: JNIEnv, _class: JClass, chart: jlong, cfg: JByteArray,
 ) {
     guarded((), || {
-        let cfg = c_string(&mut env, &cfg_json);
-        unsafe { ech_chart_show_loading(chart as *mut EchChart, ptr_of(&cfg)) };
+        let cfg = bytes_of(&env, &cfg);
+        unsafe { ech_chart_show_loading(chart as *mut EchChart, EchValue::of(&cfg)) };
     })
 }
 
@@ -550,14 +637,14 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_hideLoading(_en
     unsafe { ech_chart_hide_loading(chart as *mut EchChart) }
 }
 
-/// `Native.setTheme(chart: Long, theme: String?)`
+/// `Native.setTheme(chart: Long, theme: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setTheme(
-    mut env: JNIEnv, _class: JClass, chart: jlong, theme: JString,
+    env: JNIEnv, _class: JClass, chart: jlong, theme: JByteArray,
 ) {
     guarded((), || {
-        let theme = c_string(&mut env, &theme);
-        unsafe { ech_chart_set_theme(chart as *mut EchChart, ptr_of(&theme)) };
+        let theme = bytes_of(&env, &theme);
+        unsafe { ech_chart_set_theme(chart as *mut EchChart, EchValue::of(&theme)) };
     })
 }
 
@@ -594,29 +681,27 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_disconnect(
     })
 }
 
-/// `Native.registerTheme(name: String, themeJson: String)`
+/// `Native.registerTheme(name: String, theme: ByteArray)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTheme(
-    mut env: JNIEnv, _class: JClass, name: JString, theme_json: JString,
+    mut env: JNIEnv, _class: JClass, name: JString, theme: JByteArray,
 ) {
     guarded((), || {
-        let (Some(name), Some(theme)) = (c_string(&mut env, &name), c_string(&mut env, &theme_json)) else {
-            return;
-        };
-        unsafe { ech_register_theme(name.as_ptr(), theme.as_ptr()) };
+        let Some(name) = c_string(&mut env, &name) else { return };
+        let theme = bytes_of(&env, &theme);
+        unsafe { ech_register_theme(name.as_ptr(), EchValue::of(&theme)) };
     })
 }
 
-/// `Native.registerLocale(name: String, localeJson: String)`
+/// `Native.registerLocale(name: String, locale: ByteArray)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerLocale(
-    mut env: JNIEnv, _class: JClass, name: JString, locale_json: JString,
+    mut env: JNIEnv, _class: JClass, name: JString, locale: JByteArray,
 ) {
     guarded((), || {
-        let (Some(name), Some(locale)) = (c_string(&mut env, &name), c_string(&mut env, &locale_json)) else {
-            return;
-        };
-        unsafe { ech_register_locale(name.as_ptr(), locale.as_ptr()) };
+        let Some(name) = c_string(&mut env, &name) else { return };
+        let locale = bytes_of(&env, &locale);
+        unsafe { ech_register_locale(name.as_ptr(), EchValue::of(&locale)) };
     })
 }
 
@@ -631,14 +716,15 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTransfo
     })
 }
 
-/// `Native.registerMap(name: String, mapJson: String)`
+/// `Native.registerMap(name: String, map: ByteArray)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerMap(
-    mut env: JNIEnv, _class: JClass, name: JString, map_json: JString,
+    mut env: JNIEnv, _class: JClass, name: JString, map: JByteArray,
 ) {
     guarded((), || {
-        let (Some(name), Some(map)) = (c_string(&mut env, &name), c_string(&mut env, &map_json)) else { return };
-        unsafe { ech_register_map(name.as_ptr(), map.as_ptr()) };
+        let Some(name) = c_string(&mut env, &name) else { return };
+        let map = bytes_of(&env, &map);
+        unsafe { ech_register_map(name.as_ptr(), EchValue::of(&map)) };
     })
 }
 

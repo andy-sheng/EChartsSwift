@@ -397,8 +397,8 @@ fn setEventHandler(el: &El, key: &Str, eventName: &str, handler: &Value) {
     }
 }
 
-/// The members of an event that a handler can use. (`stop` is only there for a handler in the same language.)
-fn eventOfHandler(event: &ElementEvent) -> Value {
+/// The members of an event that a handler can use
+pub fn eventOfHandler(event: &ElementEvent) -> Value {
     let zrEvent = event.event.clone();
     let mut result = obj! {
         type: event.type_.clone(),
@@ -419,6 +419,7 @@ fn eventOfHandler(event: &ElementEvent) -> Value {
         result.set("pinchY", event.pinchY);
         result.set("pinchScale", event.pinchScale);
     }
+    result.defaults(&event.data);
     result.into()
 }
 

@@ -34,11 +34,14 @@ public final class EChartsChart {
     /// `true` while the core asks for frames.
     public private(set) var wantsFrames = false
 
-    private var listeners: [Double: ([String: Any]) -> Void] = [:]
-    private var nextListenerId: Double = 1
+    private struct Listener {
+        let event: String
+        let ofZRender: Bool
+        let handler: ([String: Any]) -> Void
+    }
 
-    /// The functions that options registered, released on dispose.
-    private var callbacks: [Double] = []
+    private var listeners: [Double: Listener] = [:]
+    private var lastListenerId: Double = 0
 
     /// `theme` is a registered name or a dictionary. `locale` as well: `"EN"`, `"ZH"`, a name of
     /// `registerLocale`, or a dictionary with the texts that differ from the English ones.
@@ -65,14 +68,11 @@ public final class EChartsChart {
             event: { ctx, id, _, params in
                 guard let ctx else { return }
                 let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
-                let params = params.map { String(cString: $0) }
-                this.listeners[id]?(params.flatMap(OptionJSON.decode) as? [String: Any] ?? [:])
+                this.listeners[id]?.handler(ValueReader.read(params) as? [String: Any] ?? [:])
             }
         )
-        let themeText = theme.flatMap { $0 as? String ?? OptionJSON.encodeFragment($0) }
-        let localeText = locale.flatMap { $0 as? String ?? OptionJSON.encodeFragment($0) }
-        chart = withCStrings(themeText, localeText) { theme, locale in
-            ech_chart_create(&host, width, height, scale, theme, locale)
+        chart = ValueWriter.with(theme) { theme in
+            ValueWriter.with(locale) { ech_chart_create(&host, width, height, scale, theme, $0) }
         }
         if chart == nil { return nil }
     }
@@ -86,9 +86,8 @@ public final class EChartsChart {
         guard let chart else { return }
         self.chart = nil
         listeners = [:]
+        // (The core releases the functions of its options.)
         ech_chart_destroy(chart)
-        CallbackRegistry.remove(callbacks)
-        callbacks = []
     }
 
     public var isDisposed: Bool { chart == nil }
@@ -100,55 +99,70 @@ public final class EChartsChart {
         _ option: [String: Any], notMerge: Bool = false, lazyUpdate: Bool = false, silent: Bool = false,
         replaceMerge: [String] = []
     ) {
-        guard let json = OptionJSON.encode(option, registered: &callbacks) else { return }
-        setOption(json: json, notMerge: notMerge, lazyUpdate: lazyUpdate, silent: silent, replaceMerge: replaceMerge)
+        ValueWriter.with(chart == nil ? nil : option) {
+            set($0, notMerge: notMerge, lazyUpdate: lazyUpdate, silent: silent, replaceMerge: replaceMerge)
+        }
     }
 
-    /// Sets the option from JSON. A function goes in as `{"$callback": id}` only via the dictionary form.
+    /// Sets the option from JSON text.
     public func setOption(
         json: String, notMerge: Bool = false, lazyUpdate: Bool = false, silent: Bool = false,
         replaceMerge: [String] = []
+    ) {
+        withJSON(json) {
+            set($0, notMerge: notMerge, lazyUpdate: lazyUpdate, silent: silent, replaceMerge: replaceMerge)
+        }
+    }
+
+    private func set(
+        _ option: ech_value, notMerge: Bool, lazyUpdate: Bool, silent: Bool, replaceMerge: [String]
     ) {
         var flags: UInt32 = 0
         if notMerge { flags |= UInt32(ECH_NOT_MERGE) }
         if lazyUpdate { flags |= UInt32(ECH_LAZY_UPDATE) }
         if silent { flags |= UInt32(ECH_SILENT) }
-        let merge = replaceMerge.isEmpty ? nil : replaceMerge.joined(separator: ",")
-        withCStrings(json, merge) { json, merge in
-            ech_chart_set_option(chart, json, flags, merge)
-        }
+        ech_chart_set_option(chart, option, flags, replaceMerge.isEmpty ? nil : replaceMerge.joined(separator: ","))
     }
 
     /// More data for a series, while the chart shows or still paints the data before. Only the new data is painted,
     /// which ECharts supports for the series with progressive rendering; the extents of the axes stay as they are
     /// until the next update. `data` is a list of items, or a dictionary of columns for a dataset of columns.
     public func appendData(seriesIndex: Int, data: Any) {
-        guard let json = OptionJSON.encode(data, registered: &callbacks) else { return }
-        json.withCString { ech_chart_append_data(chart, UInt32(seriesIndex), $0) }
+        ValueWriter.with(chart == nil ? nil : data) { ech_chart_append_data(chart, UInt32(seriesIndex), $0) }
     }
 
-    /// The same for a typed array, without JSON: the values of the first item, then the ones of the second and so on,
-    /// or the flat coordinates of a `lines` series. The data of the series in the option has to be an
-    /// `EChartsTypedArray` as well, which can be empty, with the `dimensions` of the items next to it.
+    /// The same for a typed array: the values of the first item, then the ones of the second and so on, or the flat
+    /// coordinates of a `lines` series. The data of the series in the option has to be an `EChartsTypedArray` as well,
+    /// which can be empty, with the `dimensions` of the items next to it.
     public func appendData(seriesIndex: Int, numbers: [Double]) {
         ech_chart_append_numbers(chart, UInt32(seriesIndex), numbers, numbers.count)
     }
 
-    /// The present option. A function inside it comes back as `NSNull`.
+    /// The present option, which can be set again. A function in it is the one of the app.
     public var option: [String: Any]? {
-        guard let text = ech_chart_get_option(chart) else { return nil }
-        defer { ech_string_free(text) }
-        return OptionJSON.decode(String(cString: text)) as? [String: Any]
+        return ValueReader.read(ech_chart_get_option(chart)) as? [String: Any]
+    }
+
+    /// Removes all components and series.
+    public func clear() {
+        ech_chart_clear(chart)
     }
 
     /// The description of the chart for accessibility that the component `aria` of the option has made.
     public var ariaLabel: String? {
-        guard let text = ech_chart_get_aria_label(chart) else { return nil }
-        defer { ech_string_free(text) }
-        return String(cString: text)
+        return ValueReader.read(ech_chart_get_aria_label(chart)) as? String
     }
 
     // MARK: Size and frames
+
+    /// The width of the chart in points
+    public var width: Double { ech_chart_get_width(chart) }
+
+    /// The height of the chart in points
+    public var height: Double { ech_chart_get_height(chart) }
+
+    /// The pixels per point
+    public var devicePixelRatio: Double { ech_chart_get_device_pixel_ratio(chart) }
 
     public func resize(width: Double, height: Double, scale: Double) {
         ech_chart_resize(chart, width, height, scale)
@@ -191,79 +205,104 @@ public final class EChartsChart {
     // MARK: Events and actions
 
     public func dispatchAction(_ payload: [String: Any], silent: Bool = false, flush: Bool = false) {
-        var none: [Double] = []
-        guard let json = OptionJSON.encode(payload, registered: &none) else { return }
-        json.withCString { ech_chart_dispatch_action(chart, $0, silent, flush) }
+        ValueWriter.with(chart == nil ? nil : payload) { ech_chart_dispatch_action(chart, $0, silent, flush) }
     }
 
     /// Subscribes an event like `"click"`. `query` narrows it as upstream does: a string like
     /// `"series.line"` or a dictionary like `["seriesIndex": 1]`. Returns the id for `off`.
+    ///
+    /// The params of a mouse event have an `event` like those of `zr`.
     @discardableResult
     public func on(_ event: String, query: Any? = nil, _ handler: @escaping ([String: Any]) -> Void) -> Double {
-        let id = nextListenerId
-        nextListenerId += 1
-        listeners[id] = handler
-        let queryJSON = query.flatMap(OptionJSON.encodeFragment)
-        withCStrings(event, queryJSON) { event, query in
-            ech_chart_on(chart, event, query, id)
-        }
+        let id = listen(event, ofZRender: false, handler)
+        ValueWriter.with(chart == nil ? nil : query) { ech_chart_on(chart, event, $0, id) }
         return id
     }
 
     /// Unsubscribes. Without an id, every handler of the event; without an event, every handler.
     public func off(_ event: String? = nil, id: Double? = nil) {
-        withCStrings(event, nil) { event, _ in
-            ech_chart_off(chart, event, id ?? -1)
+        ech_chart_off(chart, event, id ?? -1)
+        forget(event, id: id, ofZRender: false)
+    }
+
+    private func listen(_ event: String, ofZRender: Bool, _ handler: @escaping ([String: Any]) -> Void) -> Double {
+        lastListenerId += 1
+        listeners[lastListenerId] = Listener(event: event, ofZRender: ofZRender, handler: handler)
+        return lastListenerId
+    }
+
+    private func forget(_ event: String?, id: Double?, ofZRender: Bool) {
+        listeners = listeners.filter { key, listener in
+            listener.ofZRender != ofZRender || (event != nil && listener.event != event) || (id != nil && key != id)
         }
-        for (key, _) in listeners where id == nil || key == id {
-            if id != nil || event == nil {
-                listeners[key] = nil
+    }
+
+    /// The events of the whole canvas, also where there is no element of a chart, like `getZr()` of ECharts.
+    public struct ZRenderEvents {
+        fileprivate let chart: EChartsChart
+
+        /// Subscribes `"click"`, `"dblclick"`, `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`,
+        /// `"contextmenu"`, `"rendered"` and so on. The event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
+        /// function `stop`, and `target` and `topTarget` if there is an element at the point. Returns the id for `off`.
+        @discardableResult
+        public func on(_ event: String, _ handler: @escaping ([String: Any]) -> Void) -> Double {
+            let id = chart.listen(event, ofZRender: true, handler)
+            ech_chart_zr_on(chart.chart, event, id)
+            return id
+        }
+
+        /// Unsubscribes. Without an id, every handler of the event; without an event, every handler.
+        public func off(_ event: String? = nil, id: Double? = nil) {
+            ech_chart_zr_off(chart.chart, event, id ?? -1)
+            chart.forget(event, id: id, ofZRender: true)
+        }
+    }
+
+    public var zr: ZRenderEvents { ZRenderEvents(chart: self) }
+
+    // MARK: Coordinates
+
+    /// From the coordinates of `finder`, like `["seriesIndex": 0]`, to points in the chart. `opt` is what the
+    /// coordinate system takes.
+    public func convertToPixel(finder: Any, value: Any, opt: Any? = nil) -> Any? {
+        return convert([finder, value, opt], ech_chart_convert_to_pixel)
+    }
+
+    /// From the coordinates of `finder` to where a component or a series is laid out, like the `rect` and the
+    /// `contentRect` of a cell of a calendar or a matrix.
+    public func convertToLayout(finder: Any, value: Any, opt: Any? = nil) -> Any? {
+        return convert([finder, value, opt], ech_chart_convert_to_layout)
+    }
+
+    /// From points back into the coordinates of `finder`.
+    public func convertFromPixel(finder: Any, value: Any, opt: Any? = nil) -> Any? {
+        return convert([finder, value, opt], ech_chart_convert_from_pixel)
+    }
+
+    private func convert(
+        _ arguments: [Any?], _ function: (OpaquePointer?, ech_value, ech_value, ech_value) -> ech_value
+    ) -> Any? {
+        return ValueWriter.with(arguments[0]) { finder in
+            ValueWriter.with(arguments[1]) { value in
+                ValueWriter.with(arguments[2]) { ValueReader.read(function(chart, finder, value, $0)) }
             }
         }
     }
 
-    // MARK: Coordinates
-
-    /// From the coordinates of `finder`, like `["seriesIndex": 0]`, to points in the chart.
-    public func convertToPixel(finder: [String: Any], value: Any) -> Any? {
-        return convert(finder: finder, value: value, ech_chart_convert_to_pixel)
-    }
-
-    /// From points back into the coordinates of `finder`.
-    public func convertFromPixel(finder: [String: Any], value: Any) -> Any? {
-        return convert(finder: finder, value: value, ech_chart_convert_from_pixel)
-    }
-
-    private func convert(
-        finder: [String: Any], value: Any,
-        _ function: (OpaquePointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
-    ) -> Any? {
-        var none: [Double] = []
-        guard let finderJSON = OptionJSON.encode(finder, registered: &none),
-              let valueJSON = OptionJSON.encodeFragment(value) else { return nil }
-        let result = withCStrings(finderJSON, valueJSON) { finder, value in
-            function(chart, finder, value)
-        }
-        guard let result else { return nil }
-        defer { ech_string_free(result) }
-        return OptionJSON.decode(String(cString: result))
-    }
-
     /// Whether the point lies inside what `finder` names, like `["gridIndex": 0]`.
-    public func containPixel(finder: [String: Any], x: Double, y: Double) -> Bool {
-        var none: [Double] = []
-        guard let json = OptionJSON.encode(finder, registered: &none) else { return false }
-        return json.withCString { ech_chart_contain_pixel(chart, $0, x, y) }
+    public func containPixel(finder: Any, x: Double, y: Double) -> Bool {
+        return ValueWriter.with(finder) { ech_chart_contain_pixel(chart, $0, x, y) }
+    }
+
+    /// The `"color"`, `"symbol"` or `"symbolSize"` of a series, or of an item if `finder` has a `dataIndex`.
+    public func getVisual(finder: Any, visualType: String) -> Any? {
+        return ValueWriter.with(finder) { ValueReader.read(ech_chart_get_visual(chart, $0, visualType)) }
     }
 
     // MARK: Loading, theme, group
 
     public func showLoading(_ cfg: [String: Any]? = nil) {
-        var none: [Double] = []
-        let json = cfg.flatMap { OptionJSON.encode($0, registered: &none) }
-        withCStrings(json, nil) { cfg, _ in
-            ech_chart_show_loading(chart, cfg)
-        }
+        ValueWriter.with(cfg) { ech_chart_show_loading(chart, $0) }
     }
 
     public func hideLoading() {
@@ -272,16 +311,13 @@ public final class EChartsChart {
 
     /// A registered name or a dictionary.
     public func setTheme(_ theme: Any) {
-        guard let text = theme as? String ?? OptionJSON.encodeFragment(theme) else { return }
-        text.withCString { ech_chart_set_theme(chart, $0) }
+        ValueWriter.with(chart == nil ? nil : theme) { ech_chart_set_theme(chart, $0) }
     }
 
     /// The group for `connect`.
     public var group: String? {
         didSet {
-            withCStrings(group, nil) { group, _ in
-                ech_chart_set_group(chart, group)
-            }
+            ech_chart_set_group(chart, group)
         }
     }
 
@@ -343,20 +379,17 @@ public final class EChartsChart {
 
     /// The charts whose group is `group` follow the actions of each other.
     public static func connect(_ group: String) {
-        group.withCString { ech_connect($0) }
+        ech_connect(group)
     }
 
     public static func disconnect(_ group: String) {
-        group.withCString { ech_disconnect($0) }
+        ech_disconnect(group)
     }
 
     /// Registers a theme to be named at creation or `setTheme`.
     public static func registerTheme(_ name: String, _ theme: [String: Any]) {
-        var none: [Double] = []
-        guard let json = OptionJSON.encode(theme, registered: &none) else { return }
-        withCStrings(name, json) { name, theme in
-            ech_register_theme(name, theme)
-        }
+        EChartsPlatform.install()
+        ValueWriter.with(theme) { ech_register_theme(name, $0) }
     }
 
     /// Registers the texts of a language, to be named as `locale` at creation, where the name is not
@@ -364,46 +397,42 @@ public final class EChartsChart {
     /// of ECharts, like `["time": ["month": […], …], "legend": …, "toolbox": …, "series": …, "aria": …]`; what
     /// it leaves out is English.
     public static func registerLocale(_ name: String, _ locale: [String: Any]) {
-        var none: [Double] = []
-        guard let json = OptionJSON.encode(locale, registered: &none) else { return }
-        withCStrings(name, json) { name, locale in
-            ech_register_locale(name, locale)
-        }
+        EChartsPlatform.install()
+        ValueWriter.with(locale) { ech_register_locale(name, $0) }
     }
 
     /// Registers a transform for datasets, whose name has a namespace like `"ecStat:regression"`. It gets
-    /// `["upstreamList": [source, …], "config": …]` and returns `["data": rows, "dimensions": […]]` or a
-    /// list of them. A source is `["sourceFormat": "arrayRows", "startIndex": n, "data": rows,
-    /// "dimensions": [["index": …, "name": …], …]]`, where the first `startIndex` rows are the header.
+    /// `["upstream": source, "upstreamList": [source, …], "config": …]` and returns
+    /// `["data": rows, "dimensions": […]]` or a list of them.
+    ///
+    /// A source has `sourceFormat`, `"arrayRows"` or `"objectRows"`, and functions: `source.call("cloneRawData")`,
+    /// `source.call("count")`, `source.call("retrieveValue", index, dimensionIndex)`,
+    /// `source.call("getDimensionInfo", name)`, `source.call("cloneAllDimensionInfo")` and so on.
     public static func registerTransform(_ type: String, _ transform: @escaping ([String: Any]) -> Any?) {
+        EChartsPlatform.install()
         // It stays as long as the core knows the transform.
         let id = CallbackRegistry.register { transform($0.first as? [String: Any] ?? [:]) }
-        type.withCString { ech_register_transform($0, id) }
+        ech_register_transform(type, id)
     }
 
     /// Registers a map, to be named as `map` of a `geo` or of a map series before the option is set. It is a
     /// GeoJSON, or `["svg": "<svg …"]` for a map whose regions are the elements of an SVG with a `name`.
     public static func registerMap(_ name: String, _ map: [String: Any]) {
-        var none: [Double] = []
-        guard let json = OptionJSON.encode(map, registered: &none) else { return }
-        withCStrings(name, json) { name, map in
-            ech_register_map(name, map)
-        }
+        EChartsPlatform.install()
+        ValueWriter.with(map) { ech_register_map(name, $0) }
+    }
+
+    /// Registers a map from the text of a GeoJSON.
+    public static func registerMap(_ name: String, json: String) {
+        EChartsPlatform.install()
+        withJSON(json) { ech_register_map(name, $0) }
     }
 }
 
-/// Two optional strings as C strings, alive during `body`.
-@discardableResult
-func withCStrings<T>(
-    _ first: String?, _ second: String?, _ body: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> T
-) -> T {
-    guard let first else { return withSecond(nil) }
-    return first.withCString { firstPointer in withSecond(firstPointer) }
-
-    func withSecond(_ firstPointer: UnsafePointer<CChar>?) -> T {
-        guard let second else { return body(firstPointer, nil) }
-        return second.withCString { body(firstPointer, $0) }
-    }
+/// JSON text as a value of the core, during `body`
+private func withJSON(_ json: String, _ body: (ech_value) -> Void) {
+    var json = json
+    json.withUTF8 { body(ech_value(bytes: $0.baseAddress, length: $0.count)) }
 }
 
 #endif
