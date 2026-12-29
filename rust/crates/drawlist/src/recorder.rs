@@ -138,7 +138,7 @@ impl Recorder {
     /// Draws elements in their order. The painter has already split them into layers.
     pub fn draw_list(&mut self, list: &[El]) {
         for el in list {
-            self.draw_element(el);
+            self.draw_element(el, false);
         }
         self.finish_clips();
     }
@@ -153,21 +153,22 @@ impl Recorder {
         self.finish_clips();
     }
 
-    /// Draws what an incremental element has beyond `from`: its displayables from there on and the temporary ones.
+    /// Draws what an incremental displayable has beyond `from`: its displayables from there on and the temporary ones.
     /// The displayables carry their own transforms; the element itself only contributes its clip.
     ///
     /// upstream: `brushIncremental` of canvas/graphic.ts
-    pub fn draw_incremental(&mut self, el: &El, from: usize) {
+    fn draw_incremental(&mut self, el: &El, from: usize) {
         self.set_clips(el);
         if self.all_clipped {
             return;
         }
         for displayable in el.pendingDisplayables(from) {
-            self.draw_element(&displayable);
+            self.draw_element(&displayable, false);
         }
     }
 
-    pub(crate) fn draw_element(&mut self, el: &El) {
+    /// `retained`: what the element has drawn before is still there, so one that grows only adds its new part.
+    pub(crate) fn draw_element(&mut self, el: &El, retained: bool) {
         if !el.shouldBePainted(self.width, self.height, false, false) {
             // Other dirty bits should not be cleared, otherwise it cause the shape can not be updated in this case.
             el.__dirty.set(el.__dirty.get() & !REDRAW_BIT);
@@ -175,10 +176,17 @@ impl Recorder {
             return;
         }
         if let Some(hooks) = el.hooks() {
-            hooks.beforeBrush(el, false);
+            hooks.beforeBrush(el, retained);
         }
-        let style = el.style().clone();
-        self.draw_with(el, &style);
+        if el.asIncremental().is_some() {
+            self.draw_incremental(el, if retained { el.getCursor() } else { 0 });
+            el.innerAfterBrush();
+            el.clearTemporalDisplayables();
+            el.notClear.set(true);
+        } else {
+            let style = el.style().clone();
+            self.draw_with(el, &style);
+        }
         if let Some(hooks) = el.hooks() {
             hooks.afterBrush(el);
         }
@@ -191,10 +199,6 @@ impl Recorder {
         if self.all_clipped {
             // The path still has to be updated later.
             return;
-        }
-        if let Kind::Incremental(_) = &el.kind {
-            // In a scene or a motion-blur surface, which is drawn as a whole, everything it has
-            return self.draw_incremental(el, 0);
         }
         let style = Style { el, values: style };
         self.save();

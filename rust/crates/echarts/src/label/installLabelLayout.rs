@@ -19,6 +19,6 @@ pub fn installLabelLayout() {
         }
         labelManager.updateLayoutConfig(api);
         labelManager.layout(api);
-        labelManager.processLabelsOverall();
+        labelManager.processLabelsOverall(params.remain);
     });
 }

@@ -1,176 +1,18 @@
 //! Reads the frames like a host does, and compares what it would draw.
 
-use drawlist::format::{op, resource, verb, HEADER_WORDS, MAGIC, VERSION};
+mod common;
+
+use common::Host;
+use drawlist::format::resource;
 use drawlist::DrawListPainter;
 use jsvalue::{obj, Object, Value};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use zrender::core::platform;
 use zrender::element::ElementHooks;
 use zrender::graphic::shape::{CircleShape, RectShape};
 use zrender::graphic::{CompoundPath, Group, IncrementalDisplayable, Path, PixelImage, SceneImage, TSpan, ZRImage};
 use zrender::{El, ZRender, ZRenderInitOpt};
-
-/// What a host has, with a text for each resource.
-#[derive(Default)]
-struct Host {
-    paths: HashMap<u32, String>,
-    texts: HashMap<u32, String>,
-    fonts: HashMap<u32, String>,
-    images: HashMap<u32, String>,
-    rects: HashMap<u32, String>,
-    surfaces: HashMap<u32, Vec<String>>,
-    /// The opcodes of the last resource section
-    received: Vec<u32>,
-}
-
-fn f(word: u32) -> f32 {
-    // Rounded, for tests that are easy to read
-    (f32::from_bits(word) * 1000.0).round() / 1000.0
-}
-
-fn floats(words: &[u32]) -> String {
-    words.iter().map(|w| f(*w).to_string()).collect::<Vec<_>>().join(" ")
-}
-
-fn string(words: &[u32]) -> String {
-    let units: Vec<u16> = words[1..].iter().flat_map(|w| [*w as u16, (*w >> 16) as u16]).collect();
-    assert_eq!(units.len().div_ceil(2), (words[0] as usize).div_ceil(2));
-    String::from_utf16(&units[..words[0] as usize]).unwrap()
-}
-
-fn path(words: &[u32]) -> String {
-    let mut segments = Vec::new();
-    let mut i = 0;
-    while i < words.len() {
-        let (name, count) = match words[i] {
-            verb::MOVE => ("M", 2),
-            verb::LINE => ("L", 2),
-            verb::QUAD => ("Q", 4),
-            verb::CUBIC => ("C", 6),
-            verb::CLOSE => ("Z", 0),
-            other => panic!("verb {other}"),
-        };
-        assert!(i > 0 || name == "M");
-        segments.push(format!("{name}{}", floats(&words[i + 1..i + 1 + count])));
-        i += 1 + count;
-    }
-    segments.concat()
-}
-
-impl Host {
-    /// Returns the instructions of the frame.
-    fn load(&mut self, frame: &[u32]) -> Vec<String> {
-        assert_eq!(frame[..2], [MAGIC, VERSION]);
-        let drawing = HEADER_WORDS + frame[6] as usize;
-        assert_eq!(frame.len(), drawing + frame[7] as usize);
-        self.received.clear();
-        let mut i = HEADER_WORDS;
-        while i < drawing {
-            let (code, count) = (frame[i], frame[i + 1] as usize);
-            let words = &frame[i + 2..i + 2 + count];
-            let id = words[0];
-            self.received.push(code);
-            match code {
-                resource::DEFINE_PATH => assert!(self.paths.insert(id, path(&words[1..])).is_none()),
-                resource::DELETE_PATH => assert!(self.paths.remove(&id).is_some()),
-                resource::DEFINE_TEXT => assert!(self.texts.insert(id, string(&words[1..])).is_none()),
-                resource::DELETE_TEXT => assert!(self.texts.remove(&id).is_some()),
-                resource::DEFINE_FONT => {
-                    let font = format!("{} flags {} family {}{}", f(words[1]), words[2], words[3], string(&words[4..]));
-                    assert!(self.fonts.insert(id, font).is_none());
-                }
-                resource::DELETE_FONT => assert!(self.fonts.remove(&id).is_some()),
-                resource::DEFINE_RECTS => assert!(self.rects.insert(id, floats(&words[1..])).is_none()),
-                resource::DEFINE_SQUARES => {
-                    let squares = format!("size {} at {}", f(words[1]), floats(&words[2..]));
-                    assert!(self.rects.insert(id, squares).is_none());
-                }
-                resource::DELETE_RECTS => assert!(self.rects.remove(&id).is_some()),
-                resource::DEFINE_IMAGE_URL => assert!(self.images.insert(id, string(&words[1..])).is_none()),
-                resource::DEFINE_IMAGE_SCENE => {
-                    let ops = self.instructions(&words[4..]).join("; ");
-                    assert!(self.images.insert(id, format!("{} [{ops}]", floats(&words[1..4]))).is_none());
-                }
-                resource::DEFINE_IMAGE_PIXELS => {
-                    assert_eq!(words.len(), 3 + (words[1] * words[2]) as usize);
-                    let pixels = words[3..].iter().map(|pixel| format!(" {pixel:08x}")).collect::<String>();
-                    assert!(self.images.insert(id, format!("{}x{}{pixels}", words[1], words[2])).is_none());
-                }
-                resource::DELETE_IMAGE => assert!(self.images.remove(&id).is_some()),
-                resource::UPDATE_SURFACE => {
-                    let ops = self.instructions(&words[3..]);
-                    let surface = self.surfaces.entry(id).or_default();
-                    if words[1] == 1 {
-                        surface.clear();
-                    }
-                    surface.push(format!("fade {}", f(words[2])));
-                    surface.extend(ops);
-                }
-                resource::DELETE_SURFACE => assert!(self.surfaces.remove(&id).is_some()),
-                other => panic!("resource {other}"),
-            }
-            i += 2 + count;
-        }
-        self.instructions(&frame[drawing..])
-    }
-
-    fn instructions(&self, words: &[u32]) -> Vec<String> {
-        let mut result = Vec::new();
-        let mut depth = 0;
-        let mut i = 0;
-        while i < words.len() {
-            let (code, count) = (words[i] & 0xff, (words[i] >> 8) as usize);
-            let w = &words[i + 1..i + 1 + count];
-            result.push(match code {
-                op::SAVE => {
-                    depth += 1;
-                    "save".into()
-                }
-                op::RESTORE => {
-                    depth -= 1;
-                    assert!(depth >= 0);
-                    "restore".into()
-                }
-                op::TRANSFORM => format!("transform {}", floats(w)),
-                op::OPACITY => format!("opacity {}", floats(w)),
-                op::SHADOW => format!("shadow {} {:08x}", floats(&w[..3]), w[3]),
-                op::BLEND => format!("blend {}", w[0]),
-                op::CLIP_PATH => format!("clip {} {}", self.paths[&w[0]], floats(&w[1..])),
-                op::CLIP_ALL => "clip all".into(),
-                op::PAINT_COLOR => format!("color {:08x}", w[0]),
-                op::PAINT_LINEAR_GRADIENT | op::PAINT_RADIAL_GRADIENT => {
-                    let n = if code == op::PAINT_LINEAR_GRADIENT { 4 } else { 3 };
-                    let stops = w[n..].chunks(2).map(|s| format!(" {}:{:08x}", f(s[0]), s[1])).collect::<String>();
-                    format!("gradient {}{stops}", floats(&w[..n]))
-                }
-                op::PAINT_PATTERN => format!("pattern {} repeat {} {}", self.images[&w[0]], w[1], floats(&w[2..])),
-                op::STROKE_STYLE => {
-                    format!("line {} cap {} join {} {}", f(w[0]), w[1] & 0xff, w[1] >> 8, floats(&w[2..]))
-                }
-                op::FILL_RECTS => {
-                    format!("rects {}{}", self.rects[&w[0]], if w[1] == 1 { " compound" } else { "" })
-                }
-                op::FILL_PATH => format!("fill {}", self.paths[&w[0]]),
-                op::STROKE_PATH => format!("stroke {}", self.paths[&w[0]]),
-                op::DRAW_TEXT => format!(
-                    "text {} ({}) at {} align {} baseline {}{}",
-                    self.texts[&w[0]], self.fonts[&w[1]], floats(&w[2..4]), w[4] & 0xff, w[4] >> 8,
-                    if w[5] == 1 { " stroke" } else { "" }
-                ),
-                op::DRAW_IMAGE => format!("image {} {}", self.images[&w[0]], floats(&w[1..])),
-                op::BEGIN_LAYER => "layer".into(),
-                op::END_LAYER => "end layer".into(),
-                op::DRAW_SURFACE => format!("surface [{}]", self.surfaces[&w[0]].join("; ")),
-                other => panic!("instruction {other}"),
-            });
-            i += 1 + count;
-        }
-        assert_eq!((i, depth), (words.len(), 0));
-        result
-    }
-}
 
 struct Chart {
     zr: Rc<ZRender>,
@@ -359,30 +201,123 @@ fn motion_blur_keeps_a_surface_for_its_zlevel_only() {
     assert!(chart.host.surfaces.is_empty());
 }
 
-#[test]
-fn incremental_elements_are_one_surface_between_the_others() {
-    let mut chart = Chart::new();
-    for i in 0..4 {
-        let el = rect(i as f64, 0.0, 1.0, 1.0, obj! { fill: "red" });
-        el.incremental.set((i == 1 || i == 2) as u32);
-        chart.zr.add(&el);
-    }
-    let log = chart.frame();
-    let surface = log.iter().position(|line| line.starts_with("surface")).unwrap();
-    let fills = |log: &[String]| log.iter().filter(|line| line.starts_with("fill")).count();
-    assert_eq!([fills(&log[..surface]), log[surface].matches("fill").count(), fills(&log[surface..])], [1, 2, 1]);
+/// The colors that are painted, in their order, and those of a surface in brackets
+fn colors(log: &[String]) -> String {
+    let color = |line: &str| line.split("; ").filter_map(|op| op.split("color ff").nth(1)).collect::<Vec<_>>().join(" ");
+    let parts = log.iter().map(|line| if line.starts_with("surface") { format!("[{}]", color(line)) } else { color(line) });
+    parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
 
-    // Nothing new: the surface is not drawn again.
+/// Adds a rect of an incremental series that has one of the colors 0 to 9.
+fn add_part(group: &El, key: u32, color: u32) -> El {
+    let el = rect(color as f64, 0.0, 1.0, 1.0, obj! { fill: format!("#{color}{color}{color}") });
+    el.incremental.set(key);
+    group.add(&el);
+    el
+}
+
+#[test]
+fn a_series_that_comes_in_parts_keeps_them_on_a_surface() {
+    let mut chart = Chart::new();
+    let [first, second] = [Group::new(), Group::new()];
+    add_part(&first, 0, 0);
+    let group = Group::new();
+    [&first, &group, &second].iter().for_each(|group| chart.zr.add(group));
+    add_part(&second, 0, 9);
+    add_part(&group, 5, 1);
+    add_part(&group, 5, 2);
+    // Many series never get more. They need no surface.
+    assert_eq!(colors(&chart.frame()), "000000 111111 222222 999999");
+    assert_eq!(colors(&chart.frame()), "000000 111111 222222 999999");
+
+    // The second part starts a surface with everything, and the following ones only add to it.
+    add_part(&group, 5, 3);
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333] 999999");
+    let changing = add_part(&group, 5, 4);
+    let words = chart.frames.clone();
+    chart.zr.refreshImmediately(true);
+    let one_more = words.borrow().last().unwrap().len();
+    let frame = words.borrow_mut().pop().unwrap();
+    assert_eq!(colors(&chart.host.load(&frame)), "000000 [111111 222222 333333 444444] 999999");
     chart.frame();
     assert!(!chart.host.received.contains(&resource::UPDATE_SURFACE));
+    for color in 5..8 {
+        add_part(&group, 5, color);
+        chart.zr.refreshImmediately(true);
+        let frame = words.borrow_mut().pop().unwrap();
+        assert!(frame.len() <= one_more, "a frame does not cost more the more parts there are");
+        chart.host.load(&frame);
+    }
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 444444 555555 666666 777777] 999999");
 
-    // A change of an element that is already there redraws the surface.
-    chart.zr.storage.getRoots()[1].attr(&obj! { style: obj! { fill: "blue" } });
+    // Another element of the zlevel changes nothing here.
+    second.childAt(0).unwrap().setStyle(&obj! { fill: "#888888" });
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 444444 555555 666666 777777] 888888");
+    assert!(!chart.host.received.contains(&resource::UPDATE_SURFACE));
+
+    // A change of an element that is there draws all again, a removed one as well.
+    changing.setStyle(&obj! { fill: "#aaaaaa" });
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 aaaaaa 555555 666666 777777] 888888");
+    group.remove(&changing);
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 555555 666666 777777] 888888");
+
+    // The hover layer is above everything. The surface does not change.
+    let hovered = group.childAt(0).unwrap();
+    hovered.ensureState("emphasis", |state| state.set("style", obj! { fill: "#bbbbbb" }));
+    hovered.useStates(&["emphasis".into()], true, true);
     let log = chart.frame();
-    assert!(chart.host.received.contains(&resource::UPDATE_SURFACE));
-    let surface = log.iter().find(|line| line.starts_with("surface")).unwrap();
-    assert_eq!(surface.matches("fade 1").count(), 1, "cleared before: {surface}");
-    assert_eq!(surface.matches("fill").count(), 2);
+    assert_eq!(colors(&log), "000000 [111111 222222 333333 555555 666666 777777] 888888 bbbbbb");
+    hovered.clearStates(true);
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 555555 666666 777777] 888888");
+    assert!(!chart.host.received.contains(&resource::UPDATE_SURFACE));
+
+    // Another size, or a host that has lost everything, gets a new surface.
+    chart.zr.resize(300.0, 100.0, 2.0);
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222 333333 555555 666666 777777] 888888");
+    assert_eq!(chart.host.surfaces.len(), 1);
+
+    // The series starts again.
+    group.removeAll();
+    add_part(&group, 5, 1);
+    assert_eq!(colors(&chart.frame()), "000000 111111 888888");
+    assert!(chart.host.surfaces.is_empty());
+    add_part(&group, 5, 2);
+    assert_eq!(colors(&chart.frame()), "000000 [111111 222222] 888888");
+    group.removeAll();
+    assert_eq!(colors(&chart.frame()), "000000 888888");
+    assert!(chart.host.surfaces.is_empty());
+}
+
+/// Upstream draws them on one canvas, where the later part of the first series is above the second one.
+#[test]
+fn series_that_come_in_parts_at_the_same_time_keep_their_order() {
+    let mut chart = Chart::new();
+    let groups = [Group::new(), Group::new()];
+    groups.iter().for_each(|group| chart.zr.add(group));
+    for part in 0..3 {
+        add_part(&groups[0], 2, 1 + part);
+        add_part(&groups[1], 3, 4 + part);
+        // A label of the first series
+        add_part(&groups[0], 0, 7 + part);
+        chart.frame();
+    }
+    assert_eq!(colors(&chart.frame()), "[111111 222222 333333] [444444 555555 666666] 777777 888888 999999");
+
+    // One of them starts again.
+    groups[0].removeAll();
+    add_part(&groups[0], 2, 0);
+    assert_eq!(colors(&chart.frame()), "000000 [444444 555555 666666]");
+}
+
+/// `lighter` adds only to the elements of the same series. That must not change when the second part comes.
+#[test]
+fn a_series_that_blends_has_a_surface_from_the_start() {
+    let mut chart = Chart::new();
+    let group = Group::new();
+    chart.zr.add(&group);
+    add_part(&group, 2, 1).setBlend(&"lighter".into());
+    assert_eq!(colors(&chart.frame()), "[111111]");
+    assert!(chart.frame()[0].contains("blend 1"));
 }
 
 #[test]

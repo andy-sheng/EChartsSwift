@@ -21,22 +21,11 @@ pub const INCREMENTAL_ID_TRUE_COMPAT: u32 = 1;
 // TODO Style override ?
 
 /// The members of an incremental displayable that other elements do not have.
+#[derive(Default)]
 pub struct IncrementalData {
-    pub notClear: Cell<bool>,
     _displayables: RefCell<Vec<El>>,
     _temporaryDisplayables: RefCell<Vec<El>>,
     _cursor: Cell<usize>,
-}
-
-impl Default for IncrementalData {
-    fn default() -> IncrementalData {
-        IncrementalData {
-            notClear: Cell::new(true),
-            _displayables: RefCell::default(),
-            _temporaryDisplayables: RefCell::default(),
-            _cursor: Cell::new(0),
-        }
-    }
 }
 
 pub struct IncrementalDisplayable;
@@ -44,6 +33,7 @@ pub struct IncrementalDisplayable;
 impl IncrementalDisplayable {
     pub fn new() -> El {
         let el = Element::create("incremental", Kind::Incremental(IncrementalData::default()), REDRAW_BIT);
+        el.notClear.set(true);
         el.incremental.set(INCREMENTAL_ID_TRUE_COMPAT);
         el
     }
@@ -77,7 +67,7 @@ impl Element {
         data._cursor.set(0);
         self.markRedraw();
 
-        data.notClear.set(false);
+        self.notClear.set(false);
     }
 
     pub fn clearTemporalDisplayables(&self) {

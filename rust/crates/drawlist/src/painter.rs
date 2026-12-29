@@ -1,13 +1,13 @@
 //! The painter of a chart whose host replays draw lists.
 //!
-//! A zlevel with motion blur keeps its pixels from frame to frame (canvas/Layer.ts). So does the layer of its
-//! incremental elements, which is cleared only when one of them starts over (canvas/Painter.ts `_doPaintList`).
-//! Both are surfaces of the host.
+//! A zlevel with motion blur keeps its pixels from frame to frame (canvas/Layer.ts). So does a run of incremental elements
+//! that comes in parts (canvas/Painter.ts `_paintPerCursorInRect`). Both are surfaces of the host.
 
-use crate::paint::argb;
+use crate::paint::{argb, blend, Style};
 use crate::recorder::Recorder;
 use jsvalue::Value;
 use std::cell::{Cell, RefCell};
+use zrender::graphic::constants::{REDRAW_BIT, SHAPE_CHANGED_BIT, STYLE_CHANGED_BIT};
 use zrender::storage::Storage;
 use zrender::{El, PainterBase};
 
@@ -19,15 +19,35 @@ struct Layer {
     cleared: bool,
 }
 
-/// The surface that keeps the incremental elements of one zlevel, between the normal elements below and above them.
+/// The elements of a zlevel with the same `incremental`, which are those of one series.
 ///
-/// upstream: the `zlevel2: 1` layer and its `LayerDrawCursor`s of canvas/Painter.ts
-struct IncrementalLayer {
+/// Upstream has one canvas for all runs of a zlevel, because canvases are expensive in a browser. There, a part of the first
+/// series covers the earlier parts of the second one.
+///
+/// upstream: `LayerDrawCursor` of canvas/Painter.ts
+struct IncrementalRun {
     zlevel: f64,
-    surface: u32,
-    /// The elements that are on the surface, in their order, with how much of each one is there:
-    /// the cursor of an incremental displayable, 1 for a plain element.
-    drawn: Vec<(u32, usize)>,
+    key: u32,
+    /// The ids of the elements that the last frame had, in their order
+    drawn: Vec<u32>,
+    /// Keeps the pixels as soon as the run has got more after a frame. Until then its elements are drawn like all others:
+    /// many small series are marked as incremental and never come in parts.
+    surface: Option<u32>,
+    /// The host has not got the surface yet, or has lost it.
+    empty: bool,
+    used: bool,
+}
+
+/// `__inHover`: the change is only in the hover layer.
+fn is_dirty(el: &El) -> bool {
+    el.__dirty.get() & REDRAW_BIT != 0 && !el.__inHover.get()
+}
+
+/// Whether the change of an element that has been drawn only adds to what is there. Another style, or a mere `REDRAW_BIT`
+/// (another transform, for example), concerns all of it.
+fn only_grows(el: &El) -> bool {
+    let changed = el.__dirty.get() & (SHAPE_CHANGED_BIT | STYLE_CHANGED_BIT);
+    el.notClear.get() && (changed == SHAPE_CHANGED_BIT || el.asIncremental().is_some())
 }
 
 pub struct DrawListPainter {
@@ -37,7 +57,7 @@ pub struct DrawListPainter {
     background_image: RefCell<Value>,
     /// The zlevels with motion blur
     layers: RefCell<Vec<Layer>>,
-    incremental: RefCell<Vec<IncrementalLayer>>,
+    incremental: RefCell<Vec<IncrementalRun>>,
     last_surface: Cell<u32>,
     present: Box<dyn Fn(&[u32])>,
 }
@@ -60,7 +80,7 @@ impl DrawListPainter {
     pub fn reset_resources(&self) {
         self.recorder.borrow_mut().reset_resources();
         // The pixels of the incremental surfaces are gone with the resources.
-        self.incremental.borrow_mut().clear();
+        self.incremental.borrow_mut().iter_mut().for_each(|run| run.empty = true);
     }
 
     fn end_frame(&self) {
@@ -76,8 +96,12 @@ impl DrawListPainter {
             resources.delete_surface(layer.surface);
             layer.surface = self.new_surface();
         }
-        for layer in self.incremental.borrow_mut().drain(..) {
-            resources.delete_surface(layer.surface);
+        for run in self.incremental.borrow_mut().iter_mut() {
+            if let Some(surface) = &mut run.surface {
+                resources.delete_surface(*surface);
+                *surface = self.new_surface();
+                run.empty = true;
+            }
         }
     }
 
@@ -86,79 +110,84 @@ impl DrawListPainter {
         self.last_surface.get()
     }
 
-    /// The incremental elements of a zlevel draw on a surface that keeps its pixels, so each one only adds
-    /// what is new. The surface starts over when one of them wants that, or when its elements changed.
+    /// The incremental elements of a zlevel are between the other ones before and after the first of them. Where a series
+    /// has both, its symbols and their labels for example, the others are above.
     ///
-    /// upstream: `updateLayerDrawCursors` and `_paintPerCursorInRect` of canvas/Painter.ts
+    /// upstream: `_updateLayerStatus` of canvas/Painter.ts, see LIMITED_TO_3_CANVAS_LAYERS_PER_ZLEVEL
     fn draw_incremental_zlevel(&self, recorder: &mut Recorder, elements: &[El]) {
-        use zrender::graphic::constants::REDRAW_BIT;
-        let zlevel = elements[0].zlevel.get();
-        let is_incremental = |el: &&El| el.incremental.get() != 0;
-        let first = elements.iter().position(|el| is_incremental(&el)).unwrap_or(elements.len());
-        recorder.draw_list(&elements[..first]);
-        if first == elements.len() {
-            return;
-        }
-        let run: Vec<&El> = elements[first..].iter().filter(is_incremental).collect();
+        let first = elements.iter().position(|el| el.incremental.get() != 0).unwrap_or(elements.len());
+        let (below, elements) = elements.split_at(first);
+        recorder.draw_list(below);
 
-        let mut layers = self.incremental.borrow_mut();
-        if !layers.iter().any(|layer| layer.zlevel == zlevel) {
-            layers.push(IncrementalLayer { zlevel, surface: self.new_surface(), drawn: Vec::new() });
-        }
-        let layer = layers.iter_mut().find(|layer| layer.zlevel == zlevel).unwrap();
-
-        // Whether the surface has to start over. A new one starts empty.
-        let mut clear = layer.drawn.is_empty() || layer.drawn.len() > run.len();
-        for (i, el) in run.iter().enumerate() {
-            match layer.drawn.get(i) {
-                Some(&(id, progress)) if id == el.id => {
-                    if el.__dirty.get() & REDRAW_BIT != 0 {
-                        clear |= match el.asIncremental() {
-                            // `clearDisplayables` starts over; additions keep the pixels (`notClear`)
-                            Some(data) => !data.notClear.get(),
-                            // A plain element that is already there and changed
-                            None => progress > 0,
-                        };
-                    }
-                }
-                Some(_) => clear = true,
-                None => {}
+        let mut above = Vec::new();
+        let mut runs: Vec<(u32, Vec<&El>)> = Vec::new();
+        let mut current = 0;
+        for el in elements {
+            let key = el.incremental.get();
+            if key == 0 {
+                above.push(el.clone());
+                continue;
             }
-        }
-
-        let (width, height) = (recorder.width, recorder.height);
-        let mut drawn = Vec::with_capacity(run.len());
-        recorder.update_surface(layer.surface, clear, 1.0, |recorder| {
-            for (i, el) in run.iter().enumerate() {
-                if !el.shouldBePainted(width, height, false, false) {
-                    el.__dirty.set(el.__dirty.get() & !REDRAW_BIT);
-                    drawn.push((el.id, layer.drawn.get(i).map_or(0, |(_, progress)| *progress)));
-                    continue;
-                }
-                if let Some(data) = el.asIncremental() {
-                    recorder.draw_incremental(el, if clear { 0 } else { el.getCursor() });
-                    el.innerAfterBrush();
-                    el.clearTemporalDisplayables();
-                    data.notClear.set(true);
-                    el.__dirty.set(0);
-                    el.__isRendered.set(true);
-                    drawn.push((el.id, el.getCursor()));
-                } else {
-                    let there = !clear && layer.drawn.get(i).is_some_and(|&(id, progress)| id == el.id && progress > 0);
-                    if there {
-                        el.__dirty.set(0);
-                    } else {
-                        recorder.draw_element(el);
-                    }
-                    drawn.push((el.id, 1));
+            if runs.get(current).is_none_or(|run| run.0 != key) {
+                current = runs.iter().position(|run| run.0 == key).unwrap_or(runs.len());
+                if current == runs.len() {
+                    runs.push((key, Vec::new()));
                 }
             }
+            runs[current].1.push(el);
+        }
+        for (key, elements) in &runs {
+            self.draw_run(recorder, elements[0].zlevel.get(), *key, elements);
+        }
+        recorder.draw_list(&above);
+    }
+
+    /// Draws only what is new if nothing else has changed since the last frame, and everything otherwise.
+    ///
+    /// upstream: the rules for `__dirty` in `_updateLayerStatus`, and `_paintPerCursorInRect` of canvas/Painter.ts
+    fn draw_run(&self, recorder: &mut Recorder, zlevel: f64, key: u32, elements: &[&El]) {
+        let mut runs = self.incremental.borrow_mut();
+        let position = runs.iter().position(|run| run.zlevel == zlevel && run.key == key).unwrap_or_else(|| {
+            runs.push(IncrementalRun { zlevel, key, drawn: Vec::new(), surface: None, empty: true, used: false });
+            runs.len() - 1
         });
-        layer.drawn = drawn;
-        recorder.draw_surface(layer.surface);
+        let run = &mut runs[position];
+        run.used = true;
 
-        let rest: Vec<El> = elements[first..].iter().filter(|el| el.incremental.get() == 0).cloned().collect();
-        recorder.draw_list(&rest);
+        // The view has started again.
+        if run.drawn.first() != Some(&elements[0].id) {
+            if let Some(surface) = run.surface.take() {
+                recorder.resources.borrow_mut().delete_surface(surface);
+            }
+        }
+        let drawn = run.drawn.len();
+        let retained = (1..=elements.len()).contains(&drawn)
+            && run.drawn.iter().zip(elements).all(|(id, el)| *id == el.id && (!is_dirty(el) || only_grows(el)));
+        if run.surface.is_none() {
+            let grows = || retained && (drawn < elements.len() || elements.iter().any(|el| is_dirty(el)));
+            // What blends does so only with its own run, and temporary displayables are given once and stay.
+            let needs_surface = |el: &&El| {
+                el.asIncremental().is_some() || blend(Style { el, values: &el.style() }) != 0
+            };
+            if grows() || elements.iter().any(needs_surface) {
+                run.surface = Some(self.new_surface());
+                run.empty = true;
+            }
+        }
+        if let Some(surface) = run.surface {
+            let retained = !std::mem::take(&mut run.empty) && retained;
+            recorder.update_surface(surface, !retained, 1.0, |recorder| {
+                for (i, el) in elements.iter().enumerate() {
+                    if !retained || i >= drawn || is_dirty(el) {
+                        recorder.draw_element(el, retained);
+                    }
+                }
+            });
+            recorder.draw_surface(surface);
+        } else {
+            elements.iter().for_each(|el| recorder.draw_element(el, false));
+        }
+        run.drawn = elements.iter().map(|el| el.id).collect();
     }
 }
 
@@ -169,7 +198,6 @@ impl PainterBase for DrawListPainter {
             let list = storage.getDisplayList(true, false);
             let mut recorder = self.recorder.borrow_mut();
             recorder.draw_background(&self.background_image.borrow());
-            let mut seen = Vec::new();
             for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
                 let zlevel = elements[0].zlevel.get();
                 let blur = self.layers.borrow_mut().iter_mut().find(|layer| layer.zlevel == zlevel).map(|layer| {
@@ -179,21 +207,19 @@ impl PainterBase for DrawListPainter {
                     recorder.update_surface(surface, cleared || fade <= 0.0, fade, |layer| layer.draw_list(elements));
                     recorder.draw_surface(surface);
                 } else if elements.iter().any(|el| el.incremental.get() != 0) {
-                    seen.push(zlevel);
                     self.draw_incremental_zlevel(&mut recorder, elements);
                 } else {
                     recorder.draw_list(elements);
                 }
             }
             recorder.draw_hover_list(&list);
-            // The zlevels that have no incremental elements any more
-            let resources = recorder.resources.clone();
-            self.incremental.borrow_mut().retain(|layer| {
-                let keep = seen.contains(&layer.zlevel);
-                if !keep {
-                    resources.borrow_mut().delete_surface(layer.surface);
+            // The series that have no incremental elements any more
+            self.incremental.borrow_mut().retain_mut(|run| {
+                let used = std::mem::take(&mut run.used);
+                if let Some(surface) = run.surface.filter(|_| !used) {
+                    recorder.resources.borrow_mut().delete_surface(surface);
                 }
-                keep
+                used
             });
         }
         self.end_frame();

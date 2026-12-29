@@ -176,6 +176,8 @@ pub struct ECharts {
 
     // Using hoverLayer due to over hoverLayerThreshold.
     _usingTHL: Cell<bool>,
+    /// How long the last painting took, in milliseconds
+    _paintTime: Cell<f64>,
 
     __pendingUpdate: RefCell<Option<PendingUpdate>>,
     __flagInMainProcess: Cell<bool>,
@@ -251,6 +253,7 @@ impl ECharts {
                 _disposed: Cell::new(false),
                 _loadingFX: RefCell::default(),
                 _usingTHL: Cell::new(false),
+                _paintTime: Cell::new(0.0),
                 __pendingUpdate: RefCell::default(),
                 __flagInMainProcess: Cell::new(false),
                 __mainProcessVersion: Cell::new(1),
@@ -313,7 +316,11 @@ impl ECharts {
             let scheduler = &self._scheduler;
 
             // Stream progress.
-            let mut remainTime = TEST_FRAME_REMAIN_TIME;
+            // Upstream always takes `TEST_FRAME_REMAIN_TIME`. But a painting goes through all elements that are there. If
+            // they are very many, that takes far longer than the progress of a frame, and all frames together take much
+            // longer than all of the progress at once. So the progress gets as much time as the painting then.
+            let paintTime = if self._usingTHL.get() { self._paintTime.get() } else { 0.0 };
+            let mut remainTime = TEST_FRAME_REMAIN_TIME.max(paintTime);
 
             // PENDING: guard the following by `this[IN_EC_CYCLE_KEY] = true`?
 
@@ -1409,6 +1416,7 @@ impl ECharts {
     /// (5) no delayed setOption needs to be processed.
     fn bindRenderedEvent(&self) {
         let onRendered = |this: &Rc<ECharts>, event: &ElementEvent| {
+            this._paintTime.set(event.data.at("elapsedTime").to_number());
             this.trigger("rendered", event.data.clone().into());
             // The `finished` event should not be triggered repeatedly,
             // so it should only be triggered when rendering indeed happens
@@ -1514,7 +1522,8 @@ impl ECharts {
     ) {
         let api = &self._api;
         let scheduler = &self._scheduler;
-        let updateParams = &UpdateLifecycleParams { updatedSeries: ecModel.getSeries(), ..updateParams.clone() };
+        let remain = payload.is_none();
+        let updateParams = &UpdateLifecycleParams { updatedSeries: ecModel.getSeries(), remain, ..updateParams.clone() };
 
         // TODO progressive?
         triggerLifecycle(LifecycleEvent::SeriesBeforeupdate, ecModel, api, updateParams);
@@ -1549,7 +1558,10 @@ impl ECharts {
 
             updateBlend(&seriesModel, &chartView);
 
-            updateSeriesElementSelection(&seriesModel);
+            // Without a selected datum, new elements are not selected, and the others have not changed.
+            if !remain || seriesModel.option().get("selectedMap").truthy() {
+                updateSeriesElementSelection(&seriesModel);
+            }
         }
 
         scheduler.unfinished.set(unfinished || scheduler.unfinished.get());
@@ -1598,17 +1610,11 @@ impl ECharts {
     }
 
     fn updateHoverLayerStatus(&self, ecModel: &GlobalModel) {
-        let mut elCount = 0;
-
-        self._zr.storage.traverse(&mut |el| {
-            if !el.isGroup() {
-                elCount += 1;
-            }
-            false
-        });
-
         // (The default is in the global default option.)
-        let shouldUseHoverLayer = elCount as f64 > ecModel.get("hoverLayerThreshold").to_number();
+        let threshold = ecModel.get("hoverLayerThreshold").to_number();
+        let mut elCount = 0.0;
+        self._zr.storage.getRoots().iter().for_each(|root| countElements(root, threshold, &mut elCount));
+        let shouldUseHoverLayer = elCount > threshold;
 
         if self._usingTHL.get() || shouldUseHoverLayer {
             for seriesModel in shownSeries(ecModel) {
@@ -1750,6 +1756,19 @@ fn applyElementStates(el: &El) {
         }
     }
     el.useStates(&newStates, false, false);
+}
+
+/// Counts what is no group, up to the first one beyond `limit`. This runs in every frame of a progressive rendering.
+fn countElements(el: &El, limit: f64, count: &mut f64) {
+    if !el.isGroup() {
+        *count += 1.0;
+        return;
+    }
+    let mut i = 0;
+    while let Some(child) = el.childAt(i).filter(|_| *count <= limit) {
+        countElements(&child, limit, count);
+        i += 1;
+    }
 }
 
 /// Update chart and blend.

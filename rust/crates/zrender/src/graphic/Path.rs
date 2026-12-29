@@ -138,6 +138,10 @@ impl Element {
     }
 
     pub(crate) fn _updateDecal(&self, path: &PathData) {
+        if self.__dirty.get() == 0 && path._decalEl.borrow().is_none() {
+            // The style has not changed. There can be very many elements like this.
+            return;
+        }
         let decal = self.styleValue("decal");
         if !decal.truthy() {
             path._decalEl.borrow_mut().take();

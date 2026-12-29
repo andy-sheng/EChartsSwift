@@ -379,13 +379,15 @@ impl LabelManager {
     }
 
     /// Process all labels. Not only labels with layoutOption.
-    pub fn processLabelsOverall(&self) {
+    /// `remain`: only what is new has changed, unless labels have been laid out together.
+    pub fn processLabelsOverall(&self, remain: bool) {
+        let remain = remain && self._labelList.borrow().is_empty();
         for chartView in self._chartViewList.borrow().iter() {
             let Some(seriesModel) = chartView.model() else { continue };
             let ignoreLabelLineUpdate = chartView.hooks.ignoreLabelLineUpdate();
             let animationEnabled = seriesModel.isAnimationEnabled();
 
-            chartView.group.traverse(&mut |child| {
+            let process = &mut |child: &El| {
                 if child.ignore.get() && !getECElement(child).forceLabelAnimation.get() {
                     return true; // Stop traverse descendants.
                 }
@@ -403,7 +405,12 @@ impl LabelManager {
                     _animateLabels(child, &seriesModel);
                 }
                 false
-            });
+            };
+            if remain && !animationEnabled {
+                chartView.eachRendered(process);
+            } else {
+                chartView.group.traverse(process);
+            }
         }
     }
 }

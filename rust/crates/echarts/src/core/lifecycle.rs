@@ -19,6 +19,11 @@ pub struct UpdateLifecycleParams {
     ///
     /// upstream: `UpdateLifecycleTransitionOpt`
     pub seriesTransition: Value,
+
+    /// This is a later frame of a progressive rendering. Nothing has changed but the elements of `eachRendered`.
+    ///
+    /// Upstream does not pass it on, and goes through all elements again.
+    pub remain: bool,
 }
 
 /// upstream: `keyof LifecycleEvents`

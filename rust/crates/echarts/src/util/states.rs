@@ -541,9 +541,11 @@ pub fn toggleSelectionFromPayload(seriesModel: &SeriesModel, payload: &Value) {
 
 pub fn updateSeriesElementSelection(seriesModel: &SeriesModel) {
     let allData = seriesModel.getAllData();
+    // (`isSelected` looks for it as well. Not each time: this can be a series with much data.)
+    let hasSelected = seriesModel.option().get("selectedMap").truthy();
     for (dataType, data) in &allData {
         data.eachItemGraphicEl(|el, idx| {
-            if seriesModel.isSelected(idx, dataType.as_deref()) {
+            if hasSelected && seriesModel.isSelected(idx, dataType.as_deref()) {
                 enterSelect(el);
             } else {
                 leaveSelect(el);

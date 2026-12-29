@@ -10,5 +10,8 @@ publish.workspace = true
 jsvalue = { path = "../jsvalue" }
 zrender = { path = "../zrender" }
 
+[dev-dependencies]
+echarts = { path = "../echarts" }
+
 [lints]
 workspace = true

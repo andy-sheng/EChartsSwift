@@ -57,6 +57,28 @@ The hosts, from bottom to top:
 - The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`, and
   `Tests/EChartsTests` compares pictures of the gallery examples between the Swift core and the Rust core.
 
+## Progressive rendering
+
+A series with much data is computed and drawn in parts, one or a few per frame, like upstream (`core/task`,
+`core/Scheduler`). A frame of the draw list is complete, so each part would make all following frames longer. Therefore the
+elements of such a series are drawn on a *surface*, a picture that the host keeps from frame to frame: a frame has only the
+new elements, or the new part of a growing path, and one instruction that draws the surface.
+
+- A surface has the size of the chart, and most series that ECharts marks as incremental are small and never get a second
+  part. So the first part is drawn like everything else, and the surface starts with the second one. It is cleared when
+  something that is already on it changes, and deleted when the view of the series starts again.
+- Each series has its own surface, at the place of its first element. Upstream has one canvas for all incremental series of a
+  `zlevel`, and there a late part of the first series covers earlier parts of the second one. Here the picture is the same
+  as if all had been drawn at once.
+- When the series is complete, the surface stays: moving the pointer over 200 000 points draws one picture and what is
+  highlighted.
+
+The rules are in `rust/crates/drawlist/src/painter.rs`; `tests/progressive.rs` there compares the final pictures.
+
+Building the display list still goes through all elements in every frame, as in upstream. With more elements than
+`hoverLayerThreshold` (3000), the progress of a frame may therefore take as long as the last painting took, instead of
+upstream's 1 ms: a scatter with 200 000 symbols is complete after 1.7 s in about 30 frames, and not after 27 s in 500.
+
 ## Size
 
 The reason for one core in Rust is what a chart library adds to an Android download. `scripts/measure-android-size.sh`
