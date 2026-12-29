@@ -32,7 +32,7 @@ public enum EChartsPlatform {
         installNativeTextMeasure()
         var platform = ech_platform(
             ctx: nil,
-            get_time: { _ in CACurrentMediaTime() * 1000 },
+            get_time: { _ in EChartsPlatform.getTime() },
             measure_text: { _, text, length, font in
                 guard let text, length > 0 else { return 0 }
                 let string = String(utf16CodeUnits: text, count: length)
@@ -67,6 +67,9 @@ public enum EChartsPlatform {
         )
         ech_set_platform(&platform)
     }()
+
+    /// The present time in milliseconds. A test replaces it.
+    static var getTime: () -> Double = { CACurrentMediaTime() * 1000 }
 
     // MARK: Timers
 

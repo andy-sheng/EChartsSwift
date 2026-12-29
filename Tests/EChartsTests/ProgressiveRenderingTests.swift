@@ -36,6 +36,14 @@ final class ProgressiveRenderingTests: CoreTestCase {
     }
 
     func testThePictureIsTheSame() throws {
+        // The number of parts in a frame depends on the time they take, so the test has a clock of its own.
+        let getTime = EChartsPlatform.getTime
+        defer { EChartsPlatform.getTime = getTime }
+        var time = 1_000_000.0
+        EChartsPlatform.getTime = {
+            time += 1
+            return time
+        }
         let points = (0..<20_000).map { i in [Double(i % 1000) / 10, Double(i * 7919 % 9973) / 100] }
         let scatter: [String: Any] = [
             "type": "scatter", "symbolSize": 3, "data": points, "itemStyle": ["color": "#c23531", "opacity": 0.3]
@@ -44,7 +52,7 @@ final class ProgressiveRenderingTests: CoreTestCase {
         for (name, series) in [("scatter", [scatter]), ("large", [large]), ("both", [scatter, large])] {
             let whole = try pixels(series, 0)
             let parts = try pixels(series, 1000)
-            XCTAssertGreaterThan(parts.frames, whole.frames, name)
+            XCTAssertGreaterThan(parts.frames, whole.frames + 5, name)
             // The surface rounds the colors once more.
             let largest = zip(whole.pixels, parts.pixels).map { abs(Int($0) - Int($1)) }.max()
             XCTAssertLessThanOrEqual(try XCTUnwrap(largest), 4, name)
