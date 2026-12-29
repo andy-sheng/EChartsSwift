@@ -4,13 +4,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CStr};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ECharts, ResizeOpts, SetOptionOpts};
+use drawlist::{record_image, DrawListPainter};
+use echarts::core::{init, DataURLOpts, DispatchActionOpt, EChartsInitOpts, ECharts, ResizeOpts, SetOptionOpts};
 use echarts::data::helper::transform::registerExternalTransform;
 use jsvalue::{obj, Str, Value};
+use zrender::core::platform::{setPlatformAPI, ChartsImage, DataView, DataViewContent, Platform};
 use zrender::core::HandlerId;
-use zrender::ElementEvent;
+use zrender::{ElementEvent, ZRender};
 
 use crate::functions::{forget_kept, host_function, Owner};
 use crate::host::{AnimationLoop, Button, FrameClock, HostHandlerProxy, PointerInput, Sample, TouchPhase, TouchSample};
@@ -34,6 +36,19 @@ pub struct EchChartHost {
     /// An event that `ech_chart_on` subscribed. A function in `params`, like `event.stop`, works until the end of this
     /// call.
     pub event: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, name: *const c_char, params: EchValue)>,
+    /// Writes into `at` where the left upper corner of the chart is in its window, in points. An image of connected charts
+    /// has them at these places.
+    pub place: Option<unsafe extern "C" fn(ctx: *mut c_void, at: *mut f64)>,
+    /// The user wants a file from the toolbox, with a name like `echarts.png` and the type `png` or `jpeg`. The words are
+    /// like those of `ech_chart_get_image`, valid during the call.
+    pub save_as_image: Option<
+        unsafe extern "C" fn(ctx: *mut c_void, name: *const c_char, r#type: *const c_char, words: *const u32, count: usize),
+    >,
+    /// Shows the data of the chart as a text over the chart, until `hide_data_view` is called with the `id`. `view` is an
+    /// object with `title`, `text` or `html`, `readOnly`, `closeText`, `refreshText` and the colors. The host calls
+    /// `ech_data_view_refresh` or `ech_data_view_close` for the buttons.
+    pub show_data_view: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, view: EchValue)>,
+    pub hide_data_view: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64)>,
 }
 
 /// The host of a chart until the chart is destroyed. The core can still be busy then, when a callback has destroyed it.
@@ -50,6 +65,99 @@ impl HostOfChart {
             }
         }
     }
+}
+
+/// A data view that a host shows
+struct OpenDataView {
+    id: f64,
+    view: Rc<DataView>,
+}
+
+thread_local! {
+    /// The charts of the thread, to find the host of one that wants something
+    static CHARTS: RefCell<Vec<(Weak<ZRender>, Rc<HostOfChart>)>> = RefCell::default();
+    static DATA_VIEWS: RefCell<Vec<OpenDataView>> = RefCell::default();
+    static LAST_DATA_VIEW: Cell<f64> = const { Cell::new(0.0) };
+}
+
+fn host_of(zr: &Rc<ZRender>) -> Option<Rc<HostOfChart>> {
+    CHARTS.with_borrow(|charts| {
+        let found = charts.iter().find(|(chart, _)| std::ptr::eq(chart.as_ptr(), Rc::as_ptr(zr)));
+        found.map(|(_, host)| host.clone())
+    })
+}
+
+/// What the toolbox needs goes to the host of its chart.
+pub(crate) fn connect_toolbox(platform: &mut Platform) {
+    platform.saveAsImage = Rc::new(|name, image| {
+        let Some(host) = host_of(&image.zr) else { return };
+        let (name, type_, words) = (c_str(name), c_str(&image.type_), record_image(image));
+        host.call(
+            |host| host.save_as_image,
+            |save, ctx| unsafe { save(ctx, name.as_ptr(), type_.as_ptr(), words.as_ptr(), words.len()) },
+        );
+    });
+    platform.showDataView = Rc::new(|view| {
+        let Some(host) = host_of(&view.zr) else { return };
+        let id = LAST_DATA_VIEW.get() + 1.0;
+        LAST_DATA_VIEW.set(id);
+        DATA_VIEWS.with_borrow_mut(|views| views.push(OpenDataView { id, view: view.clone() }));
+        let mut about = obj! {
+            title: view.title.clone(),
+            readOnly: view.readOnly,
+            closeText: view.closeText.clone(),
+            refreshText: view.refreshText.clone(),
+            backgroundColor: view.backgroundColor.clone(),
+            textColor: view.textColor.clone(),
+            textareaColor: view.textareaColor.clone(),
+            textareaBorderColor: view.textareaBorderColor.clone(),
+            buttonColor: view.buttonColor.clone(),
+            buttonTextColor: view.buttonTextColor.clone()
+        };
+        match &view.content {
+            DataViewContent::Text(text) => about.set("text", text.clone()),
+            DataViewContent::Html(html) => about.set("html", html.clone()),
+        };
+        let about = encode_data(&about.into());
+        host.call(|host| host.show_data_view, |show, ctx| unsafe { show(ctx, id, EchValue::of(&about)) });
+    });
+    platform.hideDataView = Rc::new(|view| {
+        let hidden = DATA_VIEWS.with_borrow_mut(|views| {
+            let at = views.iter().position(|open| std::ptr::eq(Rc::as_ptr(&open.view), view))?;
+            Some(views.remove(at))
+        });
+        let Some(OpenDataView { id, view }) = hidden else { return };
+        if let Some(host) = host_of(&view.zr) {
+            host.call(|host| host.hide_data_view, |hide, ctx| unsafe { hide(ctx, id) });
+        }
+    });
+}
+
+fn open_data_view(id: f64) -> Option<Rc<DataView>> {
+    DATA_VIEWS.with_borrow(|views| views.iter().find(|open| open.id == id).map(|open| open.view.clone()))
+}
+
+/// The user has pressed the refresh button of the data view `id`: the chart takes the text, or the HTML, that the view shows
+/// now, and the view is hidden.
+///
+/// # Safety
+/// `content` is NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_data_view_refresh(id: f64, content: *const c_char) {
+    guarded((), || {
+        let Some(view) = open_data_view(id).filter(|_| !content.is_null()) else { return };
+        view.refresh(&unsafe { CStr::from_ptr(content) }.to_string_lossy());
+    })
+}
+
+/// The user has closed the data view `id`. It is hidden without a change.
+#[no_mangle]
+pub extern "C" fn ech_data_view_close(id: f64) {
+    guarded((), || {
+        if let Some(view) = open_data_view(id) {
+            view.close();
+        }
+    })
 }
 
 /// The clock of [`AnimationLoop`]: the host drives it by calling `ech_chart_frame` while `wants_frames`
@@ -172,18 +280,26 @@ pub unsafe extern "C" fn ech_chart_create(
         }
         let host = Rc::new(HostOfChart { host: unsafe { *host }, is_alive: Cell::new(true) });
         echarts::installAll();
+        setPlatformAPI(connect_toolbox);
 
         let of_painter = host.clone();
-        let painter = drawlist::DrawListPainter::new(width, height, scale, move |frame: &[u32]| {
+        let mut painter = DrawListPainter::new(width, height, scale, move |frame: &[u32]| {
             of_painter.call(
                 |host| host.present,
                 |present, ctx| unsafe { present(ctx, frame.as_ptr(), frame.len()) },
             );
         });
+        let of_place = host.clone();
+        painter.set_place(move || {
+            let mut at = [0.0; 2];
+            of_place.call(|host| host.place, |place, ctx| unsafe { place(ctx, at.as_mut_ptr()) });
+            at
+        });
         let theme = unsafe { theme.read(0) }.unwrap_or_default();
         let locale = unsafe { locale.read(0) }.unwrap_or_default();
         let chart = init(Box::new(painter), &theme, EChartsInitOpts { locale, ..Default::default() });
         let zr = chart.getZr().clone();
+        CHARTS.with_borrow_mut(|charts| charts.push((Rc::downgrade(&zr), host.clone())));
         // upstream: `env.touchEventsSupported`
         if cfg!(any(target_os = "ios", target_os = "android")) {
             zr.handler.setPointerSize(44.0);
@@ -255,8 +371,15 @@ pub unsafe extern "C" fn ech_chart_destroy(chart: *mut EchChart) {
         // SAFETY: promised by the host
         let chart = unsafe { Rc::from_raw(chart) };
         chart.animation_loop.stop();
+        let zr = chart.chart.getZr().clone();
+        let views = DATA_VIEWS.with_borrow(|views| {
+            let of_chart = views.iter().filter(|open| Rc::ptr_eq(&open.view.zr, &zr));
+            of_chart.map(|open| open.view.clone()).collect::<Vec<_>>()
+        });
+        views.iter().for_each(|view| view.close());
         chart.host.is_alive.set(false);
         chart.chart.dispose();
+        CHARTS.with_borrow_mut(|charts| charts.retain(|(other, _)| !std::ptr::eq(other.as_ptr(), Rc::as_ptr(&zr))));
         forget_kept(chart.owner());
     });
 }
@@ -399,15 +522,71 @@ pub unsafe extern "C" fn ech_chart_get_device_pixel_ratio(chart: *mut EchChart) 
     guarded(0.0, || unsafe { EchChart::get(chart) }.map_or(0.0, |chart| chart.chart.getDevicePixelRatio()))
 }
 
-/// Resizes to `width` × `height` points at `scale` pixels per point.
+/// Resizes to `width` × `height` points at `scale` pixels per point. `opts` is nothing, or has `animation`, like
+/// `{"duration": 300}` instead of none, and `silent`.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread.
+/// `chart` is a live chart of this thread; `opts` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_resize(chart: *mut EchChart, width: f64, height: f64, scale: f64) {
+pub unsafe extern "C" fn ech_chart_resize(chart: *mut EchChart, width: f64, height: f64, scale: f64, opts: EchValue) {
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
-        chart.chart.resize(ResizeOpts { width, height, devicePixelRatio: scale, ..Default::default() });
+        let opts = unsafe { opts.read(chart.owner()) }.unwrap_or_default();
+        chart.chart.resize(ResizeOpts {
+            width,
+            height,
+            devicePixelRatio: scale,
+            animation: opts.get("animation").clone(),
+            silent: silent_of(&opts),
+        });
+    })
+}
+
+/// `silent` of the options. None if it is not there: then an update that is waiting has the say.
+fn silent_of(opts: &Value) -> Option<bool> {
+    let silent = opts.get("silent");
+    (!silent.is_nullish()).then(|| silent.truthy())
+}
+
+/// `getDataURL`, or `getConnectedDataURL` for an image of all charts of the group: what the image shows, as a frame of the
+/// draw list. `opts` has `pixelRatio`, `backgroundColor`, `connectedBackgroundColor` and `excludeComponents`, or is nothing.
+///
+/// The frame has all its resources, so a new reader draws it. It is valid until the next call of this function on the
+/// thread. Null if there is no image.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `opts` is readable; `count` can be written.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_image(
+    chart: *mut EchChart, opts: EchValue, connected: bool, count: *mut usize,
+) -> *const u32 {
+    thread_local!(static IMAGE: RefCell<Vec<u32>> = RefCell::default());
+    let words = guarded(Vec::new(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return Vec::new() };
+        let opts = unsafe { opts.read(0) }.unwrap_or_default();
+        let excluded = opts.get("excludeComponents");
+        let opts = DataURLOpts {
+            type_: Str::new("png"),
+            pixelRatio: opts.get("pixelRatio").as_f64().unwrap_or(0.0),
+            backgroundColor: opts.get("backgroundColor").clone(),
+            connectedBackgroundColor: opts.get("connectedBackgroundColor").clone(),
+            excludeComponents: excluded.as_array().into_iter().flatten().map(|name| name.to_js_string().into()).collect(),
+        };
+        let words = RefCell::default();
+        let render = |image: &ChartsImage| {
+            words.replace(record_image(image));
+        };
+        match connected {
+            true => chart.chart.getConnectedDataURL(&opts, &render),
+            false => chart.chart.getDataURL(&opts, &render),
+        }
+        words.into_inner()
+    });
+    IMAGE.with_borrow_mut(|image| {
+        *image = words;
+        // SAFETY: promised by the host
+        unsafe { *count = image.len() };
+        if image.is_empty() { std::ptr::null() } else { image.as_ptr() }
     })
 }
 
@@ -775,16 +954,19 @@ pub unsafe extern "C" fn ech_chart_contain_pixel(chart: *mut EchChart, finder: E
 
 // ------------------------------------------------------------------ Loading, theme, group
 
-/// Shows the loading animation. `cfg` like `{"text": "loading"}`, or nothing for the default.
+/// Shows the loading effect `name`, or `"default"` if it is null. `cfg` like `{"text": "loading"}`, or nothing.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `cfg` is readable.
+/// `chart` is a live chart of this thread; `name` is NUL-terminated UTF-8 or null; `cfg` is readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_show_loading(chart: *mut EchChart, cfg: EchValue) {
+pub unsafe extern "C" fn ech_chart_show_loading(chart: *mut EchChart, name: *const c_char, cfg: EchValue) {
     guarded((), || {
-        if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.chart.showLoading(&unsafe { cfg.read(chart.owner()) }.unwrap_or_default(), &Value::Undefined);
-        }
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        let name = match name.is_null() {
+            true => Value::Undefined,
+            false => Value::from(unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned()),
+        };
+        chart.chart.showLoading(&name, &unsafe { cfg.read(chart.owner()) }.unwrap_or_default());
     })
 }
 
@@ -801,16 +983,16 @@ pub unsafe extern "C" fn ech_chart_hide_loading(chart: *mut EchChart) {
     })
 }
 
-/// Changes the theme: a registered name or an object.
+/// Changes the theme: a registered name or an object. `opts` can have `silent`, or is nothing.
 ///
 /// # Safety
-/// `chart` is a live chart of this thread; `theme` is readable.
+/// `chart` is a live chart of this thread; `theme` and `opts` are readable.
 #[no_mangle]
-pub unsafe extern "C" fn ech_chart_set_theme(chart: *mut EchChart, theme: EchValue) {
+pub unsafe extern "C" fn ech_chart_set_theme(chart: *mut EchChart, theme: EchValue, opts: EchValue) {
     guarded((), || {
-        if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.chart.setTheme(&unsafe { theme.read(chart.owner()) }.unwrap_or_default(), None);
-        }
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        let silent = silent_of(&unsafe { opts.read(0) }.unwrap_or_default());
+        chart.chart.setTheme(&unsafe { theme.read(chart.owner()) }.unwrap_or_default(), silent);
     })
 }
 

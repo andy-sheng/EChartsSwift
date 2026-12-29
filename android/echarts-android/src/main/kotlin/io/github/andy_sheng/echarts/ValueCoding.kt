@@ -29,6 +29,9 @@ typealias EChartsFunction = (List<Any?>) -> Any?
  */
 class EChartsTypedArray(vararg val numbers: Double)
 
+/** The `undefined` of JavaScript inside a value, where it is not the same as `null`: `listOf(1, 2, EChartsUndefined)`. */
+object EChartsUndefined
+
 /**
  * Calls a function of an object that ECharts has given to a function of the app:
  * `api.call("coord", listOf(api.call("value", 0), api.call("value", 1)))`.
@@ -187,7 +190,7 @@ internal class ValueWriter private constructor() {
             is Date -> number(Tag.NUMBER, value.time.toDouble())
             is CharSequence -> write(value.toString())
             is Char -> write(value.toString())
-            Unit -> tag(Tag.UNDEFINED)
+            Unit, EChartsUndefined -> tag(Tag.UNDEFINED)
             JSONObject.NULL -> tag(Tag.NULL)
             else -> {
                 Log.i("ECharts", "${value.javaClass.name} cannot go into an option; it was left out.")

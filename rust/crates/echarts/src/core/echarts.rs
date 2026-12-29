@@ -556,6 +556,7 @@ impl ECharts {
 
         let chart = self.renderToCanvas(opts);
         render(&ChartsImage {
+            zr: self._zr.clone(),
             type_: imageType(opts),
             width: self.getWidth() * chart.pixelRatio,
             height: self.getHeight() * chart.pixelRatio,
@@ -605,6 +606,7 @@ impl ECharts {
         }
 
         render(&ChartsImage {
+            zr: self._zr.clone(),
             type_: imageType(opts),
             width: right - left,
             height: bottom - top,

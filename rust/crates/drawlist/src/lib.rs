@@ -13,5 +13,5 @@ mod recorder;
 mod resources;
 
 pub use font::{Family, Font};
-pub use painter::DrawListPainter;
+pub use painter::{record_image, DrawListPainter};
 pub use recorder::Recorder;

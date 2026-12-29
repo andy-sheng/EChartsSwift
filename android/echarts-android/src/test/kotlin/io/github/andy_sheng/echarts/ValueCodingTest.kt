@@ -47,6 +47,15 @@ class ValueCodingTest {
         assertEquals(listOf(1, 2), back["set"])
     }
 
+    /** The core tells `undefined` from `null`, but the reader of the app does not. So the bytes have to show it. */
+    @Test
+    fun `undefined is not null`() {
+        fun bytes(value: Any?) = ValueWriter.encode(value).map { it.toInt() and 0xff }
+        assertEquals(listOf(0x80), bytes(EChartsUndefined))
+        assertEquals(listOf(0x86, 2, 0, 0, 0, 0x81, 0x80), bytes(listOf(null, EChartsUndefined)))
+        assertEquals(listOf(0x87, 1, 0, 0, 0, 1, 0, 0, 0, 0x61, 0x80), bytes(mapOf("a" to EChartsUndefined)))
+    }
+
     @Test
     fun `a bare value and a typed array`() {
         assertEquals("text", roundTrip("text"))

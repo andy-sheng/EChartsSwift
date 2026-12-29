@@ -28,6 +28,12 @@ public struct EChartsTypedArray: Equatable {
     }
 }
 
+/// The `undefined` of JavaScript inside a value, where it is not the same as `null`: `[1, 2, EChartsUndefined()]`. `nil` and
+/// `NSNull` in a list or a dictionary are `null`.
+public struct EChartsUndefined: Equatable {
+    public init() {}
+}
+
 /// An object whose keys have an order, like the columns in the rows of a dataset. A dictionary of Swift has none, so its
 /// keys go to ECharts in alphabetical order.
 public struct EChartsObject: ExpressibleByDictionaryLiteral {
@@ -304,6 +310,8 @@ final class ValueWriter {
         switch value {
         case let optional as AnyOptional:
             if let wrapped = optional.wrapped { write(wrapped) } else { tag(Tag.null) }
+        case is EChartsUndefined:
+            tag(Tag.undefined)
         case let typed as EChartsTypedArray:
             numbers(Tag.typedArray, typed.numbers)
         case let function as EChartsFunction:

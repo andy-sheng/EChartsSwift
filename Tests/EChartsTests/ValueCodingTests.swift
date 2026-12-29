@@ -92,6 +92,26 @@ final class ValueCodingTests: XCTestCase {
         XCTAssertEqual(CallbackRegistry.count, count + 3)
     }
 
+    /// The core tells `undefined` from `null`, but the reader of the app does not. So the bytes have to show it.
+    func testUndefinedIsNotNull() throws {
+        let before = EChartsPlatform.log
+        defer { EChartsPlatform.log = before }
+        EChartsPlatform.log = { XCTFail($0) }
+        func bytes(_ value: Any) -> [UInt8] {
+            return ValueWriter.with(value) { Array(UnsafeBufferPointer(start: $0.bytes, count: $0.length)) }
+        }
+        XCTAssertEqual(bytes(EChartsUndefined()), [0x80])
+        XCTAssertEqual(bytes([NSNull(), EChartsUndefined()] as [Any]), [0x86, 2, 0, 0, 0, 0x81, 0x80])
+        XCTAssertEqual(bytes(["a": EChartsUndefined()]), [0x87, 1, 0, 0, 0, 1, 0, 0, 0, 0x61, 0x80])
+
+        // `0 + null` is 0, and `0 + undefined` is NaN, which a chart shows as "-".
+        let chart = try XCTUnwrap(EChartsChart(width: 100, height: 100, scale: 1))
+        defer { chart.dispose() }
+        chart.setOption(["dataset": ["source": [["a", 1, EChartsUndefined()], ["b", 1, NSNull()]] as [Any]]])
+        let formatter: EChartsFunction = { _ in EChartsUndefined() }
+        chart.setOption(["xAxis": ["data": ["a"], "axisLabel": ["formatter": formatter]], "yAxis": [String: Any]()])
+    }
+
     func testWhatHasNoValueIsLeftOutWithALog() throws {
         let before = EChartsPlatform.log
         defer { EChartsPlatform.log = before }

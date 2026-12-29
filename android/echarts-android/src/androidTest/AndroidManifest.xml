@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- A window for the tests that need one -->
+        <activity android:name="io.github.andy_sheng.echarts.TestActivity" android:exported="false" />
+    </application>
+</manifest>

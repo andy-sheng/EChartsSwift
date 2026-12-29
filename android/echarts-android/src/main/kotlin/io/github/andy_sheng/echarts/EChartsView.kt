@@ -4,6 +4,7 @@
 
 package io.github.andy_sheng.echarts
 
+import android.app.Dialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -71,6 +72,18 @@ class EChartsView @JvmOverloads constructor(
             )
         }
         chart.setHostRecognizesPinches(true)
+        chart.place = {
+            val place = IntArray(2)
+            getLocationInWindow(place)
+            doubleArrayOf(place[0] / density, place[1] / density)
+        }
+        chart.onSaveAsImage = { EChartsToolbox.save(it, context) }
+        var dialog: Dialog? = null
+        chart.onShowDataView = { dialog = EChartsToolbox.show(it, this) }
+        chart.onHideDataView = {
+            dialog?.dismiss()
+            dialog = null
+        }
     }
 
     /** The end of the chart. The view draws nothing afterwards. */

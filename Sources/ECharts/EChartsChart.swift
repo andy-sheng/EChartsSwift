@@ -31,6 +31,23 @@ public final class EChartsChart {
     /// Shows a CSS cursor name like `"pointer"`. Only mouse platforms need it.
     public var onCursor: ((String) -> Void)?
 
+    /// Where the left upper corner of the chart is in its window, in points and y down. An image of connected charts has
+    /// them at these places. `EChartsView` knows it.
+    public var place: (() -> CGPoint)?
+
+    /// The user wants a file from `saveAsImage` of the toolbox. `EChartsView` offers it with the share sheet of iOS or the
+    /// save panel of macOS; set another function to do something else.
+    public var onSaveAsImage: ((EChartsImageFile) -> Void)?
+
+    /// The user wants to see the data from `dataView` of the toolbox. `EChartsView` shows a sheet. Set another function,
+    /// and `onHideDataView` with it, to show something else.
+    public var onShowDataView: ((EChartsDataView) -> Void)?
+
+    /// The data view has to go: one of its functions was called, the user has asked for another one, or the chart ends.
+    public var onHideDataView: ((EChartsDataView) -> Void)?
+
+    private var dataView: EChartsDataView?
+
     /// `true` while the core asks for frames.
     public private(set) var wantsFrames = false
 
@@ -69,6 +86,35 @@ public final class EChartsChart {
                 guard let ctx else { return }
                 let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
                 this.listeners[id]?.handler(ValueReader.read(params) as? [String: Any] ?? [:])
+            },
+            place: { ctx, at in
+                guard let ctx, let at else { return }
+                let place = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue().place?() ?? .zero
+                at[0] = Double(place.x)
+                at[1] = Double(place.y)
+            },
+            save_as_image: { ctx, name, type, words, count in
+                guard let ctx, let name, let type, let words else { return }
+                let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
+                guard let save = this.onSaveAsImage,
+                      let image = drawImage(UnsafeBufferPointer(start: words, count: count)) else { return }
+                save(EChartsImageFile(
+                    name: String(cString: name), type: .init(rawValue: String(cString: type)) ?? .png, image: image
+                ))
+            },
+            show_data_view: { ctx, id, values in
+                guard let ctx else { return }
+                let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
+                let view = EChartsDataView(id: id, ValueReader.read(values) as? [String: Any] ?? [:])
+                this.dataView = view
+                this.onShowDataView?(view)
+            },
+            hide_data_view: { ctx, id in
+                guard let ctx else { return }
+                let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
+                guard let view = this.dataView, view.id == id else { return }
+                this.dataView = nil
+                this.onHideDataView?(view)
             }
         )
         chart = ValueWriter.with(theme) { theme in
@@ -164,8 +210,14 @@ public final class EChartsChart {
     /// The pixels per point
     public var devicePixelRatio: Double { ech_chart_get_device_pixel_ratio(chart) }
 
-    public func resize(width: Double, height: Double, scale: Double) {
-        ech_chart_resize(chart, width, height, scale)
+    /// `animation` has a `duration` and an `easing` like the ones of an option. Without it, the chart changes at once.
+    public func resize(
+        width: Double, height: Double, scale: Double, animation: [String: Any]? = nil, silent: Bool? = nil
+    ) {
+        var options: [String: Any] = [:]
+        options["animation"] = animation
+        options["silent"] = silent
+        ValueWriter.with(options.isEmpty ? nil : options) { ech_chart_resize(chart, width, height, scale, $0) }
     }
 
     /// One frame of the display: advances the animations and paints what changed.
@@ -181,24 +233,11 @@ public final class EChartsChart {
     private func present(_ frame: ContiguousArray<UInt32>) {
         do {
             try reader.load(frame)
-        } catch {
-            EChartsPlatform.log("A frame could not be read: \(error)")
-            return
-        }
-        let size = CGSize(width: reader.width, height: reader.height)
-        let background = reader.background?.cgColor
-        guard let canvas = CGRenderer(size: size, dpr: reader.dpr, prepare: { context, bounds in
-            context.setFillColor(background ?? CGColor(gray: 0, alpha: 0))
-            context.fill(bounds)
-        }) else { return }
-        do {
-            try reader.draw(into: canvas)
+            if let image = try reader.picture() {
+                onImage?(image)
+            }
         } catch {
             EChartsPlatform.log("A frame could not be drawn: \(error)")
-            return
-        }
-        if let image = canvas.ctx.makeImage() {
-            onImage?(image)
         }
     }
 
@@ -308,8 +347,14 @@ public final class EChartsChart {
 
     // MARK: Loading, theme, group
 
+    /// Shows the loading effect. `cfg` like `["text": "Wait"]`.
     public func showLoading(_ cfg: [String: Any]? = nil) {
-        ValueWriter.with(cfg) { ech_chart_show_loading(chart, $0) }
+        ValueWriter.with(cfg) { ech_chart_show_loading(chart, nil, $0) }
+    }
+
+    /// Shows the loading effect `name`. ECharts has one, `"default"`.
+    public func showLoading(_ name: String, _ cfg: [String: Any]? = nil) {
+        ValueWriter.with(cfg) { ech_chart_show_loading(chart, name, $0) }
     }
 
     public func hideLoading() {
@@ -317,8 +362,10 @@ public final class EChartsChart {
     }
 
     /// A registered name or a dictionary.
-    public func setTheme(_ theme: Any) {
-        ValueWriter.with(chart == nil ? nil : theme) { ech_chart_set_theme(chart, $0) }
+    public func setTheme(_ theme: Any, silent: Bool? = nil) {
+        ValueWriter.with(chart == nil ? nil : theme) { theme in
+            ValueWriter.with(silent.map { ["silent": $0] }) { ech_chart_set_theme(chart, theme, $0) }
+        }
     }
 
     /// The group for `connect`.

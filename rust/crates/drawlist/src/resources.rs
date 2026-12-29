@@ -9,7 +9,7 @@ use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
-use zrender::core::PathProxy;
+use zrender::core::{PathProxy, PathRebuilder};
 use zrender::graphic::{PixelImage, SceneImage};
 
 use crate::path::PathEncoder;
@@ -257,22 +257,34 @@ impl Resources {
 
         let mut encoder = PathEncoder::default();
         proxy.rebuildPath(&mut encoder, percent);
-        let path = if encoder.words.is_empty() {
-            None
-        } else if let Some(path) = self.paths.get(&encoder.words) {
-            path.last_use.set(frame);
-            Some(path.clone())
-        } else {
-            self.last_path += 1;
-            let path = Rc::new(SharedPath { id: self.last_path, last_use: Cell::new(frame) });
-            self.words.extend([resource::DEFINE_PATH, encoder.words.len() as u32 + 1, path.id]);
-            self.words.extend_from_slice(&encoder.words);
-            self.paths.insert(encoder.words, path.clone());
-            Some(path)
-        };
+        let path = self.shared_path(encoder);
         let id = path.as_ref().map_or(0, |path| path.id);
         self.element_paths.insert(element, ElementPath { version, percent, threshold, path, last_use: frame });
         id
+    }
+
+    /// The rectangle of an area, which belongs to no element
+    pub fn rect_path(&mut self, [width, height]: [f64; 2]) -> u32 {
+        let mut encoder = PathEncoder::default();
+        encoder.rect(0.0, 0.0, width, height);
+        self.shared_path(encoder).map_or(0, |path| path.id)
+    }
+
+    /// None if the path is empty
+    fn shared_path(&mut self, encoder: PathEncoder) -> Option<Rc<SharedPath>> {
+        if encoder.words.is_empty() {
+            return None;
+        }
+        if let Some(path) = self.paths.get(&encoder.words) {
+            path.last_use.set(self.frame);
+            return Some(path.clone());
+        }
+        self.last_path += 1;
+        let path = Rc::new(SharedPath { id: self.last_path, last_use: Cell::new(self.frame) });
+        self.words.extend([resource::DEFINE_PATH, encoder.words.len() as u32 + 1, path.id]);
+        self.words.extend_from_slice(&encoder.words);
+        self.paths.insert(encoder.words, path.clone());
+        Some(path)
     }
 
     pub fn text(&mut self, text: &str) -> u32 {

@@ -8,6 +8,8 @@ use crate::recorder::Recorder;
 use jsvalue::Value;
 use std::cell::{Cell, RefCell};
 use zrender::graphic::constants::{REDRAW_BIT, SHAPE_CHANGED_BIT, STYLE_CHANGED_BIT};
+use zrender::core::platform::ChartsImage;
+use zrender::core::BoundingRect;
 use zrender::storage::Storage;
 use zrender::{El, PainterBase};
 
@@ -60,6 +62,7 @@ pub struct DrawListPainter {
     incremental: RefCell<Vec<IncrementalRun>>,
     last_surface: Cell<u32>,
     present: Box<dyn Fn(&[u32])>,
+    place: Box<dyn Fn() -> [f64; 2]>,
 }
 
 impl DrawListPainter {
@@ -73,7 +76,13 @@ impl DrawListPainter {
             incremental: RefCell::default(),
             last_surface: Cell::new(0),
             present: Box::new(present),
+            place: Box::new(|| [0.0; 2]),
         }
+    }
+
+    /// `place` tells where the chart is on the screen, for an image of connected charts.
+    pub fn set_place(&mut self, place: impl Fn() -> [f64; 2] + 'static) {
+        self.place = Box::new(place);
     }
 
     /// The host has lost what it got so far, for example with its window. The next frame has everything again.
@@ -108,6 +117,24 @@ impl DrawListPainter {
     fn new_surface(&self) -> u32 {
         self.last_surface.set(self.last_surface.get() + 1);
         self.last_surface.get()
+    }
+
+    fn draw_list(&self, recorder: &mut Recorder, list: &[El]) {
+        for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
+            let zlevel = elements[0].zlevel.get();
+            let blur = self.layers.borrow_mut().iter_mut().find(|layer| layer.zlevel == zlevel).map(|layer| {
+                (layer.surface, layer.last_frame_alpha, std::mem::take(&mut layer.cleared))
+            });
+            if let Some((surface, fade, cleared)) = blur {
+                recorder.update_surface(surface, cleared || fade <= 0.0, fade, |layer| layer.draw_list(elements));
+                recorder.draw_surface(surface);
+            } else if elements.iter().any(|el| el.incremental.get() != 0) {
+                self.draw_incremental_zlevel(recorder, elements);
+            } else {
+                recorder.draw_list(elements);
+            }
+        }
+        recorder.draw_hover_list(list);
     }
 
     /// The incremental elements of a zlevel are between the other ones before and after the first of them. Where a series
@@ -198,21 +225,7 @@ impl PainterBase for DrawListPainter {
             let list = storage.getDisplayList(true, false);
             let mut recorder = self.recorder.borrow_mut();
             recorder.draw_background(&self.background_image.borrow());
-            for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
-                let zlevel = elements[0].zlevel.get();
-                let blur = self.layers.borrow_mut().iter_mut().find(|layer| layer.zlevel == zlevel).map(|layer| {
-                    (layer.surface, layer.last_frame_alpha, std::mem::take(&mut layer.cleared))
-                });
-                if let Some((surface, fade, cleared)) = blur {
-                    recorder.update_surface(surface, cleared || fade <= 0.0, fade, |layer| layer.draw_list(elements));
-                    recorder.draw_surface(surface);
-                } else if elements.iter().any(|el| el.incremental.get() != 0) {
-                    self.draw_incremental_zlevel(&mut recorder, elements);
-                } else {
-                    recorder.draw_list(elements);
-                }
-            }
-            recorder.draw_hover_list(&list);
+            self.draw_list(&mut recorder, &list);
             // The series that have no incremental elements any more
             self.incremental.borrow_mut().retain_mut(|run| {
                 let used = std::mem::take(&mut run.used);
@@ -249,6 +262,11 @@ impl PainterBase for DrawListPainter {
         self.recorder.borrow().dpr
     }
 
+    fn getBoundingClientRect(&self) -> BoundingRect {
+        let [x, y] = (self.place)();
+        BoundingRect::new(x, y, self.getWidth(), self.getHeight())
+    }
+
     fn setBackgroundColor(&self, backgroundColor: &Value) {
         self.background.set(backgroundColor.as_str().and_then(|css| argb(css, 1.0)).unwrap_or(0));
         let image = if backgroundColor.is_object() { backgroundColor.clone() } else { Value::Undefined };
@@ -277,4 +295,44 @@ impl PainterBase for DrawListPainter {
             layer.cleared = true;
         }
     }
+}
+
+/// An image of a chart, or of the charts of a group at their places, as one frame. It has all resources that it needs, so
+/// the host reads it with a new reader. The charts go on as if nothing had happened.
+///
+/// upstream: `getRenderedCanvas` of canvas/Painter.ts. A layer with motion blur has only its present frame here.
+pub fn record_image(image: &ChartsImage) -> Vec<u32> {
+    let ratio = image.charts.iter().map(|chart| chart.pixelRatio).fold(0.0, f64::max);
+    if ratio.is_nan() || ratio <= 0.0 {
+        return Vec::new();
+    }
+    let painter = DrawListPainter::new(image.width / ratio, image.height / ratio, ratio, |_| {});
+    painter.setBackgroundColor(&image.connectedBackgroundColor);
+    let mut recorder = painter.recorder.borrow_mut();
+    recorder.draw_background(&painter.background_image.borrow());
+    for chart in &image.charts {
+        let list = chart.zr.storage.getDisplayList(true, false);
+        // Drawing an element clears what the painter of the chart still has to know.
+        let states: Vec<_> = list.iter().map(|el| (el.__dirty.get(), el.__isRendered.get(), el.notClear.get())).collect();
+        painter.incremental.borrow_mut().clear();
+
+        if image.charts.len() == 1 {
+            recorder.fill_background(&chart.backgroundColor);
+            painter.draw_list(&mut recorder, &list);
+        } else {
+            let scale = chart.pixelRatio / ratio;
+            let matrix = [scale, 0.0, 0.0, scale, chart.x / ratio, chart.y / ratio];
+            recorder.draw_part(matrix, [chart.zr.getWidth(), chart.zr.getHeight()], |recorder| {
+                recorder.fill_background(&chart.backgroundColor);
+                painter.draw_list(recorder, &list);
+            });
+        }
+
+        for (el, (dirty, is_rendered, not_clear)) in list.iter().zip(states) {
+            el.__dirty.set(dirty);
+            el.__isRendered.set(is_rendered);
+            el.notClear.set(not_clear);
+        }
+    }
+    recorder.take_frame(painter.background.get())
 }

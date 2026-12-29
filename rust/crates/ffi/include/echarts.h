@@ -126,6 +126,19 @@ typedef struct ech_chart_host {
     void (*set_cursor)(void *ctx, const char *cursor);
     /* An event that ech_chart_on or ech_chart_zr_on subscribed. */
     void (*event)(void *ctx, double id, const char *name, ech_value params);
+    /* Writes the place of the left upper corner of the chart in its window into at[0], at[1], in points. An
+     * image of connected charts has them at these places. */
+    void (*place)(void *ctx, double *at);
+    /* The user wants a file from `saveAsImage` of the toolbox, with a name like "echarts.png" and the type "png" or
+     * "jpeg". The words are like those of ech_chart_get_image. They are valid only during the call. */
+    void (*save_as_image)(void *ctx, const char *name, const char *type, const uint32_t *words, size_t count);
+    /* Shows the data of the chart as a text over the chart, until hide_data_view is called with the `id`: the
+     * `dataView` of the toolbox. `view` is an object with `title`, `text` or `html`, `readOnly`, `closeText`,
+     * `refreshText`, `backgroundColor`, `textColor`, `textareaColor`, `textareaBorderColor`, `buttonColor` and
+     * `buttonTextColor`. The user can edit the text and has a refresh button, unless it is `readOnly`. The host calls
+     * ech_data_view_refresh or ech_data_view_close for the buttons. */
+    void (*show_data_view)(void *ctx, double id, ech_value view);
+    void (*hide_data_view)(void *ctx, double id);
 } ech_chart_host;
 
 /* Creates a chart that draws width × height points at `scale` pixels per point. `theme` and `locale`
@@ -177,8 +190,25 @@ double ech_chart_get_width(ech_chart *chart);
 double ech_chart_get_height(ech_chart *chart);
 double ech_chart_get_device_pixel_ratio(ech_chart *chart);
 
-/* Resizes to width × height points at `scale` pixels per point. */
-void ech_chart_resize(ech_chart *chart, double width, double height, double scale);
+/* Resizes to width × height points at `scale` pixels per point. `opts` is nothing, or an object with `animation`, like
+ * {"duration": 300} instead of no animation, and `silent`. */
+void ech_chart_resize(ech_chart *chart, double width, double height, double scale, ech_value opts);
+
+/* What an image of the chart shows, as a frame of the draw list, for getDataURL. With `connected` it is an image of
+ * all charts of the group at their places, for getConnectedDataURL. `opts` is an object with `pixelRatio`,
+ * `backgroundColor`, `connectedBackgroundColor` and `excludeComponents`, or nothing.
+ *
+ * The frame has all resources that it needs, so read it with a new reader. Its size is that of the image in points,
+ * at `pixelRatio` pixels per point. It is valid until the next call of this function on the thread. NULL if there is
+ * no image. */
+const uint32_t *ech_chart_get_image(ech_chart *chart, ech_value opts, bool connected, size_t *count);
+
+/* The user has pressed the refresh button of a data view: the chart takes the text, or the HTML, that the view shows
+ * now. The core calls hide_data_view. */
+void ech_data_view_refresh(double id, const char *content);
+
+/* The user has closed a data view. The core calls hide_data_view. */
+void ech_data_view_close(double id);
 
 /* One frame of the display: advances the animations and paints what changed. Call it while wants_frames
  * is on, and any time to paint pending changes, such as before a snapshot. */
@@ -274,14 +304,14 @@ bool ech_chart_contain_pixel(ech_chart *chart, ech_value finder, double x, doubl
 
 /* ------------------------------------------------------------------ Loading, theme, group */
 
-/* Shows the loading animation. `cfg` like {"text": "loading"}, or nothing for the default. */
-void ech_chart_show_loading(ech_chart *chart, ech_value cfg);
+/* Shows the loading effect `name`, or "default" if it is NULL. `cfg` like {"text": "loading"}, or nothing. */
+void ech_chart_show_loading(ech_chart *chart, const char *name, ech_value cfg);
 
 /* Hides the loading animation. */
 void ech_chart_hide_loading(ech_chart *chart);
 
-/* Changes the theme: a registered name or an object. */
-void ech_chart_set_theme(ech_chart *chart, ech_value theme);
+/* Changes the theme: a registered name or an object. `opts` is nothing, or an object with `silent`. */
+void ech_chart_set_theme(ech_chart *chart, ech_value theme, ech_value opts);
 
 /* Puts the chart into a group for ech_connect. NULL leaves the group. */
 void ech_chart_set_group(ech_chart *chart, const char *group);

@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JDoubleArray, JMethodID, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JClass, JDoubleArray, JIntArray, JMethodID, JObject, JString, JValue};
 use jni::signature::ReturnType;
-use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong};
+use jni::sys::{jboolean, jbyteArray, jdouble, jint, jintArray, jlong};
 use jni::{JNIEnv, JavaVM};
 
 use crate::api::*;
@@ -224,6 +224,40 @@ unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, param
     })
 }
 
+unsafe extern "C" fn place(ctx: *mut c_void, at: *mut f64) {
+    with_env(ctx, (), |env, host| {
+        let place = host.call(env, "place", "()[D", &[])?;
+        let mut both = [0.0; 2];
+        env.get_double_array_region(&JDoubleArray::from(place), 0, &mut both)?;
+        unsafe { std::ptr::copy_nonoverlapping(both.as_ptr(), at, 2) };
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn save_as_image(
+    ctx: *mut c_void, name: *const c_char, r#type: *const c_char, words: *const u32, count: usize,
+) {
+    with_env(ctx, (), |env, host| {
+        let name = unsafe { java_c_string(env, name) }?;
+        let r#type = unsafe { java_c_string(env, r#type) }?;
+        // SAFETY: as in `present`
+        let buffer = unsafe { env.new_direct_byte_buffer(words.cast_mut().cast::<u8>(), count * 4) }?;
+        let arguments = [JValue::Object(&name), JValue::Object(&r#type), JValue::Object(&buffer)];
+        host.call(env, "saveAsImage", "(Ljava/lang/String;Ljava/lang/String;Ljava/nio/ByteBuffer;)V", &arguments).map(drop)
+    })
+}
+
+unsafe extern "C" fn show_data_view(ctx: *mut c_void, id: f64, view: EchValue) {
+    with_env(ctx, (), |env, host| {
+        let view = java_value(env, view)?;
+        host.call(env, "showDataView", "(D[B)V", &[JValue::Double(id), JValue::Object(&view)]).map(drop)
+    })
+}
+
+unsafe extern "C" fn hide_data_view(ctx: *mut c_void, id: f64) {
+    with_env(ctx, (), |env, host| host.call(env, "hideDataView", "(D)V", &[JValue::Double(id)]).map(drop))
+}
+
 // ------------------------------------------------------------------ io.github.andy_sheng.echarts.Native
 
 fn leak_host(env: &mut JNIEnv, obj: &JObject) -> Option<*mut c_void> {
@@ -279,6 +313,10 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_create(
             wants_frames: Some(wants_frames),
             set_cursor: Some(set_cursor),
             event: Some(event),
+            place: Some(place),
+            save_as_image: Some(save_as_image),
+            show_data_view: Some(show_data_view),
+            hide_data_view: Some(hide_data_view),
         };
         let (theme, locale) = (bytes_of(&env, &theme), bytes_of(&env, &locale));
         let chart = unsafe {
@@ -364,12 +402,55 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getDevicePixelR
     unsafe { ech_chart_get_device_pixel_ratio(chart as *mut EchChart) }
 }
 
-/// `Native.resize(chart: Long, width: Double, height: Double, scale: Double)`
+/// `Native.resize(chart: Long, width: Double, height: Double, scale: Double, opts: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_resize(
-    _env: JNIEnv, _class: JClass, chart: jlong, width: jdouble, height: jdouble, scale: jdouble,
+    env: JNIEnv, _class: JClass, chart: jlong, width: jdouble, height: jdouble, scale: jdouble, opts: JByteArray,
 ) {
-    unsafe { ech_chart_resize(chart as *mut EchChart, width, height, scale) }
+    guarded((), || {
+        let opts = bytes_of(&env, &opts);
+        unsafe { ech_chart_resize(chart as *mut EchChart, width, height, scale, EchValue::of(&opts)) }
+    })
+}
+
+/// `Native.getImage(chart: Long, opts: ByteArray?, connected: Boolean): IntArray?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getImage(
+    env: JNIEnv, _class: JClass, chart: jlong, opts: JByteArray, connected: jboolean,
+) -> jintArray {
+    guarded(std::ptr::null_mut(), || {
+        let opts = bytes_of(&env, &opts);
+        let mut count = 0;
+        let opts = EchValue::of(&opts);
+        let words = unsafe { ech_chart_get_image(chart as *mut EchChart, opts, connected != 0, &mut count) };
+        if words.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the words live until the next image.
+        let words = unsafe { std::slice::from_raw_parts(words.cast::<jint>(), count) };
+        let array = env.new_int_array(count as jint).and_then(|array| {
+            env.set_int_array_region(&array, 0, words)?;
+            Ok(array)
+        });
+        array.map_or(std::ptr::null_mut(), JIntArray::into_raw)
+    })
+}
+
+/// `Native.refreshDataView(id: Double, content: String)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_refreshDataView(
+    mut env: JNIEnv, _class: JClass, id: jdouble, content: JString,
+) {
+    guarded((), || {
+        let content = c_string(&mut env, &content);
+        unsafe { ech_data_view_refresh(id, ptr_of(&content)) };
+    })
+}
+
+/// `Native.closeDataView(id: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_closeDataView(_env: JNIEnv, _class: JClass, id: jdouble) {
+    ech_data_view_close(id);
 }
 
 /// `Native.frame(chart: Long)`
@@ -648,14 +729,15 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_containPixel(
     })
 }
 
-/// `Native.showLoading(chart: Long, cfg: ByteArray?)`
+/// `Native.showLoading(chart: Long, name: String?, cfg: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_showLoading(
-    env: JNIEnv, _class: JClass, chart: jlong, cfg: JByteArray,
+    mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, cfg: JByteArray,
 ) {
     guarded((), || {
+        let name = c_string(&mut env, &name);
         let cfg = bytes_of(&env, &cfg);
-        unsafe { ech_chart_show_loading(chart as *mut EchChart, EchValue::of(&cfg)) };
+        unsafe { ech_chart_show_loading(chart as *mut EchChart, ptr_of(&name), EchValue::of(&cfg)) };
     })
 }
 
@@ -665,14 +747,14 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_hideLoading(_en
     unsafe { ech_chart_hide_loading(chart as *mut EchChart) }
 }
 
-/// `Native.setTheme(chart: Long, theme: ByteArray?)`
+/// `Native.setTheme(chart: Long, theme: ByteArray?, opts: ByteArray?)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setTheme(
-    env: JNIEnv, _class: JClass, chart: jlong, theme: JByteArray,
+    env: JNIEnv, _class: JClass, chart: jlong, theme: JByteArray, opts: JByteArray,
 ) {
     guarded((), || {
-        let theme = bytes_of(&env, &theme);
-        unsafe { ech_chart_set_theme(chart as *mut EchChart, EchValue::of(&theme)) };
+        let (theme, opts) = (bytes_of(&env, &theme), bytes_of(&env, &opts));
+        unsafe { ech_chart_set_theme(chart as *mut EchChart, EchValue::of(&theme), EchValue::of(&opts)) };
     })
 }
 

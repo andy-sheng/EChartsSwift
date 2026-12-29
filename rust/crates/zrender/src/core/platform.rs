@@ -31,6 +31,8 @@ pub struct ChartOfImage {
 ///
 /// upstream: the data URL that `getDataURL` and `getConnectedDataURL` of `core/echarts.ts` of ECharts return
 pub struct ChartsImage {
+    /// The chart that was asked for the image
+    pub zr: Rc<ZRender>,
     /// `png` or `jpeg`
     pub type_: String,
     /// In pixels

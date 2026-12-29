@@ -39,6 +39,23 @@ class EChartsChart(
     /** A CSS cursor name like `"pointer"`, for hover on mouse devices. */
     var onCursor: ((String) -> Unit)? = null
 
+    /** `[x, y]` of the left upper corner of the chart in its window, in its units. An image of connected charts has them at
+     * these places. [EChartsView] knows it. */
+    var place: (() -> DoubleArray)? = null
+
+    /** The user wants a file from `saveAsImage` of the toolbox. [EChartsView] puts it into the pictures of the device; set
+     * another function to do something else, for example to share it. */
+    var onSaveAsImage: ((EChartsImageFile) -> Unit)? = null
+
+    /** The user wants to see the data from `dataView` of the toolbox. [EChartsView] shows a dialog. Set another function,
+     * and [onHideDataView] with it, to show something else. */
+    var onShowDataView: ((EChartsDataView) -> Unit)? = null
+
+    /** The data view has to go: one of its functions was called, the user has asked for another one, or the chart ends. */
+    var onHideDataView: ((EChartsDataView) -> Unit)? = null
+
+    private var dataView: EChartsDataView? = null
+
     val reader = DrawListReader()
 
     var wantsFrames = false
@@ -63,10 +80,7 @@ class EChartsChart(
 
     private val host = object : ChartHost {
         override fun present(frame: ByteBuffer) {
-            val ints = frame.order(ByteOrder.nativeOrder()).asIntBuffer()
-            val words = IntArray(ints.remaining())
-            ints.get(words)
-            reader.load(words)
+            reader.load(words(frame))
             val drawn = render()
             onBitmap?.invoke(drawn)
         }
@@ -83,6 +97,31 @@ class EChartsChart(
         override fun onEvent(id: Double, name: String, params: ByteArray) {
             @Suppress("UNCHECKED_CAST")
             listeners[id]?.handler?.invoke(ValueReader.decode(params) as? Map<String, Any?> ?: emptyMap())
+        }
+
+        override fun place(): DoubleArray = this@EChartsChart.place?.invoke() ?: DoubleArray(2)
+
+        override fun saveAsImage(name: String, type: String, frame: ByteBuffer) {
+            val save = onSaveAsImage ?: return
+            val fileType = if (type == "jpeg") EChartsImageOptions.FileType.JPEG else EChartsImageOptions.FileType.PNG
+            save(EChartsImageFile(name, fileType, drawImage(words(frame))))
+        }
+
+        override fun showDataView(id: Double, view: ByteArray) {
+            val shown = EChartsDataView(id, ValueReader.decode(view) as? Map<*, *> ?: emptyMap<String, Any?>())
+            dataView = shown
+            onShowDataView?.invoke(shown)
+        }
+
+        override fun hideDataView(id: Double) {
+            val hidden = dataView?.takeIf { it.id == id } ?: return
+            dataView = null
+            onHideDataView?.invoke(hidden)
+        }
+
+        private fun words(frame: ByteBuffer): IntArray {
+            val ints = frame.order(ByteOrder.nativeOrder()).asIntBuffer()
+            return IntArray(ints.remaining()).also(ints::get)
         }
     }
 
@@ -189,8 +228,16 @@ class EChartsChart(
     /** The pixels per unit */
     val devicePixelRatio: Double get() = withChart(0.0) { Native.getDevicePixelRatio(it) }
 
-    fun resize(width: Double, height: Double, scale: Double) {
-        withChart { Native.resize(it, width, height, scale) }
+    /** [animation] has a `duration` and an `easing` like the ones of an option. Without it, the chart changes at once. */
+    fun resize(
+        width: Double, height: Double, scale: Double, animation: Map<String, Any?>? = null, silent: Boolean? = null,
+    ) {
+        val options = buildMap {
+            animation?.let { put("animation", it) }
+            silent?.let { put("silent", it) }
+        }
+        val opts = if (options.isEmpty()) null else ValueWriter.encode(options)
+        withChart { Native.resize(it, width, height, scale, opts) }
     }
 
     /** One step of the animations; call while [wantsFrames]. */
@@ -357,8 +404,14 @@ class EChartsChart(
 
     // ------------------------------------------------------------------ Looks
 
+    /** Shows the loading effect. [cfg] is like `mapOf("text" to "Wait")`. */
     fun showLoading(cfg: Map<String, Any?>? = null) {
-        withChart { Native.showLoading(it, ValueWriter.encodeOrNull(cfg)) }
+        withChart { Native.showLoading(it, null, ValueWriter.encodeOrNull(cfg)) }
+    }
+
+    /** Shows the loading effect [name]. ECharts has one, `"default"`. */
+    fun showLoading(name: String, cfg: Map<String, Any?>? = null) {
+        withChart { Native.showLoading(it, name, ValueWriter.encodeOrNull(cfg)) }
     }
 
     fun hideLoading() {
@@ -366,28 +419,54 @@ class EChartsChart(
     }
 
     /** A registered name or a map */
-    fun setTheme(theme: Any?) {
-        withChart { Native.setTheme(it, ValueWriter.encodeOrNull(theme)) }
+    fun setTheme(theme: Any?, silent: Boolean? = null) {
+        val opts = silent?.let { ValueWriter.encode(mapOf("silent" to it)) }
+        withChart { Native.setTheme(it, ValueWriter.encodeOrNull(theme), opts) }
+    }
+
+    // ------------------------------------------------------------------ Images
+
+    /** An image of the chart as it is now. An animation that has just begun shows its first step: set the option with
+     * `"animation" to false`, or wait for the event `"finished"`. */
+    fun getImage(options: EChartsImageOptions = EChartsImageOptions()): Bitmap? = image(options, false)
+
+    /** An image of all charts of the group at their places in the window, if [connect] was called for it, else of this
+     * chart */
+    fun getConnectedImage(options: EChartsImageOptions = EChartsImageOptions()): Bitmap? = image(options, true)
+
+    /** [getImage] as a data URL */
+    fun getDataURL(options: EChartsImageOptions = EChartsImageOptions()): String? =
+        getImage(options)?.dataURL(options.type)
+
+    /** [getConnectedImage] as a data URL */
+    fun getConnectedDataURL(options: EChartsImageOptions = EChartsImageOptions()): String? =
+        getConnectedImage(options)?.dataURL(options.type)
+
+    private fun image(options: EChartsImageOptions, connected: Boolean): Bitmap? = withChart(null) { chart ->
+        Native.getImage(chart, options.encode(), connected)?.let(::drawImage)
+    }
+
+    private fun drawImage(frame: IntArray): Bitmap = DrawListReader().run {
+        load(frame)
+        drawOnto(null)
     }
 
     // ------------------------------------------------------------------ Frames
 
     /** Draws the last frame into [bitmap] (reused while the size holds) and returns it. */
-    fun render(): Bitmap {
-        val w = (reader.width * reader.dpr).roundToInt().coerceAtLeast(1)
-        val h = (reader.height * reader.dpr).roundToInt().coerceAtLeast(1)
-        var target = bitmap
-        if (target == null || target.width != w || target.height != h) {
-            target = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            bitmap = target
-        }
-        target.eraseColor(reader.background)
-        val canvas = Canvas(target)
-        canvas.save()
-        canvas.scale(reader.dpr.toFloat(), reader.dpr.toFloat())
-        reader.draw(canvas)
-        canvas.restore()
-        return target
+    fun render(): Bitmap = reader.drawOnto(bitmap).also { bitmap = it }
+
+    /** The last frame with its background, on [target] if it has the size */
+    private fun DrawListReader.drawOnto(target: Bitmap?): Bitmap {
+        val w = (width * dpr).roundToInt().coerceAtLeast(1)
+        val h = (height * dpr).roundToInt().coerceAtLeast(1)
+        val bitmap = target?.takeIf { it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(background)
+        val canvas = Canvas(bitmap)
+        canvas.scale(dpr.toFloat(), dpr.toFloat())
+        draw(canvas)
+        return bitmap
     }
 
     companion object {

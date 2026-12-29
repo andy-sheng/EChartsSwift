@@ -34,6 +34,9 @@ pub struct Recorder {
     clips: Vec<El>,
     /// Nothing can show through the clip, so the elements are skipped.
     all_clipped: bool,
+
+    /// The transform of a chart that is a part of the frame
+    part: Option<[f64; 6]>,
 }
 
 impl Recorder {
@@ -54,6 +57,7 @@ impl Recorder {
             sent_stroke: Vec::new(),
             clips: Vec::new(),
             all_clipped: false,
+            part: None,
         }
     }
 
@@ -94,6 +98,10 @@ impl Recorder {
     /// clear nor draw is not sent.
     pub fn update_surface(&mut self, id: u32, clear: bool, fade: f64, draw: impl FnOnce(&mut Recorder)) {
         let mut recorder = Recorder::with(self.width, self.height, self.dpr, self.resources.clone());
+        if let Some(matrix) = self.part {
+            // The surface is as large as the frame.
+            recorder.put(op::TRANSFORM, &matrix.map(float));
+        }
         draw(&mut recorder);
         recorder.finish_clips();
         self.resources.borrow_mut().update_surface(id, clear, fade, &recorder.ops);
@@ -340,6 +348,34 @@ impl Recorder {
         self.sent_paint = words;
         let id = self.resources.borrow_mut().rects([0.0, 0.0, self.width, self.height]);
         self.draw(op::FILL_RECTS, &[id, 0]);
+    }
+
+    /// A background of any kind, for a chart that is a part of a frame
+    pub fn fill_background(&mut self, background: &Value) {
+        let Some(color) = background.as_str() else { return self.draw_background(background) };
+        let Some(color) = paint::argb(color, 1.0).filter(|color| color >> 24 != 0) else { return };
+        let words = vec![op::PAINT_COLOR, color];
+        self.put(words[0], &words[1..]);
+        self.sent_paint = words;
+        let id = self.resources.borrow_mut().rects([0.0, 0.0, self.width, self.height]);
+        self.draw(op::FILL_RECTS, &[id, 0]);
+    }
+
+    /// Draws a chart of this size on a part of the frame. `matrix`: from the units of the chart to those of the frame.
+    pub fn draw_part(&mut self, matrix: [f64; 6], [width, height]: [f64; 2], draw: impl FnOnce(&mut Recorder)) {
+        self.finish_clips();
+        let of_frame = [self.width, self.height];
+        [self.width, self.height] = [width, height];
+        self.part = Some(matrix);
+        self.save();
+        self.put(op::TRANSFORM, &matrix.map(float));
+        let clip = self.resources.borrow_mut().rect_path([width, height]);
+        self.put(op::CLIP_PATH, &[clip]);
+        draw(self);
+        self.finish_clips();
+        self.restore();
+        self.part = None;
+        [self.width, self.height] = of_frame;
     }
 
     fn draw_text(&mut self, style: Style) {

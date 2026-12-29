@@ -50,17 +50,34 @@ public final class EChartsView: EChartsViewBase {
         )
         presented = (frame.size, scale)
         self.chart = chart
-        chart?.onImage = { [weak self] image in self?.show(image) }
-        chart?.onWantsFrames = { [weak self] wanted in self?.drive(wanted) }
+        connect()
         setUp()
     }
 
     public required init?(coder: NSCoder) {
         super.init(coder: coder)
         self.chart = EChartsChart(width: 1, height: 1, scale: defaultDPR())
+        connect()
+        setUp()
+    }
+
+    private func connect() {
         chart?.onImage = { [weak self] image in self?.show(image) }
         chart?.onWantsFrames = { [weak self] wanted in self?.drive(wanted) }
-        setUp()
+        chart?.place = { [weak self] in self?.placeInWindow() ?? .zero }
+        chart?.onSaveAsImage = { [weak self] file in
+            guard let self else { return }
+            EChartsToolbox.save(file, from: self)
+        }
+        var hide: (() -> Void)?
+        chart?.onShowDataView = { [weak self] data in
+            guard let self else { return }
+            hide = EChartsToolbox.show(data, over: self)
+        }
+        chart?.onHideDataView = { _ in
+            hide?()
+            hide = nil
+        }
     }
 
     deinit {
@@ -98,6 +115,17 @@ public final class EChartsView: EChartsViewBase {
         guard size.width > 0, size.height > 0, (size, scale) != presented else { return }
         presented = (size, scale)
         chart?.resize(width: Double(size.width), height: Double(size.height), scale: scale)
+    }
+
+    private func placeInWindow() -> CGPoint {
+        #if canImport(UIKit)
+        return convert(CGPoint.zero, to: nil)
+        #else
+        guard let window else { return .zero }
+        // (The coordinates of a window begin at the bottom.)
+        let corner = convert(CGPoint.zero, to: nil)
+        return CGPoint(x: corner.x, y: window.frame.height - corner.y)
+        #endif
     }
 
     private func screenScale() -> Double {
@@ -304,7 +332,7 @@ extension EChartsView: UIGestureRecognizerDelegate {
 
     /// A recognizer cannot hand single events on to an enclosing scroll view, as `scrollWheel` can on
     /// macOS. So the first step decides who gets the whole scroll.
-    public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+    public override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard let g = g as? UIPanGestureRecognizer else { return true }
         return scroll(g)
     }

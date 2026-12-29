@@ -71,6 +71,11 @@ open class EChartsPlatform(internal val context: Context? = null) : Platform {
         /** The platform of each thread */
         internal val installed = ThreadLocal<EChartsPlatform>()
 
+        /** A message for the developer, where those of the core go */
+        internal fun log(message: String) {
+            installed.get()?.log(message) ?: Log.i("ECharts", message)
+        }
+
         /** The width of one line of text as a chart measures it, in dp. [font] is a CSS font like `"bold 14px sans-serif"`. */
         fun measureText(text: String, font: String): Double {
             EChartsChart.installPlatform(null)

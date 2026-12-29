@@ -49,6 +49,20 @@ interface ChartHost {
 
     /** An event that [Native.on] or [Native.zrOn] subscribed. */
     fun onEvent(id: Double, name: String, params: ByteArray)
+
+    /** `[x, y]` of the left upper corner of the chart in its window, in its units. An image of connected charts has them
+     * at these places. */
+    fun place(): DoubleArray
+
+    /** The user wants a file from the toolbox, with a name like `"echarts.png"` and the [type] `"png"` or `"jpeg"`.
+     * [frame] is like that of [present], but it has all its resources: read it with a new reader. */
+    fun saveAsImage(name: String, type: String, frame: ByteBuffer)
+
+    /** Shows the data of the chart as a text over the chart, until [hideDataView] is called. [EChartsDataView] reads the
+     * [view]. */
+    fun showDataView(id: Double, view: ByteArray)
+
+    fun hideDataView(id: Double)
 }
 
 /** The functions of rust/crates/ffi, one to one. [EChartsChart] and [EChartsView] are the Kotlin API
@@ -85,7 +99,18 @@ object Native {
     external fun getWidth(chart: Long): Double
     external fun getHeight(chart: Long): Double
     external fun getDevicePixelRatio(chart: Long): Double
-    external fun resize(chart: Long, width: Double, height: Double, scale: Double)
+
+    /** [opts] is a map with `animation` and `silent`, or null. */
+    external fun resize(chart: Long, width: Double, height: Double, scale: Double, opts: ByteArray?)
+
+    /** The frame of an image of the chart, or of all charts of its group, with all its resources */
+    external fun getImage(chart: Long, opts: ByteArray?, connected: Boolean): IntArray?
+
+    /** The user has pressed the refresh button of a data view, which shows [content] now. */
+    external fun refreshDataView(id: Double, content: String)
+
+    /** The user has closed a data view. */
+    external fun closeDataView(id: Double)
     external fun frame(chart: Long)
     external fun setVisible(chart: Long, visible: Boolean)
     external fun dispatchAction(chart: Long, payload: ByteArray?, silent: Boolean, flush: Boolean)
@@ -120,9 +145,9 @@ object Native {
     external fun getVisual(chart: Long, finder: ByteArray, visualType: String): ByteArray?
     external fun makeActionFromEvent(chart: Long, event: ByteArray): ByteArray?
     external fun containPixel(chart: Long, finder: ByteArray, x: Double, y: Double): Boolean
-    external fun showLoading(chart: Long, cfg: ByteArray?)
+    external fun showLoading(chart: Long, name: String?, cfg: ByteArray?)
     external fun hideLoading(chart: Long)
-    external fun setTheme(chart: Long, theme: ByteArray?)
+    external fun setTheme(chart: Long, theme: ByteArray?, opts: ByteArray?)
     external fun setGroup(chart: Long, group: String?)
 
     external fun connect(group: String)

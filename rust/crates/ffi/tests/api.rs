@@ -8,11 +8,12 @@ use std::rc::Rc;
 use echarts_ffi::{
     EchChart, EchChartHost, EchPlatform, EchValue, ech_call, ech_chart_append_data, ech_chart_append_numbers,
     ech_chart_clear, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy,
-    ech_chart_frame, ech_chart_get_aria_label, ech_chart_get_device_pixel_ratio, ech_chart_get_height,
+    ech_chart_frame, ech_chart_get_aria_label, ech_chart_get_device_pixel_ratio, ech_chart_get_height, ech_chart_get_image,
     ech_chart_get_option, ech_chart_get_visual, ech_chart_get_width, ech_chart_make_action_from_event,
     ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off, ech_chart_on,
-    ech_chart_resize, ech_chart_set_option, ech_chart_set_pointer_size, ech_chart_touch, ech_chart_wheel,
-    ech_chart_zr_off, ech_chart_zr_on, ech_function_call, ech_image_loaded, ech_register_custom_series,
+    ech_chart_resize, ech_chart_set_group, ech_chart_set_option, ech_chart_set_pointer_size, ech_chart_set_theme,
+    ech_chart_show_loading, ech_chart_touch, ech_chart_wheel, ech_chart_zr_off, ech_chart_zr_on, ech_connect,
+    ech_data_view_close, ech_data_view_refresh, ech_disconnect, ech_function_call, ech_image_loaded, ech_register_custom_series,
     ech_register_locale, ech_register_map, ech_register_shape, ech_register_theme, ech_register_transform,
     ech_return_value, ech_set_platform, ech_timer_fired,
 };
@@ -32,6 +33,12 @@ struct Host {
     answer: RefCell<Option<Rc<dyn Fn(f64, &Value) -> Value>>>,
     released: RefCell<Vec<f64>>,
     timers: RefCell<Vec<(f64, f64)>>,
+    /// Where the chart is in its window
+    place: Cell<[f64; 2]>,
+    /// The name, the type and the words of each image that the user wanted
+    saved: RefCell<Vec<(String, String, Vec<u32>)>>,
+    /// The id and the content of the data view that is shown
+    data_view: RefCell<Option<(f64, Value)>>,
     cancelled: RefCell<Vec<f64>>,
     reader: Reader,
 }
@@ -208,6 +215,27 @@ unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, param
     }
 }
 
+unsafe extern "C" fn place(ctx: *mut c_void, at: *mut f64) {
+    unsafe { at.cast::<[f64; 2]>().write(host_of(ctx).place.get()) };
+}
+
+unsafe extern "C" fn save_as_image(
+    ctx: *mut c_void, name: *const c_char, r#type: *const c_char, words: *const u32, count: usize,
+) {
+    let words = unsafe { std::slice::from_raw_parts(words, count) };
+    host_of(ctx).saved.borrow_mut().push((string_of(name), string_of(r#type), words.to_vec()));
+}
+
+unsafe extern "C" fn show_data_view(ctx: *mut c_void, id: f64, view: EchValue) {
+    let host = host_of(ctx);
+    *host.data_view.borrow_mut() = Some((id, host.reader.read(view)));
+}
+
+unsafe extern "C" fn hide_data_view(ctx: *mut c_void, id: f64) {
+    let hidden = host_of(ctx).data_view.take();
+    assert_eq!(hidden.map(|(id, _)| id), Some(id));
+}
+
 impl Host {
     fn answers(&self, answer: impl Fn(f64, &Value) -> Value + 'static) {
         *self.answer.borrow_mut() = Some(Rc::new(answer));
@@ -239,6 +267,10 @@ impl Host {
             wants_frames: Some(wants_frames),
             set_cursor: Some(set_cursor),
             event: Some(event),
+            place: Some(place),
+            save_as_image: Some(save_as_image),
+            show_data_view: Some(show_data_view),
+            hide_data_view: Some(hide_data_view),
         }
     }
 
@@ -306,7 +338,7 @@ fn a_chart_lives_and_draws_through_the_border() {
     assert!(!host.frames.borrow()[0].is_empty());
 
     // A resize wakes the chart and paints again.
-    unsafe { ech_chart_resize(chart, 500.0, 400.0, 2.0) };
+    unsafe { ech_chart_resize(chart, 500.0, 400.0, 2.0, EchValue::NONE) };
     host.run_frames(chart);
     assert!(host.frames.borrow().len() > frames, "the resize painted a new frame");
 
@@ -523,6 +555,185 @@ fn a_feature_of_the_toolbox_marks_its_button() {
     click(&host, chart, [10.0, 10.0]);
     assert_eq!(host.calls.borrow().len(), 1);
     assert!(status(chart).get("myTool").is("emphasis"), "{:?}", status(chart));
+    unsafe { ech_chart_destroy(chart) };
+}
+
+/// The width, the height and the pixel ratio of a frame, its background, and how many bytes it has
+fn about_frame(words: &[u32]) -> ([f32; 3], u32) {
+    assert_eq!(words[0], drawlist::format::MAGIC);
+    assert_eq!(words.len(), drawlist::format::HEADER_WORDS + (words[6] + words[7]) as usize);
+    ([words[2], words[3], words[4]].map(f32::from_bits), words[5])
+}
+
+fn image_of(chart: *mut EchChart, opts: &str, connected: bool) -> Vec<u32> {
+    let mut count = 0;
+    let words = unsafe { ech_chart_get_image(chart, json(opts), connected, &mut count) };
+    assert_eq!(words.is_null(), count == 0);
+    if count == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(words, count) }.to_vec() }
+}
+
+/// How many texts and paths are drawn
+fn drawn(words: &[u32]) -> [usize; 2] {
+    let mut at = drawlist::format::HEADER_WORDS + words[6] as usize;
+    let mut drawn = [0; 2];
+    while at < words.len() {
+        match words[at] & 0xff {
+            drawlist::format::op::DRAW_TEXT => drawn[0] += 1,
+            drawlist::format::op::FILL_PATH | drawlist::format::op::STROKE_PATH => drawn[1] += 1,
+            _ => {}
+        }
+        at += 1 + (words[at] >> 8) as usize;
+    }
+    drawn
+}
+
+#[test]
+fn an_image_shows_the_chart_or_its_group() {
+    let (one, two) = (Host::default(), Host::default());
+    let chart = one.create(None);
+    let option = r##"{"animation": false, "backgroundColor": "#102030", "title": {"text": "Sales"},
+        "xAxis": {"data": ["a", "b"]}, "yAxis": {}, "series": [{"type": "bar", "data": [1, 2]}]}"##;
+    assert!(!image_of(chart, "{}", false).is_empty(), "also before there is an option");
+    set_option(chart, option);
+    one.run_frames(chart);
+    let frame = one.frames.borrow().last().unwrap().clone();
+
+    let whole = image_of(chart, "", false);
+    assert_eq!(about_frame(&whole), ([400.0, 300.0, 1.0], 0), "the background of a chart is a part of the image");
+    assert_eq!(drawn(&whole), drawn(&frame));
+    assert_eq!(whole, image_of(chart, "{}", true), "without a group there is only this chart");
+    let without = image_of(chart, r#"{"pixelRatio": 3, "excludeComponents": ["title"]}"#, false);
+    assert_eq!(about_frame(&without).0, [400.0, 300.0, 3.0]);
+    assert_eq!(drawn(&without), drawn(&whole).map(|count| count - 1), "its text and its background");
+
+    // The chart does not know about it.
+    let count = one.frames.borrow().len();
+    unsafe { ech_chart_frame(chart) };
+    assert_eq!(one.frames.borrow().len(), count);
+    set_option(chart, r#"{"title": {"text": "More"}}"#);
+    let changed = image_of(chart, "", false);
+    one.run_frames(chart);
+    let frame = one.frames.borrow().last().unwrap().clone();
+    assert_eq!([drawn(&frame), drawn(&changed)], [drawn(&whole); 2], "what was dirty is still painted");
+    let sent = String::from_utf16_lossy(&frame.iter().flat_map(|word| [*word as u16, (*word >> 16) as u16]).collect::<Vec<_>>());
+    assert!(sent.contains("More"));
+
+    let other = unsafe { ech_chart_create(&two.chart_host(), 200.0, 100.0, 1.0, EchValue::NONE, EchValue::NONE) };
+    set_option(other, option);
+    one.place.set([50.0, 20.0]);
+    two.place.set([450.0, 340.0]);
+    unsafe {
+        ech_chart_set_group(chart, c("both").as_ptr());
+        ech_chart_set_group(other, c("both").as_ptr());
+        ech_connect(c("both").as_ptr());
+    }
+    let both = image_of(chart, r##"{"pixelRatio": 2, "connectedBackgroundColor": "#ffffff"}"##, true);
+    assert_eq!(about_frame(&both), ([600.0, 420.0, 2.0], 0xffff_ffff));
+    let [texts, paths] = drawn(&image_of(other, "", false));
+    assert_eq!(drawn(&both), [drawn(&whole)[0] + texts, drawn(&whole)[1] + paths]);
+    unsafe {
+        ech_disconnect(c("both").as_ptr());
+        ech_chart_destroy(chart);
+        ech_chart_destroy(other);
+    }
+}
+
+/// A chart with one feature in the toolbox, whose icon is around the point 10, 10
+fn chart_with_tool(host: &Host, feature: &str) -> *mut EchChart {
+    let chart = host.create(None);
+    set_option(
+        chart,
+        &format!(
+            r#"{{"animation": false, "xAxis": {{"data": ["a", "b"]}}, "yAxis": {{}},
+                "toolbox": {{"left": 0, "top": 0, "itemSize": 20, "padding": 0, "feature": {{{feature}}}}},
+                "series": [{{"name": "s", "type": "bar", "data": [3, 1]}}]}}"#
+        ),
+    );
+    host.run_frames(chart);
+    chart
+}
+
+#[test]
+fn the_toolbox_saves_an_image() {
+    let host = Host::default();
+    let chart = chart_with_tool(
+        &host,
+        r##""saveAsImage": {"icon": "M0,0L10,0L10,10L0,10Z", "name": "sales", "type": "jpeg", "pixelRatio": 2}"##,
+    );
+    click(&host, chart, [10.0, 10.0]);
+    let saved = host.saved.borrow();
+    let [(name, r#type, words)] = &saved[..] else { panic!("{} images", saved.len()) };
+    assert_eq!([&name[..], &r#type[..]], ["sales.jpeg", "jpeg"]);
+    assert_eq!(about_frame(words).0, [400.0, 300.0, 2.0]);
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn the_toolbox_shows_the_data_and_takes_a_change() {
+    let host = Host::default();
+    let chart = chart_with_tool(&host, r##""dataView": {"icon": "M0,0L10,0L10,10L0,10Z"}"##);
+    let open = || {
+        click(&host, chart, [10.0, 10.0]);
+        host.data_view.borrow().clone().expect("a data view")
+    };
+    let data = || option_of(chart).get("series").at(0).get("data").clone();
+
+    let (id, view) = open();
+    assert!(view.get("title").is("Data View") && view.get("closeText").is("Close"), "{view:?}");
+    assert!(!view.get("readOnly").truthy() && view.get("html").is_nullish());
+    let text = view.get("text").to_js_string().to_string();
+    assert_eq!(text, " \ts\na\t3\nb\t1");
+    ech_data_view_close(id);
+    assert!(host.data_view.borrow().is_none());
+    assert_eq!(data().to_json(), "[3,1]");
+
+    // Another click replaces the view.
+    let (first, _) = open();
+    let (id, _) = open();
+    assert!(id != first);
+    unsafe {
+        ech_data_view_refresh(first, c("nonsense").as_ptr());
+        ech_data_view_refresh(id, c(&text.replace('3', "7")).as_ptr());
+    }
+    assert!(host.data_view.borrow().is_none());
+    assert!(data().at(0).to_json().contains('7'), "{}", data().to_json());
+
+    open();
+    unsafe { ech_chart_destroy(chart) };
+    assert!(host.data_view.borrow().is_none(), "the end of the chart closes it");
+}
+
+#[test]
+fn a_resize_can_be_animated_and_silent() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(chart, BARS);
+    host.run_frames(chart);
+    unsafe { ech_chart_on(chart, c("updated").as_ptr(), EchValue::NONE, 1.0) };
+    let frames = |opts: &str| {
+        let before = host.frames.borrow().len();
+        unsafe { ech_chart_resize(chart, 400.0 + before as f64, 300.0, 1.0, json(opts)) };
+        host.run_frames(chart);
+        host.frames.borrow().len() - before
+    };
+    set_option(chart, r#"{"animation": true}"#);
+    host.run_frames(chart);
+    let events = || host.events.borrow().len();
+    let before = events();
+    assert!(frames("") <= 2);
+    assert_eq!(events(), before + 1);
+    assert!(frames(r#"{"animation": {"duration": 300}}"#) > 5);
+    assert_eq!(events(), before + 2);
+    frames(r#"{"silent": true}"#);
+    unsafe { ech_chart_set_theme(chart, json(r#"{"title": {}}"#), json(r#"{"silent": true}"#)) };
+    assert_eq!(events(), before + 2);
+    unsafe { ech_chart_set_theme(chart, json(r#"{"title": {}}"#), EchValue::NONE) };
+    assert_eq!(events(), before + 3);
+
+    unsafe { ech_chart_show_loading(chart, c("spinner").as_ptr(), EchValue::NONE) };
+    assert!(host.logs.borrow().iter().any(|log| log.contains("spinner")), "there is no such effect");
+    unsafe { ech_chart_show_loading(chart, std::ptr::null(), json(r#"{"text": "Wait"}"#)) };
+    assert_eq!(drawn(&image_of(chart, "", false))[0], drawn(&host.frames.borrow().last().unwrap().clone())[0] + 1);
     unsafe { ech_chart_destroy(chart) };
 }
 
@@ -915,7 +1126,7 @@ fn a_chart_has_a_size_and_can_be_cleared() {
     set_option(chart, BARS);
     unsafe {
         assert_eq!((ech_chart_get_width(chart), ech_chart_get_height(chart)), (400.0, 300.0));
-        ech_chart_resize(chart, 500.0, 200.0, 2.0);
+        ech_chart_resize(chart, 500.0, 200.0, 2.0, EchValue::NONE);
         assert_eq!((ech_chart_get_width(chart), ech_chart_get_height(chart)), (500.0, 200.0));
         assert_eq!(ech_chart_get_device_pixel_ratio(chart), 2.0);
         let color = Reader::default().read(ech_chart_get_visual(chart, json(r#"{"seriesIndex": 0}"#), c("color").as_ptr()));

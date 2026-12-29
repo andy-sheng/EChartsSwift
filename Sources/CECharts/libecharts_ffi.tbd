@@ -20,6 +20,7 @@ exports:
       - _ech_chart_get_aria_label
       - _ech_chart_get_device_pixel_ratio
       - _ech_chart_get_height
+      - _ech_chart_get_image
       - _ech_chart_get_option
       - _ech_chart_get_visual
       - _ech_chart_get_width
@@ -45,6 +46,8 @@ exports:
       - _ech_chart_zr_off
       - _ech_chart_zr_on
       - _ech_connect
+      - _ech_data_view_close
+      - _ech_data_view_refresh
       - _ech_disconnect
       - _ech_function_call
       - _ech_image_loaded
