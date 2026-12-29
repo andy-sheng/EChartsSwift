@@ -102,10 +102,10 @@ pub fn getIntervalPrecision(niceInterval: f64) -> f64 {
 /// return `lookup.to[i]` directly without transform.
 /// Rounding errors typically arise in logarithm transform, which can cause the tick to be displayed
 /// like `5.999999999999999` when it is expected to be `6`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct Lookup {
-    pub from: Extent,
-    pub to: Extent,
+    pub from: Vec<f64>,
+    pub to: Vec<f64>,
 }
 
 /// NOTE:

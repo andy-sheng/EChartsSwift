@@ -14,7 +14,7 @@ use crate::core::coordinateSystem::getCoordForCoordSysUsageKindBox;
 use crate::model::{ComponentModel, GlobalModel};
 use crate::scale::helper::{isIntervalScale, isOrdinalScale};
 use crate::scale::scaleMapper::Extent;
-use crate::scale::{Scale, ScaleExtentKind};
+use crate::scale::{Scale, ScaleExtentKind, ScaleMapperDepth};
 use crate::util::model::{
     extentHasValue, initExtentForUnion, isValidNumberForExtent, unionExtentEndFromNumber, unionExtentFromExtent,
     unionExtentFromNumber, unionExtentStartFromNumber,
@@ -606,7 +606,10 @@ pub fn adoptScaleExtentKindMapping(axis: &Axis, rawExtentResult: &ScaleRawExtent
         // (i.e., `zoomMM`) do not reach 0% or 100%, the axis ends should exactly respect to the dataZoom
         // ends, and shapes are clipped if overflowing.
         let mut scaleExtentExpanded = scaleExtent;
-        let expand = |idx: usize| scale.transformOut(scale.transformIn(scaleExtent[idx]) + linearSupplement[idx]);
+        let depth = ScaleMapperDepth::Innermost;
+        let expand = |idx: usize| {
+            scale.transformOut(scale.transformIn(scaleExtent[idx], depth) + linearSupplement[idx], depth)
+        };
 
         if !rawExtentResult.zoomFixMM[0] {
             scaleExtentExpanded[0] = scaleExtent[0].min(expand(0));

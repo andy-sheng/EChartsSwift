@@ -1,8 +1,6 @@
 // Ported from echarts/src/component/axis/AxisBuilder.ts — keep in sync with upstream
 //!
 //! (The checks of the order of the calls, which upstream only does in development, are left out.)
-//!
-//! TODO: axis breaks: `buildAxisBreakLine`, `adjustBreakLabels`, `addBreakEventHandler`
 
 use std::cell::RefCell;
 use std::f64::consts::PI;
@@ -18,17 +16,21 @@ use zrender::graphic::shape::LineShape;
 use zrender::graphic::{Group, Path, ZRText};
 use zrender::{El, Element};
 
+use super::axisBreakHelper::getAxisBreakHelper;
+use super::axisBreakHelperImpl::expandPayload;
 use crate::coord::axisHelper::{getTickValueOutermost, isNameLocationCenter, shouldShowAllLabels};
 use crate::coord::axisTickLabelBuilder::{
     AxisLabelInfoDetermined, AxisLabelsComputingContext, AxisTickLabelComputingKind,
 };
 use crate::coord::AxisTickCoord;
+use crate::core::Api;
 use crate::label::labelLayoutHelper::{
     computeLabelGeometry2, ensureLabelLayoutWithGeometry, hideOverlap, labelIntersect, labelLayoutApplyTranslation,
     newLabelLayoutWithGeometry, setLabelLayoutDirty, LabelDefaultAttr, LabelGeometry, LabelLayoutBase, LabelLayoutData,
 };
 use crate::label::labelStyle::{createTextStyle, TextCommonParams};
 use crate::model::{ComponentModel, Model};
+use crate::scale::break_::{getScaleBreakHelper, hasBreaks, VisualAxisBreak};
 use crate::scale::helper::{isOrdinalScale, isTimeScale};
 use crate::util::graphic::setTooltipConfig;
 use crate::util::innerStore::getECData;
@@ -394,6 +396,7 @@ pub struct TextLayout {
 /// for example: [0,0]-->[50,0]
 pub struct AxisBuilder {
     _axisModel: Weak<ComponentModel>,
+    _api: Api,
 
     _cfg: RefCell<AxisBuilderCfgDetermined>,
     _local: RefCell<AxisBuilderLocalContext>,
@@ -409,6 +412,7 @@ impl AxisBuilder {
     /// \[CAUTION]: axisModel.axis.extent/scale must be ready to use.
     pub fn new(
         axisModel: &Rc<ComponentModel>,
+        api: &Api,
         opt: AxisBuilderCfg,
         shared: Option<&Rc<AxisBuilderSharedContext>>,
     ) -> AxisBuilder {
@@ -416,6 +420,7 @@ impl AxisBuilder {
         let (cfg, transformGroup) = resetCfgDetermined(axisModel, &shared, opt);
         AxisBuilder {
             _axisModel: Rc::downgrade(axisModel),
+            _api: api.clone(),
             _cfg: RefCell::new(cfg),
             _local: RefCell::default(),
             _shared: shared,
@@ -447,6 +452,7 @@ impl AxisBuilder {
             local: &mut self._local.borrow_mut(),
             shared: &self._shared,
             axisModel: &axisModel,
+            api: &self._api,
             group: &self.group,
             transformGroup,
             extraParams,
@@ -551,6 +557,7 @@ struct Builders<'a> {
     local: &'a mut AxisBuilderLocalContext,
     shared: &'a AxisBuilderSharedContext,
     axisModel: &'a Rc<ComponentModel>,
+    api: &'a Api,
     group: &'a El,
     transformGroup: &'a El,
     extraParams: AxisBuilderBuildExtraParams,
@@ -594,14 +601,30 @@ impl Builders<'_> {
         let mut lineStyle = obj! { lineCap: "round" };
         lineStyle.extend(&axisModel.getModel(["axisLine", "lineStyle"]).getLineStyle(&[]));
 
-        // TODO: axis breaks, `axisLine.breakLine`
-        let line = createLine(pt1, pt2, lineStyle.clone());
-        if let Some(path) = line.asPath() {
-            path.strokeContainThreshold.set(cfg.raw.strokeContainThreshold.filter(|n| *n != 0.0).unwrap_or(5.0));
+        // upstream: `pathBaseProp`
+        let withBaseProp = |line: El| {
+            if let Some(path) = line.asPath() {
+                path.strokeContainThreshold.set(cfg.raw.strokeContainThreshold.filter(|n| *n != 0.0).unwrap_or(5.0));
+            }
+            line.z2.set(1.0);
+            line
+        };
+
+        let hasBreakLine = axisModel.get(["axisLine", "breakLine"]).truthy() && hasBreaks(&axis.scale);
+        if let Some(axisBreakHelper) = getAxisBreakHelper().filter(|_| hasBreakLine) {
+            let createSegment = |[x1, y1, x2, y2]: [f64; 4]| {
+                let line = Path::new(LineShape { x1, y1, x2, y2, ..Default::default() });
+                line.setStyle(&lineStyle);
+                line.silent.set(true);
+                withBaseProp(line)
+            };
+            let lineWidth = lineStyle.at("lineWidth").to_number();
+            (axisBreakHelper.buildAxisBreakLine)(axisModel, group, transformGroup, lineWidth, &createSegment);
+        } else {
+            let line = withBaseProp(createLine(pt1, pt2, lineStyle.clone()));
+            line.anid.replace(Some("line".into()));
+            group.add(&line);
         }
-        line.z2.set(1.0);
-        line.anid.replace(Some("line".into()));
-        group.add(&line);
 
         let arrows = axisModel.get(["axisLine", "symbol"]);
 
@@ -824,7 +847,7 @@ impl Builders<'_> {
 
         updateAxisLabelChangableProps(cfg, axisModel, labelLayoutList, transformGroup);
 
-        // TODO: axis breaks, `adjustBreakLabels`
+        adjustBreakLabels(axisModel, cfg.rotation, labelLayoutList);
 
         fixMinMaxLabelShow(axisModel, labelLayoutList, &cfg.optionHideOverlap);
 
@@ -919,7 +942,7 @@ impl Builders<'_> {
     }
 
     fn buildAxisLabel(&self, kind: AxisTickLabelComputingKind) -> AxisLabelBuildResult {
-        let Builders { cfg, axisModel, group, .. } = *self;
+        let Builders { cfg, axisModel, api, group, .. } = *self;
         let show = cfg.raw.axisLabelShow.unwrap_or_else(|| axisModel.get(["axisLabel", "show"]).truthy());
         let labelGroup = Group::new();
         group.add(&labelGroup);
@@ -1030,12 +1053,19 @@ impl Builders<'_> {
                 eventData.set("targetType", "axisLabel");
                 eventData.set("value", rawLabel.clone());
                 eventData.set("tickIndex", index);
-                // TODO: axis breaks, `eventData.break`
+                if let Some(vBreak) = &labelItemTick.break_ {
+                    let brk = obj! { start: vBreak.parsedBreak.vmin, end: vBreak.parsedBreak.vmax };
+                    eventData.set("break", brk);
+                }
                 if axis.type_ == "category" {
                     eventData.set("dataIndex", tickValue);
                 }
 
                 getECData(&textEl).borrow_mut().eventData = Some(eventData);
+
+                if let Some(vBreak) = &labelItemTick.break_ {
+                    addBreakEventHandler(axisModel, api, &textEl, vBreak);
+                }
             }
 
             labelGroup.add(&textEl);
@@ -1044,6 +1074,15 @@ impl Builders<'_> {
                 defaultAttr: LabelDefaultAttr { ignore: textEl.ignore.get(), labelGuideIgnore: false },
                 ..LabelLayoutBase::new(&textEl)
             }));
+        }
+
+        // Make break labels be highest priority.
+        let z2s = || labelLayoutList.iter().map(|layout| layout.base.priority);
+        let z2Range = z2s().fold(f64::NEG_INFINITY, f64::max) - z2s().fold(f64::INFINITY, f64::min);
+        for (labelItem, layout) in labels.iter().zip(&mut labelLayoutList) {
+            if labelItem.tick.break_.is_some() {
+                layout.base.priority += z2Range + 1.0;
+            }
         }
 
         AxisLabelBuildResult { labelLayoutList, labelGroup, axisLabelsCreationContext }
@@ -1263,6 +1302,29 @@ fn updateAxisLabelChangableProps(
 
         setLabelLayoutDirty(layout);
         ensureLabelLayoutWithGeometry(layout);
+    }
+}
+
+fn addBreakEventHandler(axisModel: &ComponentModel, api: &Api, textEl: &El, visualBreak: &VisualAxisBreak) {
+    let Some(axis) = axisModel.axis() else { return };
+    let payload = expandPayload(&axis.dim, axisModel.componentIndex, &visualBreak.parsedBreak);
+    let api = api.clone();
+    textEl.events.on("click", move |_| api.dispatchAction(payload.clone()));
+}
+
+fn adjustBreakLabels(axisModel: &ComponentModel, axisRotation: f64, labelLayoutList: &mut [LabelLayoutData]) {
+    let (Some(scaleBreakHelper), Some(axisBreakHelper)) = (getScaleBreakHelper(), getAxisBreakHelper()) else { return };
+    let breaks: Vec<_> = labelLayoutList
+        .iter()
+        .map(|layoutInfo| layoutInfo.base.label.tryInner::<LabelInner>()?.labelInfo.tick.break_.clone())
+        .collect();
+    let breakLabelIndexPairs = (scaleBreakHelper.retrieveAxisBreakPairs)(&breaks);
+    let moveOverlap = axisModel.getIgnoreParent(["breakLabelLayout", "moveOverlap"]);
+    if moveOverlap.as_bool() == Some(true) || moveOverlap.is("auto") {
+        let inverse = axisModel.axis().is_some_and(|axis| axis.inverse.get());
+        for idxPair in breakLabelIndexPairs {
+            (axisBreakHelper.adjustBreakLabelPair)(inverse, axisRotation, labelLayoutList, idxPair);
+        }
     }
 }
 

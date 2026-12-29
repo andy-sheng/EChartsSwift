@@ -9,11 +9,12 @@ use crate::data::helper::dataStackHelper::getStackedDimension;
 use crate::data::{OrdinalMeta, SeriesData};
 use crate::component::timeline::timelineModel::getCategories;
 use crate::model::{ComponentModel, Model};
+use crate::scale::break_::{getScaleBreakHelper, simplyParseBreakOption};
 use crate::scale::helper::{extentDiffers, isOrdinalScale};
 use crate::scale::scaleMapper::{getScaleExtentForMappingUnsafe, Extent};
 use crate::scale::{
-    IntervalScale, IntervalScaleConfig, LogScale, OrdinalScale, Scale, ScaleKind, ScaleMapperDepth, ScaleTick, TimeScale,
-    TimeScaleSetting,
+    parseNumber, IntervalScale, IntervalScaleConfig, LogScale, OrdinalScale, Scale, ScaleKind, ScaleMapperDepth, ScaleTick,
+    TimeScale, TimeScaleSetting,
 };
 use crate::util::model::{initExtentForUnion, isValidBoundsForExtent};
 use crate::util::number::optionalNumber;
@@ -29,8 +30,9 @@ pub fn determineAxisType(model: &Model) -> &'static str {
     }
 }
 
-/// TODO: `breaks`
-pub fn createScaleByModel(model: &ComponentModel, type_: &str) -> Scale {
+pub fn createScaleByModel(model: &ComponentModel, type_: &str, coordSysSupportAxisBreaks: bool) -> Scale {
+    let breakOption = retrieveAxisBreaksOption(model, type_, coordSysSupportAxisBreaks);
+
     match type_ {
         "category" => {
             let ordinalMeta = model
@@ -41,11 +43,11 @@ pub fn createScaleByModel(model: &ComponentModel, type_: &str) -> Scale {
         "time" => {
             let ecModel = model.ecModel();
             let locale = ecModel.getLocaleModel().option().clone();
-            TimeScale::new(TimeScaleSetting { locale, useUTC: ecModel.get("useUTC").truthy() }).into()
+            TimeScale::new(TimeScaleSetting { locale, useUTC: ecModel.get("useUTC").truthy(), breakOption }).into()
         }
         // See also #3749
-        "log" => LogScale::new(optionalNumber(&model.get("logBase"))).into(),
-        _ => IntervalScale::default().into(),
+        "log" => LogScale::new(optionalNumber(&model.get("logBase")), &breakOption).into(),
+        _ => IntervalScale::new(simplyParseBreakOption(&parseNumber, &breakOption)).into(),
     }
 }
 
@@ -120,8 +122,10 @@ pub fn makeLabelFormatter(axis: &Axis) -> Box<dyn Fn(&ScaleTick, usize) -> Str +
             // Using `null` just for backward compat. It's been found that in the `test/axis-customTicks.html`,
             // there is a formatter `function (value, index, revers = true) { ... }`. Although the third param
             // `revers` is incorrect and always `null`, changing it might introduce a breaking change.
-            // TODO: `makeAxisLabelFormatterParamBreak`
-            formatterResult((labelFormatter.0)(&[getAxisRawValue(axis, tick), idx.into(), Value::Null]))
+            let extra = getScaleBreakHelper()
+                .and_then(|helper| (helper.makeAxisLabelFormatterParamBreak)(None, tick.break_.as_deref()))
+                .map_or(Value::Null, Value::from);
+            formatterResult((labelFormatter.0)(&[getAxisRawValue(axis, tick), idx.into(), extra]))
         }),
         _ => Box::new(move |tick, _| axis.scale.getLabel(tick)),
     }
@@ -175,6 +179,19 @@ pub fn shouldAxisShow(axisModel: &Model) -> bool {
     axisModel.getShallow("show").truthy()
 }
 
+/// @return nullish if there are no breaks, or if the axis does not support them
+pub fn retrieveAxisBreaksOption(model: &Model, axisType: &str, coordSysSupportAxisBreaks: bool) -> Value {
+    // Must install `component::axis::installBreak` first if using breaks option.
+    if getScaleBreakHelper().is_none() || !coordSysSupportAxisBreaks || !isAxisTypeSupportAxisBreak(axisType) {
+        return Value::Undefined;
+    }
+    model.getIgnoreParent("breaks")
+}
+
+fn isAxisTypeSupportAxisBreak(axisType: &str) -> bool {
+    axisType != "category"
+}
+
 pub fn updateIntervalOrLogScaleForNiceOrAligned(
     scale: &Scale,
     fixMinMax: [bool; 2],
@@ -188,8 +205,8 @@ pub fn updateIntervalOrLogScaleForNiceOrAligned(
 
     if let ScaleKind::Log(logScale) = &scale.kind {
         // Sync intervalStub extent to the outermost extent (i.e., `powStub` for `LogScale`).
-        let mut minPow = scale.transformOut(newIntervalExtent[0]);
-        let mut maxPow = scale.transformOut(newIntervalExtent[1]);
+        let mut minPow = scale.transformOut(newIntervalExtent[0], ScaleMapperDepth::OutOfBreak);
+        let mut maxPow = scale.transformOut(newIntervalExtent[1], ScaleMapperDepth::OutOfBreak);
         // Log transform is probably not inversible by rounding error, which causes min/max tick may be
         // displayed as `5.999999999999999` unexpectedly when min/max are required to be fixed (specified
         // by users or by dataZoom). Therefore we set `powStub` with respect to `oldOutermostExtent` if

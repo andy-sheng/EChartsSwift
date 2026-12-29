@@ -351,6 +351,94 @@ function model() {
 // ---------------------------------------------------------------------------
 // Scales: [[description, result], …]
 
+/** The ticks, labels and mappings of a scale */
+function measure(target, about) {
+    const span = about.extent[1] - about.extent[0];
+    const ticks = target.getTicks();
+    const probe = [...about.extent, about.extent[0] + span / 3, about.extent[1] + span, 3].filter(isFinite);
+    return plain({
+        extent: target.getExtent(),
+        ticks: ticks.map(tick => [tick.value, tick.time && [tick.time.level, tick.time.upperTimeUnit], !!tick.notNice, !!tick.offInterval]),
+        labels: ticks.map(tick => target.getLabel(tick) || ''),
+        expanded: about.type === 'time' ? null : target.getTicks({expandToNicedExtent: true}).map(tick => tick.value),
+        minor: target.getMinorTicks(about.minor),
+        normalize: probe.map(value => target.normalize(value)),
+        scale: [0, 0.25, 0.5, 1, 1.5].map(value => target.scale(value)),
+        contain: probe.map(value => target.contain(value)),
+        transformIn: probe.map(value => target.transformIn(value, null) ?? NaN),
+        transformOut: probe.map(value => target.transformOut(value, null) ?? NaN),
+    });
+}
+
+/** Scales with axis breaks: some touch each other, some are not inside of the extent */
+function scalesWithBreaks() {
+    const locale = inside('getLocaleModel')('EN');
+    const cases = [];
+    for (let i = 0; i < 450; i++) {
+        const type = pick(['interval', 'log', 'time']);
+        const nice = random(0, 1) < 0.5 ? Math.round : x => x;
+        const about = {
+            type, logBase: pick([10, 2, Math.E, 3]), useUTC: pick([true, false]), splitNumber: Math.round(random(1, 12)),
+            fixMinMax: [pick([true, false]), pick([true, false])], ctnShp: false, minor: Math.floor(random(2, 7)), blank: false
+        };
+        about.extent = {
+            interval: () => {
+                const magnitude = Math.pow(10, Math.round(random(0, 9)));
+                return [nice(random(-1, 0) * magnitude), nice(random(0.1, 1) * magnitude) + 1];
+            },
+            log: () => [Math.pow(10, nice(random(-3, 2))), Math.pow(10, nice(random(3, 9)))],
+            time: () => {
+                const start = random(-3e11, 2e12);
+                return [Math.round(start), Math.round(start + Math.pow(10, random(5, 12)))];
+            }
+        }[type]();
+        const [min, max] = about.extent;
+        const at = part => type === 'log' ? min * Math.pow(max / min, part) : min + (max - min) * part;
+        const edges = Array.from({length: 2 * Math.floor(random(1, 5))}, () => random(-0.2, 1.2)).sort((a, b) => a - b);
+        about.breaks = [];
+        for (let k = 0; k < edges.length; k += 2) {
+            const [start, end] = [at(edges[k]), at(edges[k + 1])].map(type === 'time' ? Math.round : x => x);
+            about.breaks.push({
+                start, end, isExpanded: random(0, 1) < 0.1,
+                gap: pick([undefined, 0, '2%', '15%', (end - start) * 0.1, (end - start) * 2])
+            });
+        }
+        // The next one begins where this one ends.
+        random(0, 1) < 0.2 && about.breaks.length > 1 && (about.breaks[1].start = about.breaks[0].end);
+
+        const setting = {breakOption: about.breaks, logBase: about.logBase, locale, useUTC: about.useUTC};
+        const target = new (inside({interval: 'IntervalScale', log: 'LogScale', time: 'TimeScale'}[type]))(setting);
+        target.setExtent(...about.extent);
+        const recorded = plain(about);
+        try {
+            inside('scaleCalcNiceDirectly')(target, {...about, rawExtentResult: {ctnShp: false}});
+        }
+        catch {
+            // Nothing is left between the breaks: `ensureValidExtent` of the axes does not let that happen.
+            continue;
+        }
+        if (target.getTicks().length > 200) {
+            continue;
+        }
+        const probe = [-0.1, 0, 0.13, 0.4, 0.77, 1, 1.3].map(at).concat(about.breaks.flatMap(({start, end}) => [start, end, (start + end) / 2]));
+        const values = ticks => ticks.map(({value, break: brk}) => [value, brk && [brk.type, brk.parsedBreak.vmin, brk.parsedBreak.vmax]]);
+        cases.push([recorded, {
+            ...measure(target, about),
+            ...plain({
+                breakTicks: values(target.getTicks()),
+                noPrune: values(target.getTicks({pruneByBreak: 'no'})),
+                preserve: values(target.getTicks({pruneByBreak: 'preserve_extent_bound'})),
+                onlyBreak: values(target.getTicks({breakTicks: 'only_break'})),
+                noBreak: values(target.getTicks({breakTicks: 'none'})),
+                breakNormalize: probe.map(value => target.normalize(value)),
+                breakIn: [null, 2, 3].map(depth => probe.map(value => target.transformIn(value, depth && {depth}) ?? NaN)),
+                breakOut: [null, 2, 3].map(depth => probe.map(value => target.transformOut(value, depth && {depth}) ?? NaN))
+            })
+        }]);
+    }
+    return cases;
+}
+
 function scale() {
     const maybe = (chance, value) => random(0, 1) < chance ? value() : null;
     const locale = inside('getLocaleModel')('EN');
@@ -404,22 +492,9 @@ function scale() {
         inside('scaleCalcNiceDirectly')(target, {...about, rawExtentResult: {ctnShp: about.ctnShp}});
         about.mapping && target.setExtent2(1, ...about.mapping);
 
-        const ticks = target.getTicks();
-        const probe = [...about.extent, about.extent[0] + span / 3, about.extent[1] + span, 3].filter(isFinite);
-        const result = {
-            extent: target.getExtent(),
-            ticks: ticks.map(tick => [tick.value, tick.time && [tick.time.level, tick.time.upperTimeUnit], !!tick.notNice, !!tick.offInterval]),
-            labels: ticks.map(tick => target.getLabel(tick) || ''),
-            expanded: type === 'time' ? null : target.getTicks({expandToNicedExtent: true}).map(tick => tick.value),
-            minor: target.getMinorTicks(about.minor),
-            normalize: probe.map(value => target.normalize(value)),
-            scale: [0, 0.25, 0.5, 1, 1.5].map(value => target.scale(value)),
-            contain: probe.map(value => target.contain(value)),
-            transformIn: probe.map(value => target.transformIn(value, null) ?? NaN),
-            transformOut: probe.map(value => target.transformOut(value, null) ?? NaN),
-        };
-        cases.push([recorded, plain(result)]);
+        cases.push([recorded, measure(target, about)]);
     }
+    cases.push(...scalesWithBreaks());
     return cases;
 }
 

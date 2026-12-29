@@ -8,6 +8,7 @@ use zrender::core::BoundingRect;
 use zrender::graphic::Group;
 use zrender::El;
 
+use super::axisBreakHelper::getAxisBreakHelper;
 use super::axisSplitHelper::{rectCoordAxisBuildSplitArea, rectCoordAxisHandleRemove};
 use super::{createLine, AxisView};
 use crate::coord::axisHelper::shouldAxisShow;
@@ -15,6 +16,9 @@ use crate::coord::cartesian::gridOfAxisModel;
 use crate::coord::Axis;
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel};
+use crate::scale::break_::ParamPruneByBreak;
+use crate::scale::helper::isOrdinalScale;
+use crate::scale::{BreakTicks, ScaleGetTicksOpt};
 use crate::util::graphic::groupTransition;
 use crate::view::{View, ViewHooks};
 
@@ -71,7 +75,9 @@ impl ViewHooks for CartesianAxisView {
             if shown("minorSplitLine") {
                 minorSplitLine(&axisGroup, axisModel, &axis, gridRect);
             }
-            // TODO: axis breaks, `breakArea`
+            if shown("breakArea") {
+                breakArea(this, &axisGroup, axisModel, gridRect, api);
+            }
         }
 
         // THIS is a special case for bar racing chart.
@@ -139,8 +145,14 @@ fn splitLine(axisGroup: &El, axisModel: &ComponentModel, axis: &Rc<Axis>, gridRe
 
     let mut lineCount = 0;
 
-    // TODO: axis breaks, `breakTicks: 'none', pruneByBreak: 'preserve_extent_bound'`
-    let ticksCoords = axis.getTicksCoords(Some(&splitLineModel));
+    let ticksCoords = axis.getTicksCoordsWithBreaks(
+        Some(&splitLineModel),
+        ScaleGetTicksOpt {
+            breakTicks: BreakTicks::None,
+            pruneByBreak: ParamPruneByBreak::PreserveExtentBound,
+            ..Default::default()
+        },
+    );
 
     let lineStyle = lineStyleModel.getLineStyle(&[]);
     for (i, tick) in ticksCoords.iter().enumerate() {
@@ -160,6 +172,16 @@ fn splitLine(axisGroup: &El, axisModel: &ComponentModel, axis: &Rc<Axis>, gridRe
             path.autoBatch.set(true);
         }
         axisGroup.add(&line);
+    }
+}
+
+/// upstream: `axisElementBuilders.breakArea`, for a cartesian axis and a single axis
+pub(super) fn breakArea(
+    axisView: &View, axisGroup: &El, axisModel: &ComponentModel, coordSysRect: BoundingRect, api: &Api,
+) {
+    let isOrdinal = axisModel.axis().is_some_and(|axis| isOrdinalScale(&axis.scale));
+    if let Some(axisBreakHelper) = getAxisBreakHelper().filter(|_| !isOrdinal) {
+        (axisBreakHelper.rectCoordBuildBreakAxis)(axisGroup, axisView, axisModel, coordSysRect, api);
     }
 }
 

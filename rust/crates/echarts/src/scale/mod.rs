@@ -1,7 +1,8 @@
 //! The coordinate systems see one type: `Scale`, which is one of the four kinds.
-//!
-//! TODO: Axis breaks (`break.ts`, `breakImpl.ts`)
 
+#[path = "break.rs"]
+pub mod break_;
+pub mod breakImpl;
 pub mod helper;
 pub mod minorTicks;
 pub mod scaleMapper;
@@ -20,6 +21,6 @@ mod time;
 pub use interval::{parse as parseNumber, IntervalScale, IntervalScaleConfig};
 pub use log::LogScale;
 pub use ordinal::OrdinalScale;
-pub use scale_::{Scale, ScaleGetTicksOpt, ScaleKind, ScaleTick, ScaleType};
+pub use scale_::{BreakTicks, Scale, ScaleGetTicksOpt, ScaleKind, ScaleTick, ScaleType};
 pub use scaleMapper::{ScaleExtentKind, ScaleMapperDepth};
 pub use time::{calcNiceForTimeScale, TimeScale, TimeScaleSetting};

@@ -142,7 +142,7 @@ const ARGUMENT_KEYS: [&str; 28] = [
 /// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`
 fn eventKeys(event: &str) -> &'static [&'static str] {
     match event {
-        "click" => &["info"],
+        "click" => &["info", "break"],
         "datazoom" => &["start", "end", "startValue", "endValue", "dataZoomId", "batch"],
         "globalcursortaken" => &["key", "brushOption", "dataZoomSelectActive"],
         "magictypechanged" => &["currentType", "newTitle", "featureName"],
@@ -151,6 +151,7 @@ fn eventKeys(event: &str) -> &'static [&'static str] {
         "brushselected" => &["batch"],
         "timelinechanged" => &["currentIndex"],
         "timelineplaychanged" => &["playState"],
+        "axisbreakchanged" => &["fromAction", "breaks"],
         _ => &[],
     }
 }
@@ -475,7 +476,7 @@ fn run(case: &Value) -> Result<(), String> {
         "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
         "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
         "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
-        "timelinechanged", "timelineplaychanged",
+        "timelinechanged", "timelineplaychanged", "axisbreakchanged",
     ] {
         let events = events.clone();
         chart.on(event, Value::Undefined, move |params| {

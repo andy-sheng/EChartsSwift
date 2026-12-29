@@ -62,5 +62,7 @@ pub fn installAll() {
 
     crate::extension::install(&[chart::scatter::installScatterJitter]);
 
-    // TODO: universalTransition, axisBreak, legacyGridContainLabel
+    // TODO: universalTransition
+    crate::extension::install(&[component::axis::installBreak::installAxisBreak]);
+    // (`LegacyGridContainLabel` is always there, see `Grid.rs`.)
 }

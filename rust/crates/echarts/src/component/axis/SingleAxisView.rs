@@ -10,11 +10,14 @@ use zrender::graphic::{Group, Path};
 use zrender::El;
 
 use super::angle_axis_view::{addMergedPath, byColor, colorList};
+use super::cartesian_axis_view::breakArea;
 use super::axisSplitHelper::{rectCoordAxisBuildSplitArea, rectCoordAxisHandleRemove};
 use super::{AxisBuilder, AxisBuilderAxisPartMap, AxisBuilderBuildExtraParams, AxisView};
 use crate::coord::single::{singleAxisHelper, singleOf, Single};
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel};
+use crate::scale::break_::ParamPruneByBreak;
+use crate::scale::{BreakTicks, ScaleGetTicksOpt};
 use crate::util::graphic::groupTransition;
 use crate::view::{View, ViewHooks};
 
@@ -44,7 +47,7 @@ impl ViewHooks for SingleAxisView {
 
         let layout = singleAxisHelper::layout(axisModel, None);
 
-        let axisBuilder = AxisBuilder::new(axisModel, layout, None);
+        let axisBuilder = AxisBuilder::new(axisModel, api, layout, None);
 
         axisBuilder.build(AxisBuilderAxisPartMap::ALL, AxisBuilderBuildExtraParams::default());
 
@@ -59,7 +62,9 @@ impl ViewHooks for SingleAxisView {
             if shown("splitLine") {
                 splitLine(group, axisModel, &single);
             }
-            // TODO: axis breaks, `breakArea`
+            if shown("breakArea") {
+                breakArea(this, &axisGroup, axisModel, single.getRect(), api);
+            }
         }
 
         groupTransition(oldAxisGroup.as_ref(), Some(&axisGroup), &**axisModel);
@@ -102,8 +107,14 @@ fn splitLine(group: &El, axisModel: &ComponentModel, single: &Single) {
     let gridRect = single.getRect();
     let isHorizontal = axis.isHorizontal();
 
-    // TODO: axis breaks, `breakTicks: 'none', pruneByBreak: 'preserve_extent_bound'`
-    let ticksCoords = axis.getTicksCoords(Some(&splitLineModel));
+    let ticksCoords = axis.getTicksCoordsWithBreaks(
+        Some(&splitLineModel),
+        ScaleGetTicksOpt {
+            breakTicks: BreakTicks::None,
+            pruneByBreak: ParamPruneByBreak::PreserveExtentBound,
+            ..Default::default()
+        },
+    );
 
     let lines = ticksCoords.iter().map(|tick| {
         let tickCoord = axis.toGlobalCoord(tick.coord);

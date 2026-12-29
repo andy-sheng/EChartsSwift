@@ -103,7 +103,7 @@ impl Parallel {
             // upstream: `ParallelAxis['isHorizontal']`
             let position =
                 if parallelModel.get("layout").is("horizontal") { AxisPosition::Left } else { AxisPosition::Bottom };
-            let scale = createScaleByModel(&axisModel, axisType);
+            let scale = createScaleByModel(&axisModel, axisType, false);
             let axis = Rc::new(Axis::new2D(dim.clone(), scale, [0.0, 0.0], axisType, position));
             // upstream: `ParallelAxis['axisIndex']`
             axis.index.set(axisIndex);

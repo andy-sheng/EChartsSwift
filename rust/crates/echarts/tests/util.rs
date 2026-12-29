@@ -3,6 +3,7 @@
 mod common;
 
 use common::{fixture, same};
+use echarts::scale::ScaleTick;
 use echarts::util::date::Date;
 use echarts::util::format::*;
 use echarts::util::number::*;
@@ -86,7 +87,8 @@ fn call(name: &str, args: &Value) -> Value {
                 lowerTimeUnit: unit(time.get("lowerTimeUnit")),
             });
             let formatter = time::parseTimeAxisLabelFormatter(b);
-            time::leveledFormat(n(a.get("value")), time.as_ref(), 0, &formatter, true, None).into()
+            let tick = ScaleTick { time, ..ScaleTick::new(n(a.get("value"))) };
+            time::leveledFormat(&tick, 0, &formatter, true, None).into()
         }
         "addCommas" => addCommas(&number).into(),
         "toCamelCase" => toCamelCase(a.as_str().unwrap(), b.truthy()).into(),

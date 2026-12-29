@@ -17,7 +17,7 @@ use crate::component::axis::AxisBuilder;
 use crate::model::{ComponentModel, Model};
 use crate::util::innerStore::Inner;
 use crate::scale::helper::isOrdinalScale;
-use crate::scale::{Scale, ScaleTick};
+use crate::scale::{Scale, ScaleGetTicksOpt, ScaleTick};
 use crate::util::layout::LayoutOrient;
 use crate::util::number::linearMap;
 
@@ -221,6 +221,13 @@ impl Axis {
     ///
     /// @param tickModel default: axis.model.getModel('axisTick')
     pub fn getTicksCoords(self: &Rc<Self>, tickModel: Option<&Model>) -> Vec<AxisTickCoord> {
+        self.getTicksCoordsWithBreaks(tickModel, ScaleGetTicksOpt::default())
+    }
+
+    /// upstream: `getTicksCoords({tickModel, breakTicks, pruneByBreak})`
+    pub fn getTicksCoordsWithBreaks(
+        self: &Rc<Self>, tickModel: Option<&Model>, opt: ScaleGetTicksOpt,
+    ) -> Vec<AxisTickCoord> {
         let defaultTickModel;
         let tickModel = match tickModel {
             Some(tickModel) => tickModel,
@@ -230,7 +237,7 @@ impl Axis {
             }
         };
 
-        let ticks = createAxisTicks(self, tickModel);
+        let ticks = createAxisTicks(self, tickModel, opt);
         let toCoord = |tick: &ScaleTick| (self.dataToCoord(getTickValueOutermost(&self.scale, tick), false), tick.clone());
         let mut preTicksCoords: Vec<(f64, ScaleTick)> = ticks.iter().map(toCoord).collect();
 

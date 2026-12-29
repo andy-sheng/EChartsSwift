@@ -23,7 +23,7 @@ use crate::component::axis::{
 use crate::coord::axisAlignTicks::scaleCalcAlign;
 use crate::coord::axisHelper::{
     createScaleByModel, determineAxisType, getScaleValuePositionKind, getTickValueOutermost, isAxisOnBand,
-    isNameLocationCenter, isOnAxisZeroDiscouraged, shouldAxisShow, ScaleValuePositionKind,
+    isNameLocationCenter, isOnAxisZeroDiscouraged, retrieveAxisBreaksOption, shouldAxisShow, ScaleValuePositionKind,
 };
 use crate::coord::axisNiceTicks::scaleCalcNice;
 use crate::coord::axisStatistics::associateSeriesWithAxis;
@@ -35,6 +35,7 @@ use crate::core::coordinateSystem::{injectCoordSysByOption, InjectCoordSysOpt};
 use crate::core::Api;
 use crate::label::labelLayoutHelper::LabelLayoutData;
 use crate::model::{ComponentModel, GlobalModel};
+use crate::scale::break_::hasBreaks;
 use crate::scale::helper::isIntervalOrLogScale;
 use crate::scale::ScaleGetTicksOpt;
 use crate::util::graphic::expandOrShrinkRect;
@@ -147,7 +148,7 @@ impl Grid {
             return;
         }
 
-        let axisBuilderSharedCtx = createAxisBiulders(&gridRect, &self._coordsList, axesMap, optionContainLabel);
+        let axisBuilderSharedCtx = createAxisBiulders(&gridRect, &self._coordsList, axesMap, optionContainLabel, api);
 
         let mut noPxChange = false;
         if optionContainLabel {
@@ -431,7 +432,7 @@ fn initAxes(gridModel: &Rc<ComponentModel>, ecModel: &GlobalModel) -> (AxesMap, 
             let axisType = determineAxisType(axisModel);
             let axis = Rc::new(Axis::new2D(
                 dimName,
-                createScaleByModel(axisModel, axisType),
+                createScaleByModel(axisModel, axisType, true),
                 [0.0, 0.0],
                 axisType,
                 axisPosition,
@@ -485,7 +486,7 @@ fn updateAxisTicks(axes: &[Rc<Axis>]) {
         }
     }
     for (axis, alignTo) in axisNeedsAlign {
-        if incapableOfAlignNeedFallback(&alignTo) {
+        if incapableOfAlignNeedFallback(axis, &alignTo) {
             scaleCalcNice(axis);
         } else {
             scaleCalcAlign(axis, &alignTo.scale);
@@ -566,10 +567,10 @@ fn prepareAlignToInCoordSysCreate(axes: &[Rc<Axis>]) {
     // Reverse order
     for axis in axes.iter().rev() {
         // NOTE: `scale.getTicks()` is not available at this moment. Check it later.
-        // TODO: axis breaks: `retrieveAxisBreaksOption(axis.model, axis.type, true) == null`
-        if isIntervalOrLogScale(&axis.scale) {
+        // NOTE: `hasBreaks(scale)` is not available at this moment. Check it later.
+        let model = axis.model();
+        if isIntervalOrLogScale(&axis.scale) && retrieveAxisBreaksOption(&model, axis.type_, true).is_nullish() {
             // Request `alignTicks`.
-            let model = axis.model();
             if model.get("alignTicks").truthy() && model.get("interval").is_nullish() {
                 axisNeedsAlign.push(axis.clone());
             } else {
@@ -593,12 +594,12 @@ fn prepareAlignToInCoordSysCreate(axes: &[Rc<Axis>]) {
 /// since these cases have been addressed in `prepareAlignToInCoordSysCreate`.
 ///
 /// Can not be called BEFORE "nice" performed.
-fn incapableOfAlignNeedFallback(alignTo: &Axis) -> bool {
-    // TODO: axis breaks
-    //
-    // Normally ticks length are more than 2 even when axis is blank.
-    // But still guard for corner cases and possible changes.
-    alignTo.scale.getTicks(ScaleGetTicksOpt::default()).len() < 2
+fn incapableOfAlignNeedFallback(targetAxis: &Axis, alignTo: &Axis) -> bool {
+    hasBreaks(&targetAxis.scale)
+        || hasBreaks(&alignTo.scale)
+        // Normally ticks length are more than 2 even when axis is blank.
+        // But still guard for corner cases and possible changes.
+        || alignTo.scale.getTicks(ScaleGetTicksOpt::default()).len() < 2
 }
 
 fn updateAllAxisExtentTransByGridRect(axesMap: &AxesMap, gridRect: &BoundingRect) {
@@ -732,6 +733,7 @@ fn createAxisBiulders(
     cartesians: &[Rc<Cartesian2D>],
     axesMap: &AxesMap,
     optionContainLabel: bool,
+    api: &Api,
 ) -> Rc<AxisBuilderSharedContext> {
     let axisBuilderSharedCtx = AxisBuilderSharedContext::new(resolveAxisNameOverlapForGrid);
     for axis in axesMap.all() {
@@ -743,6 +745,7 @@ fn createAxisBiulders(
                 gridRect,
                 cartesians,
                 &axisModel,
+                api,
                 Some(&axisBuilderSharedCtx),
                 Some(defaultNameMoveOverlap),
             );

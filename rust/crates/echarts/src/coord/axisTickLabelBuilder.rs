@@ -99,7 +99,8 @@ pub(super) fn createAxisLabels(axis: &Rc<Axis>, ctx: &AxisLabelsComputingContext
 /// CAUTION: Do not modify the result.
 ///
 /// @param tickModel For example, can be axisTick, splitLine, splitArea.
-pub(super) fn createAxisTicks(axis: &Rc<Axis>, tickModel: &Model) -> Rc<Vec<ScaleTick>> {
+/// @param opt only `breakTicks` and `pruneByBreak`
+pub(super) fn createAxisTicks(axis: &Rc<Axis>, tickModel: &Model, opt: ScaleGetTicksOpt) -> Rc<Vec<ScaleTick>> {
     if let Some(custom) = customValues(&axis.getTickModel()) {
         return Rc::new(parseTickLabelCustomValues(&custom, &axis.scale));
     }
@@ -107,7 +108,7 @@ pub(super) fn createAxisTicks(axis: &Rc<Axis>, tickModel: &Model) -> Rc<Vec<Scal
     if axis.type_ == "category" {
         makeCategoryTicks(axis, tickModel)
     } else {
-        Rc::new(axis.scale.getTicks(ScaleGetTicksOpt::default()))
+        Rc::new(axis.scale.getTicks(opt))
     }
 }
 

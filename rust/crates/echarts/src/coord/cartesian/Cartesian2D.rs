@@ -12,6 +12,7 @@ use zrender::core::{BoundingRect, BoundingRectIntersectOpt};
 use super::{Grid, COORD_SYS_TYPE_CARTESIAN_2D};
 use crate::coord::{Axis, CoordinateSystem, CoordinateSystemClipArea, CoordinateSystemMaster};
 use crate::model::ComponentModel;
+use crate::scale::break_::hasBreaks;
 use crate::scale::helper::{isIntervalScale, isTimeScale};
 use crate::scale::scaleMapper::{getScaleExtentForMappingUnsafe, ScaleMapperDepth};
 use crate::scale::Scale;
@@ -20,8 +21,7 @@ pub const CARTESIAN_2D_DIMENSIONS: [&str; 2] = ["x", "y"];
 
 fn canCalculateAffineTransform(scale: &Scale) -> bool {
     // Only supported on linear space.
-    // TODO: axis breaks
-    isIntervalScale(scale) || isTimeScale(scale)
+    (isIntervalScale(scale) || isTimeScale(scale)) && !hasBreaks(scale)
 }
 
 pub struct Cartesian2D {

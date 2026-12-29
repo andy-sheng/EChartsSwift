@@ -16,6 +16,7 @@ use crate::coord::polar::{polarOf, Polar};
 use crate::core::Api;
 use crate::label::labelStyle::{createTextStyle, TextCommonParams};
 use crate::model::{ComponentModel, GlobalModel, Model};
+use crate::scale::{BreakTicks, ScaleGetTicksOpt};
 use crate::util::graphic::setTooltipConfig;
 use crate::util::innerStore::getECData;
 use crate::view::{View, ViewHooks};
@@ -87,8 +88,9 @@ impl ViewHooks for AngleAxisView {
         let Some(polar) = polarOf(angleAxisModel) else { return };
         let radiusExtent = polar.getRadiusAxis().getExtent();
 
-        // TODO: axis breaks, `{breakTicks: 'none'}`
-        let mut ticksAngles: Vec<f64> = angleAxis.getTicksCoords(None).iter().map(|tick| tick.coord).collect();
+        let opt = ScaleGetTicksOpt { breakTicks: BreakTicks::None, ..Default::default() };
+        let ticksCoords = angleAxis.getTicksCoordsWithBreaks(None, opt);
+        let mut ticksAngles: Vec<f64> = ticksCoords.iter().map(|tick| tick.coord).collect();
         let minorTickAngles: Vec<f64> = angleAxis.getMinorTicksCoords().iter().flatten().map(|tick| tick.coord).collect();
 
         let mut labels: Vec<TickLabel> = angleAxis

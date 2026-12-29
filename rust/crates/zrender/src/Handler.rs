@@ -234,6 +234,9 @@ impl Handler {
             return;
         }
         let eventPacket = makeEventPacket(eventName.clone(), targetInfo, event);
+        // A child does not keep its parent alive here. If a listener removes the elements (a click that renders
+        // a component again), the listeners after it still have to find the parents of the target.
+        let mut path = Vec::new();
 
         while let Some(current) = el {
             // upstream calls a member like `onclick` first. Use `events.on` for these.
@@ -246,6 +249,7 @@ impl Handler {
             if eventPacket.cancelBubble.get() {
                 return;
             }
+            path.push(current);
         }
 
         // 冒泡到顶级 zrender 对象

@@ -82,7 +82,7 @@ pub fn scaleCalcAlign(targetAxis: &Rc<Axis>, alignToScale: &Scale) {
     let isTargetLogScale = targetLogScaleBase.is_some();
 
     let tickValues = |expandToNicedExtent: bool| -> Vec<f64> {
-        let ticks = alignToScaleLinear.getTicks(ScaleGetTicksOpt { expandToNicedExtent });
+        let ticks = alignToScaleLinear.getTicks(ScaleGetTicksOpt { expandToNicedExtent, ..Default::default() });
         ticks.iter().map(|tick| tick.value).collect()
     };
     let alignToTicks = tickValues(false);

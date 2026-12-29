@@ -1,4 +1,8 @@
+pub mod axisAction;
+pub mod axisBreakHelper;
+pub mod axisBreakHelperImpl;
 pub mod axisSplitHelper;
+pub mod installBreak;
 pub mod parallelAxisAction;
 
 #[path = "AngleAxisView.rs"]

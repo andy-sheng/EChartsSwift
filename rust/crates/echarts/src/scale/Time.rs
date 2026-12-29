@@ -3,12 +3,13 @@
 use std::cell::Cell;
 
 use jsvalue::Value;
-use zrender::core::jsMath::{max as mathMax, round as mathRound};
+use zrender::core::jsMath::{max as mathMax, round as mathRound, sort as jsSort};
 use zrender::core::platform::getTime;
 
+use super::break_::{getScaleBreakHelper, simplyParseBreakOption, BreakScaleMapper, ParsedAxisBreak};
 use super::helper::ensureValidSplitNumber;
-use super::scaleMapper::{getScaleLinearSpanEffective, Extent, LinearScaleMapper};
-use super::{Scale, ScaleTick};
+use super::scaleMapper::{getScaleLinearSpanEffective, BreakOrLinearMapper, Extent};
+use super::{BreakTicks, Scale, ScaleGetTicksOpt, ScaleTick};
 use crate::coord::axisNiceTicks::ScaleCalcNiceMethodOpt;
 use crate::util::date::{Date, DateField};
 use crate::util::number::{nice, parseDate, NiceMode};
@@ -27,10 +28,11 @@ pub struct TimeScaleSetting {
     /// The texts of the language, the default ones if it is nullish
     pub locale: Value,
     pub useUTC: bool,
+    pub breakOption: Value,
 }
 
 pub struct TimeScale {
-    pub(super) mapper: LinearScaleMapper,
+    pub(super) mapper: BreakOrLinearMapper,
 
     _locale: Value,
     _useUTC: bool,
@@ -43,7 +45,7 @@ pub struct TimeScale {
 impl TimeScale {
     pub fn new(setting: TimeScaleSetting) -> TimeScale {
         TimeScale {
-            mapper: LinearScaleMapper::new(None),
+            mapper: BreakOrLinearMapper::new(simplyParseBreakOption(&TimeScale::parse, &setting.breakOption)),
             _locale: setting.locale,
             _useUTC: setting.useUTC,
             _approxInterval: Cell::new(0.0),
@@ -63,10 +65,14 @@ impl TimeScale {
     }
 
     pub fn getFormattedLabel(&self, tick: &ScaleTick, idx: usize, labelFormatter: &TimeAxisLabelFormatter) -> String {
-        leveledFormat(tick.value, tick.time.as_ref(), idx, labelFormatter, self._useUTC, self.locale())
+        leveledFormat(tick, idx, labelFormatter, self._useUTC, self.locale())
     }
 
-    pub(super) fn getTicks(&self) -> Vec<ScaleTick> {
+    pub(super) fn interval(&self) -> f64 {
+        self._interval.get()
+    }
+
+    pub(super) fn getTicks(&self, opt: ScaleGetTicksOpt) -> Vec<ScaleTick> {
         let interval = self._interval.get();
         let extent = self.mapper.getExtent();
 
@@ -75,13 +81,57 @@ impl TimeScale {
             return Vec::new();
         }
 
-        createIntervalTicks(
+        let useUTC = self._useUTC;
+        let brk = getScaleBreakHelper().zip(self.mapper.brk());
+
+        if let (BreakTicks::OnlyBreak, Some((helper, brk))) = (opt.breakTicks, brk) {
+            let mut ticks = Vec::new();
+            (helper.addBreaksToTicks)(&mut ticks, brk.breaks(), extent, None);
+            return ticks;
+        }
+
+        let mut ticks = createIntervalTicks(
             self._minLevelUnit.get(),
             self._approxInterval.get(),
-            self._useUTC,
+            useUTC,
             extent,
-            extent[1] - extent[0],
-        )
+            self.mapper.linearSpanEffective(),
+            brk.map(|(_, brk)| &**brk),
+        );
+
+        let Some((helper, brk)) = brk else { return ticks };
+
+        let indexOf = |unit: TimeUnit| primaryTimeUnits.iter().position(|other| *other == unit).unwrap_or(0);
+        let times = || ticks.iter().filter_map(|tick| tick.time.as_ref());
+        let upperUnitIndex =
+            times().map(|time| indexOf(time.upperTimeUnit)).min().unwrap_or(primaryTimeUnits.len() - 1);
+        let maxLevel = times().map(|time| time.level).max().unwrap_or(0);
+
+        ticks.retain(|item| {
+            let interval = self._approxInterval.get();
+            !(helper.isPrunedByBreak)(opt.pruneByBreak, item.value, brk.breaks(), interval, extent)
+        });
+        if opt.breakTicks != BreakTicks::None {
+            let getTimeProps = |trimmedBrk: &ParsedAxisBreak| {
+                // @see `parseTimeAxisLabelFormatterDictionary`.
+                let unitIndexOf = |value: f64| indexOf(getUnitFromValue(&value.into(), useUTC));
+                let lowerBrkUnitIndex = unitIndexOf(trimmedBrk.vmin).max(unitIndexOf(trimmedBrk.vmax));
+                let differs = |unit: &TimeUnit| {
+                    !isPrimaryUnitValueAndGreaterSame(*unit, trimmedBrk.vmin, trimmedBrk.vmax, useUTC)
+                };
+                let upperBrkUnitIndex = primaryTimeUnits.iter().position(differs).unwrap_or(0);
+                let upperIdx = upperBrkUnitIndex.min(upperUnitIndex);
+                let lowerIdx = upperIdx.max(lowerBrkUnitIndex);
+                TickTime {
+                    level: maxLevel,
+                    lowerTimeUnit: primaryTimeUnits[lowerIdx],
+                    upperTimeUnit: primaryTimeUnits[upperIdx],
+                }
+            };
+            (helper.addBreaksToTicks)(&mut ticks, brk.breaks(), extent, Some(&getTimeProps));
+        }
+
+        ticks
     }
 
     pub fn setTimeInterval(&self, interval: f64, approxInterval: f64, minLevelUnit: TimeUnit) {
@@ -165,12 +215,22 @@ struct InnerTimeTick {
     notAdd: bool,
 }
 
+fn createEstimateNiceMultiple(field: DateField, dateMethodInterval: f64, isUTC: bool) -> impl Fn(f64, f64) -> f64 {
+    let tmpDate = Date::from_time(0.0).set(field, 1.0, isUTC);
+    let approxTimeInterval = tmpDate.set(field, 1.0 + dateMethodInterval, isUTC).0 - tmpDate.0;
+
+    // Only in month that accurate result can not get by division of
+    // timestamp interval, but no need accurate here.
+    move |tickVal, targetValue| mathMax(0.0, mathRound((targetValue - tickVal) / approxTimeInterval))
+}
+
 fn createIntervalTicks(
     bottomUnitName: TimeUnit,
     approxInterval: f64,
     isUTC: bool,
     extent: Extent,
     innermostSpan: f64,
+    brk: Option<&dyn BreakScaleMapper>,
 ) -> Vec<ScaleTick> {
     // A fail-safe is required since `interval` can be user specified, or for the case
     // that using dataZoom toolbox and zoom repeatedly.
@@ -181,6 +241,8 @@ fn createIntervalTicks(
 
     let mut addTicksInSpan =
         |interval: f64, minTimestamp: f64, maxTimestamp: f64, field: DateField, out: &mut Vec<InnerTimeTick>| {
+            let estimateNiceMultiple = brk.map(|brk| (brk, createEstimateNiceMultiple(field, interval, isUTC)));
+
             let mut date = Date::from_time(minTimestamp);
             let mut dateTime = minTimestamp;
 
@@ -195,6 +257,14 @@ fn createIntervalTicks(
 
                 date = date.set(field, date.get(field, isUTC) + interval, isUTC);
                 dateTime = date.0;
+
+                if let Some((brk, estimateNiceMultiple)) = &estimateNiceMultiple {
+                    let moreMultiple = brk.calcNiceTickMultiple(dateTime, estimateNiceMultiple);
+                    if moreMultiple > 0.0 {
+                        date = date.set(field, date.get(field, isUTC) + moreMultiple * interval, isUTC);
+                        dateTime = date.0;
+                    }
+                }
             }
 
             // This extra tick is for calculating ticks of next level. Will not been added to the final result
@@ -272,7 +342,9 @@ fn createIntervalTicks(
             if !currentLevelTicks.is_empty() {
                 let lastLevelTickCount = tickCount;
                 // Remove the duplicate so the tick count can be precisely.
-                currentLevelTicks.sort_by(|a, b| a.value.total_cmp(&b.value));
+                // (With axis breaks there can be a NaN: west of UTC, `createEstimateNiceMultiple` takes a month as 0 ms
+                // long, as its date `0` is the last day of a month there. The order around it matters then.)
+                jsSort(&mut currentLevelTicks, |a, b| a.value - b.value);
                 currentLevelTicks.dedup_by(|b, a| a.value == b.value);
                 let isInExtent = |tick: &&InnerTimeTick| tick.value >= extent[0] && tick.value <= extent[1];
                 tickCount += currentLevelTicks.iter().filter(isInExtent).count();
@@ -303,7 +375,7 @@ fn createIntervalTicks(
     let tickOf = |value: f64, level: usize, notNice: bool| {
         let unit = getUnitFromValue(&value.into(), isUTC);
         let time = Some(TickTime { level, upperTimeUnit: unit, lowerTimeUnit: unit });
-        ScaleTick { value, time, notNice, offInterval: false }
+        ScaleTick { value, time, notNice, ..ScaleTick::default() }
     };
 
     let mut ticks: Vec<ScaleTick> = Vec::new();

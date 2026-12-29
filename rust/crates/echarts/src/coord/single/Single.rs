@@ -56,7 +56,7 @@ impl Single {
             Some("right") => AxisPosition::Right,
             _ => AxisPosition::Bottom,
         };
-        let axis = Rc::new(Axis::new2D(dim, createScaleByModel(axisModel, axisType), [0.0, 0.0], axisType, position));
+        let axis = Rc::new(Axis::new2D(dim, createScaleByModel(axisModel, axisType, true), [0.0, 0.0], axisType, position));
 
         axis.onBand.set(isAxisOnBand(&axis.scale, axisModel));
         axis.inverse.set(axisModel.get("inverse").truthy());

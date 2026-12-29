@@ -7,10 +7,13 @@ use std::rc::Rc;
 use common::{fixture, same};
 use echarts::coord::axisNiceTicks::{scaleCalcNiceDirectly, ScaleCalcNiceMethodOpt};
 use echarts::data::OrdinalMeta;
+use echarts::scale::break_::{simplyParseBreakOption, ParamPruneByBreak, VisualAxisBreakType};
+use echarts::scale::breakImpl::installScaleBreakHelper;
 use echarts::scale::{
-    IntervalScale, LogScale, OrdinalScale, Scale, ScaleExtentKind, ScaleGetTicksOpt, TimeScale, TimeScaleSetting,
+    parseNumber, BreakTicks, IntervalScale, LogScale, OrdinalScale, Scale, ScaleExtentKind, ScaleGetTicksOpt,
+    ScaleMapperDepth, TimeScale, TimeScaleSetting,
 };
-use jsvalue::{obj, Value};
+use jsvalue::{obj, Object, Value};
 
 fn number(value: &Value) -> f64 {
     value.to_number()
@@ -28,11 +31,13 @@ fn numbers(labels: &Value) -> Value {
 fn run(about: &Value) -> Value {
     let pair = |key: &str| [number(about.get(key).at(0)), number(about.get(key).at(1))];
     let optional = |key: &str| about.get(key).as_f64();
+    let breaks = about.get("breaks");
     let scale: Scale = match about.get("type").as_str().unwrap() {
-        "interval" => IntervalScale::default().into(),
-        "log" => LogScale::new(optional("logBase")).into(),
+        "interval" => IntervalScale::new(simplyParseBreakOption(&parseNumber, breaks)).into(),
+        "log" => LogScale::new(optional("logBase"), breaks).into(),
         "time" => {
-            TimeScale::new(TimeScaleSetting { locale: Value::Null, useUTC: about.get("useUTC").truthy() }).into()
+            let useUTC = about.get("useUTC").truthy();
+            TimeScale::new(TimeScaleSetting { locale: Value::Null, useUTC, breakOption: breaks.clone() }).into()
         }
         _ => {
             let categories = about.get("categories").as_array().unwrap().to_vec();
@@ -69,14 +74,14 @@ fn run(about: &Value) -> Value {
         list(vec![tick.value.into(), time.into(), tick.notNice.into(), tick.offInterval.into()])
     };
     let expanded = || {
-        let ticks = scale.getTicks(ScaleGetTicksOpt { expandToNicedExtent: true });
+        let ticks = scale.getTicks(ScaleGetTicksOpt { expandToNicedExtent: true, ..Default::default() });
         list(ticks.iter().map(|tick| tick.value.into()).collect())
     };
     let span = extent[1] - extent[0];
     let mut probe = vec![extent[0], extent[1], extent[0] + span / 3.0, extent[1] + span, 3.0];
     probe.retain(|value| value.is_finite());
     let each = |f: &dyn Fn(f64) -> Value| list(probe.iter().map(|value| f(*value)).collect());
-    obj! {
+    let mut result = obj! {
         extent: list(scale.getExtent().map(Value::from).to_vec()),
         ticks: list(ticks.iter().map(tick).collect()),
         labels: list(ticks.iter().map(|tick| scale.getLabel(tick).into()).collect()),
@@ -85,15 +90,55 @@ fn run(about: &Value) -> Value {
         normalize: each(&|value| scale.normalize(value).into()),
         scale: list([0.0, 0.25, 0.5, 1.0, 1.5].map(|value| scale.scale(value).into()).to_vec()),
         contain: each(&|value| scale.contain(value).into()),
-        transformIn: each(&|value| scale.transformIn(value).into()),
-        transformOut: each(&|value| scale.transformOut(value).into()),
+        transformIn: each(&|value| scale.transformIn(value, ScaleMapperDepth::Outermost).into()),
+        transformOut: each(&|value| scale.transformOut(value, ScaleMapperDepth::Outermost).into()),
+    };
+    if breaks.is_array() {
+        withBreaks(&scale, about, &mut result);
     }
-    .into()
+    result.into()
+}
+
+/// What only the cases with axis breaks have
+fn withBreaks(scale: &Scale, about: &Value, result: &mut Object) {
+    let [min, max] = [0, 1].map(|index| number(about.get("extent").at(index)));
+    let at = |part: f64| match about.get("type").is("log") {
+        true => min * (max / min).powf(part),
+        false => min + (max - min) * part,
+    };
+    let mut probe: Vec<f64> = [-0.1, 0.0, 0.13, 0.4, 0.77, 1.0, 1.3].map(at).to_vec();
+    for brk in about.get("breaks").as_array().unwrap() {
+        let [start, end] = ["start", "end"].map(|key| number(brk.get(key)));
+        probe.extend([start, end, (start + end) / 2.0]);
+    }
+    let list = |values: Vec<Value>| Value::from(values);
+    let values = |pruneByBreak, breakTicks| {
+        let ticks = scale.getTicks(ScaleGetTicksOpt { expandToNicedExtent: false, pruneByBreak, breakTicks });
+        let value = |tick: &echarts::scale::ScaleTick| {
+            let brk = tick.break_.as_ref().map(|brk| {
+                let type_ = if brk.type_ == VisualAxisBreakType::Vmin { "vmin" } else { "vmax" };
+                list(vec![type_.into(), brk.parsedBreak.vmin.into(), brk.parsedBreak.vmax.into()])
+            });
+            list(vec![tick.value.into(), brk.into()])
+        };
+        list(ticks.iter().map(value).collect())
+    };
+    let each = |f: &dyn Fn(f64) -> f64| list(probe.iter().map(|value| f(*value).into()).collect());
+    let depths = [ScaleMapperDepth::Outermost, ScaleMapperDepth::OutOfBreak, ScaleMapperDepth::Innermost];
+    result.set("breakTicks", values(ParamPruneByBreak::Auto, BreakTicks::Insert));
+    result.set("noPrune", values(ParamPruneByBreak::No, BreakTicks::Insert));
+    result.set("preserve", values(ParamPruneByBreak::PreserveExtentBound, BreakTicks::Insert));
+    result.set("onlyBreak", values(ParamPruneByBreak::Auto, BreakTicks::OnlyBreak));
+    result.set("noBreak", values(ParamPruneByBreak::Auto, BreakTicks::None));
+    result.set("breakNormalize", each(&|value| scale.normalize(value)));
+    result.set("breakIn", depths.map(|depth| each(&|value| scale.transformIn(value, depth))).to_vec());
+    result.set("breakOut", depths.map(|depth| each(&|value| scale.transformOut(value, depth))).to_vec());
 }
 
 #[test]
 fn scales() {
     zrender::core::platform::setPlatformAPI(|api| api.getTime = Rc::new(|| 1000.0));
+    installScaleBreakHelper();
     let cases = fixture("scale");
     let mut wrong = 0;
     for (index, case) in cases.as_array().unwrap().iter().enumerate() {

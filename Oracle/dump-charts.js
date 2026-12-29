@@ -69,12 +69,12 @@ const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
     'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished',
     'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged', 'brush', 'brushselected', 'brushend',
-    'timelinechanged', 'timelineplaychanged'
+    'timelinechanged', 'timelineplaychanged', 'axisbreakchanged'
 ];
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
 const EVENT_KEYS = {
-    click: ['info'],
+    click: ['info', 'break'],
     datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch'],
     globalcursortaken: ['key', 'brushOption', 'dataZoomSelectActive'],
     // (Not `newOption`, into which upstream writes while it is merged)
@@ -83,7 +83,8 @@ const EVENT_KEYS = {
     brushend: ['brushId', 'areas'],
     brushselected: ['batch'],
     timelinechanged: ['currentIndex'],
-    timelineplaychanged: ['playState']
+    timelineplaychanged: ['playState'],
+    axisbreakchanged: ['fromAction', 'breaks']
 };
 
 /** As much of an element of a page as the toolbox needs */

@@ -77,7 +77,7 @@ pub(super) fn updatePolarScale(polar: &Polar) {
 /// upstream: `setAxis`, for an axis that `Polar` has created
 fn createAxis(dim: &'static str, axisModel: &Rc<ComponentModel>) -> Rc<Axis> {
     let type_ = determineAxisType(axisModel);
-    let scale = createScaleByModel(axisModel, type_);
+    let scale = createScaleByModel(axisModel, type_, false);
     let axis = Rc::new(Axis::new2D(dim, scale, [0.0, 0.0], type_, AxisPosition::Bottom));
     axis.onBand.set(isAxisOnBand(&axis.scale, axisModel));
     axis.inverse.set(axisModel.get("inverse").truthy());

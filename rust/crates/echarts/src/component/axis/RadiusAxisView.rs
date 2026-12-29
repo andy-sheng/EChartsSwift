@@ -34,7 +34,7 @@ impl Default for RadiusAxisView {
 
 impl ViewHooks for RadiusAxisView {
     fn render(
-        &self, this: &Rc<View>, radiusAxisModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value,
+        &self, this: &Rc<View>, radiusAxisModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, api: &Api, _: &Value,
     ) {
         this.group.removeAll();
         if !radiusAxisModel.get("show").truthy() {
@@ -52,7 +52,7 @@ impl ViewHooks for RadiusAxisView {
         let axisAngle = angleAxis.getExtent()[0];
 
         let layout = layoutAxis(&polar, radiusAxisModel, axisAngle);
-        let axisBuilder = AxisBuilder::new(radiusAxisModel, layout, None);
+        let axisBuilder = AxisBuilder::new(radiusAxisModel, api, layout, None);
         axisBuilder.build(AxisBuilderAxisPartMap::ALL, AxisBuilderBuildExtraParams::default());
         newAxisGroup.add(&axisBuilder.group);
 

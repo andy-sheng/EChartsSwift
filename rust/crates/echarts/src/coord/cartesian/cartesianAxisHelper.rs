@@ -9,6 +9,7 @@ use zrender::core::{platform, BoundingRect};
 use super::{Cartesian2D, COORD_SYS_TYPE_CARTESIAN_2D};
 use crate::component::axis::{AxisBuilder, AxisBuilderCfg, AxisBuilderSharedContext};
 use crate::coord::{Axis, AxisPosition, CoordinateSystem};
+use crate::core::Api;
 use crate::model::{ComponentModel, SeriesModel};
 use crate::scale::helper::isIntervalOrLogScale;
 use crate::util::model::SINGLE_REFERRING;
@@ -112,6 +113,7 @@ pub(super) fn createCartesianAxisViewCommonPartBuilder(
     gridRect: &BoundingRect,
     cartesians: &[Rc<Cartesian2D>],
     axisModel: &Rc<ComponentModel>,
+    api: &Api,
     ctx: Option<&Rc<AxisBuilderSharedContext>>,
     defaultNameMoveOverlap: Option<bool>,
 ) -> AxisBuilder {
@@ -133,7 +135,7 @@ pub(super) fn createCartesianAxisViewCommonPartBuilder(
     layoutResult.axisTickAutoShow = Some(axisTickAutoShow);
     layoutResult.defaultNameMoveOverlap = defaultNameMoveOverlap;
 
-    AxisBuilder::new(axisModel, layoutResult, ctx)
+    AxisBuilder::new(axisModel, api, layoutResult, ctx)
 }
 
 pub(super) fn updateCartesianAxisViewCommonPartBuilder(

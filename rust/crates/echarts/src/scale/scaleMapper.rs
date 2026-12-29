@@ -1,7 +1,9 @@
 // Ported from echarts/src/scale/scaleMapper.ts — keep in sync with upstream
 
 use std::cell::Cell;
+use std::rc::Rc;
 
+use super::break_::{getScaleBreakHelper, BreakScaleMapper, ParsedAxisBreak};
 use super::Scale;
 use crate::util::model::{initExtentForUnion, isValidBoundsForExtent};
 
@@ -78,6 +80,92 @@ pub enum ScaleMapperDepth {
     Outermost,
     OutOfBreak,
     Innermost,
+}
+
+/// upstream: `initBreakOrLinearMapper`
+///
+/// Some `ScaleMapper` methods (such as `normalize`) needs to be fast for large data
+/// when no breaks, so there is a break mapper only when breaks really exist.
+pub enum BreakOrLinearMapper {
+    Linear(LinearScaleMapper),
+    Break(Rc<dyn BreakScaleMapper>),
+}
+
+impl BreakOrLinearMapper {
+    pub fn new(breakParsed: Vec<ParsedAxisBreak>) -> BreakOrLinearMapper {
+        match getScaleBreakHelper() {
+            Some(helper) if !breakParsed.is_empty() => {
+                BreakOrLinearMapper::Break((helper.createBreakScaleMapper)(breakParsed))
+            }
+            _ => BreakOrLinearMapper::Linear(LinearScaleMapper::new(None)),
+        }
+    }
+
+    pub fn brk(&self) -> Option<&Rc<dyn BreakScaleMapper>> {
+        if let BreakOrLinearMapper::Break(brk) = self { Some(brk) } else { None }
+    }
+
+    /// upstream: `getBreaksUnsafe`
+    pub fn breaks(&self) -> &[ParsedAxisBreak] {
+        self.brk().map_or(&[], |brk| brk.breaks())
+    }
+
+    pub fn normalize(&self, val: f64) -> f64 {
+        match self {
+            BreakOrLinearMapper::Linear(linear) => linear.normalize(val),
+            BreakOrLinearMapper::Break(brk) => brk.normalize(val),
+        }
+    }
+
+    pub fn scale(&self, val: f64) -> f64 {
+        match self {
+            BreakOrLinearMapper::Linear(linear) => linear.scale(val),
+            BreakOrLinearMapper::Break(brk) => brk.scale(val),
+        }
+    }
+
+    pub fn transformIn(&self, val: f64, depth: ScaleMapperDepth) -> f64 {
+        self.brk().map_or(val, |brk| brk.transformIn(val, depth))
+    }
+
+    pub fn transformOut(&self, val: f64, depth: ScaleMapperDepth) -> f64 {
+        self.brk().map_or(val, |brk| brk.transformOut(val, depth))
+    }
+
+    pub fn contain(&self, val: f64) -> bool {
+        match self {
+            BreakOrLinearMapper::Linear(linear) => linear.contain(val),
+            BreakOrLinearMapper::Break(brk) => brk.contain(val),
+        }
+    }
+
+    pub fn getExtent(&self) -> Extent {
+        self.effectiveExtent(ScaleMapperDepth::Outermost)
+    }
+
+    fn effectiveExtent(&self, depth: ScaleMapperDepth) -> Extent {
+        self.getExtentUnsafe(ScaleExtentKind::Effective, depth).expect("the effective extent always exists")
+    }
+
+    pub fn getExtentUnsafe(&self, kind: ScaleExtentKind, depth: ScaleMapperDepth) -> Option<Extent> {
+        match self {
+            BreakOrLinearMapper::Linear(linear) => linear.getExtentUnsafe(kind),
+            BreakOrLinearMapper::Break(brk) => brk.getExtentUnsafe(kind, depth),
+        }
+    }
+
+    pub fn setExtent2(&self, kind: ScaleExtentKind, start: f64, end: f64) {
+        match self {
+            BreakOrLinearMapper::Linear(linear) => linear.setExtent2(kind, start, end),
+            BreakOrLinearMapper::Break(brk) => brk.setExtent2(kind, start, end),
+        }
+    }
+
+    /// upstream: `getScaleLinearSpanEffective`
+    pub fn linearSpanEffective(&self) -> f64 {
+        let extent = self.effectiveExtent(ScaleMapperDepth::Innermost);
+        extent[1] - extent[0]
+    }
 }
 
 /// upstream: `LinearScaleMapper`

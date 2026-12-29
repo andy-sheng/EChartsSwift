@@ -3,10 +3,12 @@
 use std::cell::Cell;
 
 use jsvalue::Value;
+use zrender::core::jsMath::round as mathRound;
 
 use super::helper::getIntervalPrecision;
-use super::scaleMapper::{Extent, LinearScaleMapper};
-use super::{ScaleExtentKind, ScaleGetTicksOpt, ScaleTick};
+use super::break_::{getScaleBreakHelper, ParsedAxisBreak};
+use super::scaleMapper::{BreakOrLinearMapper, Extent};
+use super::{BreakTicks, ScaleExtentKind, ScaleGetTicksOpt, ScaleTick};
 use crate::util::format::addCommas;
 use crate::util::number::{getPrecision, round, roundToString};
 
@@ -37,14 +39,13 @@ pub struct IntervalScaleConfig {
 }
 
 pub struct IntervalScale {
-    pub(super) mapper: LinearScaleMapper,
+    pub(super) mapper: BreakOrLinearMapper,
     _cfg: Cell<IntervalScaleConfig>,
 }
 
 impl Default for IntervalScale {
     fn default() -> Self {
-        let cfg = IntervalScaleConfig { intervalPrecision: Some(2.0), ..IntervalScaleConfig::default() };
-        IntervalScale { mapper: LinearScaleMapper::new(None), _cfg: Cell::new(cfg) }
+        IntervalScale::new(Vec::new())
     }
 }
 
@@ -63,6 +64,11 @@ pub fn parse(val: &Value) -> f64 {
 }
 
 impl IntervalScale {
+    pub fn new(breakParsed: Vec<ParsedAxisBreak>) -> IntervalScale {
+        let cfg = IntervalScaleConfig { intervalPrecision: Some(2.0), ..IntervalScaleConfig::default() };
+        IntervalScale { mapper: BreakOrLinearMapper::new(breakParsed), _cfg: Cell::new(cfg) }
+    }
+
     pub fn getConfig(&self) -> IntervalScaleConfig {
         self._cfg.get()
     }
@@ -83,6 +89,11 @@ impl IntervalScale {
         self.mapper.setExtent2(ScaleExtentKind::Effective, start, end);
     }
 
+    /// The span in the innermost linear space, @see `getScaleLinearSpanEffective`
+    pub fn linearSpanEffective(&self) -> f64 {
+        self.mapper.linearSpanEffective()
+    }
+
     fn precision(&self) -> f64 {
         self._cfg.get().intervalPrecision.unwrap_or(2.0)
     }
@@ -99,6 +110,13 @@ impl IntervalScale {
         if interval == 0.0 || interval.is_nan() {
             return ticks;
         }
+        let brk = getScaleBreakHelper().zip(self.mapper.brk());
+
+        if let (BreakTicks::OnlyBreak, Some((helper, brk))) = (opt.breakTicks, brk) {
+            (helper.addBreaksToTicks)(&mut ticks, brk.breaks(), extent, None);
+            return ticks;
+        }
+
         let niceExtent = cfg.niceExtent.unwrap_or(extent);
 
         // [CAVEAT]: If changing this logic, must sync it to `axisAlignTicks.ts`.
@@ -114,6 +132,8 @@ impl IntervalScale {
                 extent[0]
             }));
         }
+
+        let estimateNiceMultiple = |tickVal: f64, targetTick: f64| mathRound((targetTick - tickVal) / interval);
 
         let mut tick = niceExtent[0];
         let mut niceTickIdx = 0.0;
@@ -147,6 +167,13 @@ impl IntervalScale {
             // Avoid rounding error
             tick = round(tick + interval, intervalPrecision);
 
+            if let Some((_, brk)) = brk {
+                let moreMultiple = brk.calcNiceTickMultiple(tick, &estimateNiceMultiple);
+                if moreMultiple >= 0.0 {
+                    tick = round(tick + moreMultiple * interval, intervalPrecision);
+                }
+            }
+
             if ticks.last().is_some_and(|last| tick == last.value) {
                 // Consider out of safe float point, e.g.,
                 // -3711126.9907707 + 2e-10 === -3711126.9907707
@@ -167,6 +194,15 @@ impl IntervalScale {
             } else {
                 extent[1]
             }));
+        }
+
+        if let Some((helper, brk)) = brk {
+            ticks.retain(|item| {
+                !(helper.isPrunedByBreak)(opt.pruneByBreak, item.value, brk.breaks(), cfg.interval, extent)
+            });
+            if opt.breakTicks != BreakTicks::None {
+                (helper.addBreaksToTicks)(&mut ticks, brk.breaks(), extent, None);
+            }
         }
 
         ticks

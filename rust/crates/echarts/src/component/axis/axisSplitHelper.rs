@@ -9,6 +9,8 @@ use zrender::graphic::Path;
 use zrender::El;
 
 use crate::model::ComponentModel;
+use crate::scale::break_::ParamPruneByBreak;
+use crate::scale::{BreakTicks, ScaleGetTicksOpt};
 use crate::view::View;
 
 /// upstream: `inner(axisView)`. The index of the color of each tick value.
@@ -27,8 +29,14 @@ pub fn rectCoordAxisBuildSplitArea(
     let areaStyleModel = splitAreaModel.getModel("areaStyle");
     let areaColors = areaStyleModel.get("color");
 
-    // TODO: axis breaks, `breakTicks: 'none', pruneByBreak: 'preserve_extent_bound'`
-    let ticksCoords = axis.getTicksCoords(Some(&splitAreaModel));
+    let ticksCoords = axis.getTicksCoordsWithBreaks(
+        Some(&splitAreaModel),
+        ScaleGetTicksOpt {
+            breakTicks: BreakTicks::None,
+            pruneByBreak: ParamPruneByBreak::PreserveExtentBound,
+            ..Default::default()
+        },
+    );
 
     let Some(firstTick) = ticksCoords.first() else { return };
 

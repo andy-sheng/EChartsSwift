@@ -3,6 +3,8 @@
 use super::date::{Date, DateField};
 use super::number::parseDate;
 use crate::core::locale::getDefaultLocale;
+use crate::scale::break_::getScaleBreakHelper;
+use crate::scale::ScaleTick;
 use jsvalue::{num_to_string, obj, Value};
 
 pub const ONE_SECOND: f64 = 1000.0;
@@ -315,9 +317,10 @@ pub struct TickTime {
 }
 
 pub fn leveledFormat(
-    value: f64, time: Option<&TickTime>, idx: usize, formatter: &TimeAxisLabelFormatter, isUTC: bool,
-    locale: Option<&Value>,
+    tick: &ScaleTick, idx: usize, formatter: &TimeAxisLabelFormatter, isUTC: bool, locale: Option<&Value>,
 ) -> String {
+    let ScaleTick { value, time, .. } = tick;
+    let (value, time) = (*value, time.as_ref());
     let template = match formatter {
         // Single formatter for all units at all levels
         TimeAxisLabelFormatter::Template(template) => template.clone(),
@@ -329,8 +332,10 @@ pub fn leveledFormat(
                     lowerTimeUnit: time.lowerTimeUnit.name()
                 }
             });
-            // TODO: `makeAxisLabelFormatterParamBreak`
-            let extra = obj! { time: tickTime, level: time.map_or(0, |time| time.level) };
+            let mut extra = Some(obj! { time: tickTime, level: time.map_or(0, |time| time.level) });
+            if let Some(helper) = getScaleBreakHelper() {
+                extra = (helper.makeAxisLabelFormatterParamBreak)(extra, tick.break_.as_deref());
+            }
             match (func.0)(&[value.into(), idx.into(), extra.into()]) {
                 result if result.truthy() => result.to_js_string(),
                 _ => String::new(),

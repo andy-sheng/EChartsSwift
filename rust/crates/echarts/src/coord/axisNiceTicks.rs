@@ -31,9 +31,9 @@ fn calcNiceForIntervalOrLogScale(scale: &Scale, opt: &ScaleCalcNiceMethodOpt) {
     let mut newIntervalExtent = intervalStub.getExtent();
 
     let mut config = if isLogScale(scale) {
-        logScaleCalcNiceTicks(newIntervalExtent, opt)
+        logScaleCalcNiceTicks(newIntervalExtent, intervalStub.linearSpanEffective(), opt)
     } else {
-        intervalScaleCalcNiceTicks(newIntervalExtent, opt)
+        intervalScaleCalcNiceTicks(newIntervalExtent, intervalStub.linearSpanEffective(), opt)
     };
     let autoIntervalPrecision = config.intervalPrecision.unwrap_or(f64::NAN);
     let autoInterval = config.interval;
@@ -79,10 +79,9 @@ fn calcNiceForIntervalOrLogScale(scale: &Scale, opt: &ScaleCalcNiceMethodOpt) {
 
 // ------ START: IntervalScale Nice ------
 
-fn intervalScaleCalcNiceTicks(extent: Extent, opt: &ScaleCalcNiceMethodOpt) -> IntervalScaleConfig {
+/// @param span the span in the innermost linear space
+fn intervalScaleCalcNiceTicks(extent: Extent, span: f64, opt: &ScaleCalcNiceMethodOpt) -> IntervalScaleConfig {
     let splitNumber = ensureValidSplitNumber(opt.splitNumber, 5.0);
-    // Use the span in the innermost linear space to calculate nice ticks.
-    let span = extent[1] - extent[0];
 
     // By design, the `niceExtent` is inside the original extent
     let nice = intervalScaleNiceTicks(extent, span, splitNumber, opt.minInterval, opt.maxInterval);
@@ -100,12 +99,11 @@ fn intervalScaleCalcNiceTicks(extent: Extent, opt: &ScaleCalcNiceMethodOpt) -> I
 
 /// @param intervalExtent Find nice ticks in the "logarithmic space". Notice that "logarithmic space" is a middle
 /// space rather than the innermost linear space when axis breaks exist.
-fn logScaleCalcNiceTicks(intervalExtent: Extent, opt: &ScaleCalcNiceMethodOpt) -> IntervalScaleConfig {
+/// @param span the span in the innermost linear space
+fn logScaleCalcNiceTicks(intervalExtent: Extent, span: f64, opt: &ScaleCalcNiceMethodOpt) -> IntervalScaleConfig {
     // [CAVEAT]: If updating this impl, need to sync it to `axisAlignTicks.ts`.
 
     let splitNumber = ensureValidSplitNumber(opt.splitNumber, 10.0);
-    // But use the span in the innermost linear space to calculate nice ticks.
-    let span = intervalExtent[1] - intervalExtent[0];
 
     // Interval should be integer
     let mut interval = mathMax(quantity(span), 1.0);

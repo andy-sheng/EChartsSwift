@@ -76,7 +76,7 @@ impl ViewHooks for ParallelAxisView {
             ..Default::default()
         };
 
-        let axisBuilder = AxisBuilder::new(axisModel, builderOpt, None);
+        let axisBuilder = AxisBuilder::new(axisModel, api, builderOpt, None);
 
         axisBuilder.build(AxisBuilderAxisPartMap::ALL, AxisBuilderBuildExtraParams::default());
 

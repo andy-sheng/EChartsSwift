@@ -17,17 +17,17 @@ use crate::view::{View, ViewHooks};
 pub struct RadarView;
 
 impl ViewHooks for RadarView {
-    fn render(&self, this: &Rc<View>, radarModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, _: &Api, _: &Value) {
+    fn render(&self, this: &Rc<View>, radarModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, api: &Api, _: &Value) {
         let group = &this.group;
         group.removeAll();
 
-        self._buildAxes(group, radarModel);
+        self._buildAxes(group, radarModel, api);
         self._buildSplitLineAndArea(group, radarModel);
     }
 }
 
 impl RadarView {
-    fn _buildAxes(&self, group: &El, radarModel: &ComponentModel) {
+    fn _buildAxes(&self, group: &El, radarModel: &ComponentModel, api: &Api) {
         let Some(radar) = radarOf(radarModel) else { return };
         for indicatorAxis in radar.getIndicatorAxes() {
             let indicator = indicatorAxis.inner::<IndicatorAxis>();
@@ -36,6 +36,7 @@ impl RadarView {
                 if axisModel.get("showName").truthy() { indicator.name.borrow().clone() } else { "".into() }; // hide name
             let axisBuilder = AxisBuilder::new(
                 &axisModel,
+                api,
                 AxisBuilderCfg {
                     axisName,
                     position: [radar.cx(), radar.cy()],

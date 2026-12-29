@@ -7,6 +7,7 @@ use std::rc::Rc;
 use jsvalue::{Object, Value};
 
 use super::Axis;
+use crate::component::axis::axisBreakHelper::getAxisBreakHelper;
 use crate::data::OrdinalMeta;
 use crate::model::{ComponentHooks, ComponentModel, GlobalModel};
 use crate::util::model::SINGLE_REFERRING;
@@ -68,6 +69,11 @@ impl ComponentModel {
     /// Only for a dimension of a matrix, which makes its categories itself
     pub fn setOrdinalMeta(&self, ordinalMeta: &Rc<OrdinalMeta>) {
         self.inner::<AxisModelProps>().__ordinalMeta.replace(Some(ordinalMeta.clone()));
+    }
+
+    /// @return upstream: `AxisBreakUpdateResult['breaks']`
+    pub fn updateAxisBreaks(&self, payload: &Value) -> Vec<Object> {
+        getAxisBreakHelper().map_or_else(Vec::new, |helper| (helper.updateModelAxisBreak)(self, payload))
     }
 
     pub fn needIncludeZero(&self) -> bool {

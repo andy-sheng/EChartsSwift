@@ -336,7 +336,7 @@ fn _createAxis(layoutInfo: &LayoutInfo, timelineModel: &Rc<ComponentModel>) -> R
         _ => "value",
     };
 
-    let scale = createScaleByModel(timelineModel, axisType);
+    let scale = createScaleByModel(timelineModel, axisType, false);
 
     // Customize scale. The `tickValue` is `dataIndex`.
     scale.customTicks.replace(Some((0..data.count()).map(|idx| data.get("value", idx)).collect()));

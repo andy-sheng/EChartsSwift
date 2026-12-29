@@ -5,6 +5,7 @@ use super::axisStatistics::{
     LINEAR_POSITIVE_MIN_GAP_NO_VALID_VALUE, LINEAR_POSITIVE_MIN_GAP_SINGLE_VALID_VALUE,
 };
 use crate::model::GlobalModel;
+use crate::scale::ScaleMapperDepth;
 
 pub(super) fn metricLiPosMinGapImpl(
     ecModel: &GlobalModel,
@@ -53,7 +54,7 @@ pub(super) fn metricLiPosMinGapImpl(
             let val = store.get(*dimStoreIdx, i);
             // NOTE: in most cases, filter does not exist.
             if val.is_finite() && filter.is_none_or(|filter| filter.passes(val)) {
-                values.push(if needTransform { scale.transformIn(val) } else { val });
+                values.push(if needTransform { scale.transformIn(val, ScaleMapperDepth::Innermost) } else { val });
             }
         }
     }

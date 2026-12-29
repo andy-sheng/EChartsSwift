@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use jsvalue::{Str, Value};
 
+use super::break_::{BreakScaleMapper, ParamPruneByBreak, VisualAxisBreak};
 use super::helper::ordinalScaleCreateTicks;
 use super::minorTicks::getMinorTicks;
 use super::scaleMapper::Extent;
@@ -18,7 +19,22 @@ use crate::util::time::TickTime;
 pub struct ScaleGetTicksOpt {
     // Whether expand the ticks to nice extent.
     pub expandToNicedExtent: bool,
-    // TODO: `pruneByBreak`, `breakTicks`
+    pub pruneByBreak: ParamPruneByBreak,
+    pub breakTicks: BreakTicks,
+}
+
+/// NOTE: The returned break ticks do not outside axis extent. And if a break only intersects
+/// with axis extent at start or end, it is not count as a tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BreakTicks {
+    /// insert the breaks as items into the tick array.
+    #[default]
+    Insert,
+    /// return break ticks only without any normal ticks.
+    OnlyBreak,
+    /// return only normal ticks without any break ticks. Useful when creating split
+    /// line / split area, where break area is rendered using zigzag line.
+    None,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -29,7 +45,8 @@ pub struct ScaleTick {
     pub offInterval: bool,
     /// Whether the tick is an end of the extent of a time axis
     pub notNice: bool,
-    // TODO: `break`
+    /// upstream: `break`
+    pub break_: Option<Rc<VisualAxisBreak>>,
 }
 
 impl ScaleTick {
@@ -190,7 +207,7 @@ impl Scale {
         match &self.kind {
             ScaleKind::Interval(scale) => scale.getTicks(opt),
             ScaleKind::Log(scale) => scale.getTicks(opt),
-            ScaleKind::Time(scale) => scale.getTicks(),
+            ScaleKind::Time(scale) => scale.getTicks(opt),
             // PENDING: currently this method is not used.
             // `makeCategoryTicks` is effectively used.
             ScaleKind::Ordinal(scale) => {
@@ -203,11 +220,24 @@ impl Scale {
 
     /// Create minor ticks. The result can be modified by the caller.
     pub fn getMinorTicks(&self, splitNumber: f64) -> Vec<Vec<f64>> {
-        match &self.kind {
+        let (mapper, scaleInterval) = match &self.kind {
             // Not support.
-            ScaleKind::Ordinal(_) => Vec::new(),
-            // NOTE: minor ticks (of a log scale) are in the log scale value to visually hint users "logarithm".
-            _ => getMinorTicks(self, splitNumber),
+            ScaleKind::Ordinal(_) => return Vec::new(),
+            ScaleKind::Interval(scale) => (&scale.mapper, scale.getConfig().interval),
+            ScaleKind::Time(scale) => (&scale.mapper, scale.interval()),
+            // NOTE: minor ticks are in the log scale value to visually hint users "logarithm".
+            ScaleKind::Log(scale) => (&scale.powStub.mapper, scale.intervalStub.getConfig().interval),
+        };
+        getMinorTicks(self, splitNumber, mapper.breaks(), scaleInterval)
+    }
+
+    /// CAUTION: Do not visit it directly - use helper methods in `scale/break.rs` instead.
+    /// There is none in a log scale, whose stubs have the breaks.
+    pub(super) fn brk(&self) -> Option<&Rc<dyn BreakScaleMapper>> {
+        match &self.kind {
+            ScaleKind::Interval(scale) => scale.mapper.brk(),
+            ScaleKind::Time(scale) => scale.mapper.brk(),
+            ScaleKind::Log(_) | ScaleKind::Ordinal(_) => None,
         }
     }
 
@@ -215,6 +245,8 @@ impl Scale {
 
     /// Enable a fast path in large data traversal - the call of `transformIn`/`transformOut`
     /// can be omitted, and this is the most case.
+    ///
+    /// (Upstream returns `false` with breaks, too, although they transform the values.)
     pub fn needTransform(&self) -> bool {
         matches!(self.kind, ScaleKind::Log(_))
     }
@@ -250,19 +282,21 @@ impl Scale {
     ///  `transformIn_self` -> `transformIn_inner` -> ... to the innermost space.
     /// In most cases axis ticks are laid out in linear space, and some features
     /// (such as LogScale, axis breaks) transform values from their own spaces into linear space.
-    pub fn transformIn(&self, val: f64) -> f64 {
+    pub fn transformIn(&self, val: f64, depth: ScaleMapperDepth) -> f64 {
         match &self.kind {
-            ScaleKind::Interval(_) | ScaleKind::Time(_) => val,
-            ScaleKind::Log(scale) => scale.transformIn(val),
+            ScaleKind::Interval(scale) => scale.mapper.transformIn(val, depth),
+            ScaleKind::Time(scale) => scale.mapper.transformIn(val, depth),
+            ScaleKind::Log(scale) => scale.transformIn(val, depth),
             ScaleKind::Ordinal(scale) => scale.getTickNumber(val),
         }
     }
 
     /// The inverse method of `transformIn`.
-    pub fn transformOut(&self, val: f64) -> f64 {
+    pub fn transformOut(&self, val: f64, depth: ScaleMapperDepth) -> f64 {
         match &self.kind {
-            ScaleKind::Interval(_) | ScaleKind::Time(_) => val,
-            ScaleKind::Log(scale) => scale.transformOut(val),
+            ScaleKind::Interval(scale) => scale.mapper.transformOut(val, depth),
+            ScaleKind::Time(scale) => scale.mapper.transformOut(val, depth),
+            ScaleKind::Log(scale) => scale.transformOut(val, depth),
             ScaleKind::Ordinal(scale) => scale.getRawOrdinalNumber(val),
         }
     }
@@ -292,10 +326,12 @@ impl Scale {
 
     pub fn getExtentUnsafe(&self, kind: ScaleExtentKind, depth: ScaleMapperDepth) -> Option<Extent> {
         match &self.kind {
-            ScaleKind::Interval(scale) => scale.mapper.getExtentUnsafe(kind),
-            ScaleKind::Time(scale) => scale.mapper.getExtentUnsafe(kind),
-            ScaleKind::Log(scale) if depth == ScaleMapperDepth::Outermost => scale.powStub.mapper.getExtentUnsafe(kind),
-            ScaleKind::Log(scale) => scale.intervalStub.mapper.getExtentUnsafe(kind),
+            ScaleKind::Interval(scale) => scale.mapper.getExtentUnsafe(kind, depth),
+            ScaleKind::Time(scale) => scale.mapper.getExtentUnsafe(kind, depth),
+            ScaleKind::Log(scale) if depth == ScaleMapperDepth::Outermost => {
+                scale.powStub.mapper.getExtentUnsafe(kind, depth)
+            }
+            ScaleKind::Log(scale) => scale.intervalStub.mapper.getExtentUnsafe(kind, depth),
             ScaleKind::Ordinal(scale) => scale.mapper.getExtentUnsafe(kind),
         }
     }
