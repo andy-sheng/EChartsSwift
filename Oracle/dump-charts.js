@@ -47,7 +47,7 @@ const STYLE_KEYS = [
 const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
     'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished',
-    'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged'
+    'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged', 'brush', 'brushselected', 'brushend'
 ];
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
@@ -55,7 +55,10 @@ const EVENT_KEYS = {
     datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch'],
     globalcursortaken: ['key', 'brushOption', 'dataZoomSelectActive'],
     // (Not `newOption`, into which upstream writes while it is merged)
-    magictypechanged: ['currentType', 'newTitle', 'featureName']
+    magictypechanged: ['currentType', 'newTitle', 'featureName'],
+    brush: ['brushId', 'command', 'areas'],
+    brushend: ['brushId', 'areas'],
+    brushselected: ['batch']
 };
 
 /** As much of an element of a page as the toolbox needs */

@@ -1,3 +1,5 @@
+#[path = "Brush.rs"]
+mod brush;
 #[path = "DataView.rs"]
 mod data_view;
 #[path = "DataZoom.rs"]
@@ -9,6 +11,7 @@ mod restore;
 #[path = "SaveAsImage.rs"]
 mod save_as_image;
 
+pub use brush::BrushFeature;
 pub use data_view::{installDataView, DataViewFeature};
 pub use data_zoom::{installDataZoom, DataZoomFeature};
 pub use magic_type::{installMagicType, MagicType};

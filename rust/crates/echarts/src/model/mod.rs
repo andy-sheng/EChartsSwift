@@ -15,7 +15,7 @@ mod series;
 
 pub use component::{
     determineSubType, getAllClassMainTypes, getClass, hasClass, inheritDefaultOption, parseClassType, registerClass,
-    registerSubTypeDefaulter, topologicalTravel, ComponentClass, ComponentHooks, ComponentModel, LayoutMode,
+    registerSubTypeDefaulter, topologicalTravel, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, LayoutMode,
 };
 pub use global::{ComponentQuery, GlobalModel, ResetOptionType};
 pub use model_::{Model, ModelPath, ResolveParentPath};

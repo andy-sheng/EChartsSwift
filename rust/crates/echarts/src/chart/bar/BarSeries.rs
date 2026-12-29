@@ -8,11 +8,10 @@ use super::base_bar_series;
 use crate::chart::helper::createSeriesData::{createSeriesData, CreateSeriesDataOpt, UseEncodeDefaulter};
 use crate::coord::Axis;
 use crate::data::SeriesData;
-use crate::model::{registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
+use crate::model::{registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
 
 struct BarSeriesModel;
 
-// TODO: `brushSelector`
 impl ComponentHooks for BarSeriesModel {
     fn getInitialData(&self, this: &Rc<ComponentModel>, _: &GlobalModel) -> Option<Rc<SeriesData>> {
         let opt = CreateSeriesDataOpt {
@@ -32,6 +31,10 @@ impl ComponentHooks for BarSeriesModel {
         &self, this: &ComponentModel, value: &[Value], dims: Option<[&str; 2]>, startingAtTick: bool,
     ) -> Option<[f64; 2]> {
         base_bar_series::getMarkerPosition(this, value, dims, startingAtTick)
+    }
+
+    fn brushSelector(&self) -> Option<BrushSelector> {
+        Some(|dataIndex, data, selectors| selectors.rect(&data.getItemLayout(dataIndex)))
     }
 
     fn __requireStartValue(&self, this: &ComponentModel, axis: &Axis) -> bool {

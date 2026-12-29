@@ -8,7 +8,7 @@ use crate::chart::helper::whiskerBoxCommon::{whiskerBoxGetBaseAxis, whiskerBoxGe
 use crate::coord::Axis;
 use crate::data::helper::createDimensions::DimsDefItem;
 use crate::data::SeriesData;
-use crate::model::{registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
+use crate::model::{registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel};
 
 pub const SERIES_TYPE_CANDLESTICK: &str = "candlestick";
 
@@ -34,7 +34,9 @@ impl ComponentHooks for CandlestickSeriesModel {
         Some("open".into())
     }
 
-    // TODO: brushSelector (the brush component is not ported)
+    fn brushSelector(&self) -> Option<BrushSelector> {
+        Some(|dataIndex, data, selectors| selectors.rect(data.getItemLayout(dataIndex).get("brushRect")))
+    }
 }
 
 pub fn register() {

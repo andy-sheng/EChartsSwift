@@ -23,9 +23,14 @@ thread_local! {
 
 /// Register option preprocessor
 pub fn registerPreprocessor(preprocessorFunc: impl Fn(&mut Object) + 'static) {
-    let func: OptionPreprocessor = Rc::new(move |option, _isNew| {
+    registerPreprocessorWithIsNew(move |option, _isNew| preprocessorFunc(option));
+}
+
+/// Register option preprocessor that needs the second argument
+pub fn registerPreprocessorWithIsNew(preprocessorFunc: impl Fn(&mut Object, bool) + 'static) {
+    let func: OptionPreprocessor = Rc::new(move |option, isNew| {
         if let Some(option) = option.object_mut() {
-            preprocessorFunc(option);
+            preprocessorFunc(option, isNew);
         }
     });
     optionPreprocessorFuncs.with_borrow_mut(|funcs| funcs.push(func));

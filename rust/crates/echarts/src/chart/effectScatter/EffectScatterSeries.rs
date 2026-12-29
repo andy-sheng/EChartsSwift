@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::chart::helper::createSeriesData::{createSeriesData, CreateSeriesDataOpt, UseEncodeDefaulter};
 use crate::data::SeriesData;
-use crate::model::{registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, SeriesProps};
+use crate::model::{registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, SeriesProps};
 
 struct EffectScatterSeriesModel;
 
@@ -18,7 +18,9 @@ impl ComponentHooks for EffectScatterSeriesModel {
         Some(createSeriesData(None, this, opt))
     }
 
-    // TODO: brushSelector (the brush component is not ported)
+    fn brushSelector(&self) -> Option<BrushSelector> {
+        Some(|dataIndex, data, selectors| selectors.point(&data.getItemLayout(dataIndex)))
+    }
 }
 
 pub fn register() {

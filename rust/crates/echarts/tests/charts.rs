@@ -141,6 +141,9 @@ fn eventKeys(event: &str) -> &'static [&'static str] {
         "datazoom" => &["start", "end", "startValue", "endValue", "dataZoomId", "batch"],
         "globalcursortaken" => &["key", "brushOption", "dataZoomSelectActive"],
         "magictypechanged" => &["currentType", "newTitle", "featureName"],
+        "brush" => &["brushId", "command", "areas"],
+        "brushend" => &["brushId", "areas"],
+        "brushselected" => &["batch"],
         _ => &[],
     }
 }
@@ -348,7 +351,7 @@ fn run(case: &Value) -> Result<(), String> {
     for event in [
         "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
         "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
-        "globalcursortaken", "restore", "magictypechanged", "dataviewchanged",
+        "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
     ] {
         let events = events.clone();
         chart.on(event, Value::Undefined, move |params| {

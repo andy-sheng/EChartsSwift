@@ -37,6 +37,9 @@ pub struct ComponentClass {
     pub hooks: fn() -> Box<dyn ComponentHooks>,
 }
 
+/// `(dataIndex, data, selectors)`
+pub type BrushSelector = fn(usize, &SeriesData, &crate::component::brush::selector::BrushCommonSelectorsForSeries) -> bool;
+
 /// The methods that components override. The default implementations are the ones of upstream's `ComponentModel`,
 /// or those of `SeriesModel` if the component is a series.
 #[allow(unused_variables)]
@@ -130,6 +133,13 @@ pub trait ComponentHooks {
     ///
     /// upstream: `SeriesModel['getShadowDim']`, which only candlestick has
     fn getShadowDim(&self, this: &ComponentModel) -> Option<Str> {
+        None
+    }
+
+    /// Whether an item is in an area of the brush component. `None` if the brush does not support the series.
+    ///
+    /// upstream: `SeriesModel['brushSelector']`
+    fn brushSelector(&self) -> Option<BrushSelector> {
         None
     }
 

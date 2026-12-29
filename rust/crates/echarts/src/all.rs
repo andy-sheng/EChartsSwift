@@ -45,7 +45,7 @@ pub fn installAll() {
         component::toolbox::install,
         component::tooltip::install,
         component::axisPointer::install,
-        // TODO: brush
+        component::brush::install,
         component::title::install,
         // TODO: timeline
         // TODO: markPoint

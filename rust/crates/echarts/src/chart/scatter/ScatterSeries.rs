@@ -6,7 +6,7 @@ use jsvalue::Str;
 
 use crate::chart::helper::createSeriesData::{createSeriesData, CreateSeriesDataOpt, UseEncodeDefaulter};
 use crate::data::SeriesData;
-use crate::model::{registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, SeriesProps};
+use crate::model::{registerClass, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, SeriesProps};
 
 struct ScatterSeriesModel;
 
@@ -38,7 +38,9 @@ impl ComponentHooks for ScatterSeriesModel {
         progressiveThreshold.to_number()
     }
 
-    // TODO: brushSelector (the brush component is not ported)
+    fn brushSelector(&self) -> Option<BrushSelector> {
+        Some(|dataIndex, data, selectors| selectors.point(&data.getItemLayout(dataIndex)))
+    }
 
     fn getZLevelKey(&self, this: &ComponentModel) -> Str {
         // PENDING: See `GET_ZLEVEL_KEY_FOR_PROGRESSIVE`
