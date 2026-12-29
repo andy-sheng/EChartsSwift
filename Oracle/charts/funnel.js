@@ -105,5 +105,12 @@ module.exports = {
             }],
             ['frame', 16], ['resize', 500, 300], ['frame', 16]
         ]
+    },
+    funnelLabelLineOpacity: {
+        steps: [
+            ['setOption', {animation: false, series: [{type: 'funnel', itemStyle: {opacity: 0.5}, label: {position: 'right'},
+                data: [{name: 'a', value: 20}, {name: 'b', value: 60, labelLine: {lineStyle: {opacity: 0.3, color: 'red'}}}, {name: 'c', value: 100}]}]}],
+            ['frame', 16]
+        ]
     }
 };

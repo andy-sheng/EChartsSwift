@@ -9,10 +9,11 @@
  *     DEMOS='official-(line|bar)' OUT=/tmp/x.jsonl node Oracle/dump-charts.js
  *                                                    the examples of the gallery whose names match
  *     EXAMPLES=/tmp/examples.jsonl DEMOS=calendar OUT=/tmp/x.jsonl node Oracle/dump-charts.js
- *                                                    the same with the sources of this file, for the examples whose data is
- *                                                    computed in Swift. A line of it is {name, width, height, source, maps},
- *                                                    where `source` is the `webOptionJS` of an `EChartsDemo`, and `maps` the
- *                                                    maps that it needs by their names: a GeoJSON, or `{svg: '…'}`.
+ *                                                    the same with the sources of this file, for the examples that have maps
+ *                                                    or data which is computed in Swift. `swift run ExampleSources` writes it.
+ *                                                    A line of it is {name, width, height, source, maps}, where `source` is
+ *                                                    the `webOptionJS` of an `EChartsDemo`, and `maps` the maps that it needs
+ *                                                    by their names: a GeoJSON, or `{svg: '…'}`.
  *
  * A line of the output is one case: {name, width, height, steps, frames}, and {tiles} if there are decals. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
@@ -27,6 +28,8 @@
  * milliseconds from now on (a frame of a progressive rendering has one part with 1 and four parts with 0.3; without this
  * step, all parts are in the first frame),
  * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
+ *
+ * A handler of an element, like `onclick`, has its calls in `calls`, each with the steps that it takes itself.
  *
  * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `events`, the names of events
  * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, and `transforms`, a list
@@ -514,6 +517,10 @@ function option(value, name) {
                 return handlerCall(calls[id].handler, value, this, args[0]);
             }
             const result = value.apply(this, args);
+            if (name === 'project') {
+                // Upstream gives the center of a region with its area as a third number, which is not a part of a point.
+                args = args.map(point => Array.from(point).slice(0, 2));
+            }
             const key = JSON.stringify(argument(args));
             if (!known.has(key)) {
                 known.add(key);
@@ -845,8 +852,28 @@ function demos(filter) {
     return result;
 }
 
+/** `new Image()` and a `<canvas>` of an example. The option of a host has the URL of the image, or here only a name. */
+class ExampleImage {
+    set src(url) {
+        this.url = url;
+        this.onload && this.onload();
+    }
+}
+
+class ExampleCanvas {
+    constructor() {
+        this.url = 'canvas';
+    }
+    getContext() {
+        return new Proxy({}, {get: () => () => {}, set: () => true});
+    }
+}
+
 /** A copy without the objects of another context, which have another `Object.prototype` and are no `Array` */
 function local(value) {
+    if (value instanceof ExampleImage || value instanceof ExampleCanvas) {
+        return value.url;
+    }
     if (Array.isArray(value)) {
         return Array.from(value, local);
     }
@@ -878,30 +905,46 @@ function demoCase({name, width, height, source, maps}) {
             let seed = 1;
             const math = Object.create(Math, Object.getOwnPropertyDescriptors(Math));
             math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
-            // `myChart.setOption` of the example only captures the option; the one recorded `run.setOption`
-            // below applies it, so that a replay of the recorded steps reproduces the frames.
+            // What the example does itself, like the page of the gallery (`WebPage.swift`)
+            let applied = false;
             const myChart = new Proxy(chart, {
                 get(target, key) {
                     if (key === 'setOption') {
-                        return opt => {
-                            context.option = opt;
+                        return (opt, opts) => {
+                            applied = true;
+                            run.setOption(local(opt), typeof opts === 'boolean' ? {notMerge: opts} : local(opts));
                         };
+                    }
+                    if (key === 'dispatchAction' || key === 'appendData') {
+                        return payload => run[key](local(payload));
                     }
                     const value = target[key];
                     return typeof value === 'function' ? value.bind(target) : value;
                 }
             });
+            // The timers do not fire, except those that only wait for the end of the script.
+            const afterwards = [];
+            const page = {addEventListener() {}, removeEventListener() {}};
+            const main = {...page, clientWidth: width, clientHeight: height};
             const context = vm.createContext({
-                echarts, myChart, structuredClone, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
-                setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {},
+                echarts, myChart, structuredClone, atob, option: undefined, Math: math, Date: inside('Date'),
+                console: {log() {}, warn() {}, error() {}}, Image: ExampleImage,
+                setTimeout(callback, delay) {
+                    delay || afterwards.push(callback);
+                },
+                setInterval() {}, clearInterval() {}, clearTimeout() {}, requestAnimationFrame() {}, app: {},
                 // Some examples look whether they are in a page that takes pictures.
-                __snapshot: false, window: {}
-            });
+                __snapshot: false, window: {...page},
+                document: {...page, getElementById: () => main, createElement: () => new ExampleCanvas()}
+            }, {microtaskMode: 'afterEvaluate'});
             vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});
-            if (!context.option) {
+            const apply = () => !applied && context.option && myChart.setOption(context.option);
+            apply();
+            afterwards.forEach(callback => callback());
+            apply();
+            if (!applied) {
                 throw new Error('no option');
             }
-            run.setOption(local(context.option));
             run.frame(0);
             run.frame(150);
             run.frame(5000);
@@ -911,12 +954,15 @@ function demoCase({name, width, height, source, maps}) {
 
 /** @return The number of the cases that could not be recorded */
 function write(out, cases) {
-    const lines = [];
+    // Line by line, because all examples together are longer than a string can be.
+    const file = fs.openSync(out, 'w');
+    let count = 0;
     const {log, warn, error} = console;
     for (const one of cases) {
         console.log = console.warn = console.error = () => {};
         try {
-            lines.push(JSON.stringify(runCase(one)));
+            fs.writeSync(file, JSON.stringify(runCase(one)) + '\n');
+            count++;
         }
         catch (e) {
             console.log = log;
@@ -924,9 +970,9 @@ function write(out, cases) {
         }
         Object.assign(console, {log, warn, error});
     }
-    fs.writeFileSync(out, lines.join('\n') + '\n');
-    console.log(`${out}: ${lines.length} of ${cases.length} cases, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB`);
-    return cases.length - lines.length;
+    fs.closeSync(file);
+    console.log(`${out}: ${count} of ${cases.length} cases, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB`);
+    return cases.length - count;
 }
 
 let failed = 0;

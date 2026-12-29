@@ -68,7 +68,9 @@ The real ECharts is the reference. Never write an expected value by hand.
    every element of every frame, and the events. Keep a file below about 3 MB: small data, few frames.
 3. `ONLY=<name>/ SHOW=20 cargo test -p echarts --test charts` compares. `CASES=file.jsonl` reads another file.
 4. Compare the examples of the gallery as well: `DEMOS='^official-scatter' OUT=/tmp/x.jsonl node Oracle/dump-charts.js`, then
-   `CASES=/tmp/x.jsonl SHOW=50 cargo test -p echarts --test charts`. These recordings are large and are not committed.
+   `TZ=America/New_York CASES=/tmp/x.jsonl SHOW=50 cargo test -p echarts --test charts`. These recordings are large and are
+   not committed. Many examples have maps, or data that Swift computes: `swift run ExampleSources > /tmp/examples.jsonl`, and
+   `EXAMPLES=/tmp/examples.jsonl` for the recorder, which can record all official examples then.
 5. Functions without a view: `Oracle/internals.js` gives access to every internal function of upstream
    (`load('echarts')('linearMap')`), `Oracle/dump-echarts.js` shows how to record them.
 

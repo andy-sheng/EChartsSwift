@@ -53,6 +53,12 @@ module.exports = {
         {series: [{radius: [30, 60], center: ['30%', '40%']}]}, {series: [{data: [5, NaN, null, '-', 3]}]}),
     pieScale: animated({series: [pie(values, {animationType: 'scale', animationEasing: 'elasticOut', animationDelay: i => i * 50})]}),
     pieSelected: animated({series: [pie(values.map((item, i) => ({...item, selected: i === 1})), {selectedMode: 'single'})]}),
+    // The style of a line has an opacity of its own, so that it does not get the one of the item.
+    pieLabelLineOpacity: still({series: [
+        pie(values, {center: ['30%', '40%'], itemStyle: {opacity: 0.5, color: {image: 'a.png', repeat: 'repeat'}}}),
+        pie(values.map((item, i) => ({...item, labelLine: {lineStyle: {opacity: i ? null : 0.3, width: i === 1 ? null : 2, color: i === 2 ? 'red' : null}}})),
+            {center: ['70%', '60%'], itemStyle: {opacity: 0.5}})
+    ]}),
     pieActions: {
         steps: [
             ['setOption', {animation: false, series: [pie(values, {name: 'a', selectedMode: 'single', selectedOffset: 20,

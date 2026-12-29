@@ -534,7 +534,13 @@ pub fn setLabelLineStyle(targetEl: &El, statesModels: &LabelStatesModels, defaul
 
     if let Some(labelLine) = labelLine {
         let mut style = labelLine.style().clone();
-        style.defaults(defaultStyle);
+        // (upstream: `defaults(labelLine.style, defaultStyle)`, where the prototype of the style already has an opacity and a
+        // line width, so that the default of the caller is only used for what is null there.)
+        for (key, value) in defaultStyle.iter() {
+            if labelLine.valueOfStyle(&style, key).is_nullish() {
+                style.set(key.clone(), value.clone());
+            }
+        }
         // Not fill.
         style.set("fill", Value::Null);
         labelLine.setStyle(&style);
