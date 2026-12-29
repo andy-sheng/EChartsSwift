@@ -274,18 +274,41 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
     return {name, width, height, theme: theme || null, steps: recorded, calls, frames};
 }
 
+/** The values a demo file splices into its sources: raw-string `let` literals and `Upstream.repoRoot` asset reads */
+function splices(text) {
+    const map = new Map();
+    for (const m of text.matchAll(/let (\w+)(?:: String)? = (#*)"""\n([\s\S]*?)\n\s*"""\2/g)) {
+        map.set(m[1], m[3]);
+    }
+    const urls = new Map(Array.from(text.matchAll(/let (\w+) = Upstream\.repoRoot\.appendingPathComponent\("([^"]+)"\)/g),
+        m => [m[1], m[2]]));
+    const read = /let (\w+): String =[\s{]*(?:let url = Upstream\.repoRoot\.appendingPathComponent\("([^"]+)"\)|\(try\? String\(contentsOf: (\w+)\b)/g;
+    for (const m of text.matchAll(read)) {
+        const asset = m[2] || urls.get(m[3]);
+        if (asset) {
+            map.set(m[1], fs.readFileSync(path.join(__dirname, '..', asset), 'utf8'));
+        }
+    }
+    return map;
+}
+
 /** The examples of the gallery with their source in JavaScript */
 function demos(filter) {
     const folder = path.join(__dirname, '..', 'Sources', 'EChartsDemoCore', 'Demos');
     const result = [];
     for (const file of fs.readdirSync(folder).sort()) {
         const text = fs.readFileSync(path.join(folder, file), 'utf8');
+        const spliced = splices(text);
         for (const part of text.split(/EChartsDemo\(\s*name:/).slice(1)) {
             const name = /^\s*"([^"]+)"/.exec(part);
             const source = /webOptionJS: (#*)"""\n([\s\S]*?)\n\s*"""\1/.exec(part);
             const size = /width: (\d+), height: (\d+)/.exec(part);
             if (name && source && filter.test(name[1])) {
-                result.push({name: name[1], width: size ? +size[1] : 600, height: size ? +size[2] : 400, source: source[2]});
+                // `\#(name)` interpolations, resolved like the Swift compiler would; an unknown name stays
+                // and fails the recording like before.
+                const js = source[2].replace(new RegExp(`\\\\${source[1]}\\((\\w+)\\)`, 'g'),
+                    (whole, ref) => spliced.has(ref) ? spliced.get(ref) : whole);
+                result.push({name: name[1], width: size ? +size[1] : 600, height: size ? +size[2] : 400, source: js});
             }
         }
     }
@@ -304,8 +327,21 @@ function demoCase({name, width, height, source}) {
             let seed = 1;
             const math = Object.create(Math, Object.getOwnPropertyDescriptors(Math));
             math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+            // `myChart.setOption` of the example only captures the option; the one recorded `run.setOption`
+            // below applies it, so that a replay of the recorded steps reproduces the frames.
+            const myChart = new Proxy(chart, {
+                get(target, key) {
+                    if (key === 'setOption') {
+                        return opt => {
+                            context.option = opt;
+                        };
+                    }
+                    const value = target[key];
+                    return typeof value === 'function' ? value.bind(target) : value;
+                }
+            });
             const context = vm.createContext({
-                echarts, myChart: chart, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
+                echarts, myChart, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
                 setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {}
             });
             vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});
