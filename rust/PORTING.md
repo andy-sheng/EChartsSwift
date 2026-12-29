@@ -70,13 +70,18 @@ The real ECharts is the reference. Never write an expected value by hand.
 4. Compare the examples of the gallery as well: `DEMOS='^official-scatter' OUT=/tmp/x.jsonl node Oracle/dump-charts.js`, then
    `TZ=America/New_York CASES=/tmp/x.jsonl SHOW=50 cargo test -p echarts --test charts`. These recordings are large and are
    not committed. Many examples have maps, or data that Swift computes: `swift run ExampleSources > /tmp/examples.jsonl`, and
-   `EXAMPLES=/tmp/examples.jsonl` for the recorder, which can record all official examples then.
+   `EXAMPLES=/tmp/examples.jsonl` for the recorder, which can record all official examples then. `INTERVALS=4` calls what an
+   example has given to `setInterval` four times, for those that change their option again and again.
 5. Functions without a view: `Oracle/internals.js` gives access to every internal function of upstream
    (`load('echarts')('linearMap')`), `Oracle/dump-echarts.js` shows how to record them.
 
 A difference is a bug of the port until upstream's code proves otherwise. If a case needs a part that is not ported yet, it
 goes to `PENDING` in `tests/charts.rs` with the name of that part; remove it there when the part arrives. A deviation that
 is intended has a comment in the code that says why.
+
+One kind of difference is neither: the morphing of shapes compares sums that are equal for symmetric shapes, and then the last
+bit of a sine or `atan2` decides, which is not the same in V8 and in the library of the system. Upstream itself changes its
+result if this bit is varied. Use shapes without a symmetry in the cases.
 
 Before a commit: `cargo test --workspace` and `cargo clippy --workspace --all-targets` without errors or new warnings.
 `cargo fmt` is not used; keep the layout of the neighbouring code (lines up to 125 columns).

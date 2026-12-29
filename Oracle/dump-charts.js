@@ -15,6 +15,9 @@
  *                                                    the `webOptionJS` of an `EChartsDemo`, and `maps` the maps that it needs
  *                                                    by their names: a GeoJSON, or `{svg: '…'}`.
  *
+ *     INTERVALS=3 DEMOS=transition OUT=/tmp/x.jsonl node Oracle/dump-charts.js
+ *                                                    the same, and calls what an example has given to `setInterval` three times
+ *
  * A line of the output is one case: {name, width, height, steps, frames}, and {tiles} if there are decals. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
@@ -525,7 +528,9 @@ function option(value, name) {
             if (!known.has(key)) {
                 known.add(key);
                 const isSpecial = typeof result === 'number' && !isFinite(result);
-                table.push([argument(args), isSpecial ? {$number: String(result)} : plain(result)]);
+                // (A number is not rounded, because a delay with another last digit is another progress of the animation.)
+                table.push([argument(args),
+                    isSpecial ? {$number: String(result)} : typeof result === 'number' ? result : plain(result)]);
             }
             return result;
         };
@@ -924,6 +929,7 @@ function demoCase({name, width, height, source, maps}) {
             });
             // The timers do not fire, except those that only wait for the end of the script.
             const afterwards = [];
+            const intervals = [];
             const page = {addEventListener() {}, removeEventListener() {}};
             const main = {...page, clientWidth: width, clientHeight: height};
             const context = vm.createContext({
@@ -932,7 +938,7 @@ function demoCase({name, width, height, source, maps}) {
                 setTimeout(callback, delay) {
                     delay || afterwards.push(callback);
                 },
-                setInterval() {}, clearInterval() {}, clearTimeout() {}, requestAnimationFrame() {}, app: {},
+                setInterval: callback => intervals.push(callback), clearInterval() {}, clearTimeout() {}, requestAnimationFrame() {}, app: {},
                 // Some examples look whether they are in a page that takes pictures.
                 __snapshot: false, window: {...page},
                 document: {...page, getElementById: () => main, createElement: () => new ExampleCanvas()}
@@ -948,6 +954,10 @@ function demoCase({name, width, height, source, maps}) {
             run.frame(0);
             run.frame(150);
             run.frame(5000);
+            for (let i = 0; i < (process.env.INTERVALS || 0); i++) {
+                intervals.forEach(callback => callback());
+                [16, 250, 5000].forEach(run.frame);
+            }
         }
     };
 }

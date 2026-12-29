@@ -109,6 +109,8 @@ fn copyElement(sourceEl: &El, targetEl: &El) {
         targetEl.ignore.set(sourceEl.ignore.get());
 
         if targetEl.asPath().is_some() && sourceEl.asPath().is_some() {
+            // (Not the parts of a compound path. In upstream they replace the new ones, even if those have other types, and
+            // there is no morphing between two compound paths, because they have the same parts.)
             targetEl.setShape(&sourceEl.shapeObject());
         }
     }

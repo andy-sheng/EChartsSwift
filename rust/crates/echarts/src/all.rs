@@ -1,6 +1,6 @@
 // Ported from echarts/src/echarts.all.ts — keep in sync with upstream
 
-use crate::{chart, component};
+use crate::{animation, chart, component};
 
 /// Installs all charts and components.
 pub fn installAll() {
@@ -62,7 +62,14 @@ pub fn installAll() {
 
     crate::extension::install(&[chart::scatter::installScatterJitter]);
 
-    // TODO: universalTransition
+    // universal transition
+    // chart.setOption({
+    //     series: {
+    //         universalTransition: { enabled: true }
+    //     }
+    // })
+    crate::extension::install(&[animation::universalTransition::installUniversalTransition]);
+
     crate::extension::install(&[component::axis::installBreak::installAxisBreak]);
     // (`LegacyGridContainLabel` is always there, see `Grid.rs`.)
 }

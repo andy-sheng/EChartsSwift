@@ -764,6 +764,8 @@ impl ECharts {
         // Dispose after all views disposed
         self._zr.dispose();
         self._loadingFX.take();
+        // It has models and elements, whose handlers can have the api.
+        self._api.innerStore().clear();
 
         instances.with_borrow_mut(|all| all.retain(|chart| !std::ptr::eq(chart.as_ptr(), self)));
     }

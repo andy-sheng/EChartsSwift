@@ -407,9 +407,17 @@ fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Resul
         if same(&actual, expected) {
             return Ok(());
         }
+        // Of long lists, like paths, the part where the difference begins
+        let (own, other) = (actual.as_array().unwrap_or_default(), expected.as_array().unwrap_or_default());
+        let first = own.iter().zip(other).position(|(own, other)| !same(own, other));
+        let first = first.unwrap_or(own.len().min(other.len())).saturating_sub(4);
         let short = |value: &Value| {
             let text = format!("{value:?}");
-            if text.len() > 600 { format!("{}…", text.chars().take(600).collect::<String>()) } else { text }
+            let (len, text) = match value.as_array().filter(|_| text.len() > 600) {
+                Some(list) => (list.len(), format!("[{first} of {} skipped] {:?}", list.len(), &list[first..])),
+                None => (0, text),
+            };
+            if len > 0 || text.len() > 600 { text.chars().take(600).chain(['…']).collect() } else { text }
         };
         Err(format!("{what}: {}\n    instead of {}", short(&actual), short(expected)))
     };
