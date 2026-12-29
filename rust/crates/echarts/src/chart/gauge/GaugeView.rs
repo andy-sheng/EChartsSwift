@@ -189,8 +189,9 @@ impl GaugeView {
         let tickModel = seriesModel.getModel("axisTick");
         let labelModel = seriesModel.getModel("axisLabel");
 
-        let splitNumber = seriesModel.get("splitNumber").to_number();
-        let subSplitNumber = tickModel.get("splitNumber").to_number();
+        // (Upstream has no limits and does not end with a wrong number. This is far more than a gauge has room for.)
+        let splitNumber = seriesModel.get("splitNumber").to_number().min(1e3);
+        let subSplitNumber = tickModel.get("splitNumber").to_number().min(1e4 / splitNumber.max(1.0));
 
         let splitLineLen = parsePercent(&splitLineModel.get("length"), r, 0.0);
         let tickLen = parsePercent(&tickModel.get("length"), r, 0.0);

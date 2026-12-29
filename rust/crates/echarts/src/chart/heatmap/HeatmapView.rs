@@ -23,6 +23,7 @@ use crate::label::labelStyle::{
 };
 use crate::model::{ComponentModel, GlobalModel, Model, SeriesModel};
 use crate::util::graphic::{traverseRenderedElements, HOVER_LAYER_FOR_INCREMENTAL};
+use crate::util::log::log;
 use crate::util::model::getIncrementalId;
 use crate::util::states::toggleHoverEmphasis;
 use crate::view::{View, ViewHooks};
@@ -171,8 +172,14 @@ impl HeatmapView {
         let mut yAxisExtent = [f64::NAN; 2];
 
         if isCartesian2d {
-            // Heatmap on cartesian must have two category axes, with boundaryGap true. Upstream throws in development.
             let (Some(xAxis), Some(yAxis)) = (coordSys.getAxis("x"), coordSys.getAxis("y")) else { return };
+
+            // Heatmap on cartesian must have two category axes, with boundaryGap true. Upstream throws in development.
+            // Its release build goes on. Without a band the cells have no size, so there is nothing to paint.
+            if xAxis.type_ != "category" || yAxis.type_ != "category" {
+                log("Heatmap on cartesian must have two category axes");
+                return;
+            }
 
             // add 0.5px to avoid the gaps
             width = calcBandWidth(&xAxis, CalculateBandWidthOpt::default()).w + 0.5;

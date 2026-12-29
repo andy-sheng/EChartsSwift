@@ -353,7 +353,7 @@ pub fn completeVisualOption(this: &Rc<ComponentModel>) {
             for state in STATE_LIST {
                 // Set inactive color for controller if no other color
                 // attr (like colorAlpha) specified.
-                if !controller.at(state).truthy() {
+                if !controller.at(state).is_object() {
                     let color: Value = if isCategory {
                         inactiveColor.clone()
                     } else {

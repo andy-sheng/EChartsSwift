@@ -803,6 +803,14 @@ fn removeBar(data: &SeriesData, dataIndex: Option<usize>, animationModel: &dyn A
     let hasClipPath = members.__pictorialClipPath.borrow().is_some();
     let animationModel = if hasClipPath { &noAnimation } else { animationModel };
 
+    if paths.is_empty() {
+        // Upstream only removes the bar when its last symbol has gone. Without any symbol nobody would see it, but it and
+        // its data would stay forever.
+        if let Some(parent) = bar.parent() {
+            parent.remove(bar);
+        }
+    }
+
     for path in paths {
         let removed = Rc::downgrade(bar);
         let remove = move || {

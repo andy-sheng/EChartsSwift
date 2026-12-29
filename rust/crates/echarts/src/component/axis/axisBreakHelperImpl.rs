@@ -197,7 +197,8 @@ fn addZigzagShapes(
         // Use `isFirstPoint` `isLastPoint` to ensure the intersections between zigzag
         // and axis are precise, thus it can join its axis tick correctly.
         let isFirstPoint = current == zigzagCoordMin;
-        let isLastPoint = current >= zigzagCoordMax;
+        // (Also if the size or a span is NaN, with which upstream never ends)
+        let isLastPoint = current >= zigzagCoordMax || (current + zigzagCoordMax).is_nan();
         if isLastPoint {
             current = zigzagCoordMax;
         }
@@ -342,6 +343,11 @@ fn adjustBreakLabelPair(
         ..Default::default()
     };
     if !labelIntersect(&layoutPair[0].geometry, &layoutPair[1].geometry, Some(&mut mtv), &opt) {
+        return;
+    }
+    // Labels without a text have no size, so there is nothing to move. Upstream divides by 0 below and moves them to NaN,
+    // which also moves the grid.
+    if mtv.x == 0.0 && mtv.y == 0.0 {
         return;
     }
 

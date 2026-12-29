@@ -130,6 +130,10 @@ impl ViewHooks for LinesView {
         }
         // Clear motion when lineDraw is removed
         self._clearLayer(api);
+        // (Upstream forgets this, so that whatever is painted in this layer later leaves traces.)
+        if let Some(lastZlevel) = self._lastZlevel.take() {
+            api.getZr().configLayer(lastZlevel, &obj! { motionBlur: false }.into());
+        }
     }
 
     fn dispose(&self, this: &Rc<View>, ecModel: &Rc<GlobalModel>, api: &Api) {

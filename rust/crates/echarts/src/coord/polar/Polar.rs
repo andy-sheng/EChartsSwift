@@ -89,6 +89,10 @@ impl Polar {
 
         // move to angleExtent
         let dir = if radian < minAngle { 1.0 } else { -1.0 };
+        // (An infinite or a very large `startAngle`, with which upstream never ends)
+        if minAngle.is_nan() || minAngle.abs() > 1e6 {
+            radian = f64::NAN;
+        }
         while radian < minAngle || radian > maxAngle {
             radian += dir * 360.0;
         }

@@ -456,7 +456,7 @@ pub fn findRepresentativeAxisProxy(
     axisModel: Option<&Rc<ComponentModel>>,
 ) -> Option<Rc<AxisProxy>> {
     if axisModel.is_some() {
-        return getAxisProxyFromModel(axisModel);
+        return getAxisProxyFromModel(axisModel.filter(|axisModel| axisModel.axis().is_some()));
     }
 
     // Find the first hosted axisProxy

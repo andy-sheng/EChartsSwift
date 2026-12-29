@@ -147,15 +147,13 @@ impl BrushTargetManager {
         for area in areas {
             let targetInfo = self.findTargetInfo(area, ecModel);
 
-            if !area.at("range").truthy() {
+            // (Upstream throws in development if there is another value than an array.)
+            if !area.at("range").is_array() {
                 area.set("range", Vec::<Value>::new());
             }
 
             // convert coordRange to global range and set panelId.
-            let FoundTargetInfo::Target(targetInfo) = targetInfo else {
-                debug_assert!(area.at("range").is_array(), "range must be specified in global brush.");
-                continue;
-            };
+            let FoundTargetInfo::Target(targetInfo) = targetInfo else { continue };
             area.set("panelId", targetInfo.panelId.clone());
             // (coordRange must be specified when coord index specified. Upstream throws without it.)
             let (Some(brushType), Some(coordSys), true) =

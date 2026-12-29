@@ -239,9 +239,8 @@ impl Task {
             // input data is the same, so use `dueIndex` as `outputDueEnd`.
             let outputDueEnd = self._settedOutputEnd.get().unwrap_or(end);
 
-            // ??? Can not rollback.
-            debug_assert!(outputDueEnd >= self._outputDueEnd.get());
-
+            // ??? Can not rollback. (It can, for example when a `dataZoom` action has no target. Only upstream's
+            // development build asserts that it does not.)
             self._outputDueEnd.set(outputDueEnd);
         } else {
             // (1) Some overall task has no progress.

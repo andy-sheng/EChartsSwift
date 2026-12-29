@@ -647,7 +647,8 @@ fn applyRoamPayloadToOverallTrans(
 fn getZoomFromRoamTrans(trans: &Transformable) -> f64 {
     // scaleX and scaleY should be the same even during animation.
     // See VIEW_COORD_SYS_APPLY_ROAM_CENTER_AND_ZOOM .
-    debug_assert!((trans.scaleX - trans.scaleY).abs() < 1e-5);
+    // (Both are NaN if the zoom of an action is no number.)
+    debug_assert!((trans.scaleX - trans.scaleY).abs() < 1e-5 || trans.scaleX.is_nan() && trans.scaleY.is_nan());
     trans.scaleX
 }
 

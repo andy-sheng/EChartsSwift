@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use jsvalue::{Object, Str, Value};
 
 use super::helper::createDimensions::{prepareSeriesDataSchema, PrepareSeriesDataSchemaParams};
-use super::helper::linkSeriesData::{linkSeriesData, LinkedStructOpt};
+use super::helper::linkSeriesData::{linkSeriesData, DataOfStruct, LinkedStructOpt};
 use super::{createSourceFromSeriesDataOption, SeriesData};
 use crate::model::{ComponentModel, Model};
 use crate::util::model::convertOptionIdName;
@@ -302,7 +302,7 @@ impl TreeNode {
 pub struct Tree {
     pub root: OnceCell<Rc<TreeNode>>,
 
-    data: RefCell<Weak<SeriesData>>,
+    data: DataOfStruct,
 
     pub hostModel: Weak<ComponentModel>,
 
@@ -315,7 +315,7 @@ impl Tree {
     pub fn new(hostModel: Weak<ComponentModel>) -> Rc<Tree> {
         Rc::new(Tree {
             root: OnceCell::new(),
-            data: RefCell::new(Weak::new()),
+            data: DataOfStruct::default(),
             hostModel,
             levelModels: RefCell::default(),
             _nodes: RefCell::default(),
@@ -324,7 +324,7 @@ impl Tree {
 
     /// `tree.data`
     pub fn data(&self) -> Rc<SeriesData> {
-        self.data.borrow().upgrade().expect("the data of the tree exists")
+        self.data.get().expect("the data of the tree exists")
     }
 
     pub fn root(&self) -> Rc<TreeNode> {
@@ -454,7 +454,7 @@ impl Tree {
             let tree = Rc::downgrade(&tree);
             Rc::new(move |_attr: &str /* "data" */, data: &Rc<SeriesData>| {
                 if let Some(tree) = tree.upgrade() {
-                    tree.data.replace(Rc::downgrade(data));
+                    tree.data.set(data);
                 }
             })
         };

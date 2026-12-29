@@ -111,8 +111,9 @@ impl MatrixDim {
         let ordinalMeta = if let Some(dimModelData) = dimModelData.as_array() {
             _initByDimModelData(&state, dim, dimIdx, dimModelData)
         } else if !length.is_nullish() {
-            // (Upstream throws an error if it is not a valid length.)
-            _initByDimModelData(&state, dim, dimIdx, &vec![Value::Null; length.to_number().max(0.0) as usize])
+            // (Upstream throws an error if it is not a valid length, and has no limit.)
+            let length = length.to_number().clamp(0.0, 1e4) as usize;
+            _initByDimModelData(&state, dim, dimIdx, &vec![Value::Null; length])
         } else {
             _initBySeriesData(&state, dimIdx)
         };

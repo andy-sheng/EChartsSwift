@@ -35,6 +35,25 @@ pub(crate) enum LinkedDataRef {
     Other(Rc<SeriesData>),
 }
 
+/// `tree.data`, `graph.data` or `graph.edgeData`: the newest one that is still alive.
+///
+/// Upstream keeps the newest one alive. Here the series does, and the view keeps the data that it has rendered. While a
+/// legend hides the series, its data are cloned without being rendered, and the next option drops this clone.
+#[derive(Default)]
+pub(crate) struct DataOfStruct(RefCell<Vec<Weak<SeriesData>>>);
+
+impl DataOfStruct {
+    pub fn set(&self, data: &Rc<SeriesData>) {
+        let mut all = self.0.borrow_mut();
+        all.retain(|known| known.strong_count() > 0 && !std::ptr::eq(known.as_ptr(), Rc::as_ptr(data)));
+        all.push(Rc::downgrade(data));
+    }
+
+    pub fn get(&self) -> Option<Rc<SeriesData>> {
+        self.0.borrow().iter().rev().find_map(Weak::upgrade)
+    }
+}
+
 /// upstream: the object of `makeInner()` on every linked `SeriesData`
 #[derive(Default)]
 pub(crate) struct DataLink {

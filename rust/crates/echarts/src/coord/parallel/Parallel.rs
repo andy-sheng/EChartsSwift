@@ -90,14 +90,14 @@ pub fn parallelOf(model: &ComponentModel) -> Option<Rc<Parallel>> {
 
 impl Parallel {
     pub fn new(parallelModel: &Rc<ComponentModel>, ecModel: &GlobalModel) -> Rc<Parallel> {
-        let dimensions = getDimensions(parallelModel);
+        let mut dimensions = getDimensions(parallelModel);
         let parallelAxisIndex = getParallelAxisIndex(parallelModel);
         let mut axesMap = HashMap::new();
         let mut axisModels = Vec::new();
 
         for (dim, axisIndex) in dimensions.iter().zip(parallelAxisIndex) {
-            let axisModel =
-                ecModel.getComponent("parallelAxis", Some(axisIndex)).expect("`_initDimensions` has found this axis");
+            // (Without an axis that has been removed. Upstream throws.)
+            let Some(axisModel) = ecModel.getComponent("parallelAxis", Some(axisIndex)) else { continue };
 
             let axisType = determineAxisType(&axisModel);
             // upstream: `ParallelAxis['isHorizontal']`
@@ -118,6 +118,7 @@ impl Parallel {
             axesMap.insert(dim.clone(), axis);
             axisModels.push(axisModel);
         }
+        dimensions.retain(|dim| axesMap.contains_key(dim));
 
         let parallel = Rc::new(Parallel {
             _axesMap: axesMap,

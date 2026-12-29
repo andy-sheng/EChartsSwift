@@ -6,6 +6,7 @@ use std::rc::{Rc, Weak};
 
 use jsvalue::{num_to_string, obj, Object, Str, Value};
 
+use super::helper::linkSeriesData::DataOfStruct;
 use super::SeriesData;
 use crate::model::Model;
 use crate::util::types::DimensionLoose;
@@ -36,9 +37,9 @@ pub struct Graph {
 
     pub edges: RefCell<Vec<Rc<GraphEdge>>>,
 
-    data: RefCell<Weak<SeriesData>>,
+    data: DataOfStruct,
 
-    edgeData: RefCell<Weak<SeriesData>>,
+    edgeData: DataOfStruct,
 
     /// Whether directed graph.
     _directed: bool,
@@ -53,8 +54,8 @@ impl Graph {
         Rc::new(Graph {
             nodes: RefCell::default(),
             edges: RefCell::default(),
-            data: RefCell::new(Weak::new()),
-            edgeData: RefCell::new(Weak::new()),
+            data: DataOfStruct::default(),
+            edgeData: DataOfStruct::default(),
             _directed: directed,
             _nodesMap: RefCell::default(),
             _edgesMap: RefCell::default(),
@@ -63,20 +64,20 @@ impl Graph {
 
     /// `graph.data`
     pub fn data(&self) -> Rc<SeriesData> {
-        self.data.borrow().upgrade().expect("the data of the graph exists")
+        self.data.get().expect("the data of the graph exists")
     }
 
     /// `graph.edgeData`
     pub fn edgeData(&self) -> Rc<SeriesData> {
-        self.edgeData.borrow().upgrade().expect("the edge data of the graph exists")
+        self.edgeData.get().expect("the edge data of the graph exists")
     }
 
     /// upstream: `graph.data = data` and `graph.edgeData = data` of `linkSeriesData`
     pub(crate) fn setData(&self, attr: &str, data: &Rc<SeriesData>) {
         match attr {
-            "edgeData" => self.edgeData.replace(Rc::downgrade(data)),
-            _ => self.data.replace(Rc::downgrade(data)),
-        };
+            "edgeData" => self.edgeData.set(data),
+            _ => self.data.set(data),
+        }
     }
 
     /// If is directed graph

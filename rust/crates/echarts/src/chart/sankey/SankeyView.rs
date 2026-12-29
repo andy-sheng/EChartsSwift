@@ -23,6 +23,7 @@ use crate::label::labelStyle::{getLabelStatesModels, setLabelStyle, DefaultText,
 use crate::model::mixin::DataParamsOpt;
 use crate::model::{ComponentModel, GlobalModel, SeriesModel};
 use crate::util::innerStore::getECData;
+use crate::util::layout::LayoutRect;
 use crate::util::states::{setStatesStylesFromModel, toggleHoverEmphasis};
 use crate::util::types::getECElement;
 use crate::view::{View, ViewHooks};
@@ -115,7 +116,7 @@ impl ViewHooks for SankeyView {
 
         mainGroup.setPosition(layoutInfo.x, layoutInfo.y);
 
-        self._updateViewCoordSys(this, seriesModel, api);
+        self._updateViewCoordSys(this, seriesModel, api, &layoutInfo);
 
         updateRoamControllerSimply(
             seriesModel,
@@ -392,9 +393,9 @@ impl ViewHooks for SankeyView {
 }
 
 impl SankeyView {
-    fn _updateViewCoordSys(&self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, api: &Api) {
-        let layoutInfo = sankeySeriesState(seriesModel).layoutInfo.get().expect("the sankey layout has run");
-
+    fn _updateViewCoordSys(
+        &self, this: &Rc<View>, seriesModel: &Rc<SeriesModel>, api: &Api, layoutInfo: &LayoutRect,
+    ) {
         let ownCoordSys = createViewCoordSysSimply(
             seriesModel,
             api,

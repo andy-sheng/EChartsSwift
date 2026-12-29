@@ -68,6 +68,19 @@ module.exports = {
         xAxis: {type: 'category', data: days, name: 'the days of the week', nameLocation: 'middle'},
         yAxis: {type: 'value', min: 0, max: 1e6, name: 'the amount', nameLocation: 'middle', axisLabel: {formatter: '{value} €'}}
     }),
+    // A formatter can hide all labels.
+    labelsWithoutText: still({
+        grid: contained,
+        xAxis: [
+            {type: 'time', min: 0, max: 5000, axisLabel: {formatter: () => undefined}},
+            {type: 'value', min: 0, max: 5, axisLabel: {formatter: () => ''}}
+        ],
+        yAxis: [{type: 'category', data: days, axisLabel: {formatter: () => null}}, {type: 'log', min: 1, max: 1e5, axisLabel: {formatter: () => ''}}]
+    }),
+    labelsWithoutTextOutside: still({
+        xAxis: {type: 'time', min: 0, max: 5000, axisLabel: {formatter: () => undefined}},
+        yAxis: {type: 'value', min: 0, max: 5, axisLabel: {formatter: () => ''}}
+    }),
     containLabelUpdates: {
         steps: [
             ['setOption', {

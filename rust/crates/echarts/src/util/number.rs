@@ -575,7 +575,8 @@ pub fn getRandomIdBase() -> f64 {
 
 /// Get the greatest common divisor.
 pub fn getGreatestCommonDividor(a: f64, b: f64) -> f64 {
-    if b == 0.0 { a } else { getGreatestCommonDividor(b, a % b) }
+    // (With NaN the recursion of upstream only ends when the stack is full, which throws.)
+    if b == 0.0 || b.is_nan() { a } else { getGreatestCommonDividor(b, a % b) }
 }
 
 /// Get the least common multiple.

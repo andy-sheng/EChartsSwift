@@ -1,7 +1,10 @@
 // Ported from echarts/src/chart/tree/treeAction.ts — keep in sync with upstream
 
+use std::rc::Rc;
+
 use crate::component::helper::roamHelper::registerRoamActionSimply;
 use crate::core::{registerAction, ActionInfo};
+use crate::data::TreeNode;
 use crate::util::model::makeQueryConditionKindA;
 use crate::util::types::COMPONENT_MAIN_TYPE_SERIES;
 
@@ -14,7 +17,9 @@ pub fn installTreeAction() {
             for seriesModel in ecModel.queryComponents(&condition) {
                 let dataIndex = payload.get("dataIndex").to_number() as usize;
                 let tree = seriesModel.getData().tree().expect("the data of a tree series hosts a tree");
-                if let Some(node) = tree.getNodeByDataIndex(dataIndex) {
+                // (Upstream also collapses the virtual root, which is not drawn, and throws in the layout.)
+                let isVirtualRoot = |node: &Rc<TreeNode>| node.parentNode.borrow().upgrade().is_none();
+                if let Some(node) = tree.getNodeByDataIndex(dataIndex).filter(|node| !isVirtualRoot(node)) {
                     node.isExpand.set(!node.isExpand.get());
                 }
             }

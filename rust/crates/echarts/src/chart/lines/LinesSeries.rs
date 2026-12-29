@@ -7,6 +7,7 @@ use jsvalue::{obj, Object, Str, Value};
 
 use crate::component::tooltip::{TooltipMarkupFragment, TooltipMarkupNameValueBlock};
 use crate::data::{SeriesData, SeriesDimensionDefine};
+use crate::util::log::log;
 use crate::model::mixin::TooltipFormatResult;
 use crate::model::{
     registerClass, ComponentClass, ComponentHooks, ComponentModel, DrawType, GlobalModel, SeriesModel, SeriesProps,
@@ -73,30 +74,27 @@ fn _processFlatCoordsArray(members: &LinesSeriesMembers, data: &Value) -> Option
     };
 
     let len = data.len();
-    let number = |i: usize| data.get(i).copied().unwrap_or(f64::NAN);
     // Store offset and len of each segment
     let mut coordsOffsetAndLenStorage = Vec::new();
     let mut coordsStorage = vec![0.0; len];
     let mut coordsCursor = 0;
     let mut i = 0;
     while i < len {
-        let count = number(i) as usize;
+        let count = data[i] as usize;
         i += 1;
+        // Upstream throws 'Invalid data format.' in development, and its release build reads beyond the end. Here the data
+        // end with the last complete line.
+        if count > (len - i) / 2 {
+            log("Invalid data format.");
+            break;
+        }
         coordsOffsetAndLenStorage.push([coordsCursor + startOffset, count]);
         for _ in 0..count {
-            for value in [number(i), number(i + 1)] {
-                // Like a write beyond the end of a typed array
-                if let Some(coord) = coordsStorage.get_mut(coordsCursor) {
-                    *coord = value;
-                }
+            for value in [data[i], data[i + 1]] {
+                coordsStorage[coordsCursor] = value;
                 coordsCursor += 1;
             }
             i += 2;
-
-            if i > len {
-                // Upstream throws 'Invalid data format.' in development.
-                break;
-            }
         }
     }
 

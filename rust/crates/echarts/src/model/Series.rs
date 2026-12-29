@@ -5,6 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
 use jsvalue::{Object, Str, Value};
+use zrender::core::platform;
 
 use super::mixin::{PaletteScope, StyleMapper};
 use super::{hasClass, ComponentModel, GlobalModel, SeriesModel};
@@ -232,7 +233,13 @@ impl ComponentModel {
         if dataType.is_none() || !data.isLinked() {
             return data;
         }
-        data.getLinkedData(dataType).expect("the series has linked data of the type")
+        data.getLinkedData(dataType).unwrap_or_else(|| {
+            // Upstream returns nothing, and most of its callers fail with that.
+            platform::log(&format!("Unknown dataType {}", dataType.unwrap_or_default()));
+            let empty = SeriesData::fromDimensions(Vec::new(), data.hostModel.clone());
+            empty.initData(&Value::from(Vec::<Value>::new()), Vec::new(), None);
+            Rc::new(empty)
+        })
     }
 
     /// Get all the data of the series: `[(dataType, data)]` of a linked series (graph: node and edge), or just
