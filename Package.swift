@@ -1,4 +1,5 @@
 // swift-tools-version:5.9
+import Foundation
 import PackageDescription
 
 // Apache ECharts + ZRender in Swift for iOS and macOS. See docs/ARCHITECTURE.md, also for the Rust core that replaces it.
@@ -6,7 +7,18 @@ import PackageDescription
 //   ZRenderKit, EChartsKit   the translated library. Foundation only, structurally identical to upstream.
 //   RenderCore               the hand-written half of a painter that is the same everywhere.
 //   EChartsApple             Core Graphics / Core Animation, UIKit and AppKit.
+//   ECharts                  the Rust core behind the same kind of view. Present only when the core is built,
+//                            so that `swift build` and `swift test` work without Rust.
 let apple: TargetDependencyCondition? = .when(platforms: [.iOS, .macOS])
+
+/// Where `scripts/build-rust-core.sh` put the static library of the Rust core, if it did.
+let rustCore: String? = {
+    for profile in ["release", "debug"] {
+        let path = Context.packageDirectory + "/rust/target/\(profile)"
+        if FileManager.default.fileExists(atPath: path + "/libecharts_ffi.a") { return path }
+    }
+    return nil
+}()
 
 let package = Package(
     name: "EChartsSwift",
@@ -87,3 +99,24 @@ let package = Package(
         )
     ]
 )
+
+// The Rust core and its view. `scripts/build-rust-core.sh` builds the static library; without it these
+// targets do not exist and the package is the pure Swift one above.
+if let rustCore {
+    package.products.append(.library(name: "ECharts", targets: ["ECharts"]))
+    package.targets.append(contentsOf: [
+        // The C interface of rust/crates/ffi. The module map names the header there and links libecharts_ffi.
+        .systemLibrary(name: "CECharts", path: "Sources/CECharts"),
+        .target(
+            name: "ECharts",
+            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)],
+            linkerSettings: [.unsafeFlags(["-L\(rustCore)"])]
+        ),
+        .testTarget(
+            name: "EChartsTests",
+            dependencies: ["ECharts", "EChartsKit", "EChartsDemoCore", "RenderCore",
+                           .target(name: "EChartsApple", condition: apple)],
+            linkerSettings: [.unsafeFlags(["-L\(rustCore)"])]
+        )
+    ])
+}

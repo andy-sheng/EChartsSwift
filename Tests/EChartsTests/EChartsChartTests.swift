@@ -1,0 +1,161 @@
+// The Rust core through the Swift API: drawing, options with functions, events, input, timers, disposal.
+
+#if canImport(QuartzCore)
+import CoreGraphics
+@testable import ECharts
+import XCTest
+
+final class EChartsChartTests: XCTestCase {
+
+    private let bars: [String: Any] = [
+        "animation": false,
+        "xAxis": ["type": "category", "data": ["a", "b", "c"]],
+        "yAxis": [:] as [String: Any],
+        "series": [["type": "bar", "data": [3, 1, 2]]]
+    ]
+
+    private final class Captured {
+        var images: [CGImage] = []
+    }
+
+    /// A chart whose images are collected, with the frames driven like a display link would.
+    private func make(_ captured: Captured) throws -> EChartsChart {
+        let chart = try XCTUnwrap(EChartsChart(width: 400, height: 300, scale: 1))
+        chart.onImage = { captured.images.append($0) }
+        return chart
+    }
+
+    private func runFrames(_ chart: EChartsChart) {
+        var count = 0
+        while chart.wantsFrames && count < 300 {
+            chart.frame()
+            count += 1
+        }
+        XCTAssertLessThan(count, 300, "the chart sleeps when nothing changes")
+    }
+
+    func testAChartDrawsAndSleeps() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        chart.setOption(bars)
+        XCTAssertTrue(chart.wantsFrames, "setOption starts the frames")
+        runFrames(chart)
+        XCTAssertGreaterThanOrEqual(captured.images.count, 1)
+        let image = try XCTUnwrap(captured.images.last)
+        XCTAssertEqual(image.width, 400)
+        XCTAssertEqual(image.height, 300)
+
+        let painted = captured.images.count
+        chart.resize(width: 500, height: 350, scale: 2)
+        runFrames(chart)
+        XCTAssertGreaterThan(captured.images.count, painted, "a resize paints again")
+        XCTAssertEqual(captured.images.last?.width, 1000, "at two pixels per point")
+
+        let option = try XCTUnwrap(chart.option)
+        let series = option["series"] as? [[String: Any]]
+        XCTAssertEqual(series?.first?["type"] as? String, "bar")
+        chart.dispose()
+        XCTAssertFalse(chart.wantsFrames)
+    }
+
+    func testAFunctionInTheOptionIsCalledBack() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        var seen: [String] = []
+        var option = bars
+        option["xAxis"] = [
+            "type": "category", "data": ["a", "b", "c"],
+            "axisLabel": ["formatter": { (args: [Any]) -> Any? in
+                seen.append(args.first as? String ?? "?")
+                return "L"
+            } as EChartsFunction]
+        ]
+        chart.setOption(option)
+        runFrames(chart)
+        // The core may format a label more than once: measuring and drawing.
+        XCTAssertEqual(Array(seen.prefix(3)), ["a", "b", "c"], "the label formatter got each category")
+        chart.dispose()
+    }
+
+    func testEventsArriveAndCanBeTakenOff() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        chart.setOption(bars)
+        runFrames(chart)
+        var clicks: [[String: Any]] = []
+        let id = chart.on("click") { clicks.append($0) }
+
+        let pixel = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
+        let tap = [(id: 1.0, x: pixel[0], y: pixel[1])]
+        XCTAssertTrue(chart.touch(.began, touches: tap), "the touch began on a bar")
+        chart.touch(.ended, touches: tap)
+        XCTAssertEqual(clicks.count, 1)
+        XCTAssertEqual(clicks.first?["seriesIndex"] as? Double, 0)
+
+        chart.off("click", id: id)
+        chart.touch(.began, touches: tap)
+        chart.touch(.ended, touches: tap)
+        XCTAssertEqual(clicks.count, 1, "off unsubscribed")
+        chart.dispose()
+    }
+
+    func testInputReportsWhetherTheChartUsedIt() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        chart.setOption(bars)
+        runFrames(chart)
+
+        let pixel = try XCTUnwrap(chart.convertToPixel(finder: ["seriesIndex": 0], value: [0, 1.5]) as? [Double])
+        XCTAssertFalse(chart.touch(.began, touches: [(id: 9, x: 398, y: 2)]), "empty space is for the scroll view")
+        chart.touch(.cancelled, touches: [(id: 9, x: 398, y: 2)])
+        XCTAssertFalse(chart.wheel(x: pixel[0], y: pixel[1], dx: 0, dy: -3, precise: false),
+                       "nothing scrolls without roam")
+        XCTAssertTrue(chart.containPixel(finder: ["gridIndex": 0], x: pixel[0], y: pixel[1]))
+        XCTAssertFalse(chart.containPixel(finder: ["gridIndex": 0], x: 2, y: 2))
+        chart.dispose()
+    }
+
+    func testTimersFireAndCancelThroughThePlatform() {
+        EChartsPlatform.install()
+        let fired = expectation(description: "the timer came back through the main queue")
+        let before = EChartsPlatform.onTimer
+        defer { EChartsPlatform.onTimer = before }
+        var seen: [Double] = []
+        EChartsPlatform.onTimer = { id in
+            seen.append(id)
+            fired.fulfill()
+        }
+        EChartsPlatform.schedule(id: 7, delay: 10)
+        EChartsPlatform.schedule(id: 8, delay: 10)
+        EChartsPlatform.cancel(id: 8)
+        wait(for: [fired], timeout: 2)
+        // The cancelled one stays silent.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(seen, [7])
+    }
+
+    func testDisposalLeavesNothingBehind() throws {
+        weak var leaked: EChartsChart?
+        try autoreleasepool {
+            let captured = Captured()
+            let chart = try make(captured)
+            chart.setOption(bars)
+            runFrames(chart)
+            chart.on("click") { _ in }
+            leaked = chart
+            chart.dispose()
+        }
+        XCTAssertNil(leaked, "a disposed chart deallocates")
+
+        weak var leakedView: EChartsChart?
+        autoreleasepool {
+            let view = EChartsView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+            view.chart?.setOption(bars)
+            leakedView = view.chart
+            view.dispose()
+        }
+        XCTAssertNil(leakedView, "a disposed view lets go of its chart")
+    }
+}
+
+#endif

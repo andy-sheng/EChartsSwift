@@ -1,0 +1,6 @@
+// The C interface of the Rust core. The header lives with the crate that implements it.
+module CECharts {
+    header "../../rust/crates/ffi/include/echarts.h"
+    link "echarts_ffi"
+    export *
+}
