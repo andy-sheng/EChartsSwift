@@ -77,11 +77,13 @@ impl ComponentModel {
     /// Should be implemented by each axis model if necessary.
     /// @return coordinate system model
     pub fn getCoordSysModel(&self) -> Option<Rc<ComponentModel>> {
-        // TODO: polar. An axis of `single` is its own coordinate system.
-        if !matches!(&*self.mainType, "xAxis" | "yAxis") {
-            return None;
-        }
-        self.getReferringComponents("grid", SINGLE_REFERRING).models.into_iter().next()
+        // An axis of `single` is its own coordinate system.
+        let mainType = match &*self.mainType {
+            "xAxis" | "yAxis" => "grid",
+            "angleAxis" | "radiusAxis" => "polar",
+            _ => return None,
+        };
+        self.getReferringComponents(mainType, SINGLE_REFERRING).models.into_iter().next()
     }
 }
 

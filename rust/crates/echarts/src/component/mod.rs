@@ -9,6 +9,7 @@ pub mod helper;
 pub mod legend;
 pub mod matrix;
 pub mod parallel;
+pub mod polar;
 pub mod radar;
 pub mod title;
 pub mod toolbox;

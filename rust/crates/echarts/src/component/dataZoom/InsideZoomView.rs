@@ -9,6 +9,7 @@ use zrender::core::jsMath;
 use crate::component::helper::sliderMove::{sliderMove, SliderHandleIndex};
 use crate::component::helper::{RoamController, RoamEventParams};
 use crate::coord::cartesian::gridOfModel;
+use crate::coord::polar::polarOf;
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel};
 use crate::view::{View, ViewHooks};
@@ -245,7 +246,33 @@ fn getDirectionInfo(
                 })
             }
         }
-        // TODO: the 'polar' and 'singleAxis' variants need those coordinate systems, which are not ported yet.
+        "polar" => {
+            let axis = axisModel.axis()?;
+            let polar = polarOf(&coordSysInfo.model)?;
+            let radiusExtent = polar.getRadiusAxis().getExtent();
+            let angleExtent = polar.getAngleAxis().getExtent();
+
+            let oldPoint = oldPoint.map_or([0.0, 0.0], |oldPoint| polar.pointToCoord(oldPoint));
+            let newPoint = polar.pointToCoord(newPoint);
+
+            if axisModel.mainType == "radiusAxis" {
+                Some(DirectionInfo {
+                    pixel: newPoint[0] - oldPoint[0],
+                    pixelLength: radiusExtent[1] - radiusExtent[0],
+                    pixelStart: radiusExtent[0],
+                    signal: if axis.inverse.get() { 1.0 } else { -1.0 },
+                })
+            } else {
+                // 'angleAxis'
+                Some(DirectionInfo {
+                    pixel: newPoint[1] - oldPoint[1],
+                    pixelLength: angleExtent[1] - angleExtent[0],
+                    pixelStart: angleExtent[0],
+                    signal: if axis.inverse.get() { -1.0 } else { 1.0 },
+                })
+            }
+        }
+        // TODO: the 'singleAxis' variant needs that coordinate system, which is not ported yet.
         _ => None,
     }
 }

@@ -11,6 +11,8 @@ use super::axisTickLabelBuilder::{
     calculateCategoryInterval, createAxisLabels, createAxisTicks, AxisInnerStore, AxisLabelInfoDetermined,
     AxisLabelsComputingContext, AxisTickLabelComputingKind,
 };
+use super::polar::{angle_axis, polarOf};
+use super::CoordinateSystem as _;
 use crate::component::axis::AxisBuilder;
 use crate::model::{ComponentModel, Model};
 use crate::util::innerStore::Inner;
@@ -45,7 +47,7 @@ pub enum AxisPosition {
 ///
 /// This type is the axis of all coordinate systems. (In upstream `Axis2D` and others extend `Axis`.)
 ///
-/// TODO: AngleAxis, RadiusAxis, SingleAxis
+/// TODO: SingleAxis
 pub struct Axis {
     /// Axis type
     ///  - 'category'
@@ -194,6 +196,15 @@ impl Axis {
 
     /// Convert pixel point to data in axis
     pub fn pointToData(&self, point: [f64; 2], clamp: bool) -> f64 {
+        let dimIndex = match &*self.dim {
+            "radius" => Some(0),
+            "angle" => Some(1),
+            _ => None,
+        };
+        if let Some(dimIndex) = dimIndex {
+            // upstream: `RadiusAxis.pointToData` and `AngleAxis.pointToData`
+            return polarOf(&self.model()).map_or(f64::NAN, |polar| polar.pointToData(point, clamp)[dimIndex]);
+        }
         self.coordToData(self.toLocalCoord(point[if self.dim == "x" { 0 } else { 1 }]), clamp)
     }
 
@@ -280,6 +291,9 @@ impl Axis {
     /// Can be overridden, consider other axes like in 3D.
     /// @return Auto interval for category axis tick and label
     pub fn calculateCategoryInterval(self: &Rc<Self>, ctx: &AxisLabelsComputingContext) -> f64 {
+        if self.dim == "angle" {
+            return angle_axis::calculateCategoryInterval(self);
+        }
         calculateCategoryInterval(self, ctx)
     }
 

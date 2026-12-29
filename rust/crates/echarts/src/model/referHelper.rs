@@ -1,8 +1,6 @@
 // Ported from echarts/src/model/referHelper.ts — keep in sync with upstream
 //! Helper for model references.
 //! There are many manners to refer axis/coordSys.
-//!
-//! TODO: polar
 
 // TODO
 // merge relevant logic to this file?
@@ -17,6 +15,7 @@ use crate::coord::matrix::getDimensionModel;
 use crate::coord::parallel::{
     getDimensions, getParallelAxisIndex, COMPONENT_TYPE_PARALLEL, COORD_SYS_TYPE_PARALLEL,
 };
+use crate::coord::polar::{findAxisModel, COMPONENT_TYPE_POLAR, COORD_SYS_TYPE_POLAR, POLAR_DIMENSIONS};
 use crate::util::model::SINGLE_REFERRING;
 
 /// For example:
@@ -64,6 +63,9 @@ pub fn getCoordSysInfoBySeries(seriesModel: &SeriesModel) -> Option<SeriesModelC
     if coordSysName == *COORD_SYS_TYPE_PARALLEL {
         return parallel(seriesModel, coordSysName);
     }
+    if coordSysName == *COORD_SYS_TYPE_POLAR {
+        return polar(seriesModel, coordSysName);
+    }
     let dims = |dims: &[&'static str]| dims.iter().map(|dim| Str::from(*dim)).collect::<Vec<_>>();
     if coordSysName == *"matrix" {
         return matrix(seriesModel, coordSysName);
@@ -107,6 +109,20 @@ fn matrix(seriesModel: &SeriesModel, coordSysName: Str) -> Option<SeriesModelCoo
     let coordSysDims: Vec<Str> = vec!["x".into(), "y".into()];
     let axisMap = coordSysDims.iter().enumerate().map(|(dimIdx, dim)| (dim.clone(), getDimensionModel(&matrixModel, dimIdx)));
     let axisMap = axisMap.collect();
+    Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })
+}
+
+/// upstream: `fetchers.polar`
+fn polar(seriesModel: &SeriesModel, coordSysName: Str) -> Option<SeriesModelCoordSysInfo> {
+    // (Upstream throws an error if there is no such component.)
+    let polarModel =
+        seriesModel.getReferringComponents(COMPONENT_TYPE_POLAR, SINGLE_REFERRING).models.into_iter().next()?;
+    let coordSysDims = POLAR_DIMENSIONS.map(Str::from).to_vec();
+    let axisMap = coordSysDims
+        .iter()
+        .zip(["radiusAxis", "angleAxis"])
+        .filter_map(|(dim, axisType)| Some((dim.clone(), findAxisModel(&polarModel, axisType)?)))
+        .collect();
     Some(SeriesModelCoordSysInfo { coordSysName, coordSysDims, axisMap })
 }
 

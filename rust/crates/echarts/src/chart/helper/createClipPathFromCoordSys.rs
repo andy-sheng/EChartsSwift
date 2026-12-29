@@ -1,19 +1,19 @@
 // Ported from echarts/src/chart/helper/createClipPathFromCoordSys.ts — keep in sync with upstream
-//!
-//! TODO: polar
 
 use std::rc::Rc;
 
 use jsvalue::obj;
 use zrender::core::BoundingRect;
-use zrender::graphic::shape::RectShape;
+use zrender::graphic::shape::{RectShape, SectorShape};
 use zrender::graphic::Path;
 use zrender::{El, Element};
 
 use crate::animation::basicTransition::{initProps, AnimateOrSetPropsOption};
 use crate::coord::cartesian::Cartesian2D;
-use crate::coord::{downcast, CoordinateSystem};
+use crate::coord::polar::Polar;
+use crate::coord::{downcast, CoordinateSystem, CoordinateSystemClipArea};
 use crate::model::SeriesModel;
+use crate::util::number::round;
 
 pub type ClipDone = Rc<dyn Fn()>;
 /// (percent, clipRect)
@@ -81,11 +81,49 @@ pub fn createGridClipPath(
     clipPath
 }
 
+pub fn createPolarClipPath(polar: &Polar, hasAnimation: bool, seriesModel: &Rc<SeriesModel>) -> El {
+    let sectorArea = polar.getPolarArea();
+    // Avoid float number rounding error for symbol on the edge of axis extent.
+
+    let r0 = round(sectorArea.r0, 1.0);
+    let r = round(sectorArea.r, 1.0);
+    let mut shape = SectorShape {
+        cx: round(polar.cx.get(), 1.0),
+        cy: round(polar.cy.get(), 1.0),
+        r0,
+        r,
+        startAngle: sectorArea.startAngle,
+        endAngle: sectorArea.endAngle,
+        clockwise: sectorArea.clockwise,
+        ..SectorShape::default()
+    };
+
+    if hasAnimation {
+        let isRadial = polar.getBaseAxis().is_some_and(|baseAxis| baseAxis.dim == "angle");
+
+        if isRadial {
+            shape.endAngle = sectorArea.startAngle;
+        } else {
+            shape.r = r0;
+        }
+    }
+    let clipPath = Path::new(shape);
+    if hasAnimation {
+        initProps(&clipPath, &obj! { shape: obj! { endAngle: sectorArea.endAngle, r: r } }, seriesModel, None);
+    }
+
+    clipPath
+}
+
 pub fn createClipPath(
     coordSys: Option<&Rc<dyn CoordinateSystem>>, hasAnimation: bool, seriesModel: &Rc<SeriesModel>,
     done: Option<ClipDone>, during: Option<ClipDuring>,
 ) -> Option<El> {
-    let cartesian = downcast::<Cartesian2D>(coordSys?.clone())?;
+    let coordSys = coordSys?;
+    if let Some(polar) = downcast::<Polar>(coordSys.clone()) {
+        return Some(createPolarClipPath(&polar, hasAnimation, seriesModel));
+    }
+    let cartesian = downcast::<Cartesian2D>(coordSys.clone())?;
     Some(createGridClipPath(&cartesian, hasAnimation, seriesModel, done, during))
 }
 
@@ -104,7 +142,7 @@ pub fn updateClipPath(clip: bool, symbolEl: &Element, clipPath: Option<&El>) {
     }
 }
 
-pub fn createCoordSysClipAreaSimply(seriesModel: &SeriesModel) -> Option<BoundingRect> {
+pub fn createCoordSysClipAreaSimply(seriesModel: &SeriesModel) -> Option<CoordinateSystemClipArea> {
     let coordSys = seriesModel.coordinateSystem()?;
     // The effect would be odd if geo is not clip but series is clipped.
     if seriesModel.getShallowIgnoreParent("clip", true).truthy() && coordSys.shouldClip() {

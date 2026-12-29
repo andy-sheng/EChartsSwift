@@ -10,7 +10,7 @@ use zrender::core::vector::applyTransform;
 use zrender::core::{BoundingRect, BoundingRectIntersectOpt};
 
 use super::{Grid, COORD_SYS_TYPE_CARTESIAN_2D};
-use crate::coord::{Axis, CoordinateSystem, CoordinateSystemMaster};
+use crate::coord::{Axis, CoordinateSystem, CoordinateSystemClipArea, CoordinateSystemMaster};
 use crate::model::ComponentModel;
 use crate::scale::helper::{isIntervalScale, isTimeScale};
 use crate::scale::scaleMapper::{getScaleExtentForMappingUnsafe, ScaleMapperDepth};
@@ -206,7 +206,7 @@ impl CoordinateSystem for Cartesian2D {
         self._axes.iter().filter(|axis| axis.scale.typeName() == scaleType).cloned().collect()
     }
 
-    fn getArea(&self, tolerance: f64) -> Option<BoundingRect> {
-        Some(self.getAreaRect(tolerance))
+    fn getArea(&self, tolerance: f64) -> Option<CoordinateSystemClipArea> {
+        Some(CoordinateSystemClipArea::Rect(self.getAreaRect(tolerance)))
     }
 }

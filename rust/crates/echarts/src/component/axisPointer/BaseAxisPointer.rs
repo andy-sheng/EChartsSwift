@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use jsvalue::{obj, Object, Value};
-use zrender::graphic::shape::{LineShape, RectShape};
+use zrender::graphic::shape::{CircleShape, LineShape, RectShape, SectorShape};
 use zrender::graphic::{Group, Path, ZRText};
 use zrender::El;
 
@@ -12,6 +12,7 @@ use super::modelHelper as axisPointerModelHelper;
 use super::AxisPointer;
 use crate::animation::basicTransition;
 use crate::coord::axisBand::{calcBandWidth, CalculateBandWidthOpt};
+use crate::coord::Axis;
 use crate::core::{Api, ExtensionAPI};
 use crate::model::{ComponentModel, Model};
 use crate::util::graphic::createIcon;
@@ -38,6 +39,12 @@ pub trait BaseAxisPointerHooks {
         api: &Api,
     ) {
         // Should be implemented by sub-class.
+    }
+
+    /// In px, arbitrary value. Do not set too small,
+    /// no animation is ok for most cases.
+    fn animationThreshold(&self, axis: &Axis) -> f64 {
+        15.0
     }
 
     /// Whether the sub-class supports `handle`. (upstream checks whether the sub-class
@@ -102,10 +109,6 @@ pub struct BaseAxisPointer {
     _axisPointerModel: RefCell<Option<Model>>,
     _api: RefCell<Option<Weak<dyn ExtensionAPI>>>,
 
-    /// In px, arbitrary value. Do not set too small,
-    /// no animation is ok for most cases.
-    animationThreshold: f64,
-
     /// The throttled `_doDispatchAxisPointer` that `throttleUtil::createOrUpdate` manages.
     _doDispatchAxisPointerThrottled: RefCell<Option<Rc<ThrottledFunction>>>,
 }
@@ -126,7 +129,6 @@ impl BaseAxisPointer {
             _axisModel: RefCell::default(),
             _axisPointerModel: RefCell::default(),
             _api: RefCell::default(),
-            animationThreshold: 15.0,
             _doDispatchAxisPointerThrottled: RefCell::default(),
         });
         pointer.this.replace(Rc::downgrade(&pointer));
@@ -146,7 +148,7 @@ impl BaseAxisPointer {
         }
 
         if animation.is("auto") || animation.is_nullish() {
-            let animationThreshold = self.animationThreshold;
+            let animationThreshold = self.hooks.animationThreshold(&axis);
             if isCategoryAxis && calcBandWidth(&axis, CalculateBandWidthOpt::default()).w > animationThreshold {
                 return true;
             }
@@ -182,7 +184,8 @@ impl BaseAxisPointer {
             let pointerEl = match pointerOption.get("type").as_str() {
                 Some("Line") => Path::new(LineShape::default()),
                 Some("Rect") => Path::new(RectShape::default()),
-                // TODO: the 'Circle' and 'Sector' pointers of the polar axes
+                Some("Circle") => Path::new(CircleShape::default()),
+                Some("Sector") => Path::new(SectorShape::default()),
                 _ => return,
             };
             if let Some(path) = pointerEl.asPath() {

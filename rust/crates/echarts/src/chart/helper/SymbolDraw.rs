@@ -6,12 +6,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Str, Value};
-use zrender::core::BoundingRect;
 use zrender::graphic::Group;
 use zrender::El;
 
 use super::{FadeOutOpt, Symbol, SymbolOpts};
 use crate::animation::basicTransition::updateProps;
+use crate::coord::CoordinateSystemClipArea;
 use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{getLabelStatesModels, LabelStatesModels};
 use crate::model::{Model, SeriesModel};
@@ -65,7 +65,7 @@ impl SymbolLike for Symbol {}
 #[derive(Clone, Default)]
 pub struct SymbolDrawUpdateOpt {
     pub isIgnore: Option<Rc<dyn Fn(usize) -> bool>>,
-    pub clipShape: Option<BoundingRect>,
+    pub clipShape: Option<CoordinateSystemClipArea>,
     pub getSymbolPoint: Option<GetSymbolPoint>,
 
     pub disableAnimation: bool,

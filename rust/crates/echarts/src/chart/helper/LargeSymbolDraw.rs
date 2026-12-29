@@ -16,6 +16,7 @@ use zrender::graphic::{Group, Path};
 use zrender::{El, ElementHooks};
 
 use super::{ISymbolDraw, SymbolDrawUpdateOpt};
+use crate::coord::CoordinateSystemClipArea;
 use crate::data::SeriesData;
 use crate::util::innerStore::getECData;
 use crate::util::symbol::{createSymbol, symbolPathSetColor};
@@ -29,7 +30,7 @@ pub struct LargeSymbolPathShape {
     pub size: [f64; 2],
 
     pub symbolProxy: Option<El>,
-    pub softClipShape: Option<BoundingRect>,
+    pub softClipShape: Option<CoordinateSystemClipArea>,
 }
 
 impl Default for LargeSymbolPathShape {

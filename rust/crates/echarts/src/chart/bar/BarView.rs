@@ -1,37 +1,100 @@
 // Ported from echarts/src/chart/bar/BarView.ts — keep in sync with upstream
 //!
-//! TODO: polar (with `roundCap` and `sectorLabel`), progressive rendering
+//! TODO: progressive rendering
 
 use std::cell::{Cell, RefCell};
+use std::f64::consts::PI;
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Value};
 use zrender::core::jsMath::{compare, max as mathMax, min as mathMin};
 use zrender::core::platform::log;
 use zrender::core::{BoundingRect, HandlerId, PathProxy};
-use zrender::graphic::shape::{BuildOptions, FlatPoints, RectShape};
+use zrender::graphic::shape::{BuildOptions, FlatPoints, RectShape, SectorShape};
 use zrender::graphic::{Group, Path};
 use zrender::{El, ElementEvent};
 
 use crate::animation::basicTransition::{initProps, removeElementWithFadeOut, saveOldStyle, updateProps};
 use crate::chart::helper::createClipPathFromCoordSys::createClipPath;
 use crate::chart::helper::labelHelper::{getDefaultInterpolatedLabel, getDefaultLabel};
+use crate::chart::helper::sectorHelper::getSectorCornerRadius;
 use crate::coord::cartesian::Cartesian2D;
-use crate::coord::{downcast, Axis, CoordinateSystem};
+use crate::coord::polar::{Polar, PolarArea};
+use crate::coord::{downcast, Axis, CoordinateSystem, CoordinateSystemClipArea};
 use crate::core::Api;
 use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{
     getLabelStatesModels, labelInner, seriesLabelFetcher, setLabelStyle, setLabelValueAnimation, DefaultText,
     SetLabelStyleOpt, TextCommonParams,
 };
+use crate::label::sectorLabel::{setSectorTextRotation, PositionMapping, SectorCalculateTextPosition, SectorLike};
 use crate::model::{ComponentModel, GlobalModel, Model, SeriesModel};
 use crate::util::graphic::{rectFrom, rectToObject};
 use crate::util::innerStore::getECData;
+use crate::util::shape::sausage::SausageShape;
 use crate::util::states::{setStatesStylesFromModel, toggleHoverEmphasis};
 use crate::util::types::getECElement;
 use crate::view::{View, ViewHooks};
 
 type RectLayout = BoundingRect;
+type SectorLayout = SectorLike;
+
+/// upstream: `RectLayout | SectorLayout`
+#[derive(Clone, Copy)]
+enum Layout {
+    Rect(RectLayout),
+    Sector(SectorLayout),
+}
+
+impl Layout {
+    fn toShape(self) -> Object {
+        match self {
+            Layout::Rect(layout) => rectToObject(&layout),
+            Layout::Sector(SectorLike { cx, cy, r0, r, startAngle, endAngle, clockwise }) => {
+                obj! {
+                    cx: cx,
+                    cy: cy,
+                    r0: r0,
+                    r: r,
+                    startAngle: startAngle,
+                    endAngle: endAngle,
+                    clockwise: clockwise
+                }
+            }
+        }
+    }
+}
+
+enum CoordSysOfBar {
+    Cartesian2d(Rc<Cartesian2D>),
+    Polar(Rc<Polar>),
+}
+
+impl CoordSysOfBar {
+    fn of(seriesModel: &SeriesModel) -> Option<CoordSysOfBar> {
+        let coordSys = seriesModel.coordinateSystem()?;
+        let cartesian = downcast::<Cartesian2D>(coordSys.clone()).map(CoordSysOfBar::Cartesian2d);
+        cartesian.or_else(|| downcast::<Polar>(coordSys).map(CoordSysOfBar::Polar))
+    }
+
+    fn isPolar(&self) -> bool {
+        matches!(self, CoordSysOfBar::Polar(_))
+    }
+
+    fn getBaseAxis(&self) -> Option<Rc<Axis>> {
+        match self {
+            CoordSysOfBar::Cartesian2d(coordSys) => coordSys.getBaseAxis(),
+            CoordSysOfBar::Polar(coordSys) => coordSys.getBaseAxis(),
+        }
+    }
+
+    fn getArea(&self) -> CoordinateSystemClipArea {
+        match self {
+            CoordSysOfBar::Cartesian2d(coordSys) => CoordinateSystemClipArea::Rect(coordSys.getAreaRect(0.0)),
+            CoordSysOfBar::Polar(coordSys) => CoordinateSystemClipArea::Polar(coordSys.getPolarArea()),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct RealtimeSortConfig {
@@ -85,7 +148,7 @@ impl ViewHooks for BarView {
 
         me._updateDrawMode(&this.group, seriesModel);
 
-        let Some(coord) = seriesModel.coordinateSystem().and_then(downcast::<Cartesian2D>) else {
+        let Some(coord) = CoordSysOfBar::of(seriesModel) else {
             log("Only cartesian2d and polar supported for bar.");
             return;
         };
@@ -117,13 +180,13 @@ impl Members {
     }
 
     fn _renderNormal(
-        self: &Rc<Self>, group: &El, seriesModel: &Rc<SeriesModel>, coord: &Rc<Cartesian2D>, api: &Api, payload: &Value,
+        self: &Rc<Self>, group: &El, seriesModel: &Rc<SeriesModel>, coord: &CoordSysOfBar, api: &Api, payload: &Value,
     ) {
         let data = seriesModel.getData();
         let oldData = self._data.borrow().clone();
 
         let Some(baseAxis) = coord.getBaseAxis() else { return };
-        let isHorizontalOrRadial = baseAxis.isHorizontal();
+        let isHorizontalOrRadial = if coord.isPolar() { baseAxis.dim == "angle" } else { baseAxis.isHorizontal() };
 
         let hasAnimation = seriesModel.isAnimationEnabled();
 
@@ -135,12 +198,14 @@ impl Members {
 
         let needsClip = seriesModel.getShallowIgnoreParent("clip", true).truthy() || realtimeSortCfg.is_some();
         // Both `cartesian2d` and `polar` has `getArea()`.
-        let coordSysClipArea = coord.getAreaRect(0.0);
+        let coordSysClipArea = coord.getArea();
         // If there is clipPath created in large mode. Remove it.
         group.removeClipPath();
         // We don't use clipPath in normal mode because we needs a perfect animation
         // And don't want the label are clipped.
         // Instead, `clip` is used in normal mode.
+
+        let roundCap = seriesModel.getShallowIgnoreParent("roundCap", true).truthy();
 
         let drawBackground = seriesModel.getShallowIgnoreParent("showBackground", true).truthy();
         let backgroundModel = seriesModel.getModel("backgroundStyle");
@@ -155,13 +220,11 @@ impl Members {
         let styleBackground = |bgEl: &El| {
             bgEl.useStyle(backgroundModel.getItemStyle(&[], None));
             // Only cartesian2d support borderRadius.
-            bgEl.setShapeValue("r", barBorderRadius.clone());
+            bgEl.setShapeValue(if coord.isPolar() { "cornerRadius" } else { "r" }, barBorderRadius.clone());
         };
         let createBackground = |dataIndex: usize| {
-            let bgLayout = getLayout(&data, dataIndex, None)?;
-            let bgEl = Path::new(createBackgroundShape(isHorizontalOrRadial, &bgLayout, coord));
-            bgEl.silent.set(true);
-            bgEl.z2.set(0.0);
+            let bgLayout = getLayout(coord, &data, dataIndex, None)?;
+            let bgEl = createBackgroundEl(coord, isHorizontalOrRadial, &bgLayout);
             styleBackground(&bgEl);
             Some(bgEl)
         };
@@ -171,11 +234,11 @@ impl Members {
             }
             bgEls[dataIndex].clone_from(bgEl);
         };
-        let toTarget = |el: &El, layout: &RectLayout, dataIndex: usize, isUpdate: bool| {
-            let shape = obj! { shape: rectToObject(layout) };
+        let toTarget = |el: &El, layout: &Layout, dataIndex: usize, isUpdate: bool| {
+            let shape = obj! { shape: layout.toShape() };
             if isInitSort {
                 el.attr(&shape);
-            } else if let Some(realtimeSortCfg) = &realtimeSortCfg {
+            } else if let (Some(realtimeSortCfg), Layout::Rect(layout)) = (&realtimeSortCfg, layout) {
                 updateRealtimeAnimation(
                     realtimeSortCfg,
                     seriesModel,
@@ -197,7 +260,7 @@ impl Members {
             match op {
                 DiffOp::Add(dataIndex) => {
                     let itemModel = data.getItemModel(dataIndex);
-                    let Some(mut layout) = getLayout(&data, dataIndex, Some(&itemModel)) else { continue };
+                    let Some(mut layout) = getLayout(coord, &data, dataIndex, Some(&itemModel)) else { continue };
 
                     if drawBackground {
                         setBackgroundEl(&mut bgEls, dataIndex, &createBackground(dataIndex));
@@ -212,7 +275,7 @@ impl Members {
                     // And return a boolean to determine if the shape are fully clipped.
                     let isClipped = needsClip && clip(&coordSysClipArea, &mut layout);
 
-                    let el = createElement(&layout, isHorizontalOrRadial, hasAnimation);
+                    let el = createElement(&layout, seriesModel, isHorizontalOrRadial, hasAnimation, false, roundCap);
                     if realtimeSortCfg.is_some() {
                         // Force label animation because even if the element is
                         // ignored because it's clipped, it may not be clipped after
@@ -233,7 +296,7 @@ impl Members {
                 }
                 DiffOp::Update(newIndex, oldIndex) => {
                     let itemModel = data.getItemModel(newIndex);
-                    let Some(mut layout) = getLayout(&data, newIndex, Some(&itemModel)) else { continue };
+                    let Some(mut layout) = getLayout(coord, &data, newIndex, Some(&itemModel)) else { continue };
 
                     if drawBackground {
                         let bgEl = if oldBgEls.is_empty() {
@@ -248,10 +311,9 @@ impl Members {
                             setBackgroundEl(&mut bgEls, newIndex, &bgEl);
                             bgEl
                         };
-                        if let (Some(bgEl), Some(bgLayout)) = (bgEl, getLayout(&data, newIndex, None)) {
+                        if let (Some(bgEl), Some(bgLayout)) = (bgEl, getLayout(coord, &data, newIndex, None)) {
                             let shape = createBackgroundShape(isHorizontalOrRadial, &bgLayout, coord);
-                            let shape = BoundingRect { x: shape.x, y: shape.y, width: shape.width, height: shape.height };
-                            updateProps(&bgEl, &obj! { shape: rectToObject(&shape) }, seriesModel, newIndex);
+                            updateProps(&bgEl, &obj! { shape: shape }, seriesModel, newIndex);
                         }
                     }
 
@@ -268,12 +330,23 @@ impl Members {
                         group.remove(el);
                     }
 
+                    let isRoundCapChanged =
+                        |el: &El| el.type_ == "sector" && roundCap || el.type_ == "sausage" && !roundCap;
+                    let el = match el {
+                        // roundCap changed, there is no way to use animation from a `sector` to a `sausage` shape,
+                        // so remove the old one and create a new shape
+                        Some(el) if isRoundCapChanged(&el) => {
+                            removeElementWithFadeOut(&el, seriesModel, Some(oldIndex));
+                            None
+                        }
+                        el => el,
+                    };
                     let el = match el {
                         Some(el) => {
                             saveOldStyle(&el);
                             el
                         }
-                        None => createElement(&layout, isHorizontalOrRadial, hasAnimation),
+                        None => createElement(&layout, seriesModel, isHorizontalOrRadial, hasAnimation, true, roundCap),
                     };
 
                     if realtimeSortCfg.is_some() {
@@ -501,7 +574,20 @@ fn isOrderDifferentInView(orderInfo: &OrdinalNumbers, baseAxis: &Axis) -> bool {
         .any(|tickNum| orderInfo.get(tickNum).is_none_or(|number| *number != scale.getRawOrdinalNumber(tickNum as f64)))
 }
 
-fn clip(coordSysClipArea: &BoundingRect, layout: &mut RectLayout) -> bool {
+fn clip(coordSysClipArea: &CoordinateSystemClipArea, layout: &mut Layout) -> bool {
+    match (coordSysClipArea, layout) {
+        (CoordinateSystemClipArea::Rect(coordSysClipArea), Layout::Rect(layout)) => {
+            clipOnCartesian2d(coordSysClipArea, layout)
+        }
+        (CoordinateSystemClipArea::Polar(coordSysClipArea), Layout::Sector(layout)) => {
+            clipOnPolar(coordSysClipArea, layout)
+        }
+        _ => false,
+    }
+}
+
+/// upstream: `clip.cartesian2d`
+fn clipOnCartesian2d(coordSysClipArea: &BoundingRect, layout: &mut RectLayout) -> bool {
     let isWidthNegative = layout.width < 0.0;
     let isHeightNegative = layout.height < 0.0;
     // Needs positive width and height
@@ -546,8 +632,78 @@ fn clip(coordSysClipArea: &BoundingRect, layout: &mut RectLayout) -> bool {
     xClipped || yClipped
 }
 
+/// upstream: `clip.polar`
+fn clipOnPolar(coordSysClipArea: &PolarArea, layout: &mut SectorLayout) -> bool {
+    let isReversed = layout.r0 > layout.r;
+    // Make sure r is larger than r0
+    if isReversed {
+        std::mem::swap(&mut layout.r, &mut layout.r0);
+    }
+
+    let r = mathMin(layout.r, coordSysClipArea.r);
+    let r0 = mathMax(layout.r0, coordSysClipArea.r0);
+
+    layout.r = r;
+    layout.r0 = r0;
+
+    let clipped = r - r0 < 0.0;
+
+    // Reverse back
+    if isReversed {
+        std::mem::swap(&mut layout.r, &mut layout.r0);
+    }
+
+    clipped
+}
+
+/// upstream: `elementCreator`
+fn createElement(
+    layout: &Layout, seriesModel: &Rc<SeriesModel>, isHorizontalOrRadial: bool, hasAnimation: bool, isUpdate: bool,
+    roundCap: bool,
+) -> El {
+    match layout {
+        Layout::Rect(layout) => createRect(layout, isHorizontalOrRadial, hasAnimation),
+        Layout::Sector(_) => {
+            createSector(layout, seriesModel, isHorizontalOrRadial, hasAnimation, isUpdate, roundCap)
+        }
+    }
+}
+
+/// upstream: `elementCreator.polar`
+fn createSector(
+    layout: &Layout, seriesModel: &Rc<SeriesModel>, isRadial: bool, hasAnimation: bool, isUpdate: bool, roundCap: bool,
+) -> El {
+    let isRoundCap = !isRadial && roundCap;
+    let sector =
+        if isRoundCap { Path::new(SausageShape::default()) } else { Path::new(SectorShape::default()) };
+    let layout = layout.toShape();
+    sector.setShape(&layout);
+    sector.z2.set(1.0);
+
+    sector.name.replace("item".into());
+
+    let positionMapping = createPolarPositionMapping(isRadial);
+    sector.setHooks(SectorCalculateTextPosition { positionMapping, isRoundCap });
+
+    // Animation
+    if hasAnimation {
+        let [animateProperty, start] = if isRadial { ["r", "r0"] } else { ["endAngle", "startAngle"] };
+        sector.setShapeValue(animateProperty, layout.at(start).clone());
+        let mut animateTarget = Object::new();
+        animateTarget.set(animateProperty, layout.at(animateProperty).clone());
+        let props = obj! { shape: animateTarget };
+        if isUpdate {
+            updateProps(&sector, &props, seriesModel, None);
+        } else {
+            initProps(&sector, &props, seriesModel, None);
+        }
+    }
+
+    sector
+}
+
 /// upstream: `elementCreator.cartesian2d`
-fn createElement(layout: &RectLayout, isHorizontal: bool, hasAnimation: bool) -> El {
+fn createRect(layout: &RectLayout, isHorizontal: bool, hasAnimation: bool) -> El {
     let mut rectShape =
         RectShape { x: layout.x, y: layout.y, width: layout.width, height: layout.height, ..RectShape::default() };
     if hasAnimation {
@@ -565,7 +721,7 @@ fn createElement(layout: &RectLayout, isHorizontal: bool, hasAnimation: bool) ->
     rect
 }
 
-fn shouldRealtimeSort(seriesModel: &SeriesModel, coordSys: &Cartesian2D) -> Option<RealtimeSortConfig> {
+fn shouldRealtimeSort(seriesModel: &SeriesModel, coordSys: &CoordSysOfBar) -> Option<RealtimeSortConfig> {
     if !seriesModel.getShallowIgnoreParent("realtimeSort", true).truthy() {
         return None;
     }
@@ -574,6 +730,10 @@ fn shouldRealtimeSort(seriesModel: &SeriesModel, coordSys: &Cartesian2D) -> Opti
         log("`realtimeSort` will not work because this bar series is not based on a category axis.");
         return None;
     }
+    let CoordSysOfBar::Cartesian2d(coordSys) = coordSys else {
+        log("`realtimeSort` will not work because this bar series is not on cartesian2d.");
+        return None;
+    };
     let otherAxis = coordSys.getOtherAxis(&baseAxis)?;
     Some(RealtimeSortConfig { baseAxis, otherAxis })
 }
@@ -605,37 +765,92 @@ fn updateRealtimeAnimation(
     setProps(axisTarget, if seriesModel.isAnimationEnabled() { &axisModel } else { seriesModel });
 }
 
-fn isValidLayout(layout: &RectLayout) -> bool {
-    [layout.x, layout.y, layout.width, layout.height].iter().all(|value| value.is_finite())
+fn isValidLayout(layout: &Layout) -> bool {
+    let isValid = |values: &[f64]| values.iter().all(|value| value.is_finite());
+    match layout {
+        Layout::Rect(layout) => isValid(&[layout.x, layout.y, layout.width, layout.height]),
+        Layout::Sector(layout) => isValid(&[layout.cx, layout.cy, layout.r, layout.startAngle, layout.endAngle]),
+    }
 }
 
 /// itemModel is only used to get borderWidth, which is not needed
 /// when calculating bar background layout.
-fn getLayout(data: &SeriesData, dataIndex: usize, itemModel: Option<&Model>) -> Option<RectLayout> {
-    let layout = rectFrom(&data.getItemLayout(dataIndex))?;
+fn getLayout(
+    coord: &CoordSysOfBar, data: &SeriesData, dataIndex: usize, itemModel: Option<&Model>,
+) -> Option<Layout> {
+    let layout = data.getItemLayout(dataIndex);
+    if coord.isPolar() {
+        let get = |key: &str| layout.get(key).to_number();
+        // (Upstream throws an error if there is no layout.)
+        return layout.is_object().then(|| {
+            Layout::Sector(SectorLayout {
+                cx: get("cx"),
+                cy: get("cy"),
+                r0: get("r0"),
+                r: get("r"),
+                startAngle: get("startAngle"),
+                endAngle: get("endAngle"),
+                clockwise: layout.get("clockwise").truthy(),
+            })
+        });
+    }
+    let layout = rectFrom(&layout)?;
 
     let fixedLineWidth = itemModel.map_or(0.0, |itemModel| getLineWidth(itemModel, &layout));
 
     // fix layout with lineWidth
     let signX = if layout.width > 0.0 { 1.0 } else { -1.0 };
     let signY = if layout.height > 0.0 { 1.0 } else { -1.0 };
-    Some(RectLayout {
+    Some(Layout::Rect(RectLayout {
         x: layout.x + signX * fixedLineWidth / 2.0,
         y: layout.y + signY * fixedLineWidth / 2.0,
         width: layout.width - signX * fixedLineWidth,
         height: layout.height - signY * fixedLineWidth,
-    })
+    }))
+}
+
+fn isZeroOnPolar(layout: &Layout) -> bool {
+    matches!(layout, Layout::Sector(layout) if layout.startAngle == layout.endAngle)
+}
+
+/// Returns the `SectorTextPosition` of a `PolarBarLabelPosition`.
+fn createPolarPositionMapping(isRadial: bool) -> PositionMapping {
+    if isRadial {
+        |position| match position {
+            "start" => "startArc",
+            "insideStart" => "insideStartArc",
+            "end" => "endArc",
+            "insideEnd" => "insideEndArc",
+            position => position,
+        }
+    } else {
+        |position| match position {
+            "start" => "startAngle",
+            "insideStart" => "insideStartAngle",
+            "end" => "endAngle",
+            "insideEnd" => "insideEndAngle",
+            position => position,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn updateStyle(
-    el: &El, data: &Rc<SeriesData>, dataIndex: usize, itemModel: &Model, layout: &RectLayout,
-    seriesModel: &Rc<SeriesModel>, isHorizontalOrRadial: bool, coordSys: &Cartesian2D,
+    el: &El, data: &Rc<SeriesData>, dataIndex: usize, itemModel: &Model, layout: &Layout,
+    seriesModel: &Rc<SeriesModel>, isHorizontalOrRadial: bool, coordSys: &CoordSysOfBar,
 ) {
     let style = data.getItemVisual(dataIndex, "style").as_object().cloned().unwrap_or_default();
 
-    let borderRadius = itemModel.get(["itemStyle", "borderRadius"]).or_falsy(0.0);
-    el.setShapeValue("r", borderRadius);
+    if !coordSys.isPolar() {
+        let borderRadius = itemModel.get(["itemStyle", "borderRadius"]).or_falsy(0.0);
+        el.setShapeValue("r", borderRadius);
+    } else if !seriesModel.get("roundCap").truthy() {
+        if let Some(sectorShape) = SectorLike::ofElement(el) {
+            let cornerRadius =
+                getSectorCornerRadius(&itemModel.getModel("itemStyle"), [sectorShape.r0, sectorShape.r], true);
+            el.setShapeValue("cornerRadius", cornerRadius);
+        }
+    }
 
     let fill = style.at("fill").clone();
     let opacity = style.at("opacity").clone();
@@ -646,10 +861,18 @@ fn updateStyle(
         el.attrKV("cursor", cursorStyle);
     }
 
-    let labelPositionOutside = if isHorizontalOrRadial {
-        getLabelPositionForHorizontal(layout, coordSys)
-    } else {
-        getLabelPositionForVertical(layout, coordSys)
+    let labelPositionOutside = match (layout, coordSys, isHorizontalOrRadial) {
+        (Layout::Sector(layout), _, true) if layout.r >= layout.r0 => "endArc",
+        (Layout::Sector(_), _, true) => "startArc",
+        (Layout::Sector(layout), _, false) if layout.endAngle >= layout.startAngle => "endAngle",
+        (Layout::Sector(_), _, false) => "startAngle",
+        (Layout::Rect(layout), CoordSysOfBar::Cartesian2d(coordSys), true) => {
+            getLabelPositionForHorizontal(layout, coordSys)
+        }
+        (Layout::Rect(layout), CoordSysOfBar::Cartesian2d(coordSys), false) => {
+            getLabelPositionForVertical(layout, coordSys)
+        }
+        (Layout::Rect(_), CoordSysOfBar::Polar(_), _) => unreachable!("the layout is that of the coordinate system"),
     };
 
     let labelStatesModels = getLabelStatesModels(itemModel, "label");
@@ -673,6 +896,17 @@ fn updateStyle(
     );
 
     let label = el.getTextContent();
+    if coordSys.isPolar() && label.is_some() {
+        let position = itemModel.get(["label", "position"]);
+        let inside = if position.is("middle") { true.into() } else { Value::Null };
+        el.setTextConfig(&obj! { inside: inside });
+        setSectorTextRotation(
+            el,
+            &if position.is("outside") { labelPositionOutside.into() } else { position },
+            createPolarPositionMapping(isHorizontalOrRadial),
+            &itemModel.get(["label", "rotate"]),
+        );
+    }
 
     setLabelValueAnimation(
         label.as_ref(),
@@ -689,6 +923,16 @@ fn updateStyle(
         emphasisModel.get("disabled").truthy(),
     );
     setStatesStylesFromModel(el, itemModel, "itemStyle", None);
+
+    if isZeroOnPolar(layout) {
+        let none = obj! { fill: "none", stroke: "none" };
+        el.setStyle(&none);
+        for state in el.states.borrow_mut().values_mut() {
+            if let Some(style) = state.object_mut().and_then(|state| state.get_mut("style")).and_then(Value::object_mut) {
+                style.extend(&none);
+            }
+        }
+    }
 }
 
 /// In case width or height are too small.
@@ -782,14 +1026,36 @@ fn largePathFindDataIndex(largePath: &El, x: f64, y: f64) -> Option<usize> {
     found
 }
 
-fn createBackgroundShape(isHorizontalOrRadial: bool, layout: &RectLayout, coord: &Cartesian2D) -> RectShape {
-    let coordLayout = coord.getAreaRect(0.0);
-    let [x, y, width, height] = if isHorizontalOrRadial {
-        [layout.x, coordLayout.y, layout.width, coordLayout.height]
-    } else {
-        [coordLayout.x, layout.y, coordLayout.width, layout.height]
-    };
-    RectShape { x, y, width, height, ..RectShape::default() }
+fn createBackgroundShape(isHorizontalOrRadial: bool, layout: &Layout, coord: &CoordSysOfBar) -> Object {
+    match (layout, coord.getArea()) {
+        (Layout::Rect(rectShape), CoordinateSystemClipArea::Rect(coordLayout)) => {
+            obj! {
+                x: if isHorizontalOrRadial { rectShape.x } else { coordLayout.x },
+                y: if isHorizontalOrRadial { coordLayout.y } else { rectShape.y },
+                width: if isHorizontalOrRadial { rectShape.width } else { coordLayout.width },
+                height: if isHorizontalOrRadial { coordLayout.height } else { rectShape.height }
+            }
+        }
+        (Layout::Sector(sectorShape), CoordinateSystemClipArea::Polar(coordLayout)) => {
+            obj! {
+                cx: coordLayout.cx,
+                cy: coordLayout.cy,
+                r0: if isHorizontalOrRadial { coordLayout.r0 } else { sectorShape.r0 },
+                r: if isHorizontalOrRadial { coordLayout.r } else { sectorShape.r },
+                startAngle: if isHorizontalOrRadial { sectorShape.startAngle } else { 0.0 },
+                endAngle: if isHorizontalOrRadial { sectorShape.endAngle } else { PI * 2.0 }
+            }
+        }
+        _ => unreachable!("the layout is that of the coordinate system"),
+    }
+}
+
+fn createBackgroundEl(coord: &CoordSysOfBar, isHorizontalOrRadial: bool, layout: &Layout) -> El {
+    let bgEl = if coord.isPolar() { Path::new(SectorShape::default()) } else { Path::new(RectShape::default()) };
+    bgEl.setShape(&createBackgroundShape(isHorizontalOrRadial, layout, coord));
+    bgEl.silent.set(true);
+    bgEl.z2.set(0.0);
+    bgEl
 }
 
 fn isValueAxisInverse(coordSys: &Cartesian2D) -> bool {

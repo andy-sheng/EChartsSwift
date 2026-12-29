@@ -55,7 +55,8 @@ impl Clip {
     pub fn new(opts: ClipProps) -> Rc<Clip> {
         Rc::new(Clip {
             _life: if opts.life == 0.0 || opts.life.is_nan() { 1000.0 } else { opts.life },
-            _delay: opts.delay,
+            // (NaN is falsy.)
+            _delay: if opts.delay.is_nan() { 0.0 } else { opts.delay },
             _inited: Cell::new(false),
             _startTime: Cell::new(0.0),
             _pausedTime: Cell::new(0.0),

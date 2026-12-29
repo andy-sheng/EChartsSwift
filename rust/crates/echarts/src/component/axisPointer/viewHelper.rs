@@ -178,7 +178,8 @@ pub fn getValueLabel(
         let mut params = obj! {
             value: axisHelper::getAxisRawValue(axis, &ScaleTick::new(value)),
             axisDimension: axis.dim.clone(),
-            axisIndex: axis.index.get(),  // Only Carteian Axis has index
+            // Only Carteian Axis has index
+            axisIndex: if matches!(&*axis.dim, "x" | "y") { axis.index.get().into() } else { Value::Undefined },
             seriesData: Vec::<Value>::new()
         };
         let mut seriesData: Vec<Value> = Vec::new();

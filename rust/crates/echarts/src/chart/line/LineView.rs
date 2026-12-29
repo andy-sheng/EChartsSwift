@@ -1,15 +1,15 @@
 // Ported from echarts/src/chart/line/LineView.ts — keep in sync with upstream
 //!
 //! FIXME step not support polar
-//! TODO: polar
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::f64::consts::PI;
 use std::rc::{Rc, Weak};
 
 use jsvalue::{obj, Object, Str, Value};
 use zrender::core::jsMath::{max as mathMax, round as mathRound};
-use zrender::core::BoundingRect;
+use zrender::core::platform::log;
 use zrender::graphic::shape::{FlatPoints, RectShape};
 use zrender::graphic::{Group, Path, ZRText};
 use zrender::tool::color::lerp;
@@ -19,12 +19,13 @@ use super::helper::{getStackedOnPoint, isPointIllegal, prepareDataCoordInfo, Coo
 use super::lineAnimationDiff::lineAnimationDiff;
 use super::poly::{getPointOn, ECPolygonShape, ECPolylineShape};
 use crate::animation::basicTransition::{initProps, updateProps};
-use crate::chart::helper::createClipPathFromCoordSys::{createGridClipPath, ClipDone, ClipDuring};
+use crate::chart::helper::createClipPathFromCoordSys::{createGridClipPath, createPolarClipPath, ClipDone, ClipDuring};
 use crate::chart::helper::labelHelper::{getDefaultInterpolatedLabel, getDefaultLabel};
 use crate::chart::helper::{Symbol, SymbolDraw, SymbolDrawUpdateOpt, SymbolOpts};
 use crate::coord::axisHelper::getTickValueOutermost;
 use crate::coord::cartesian::Cartesian2D;
-use crate::coord::{downcast, Axis, CoordinateSystem};
+use crate::coord::polar::Polar;
+use crate::coord::{downcast, Axis, CoordinateSystem, CoordinateSystemClipArea};
 use crate::core::Api;
 use crate::data::SeriesData;
 use crate::label::labelStyle::{
@@ -443,7 +444,7 @@ struct Members {
     _step: RefCell<Value>,
     _valueOrigin: RefCell<Value>,
 
-    _clipShapeForSymbol: Cell<Option<BoundingRect>>,
+    _clipShapeForSymbol: Cell<Option<CoordinateSystemClipArea>>,
 
     _data: RefCell<Option<Rc<SeriesData>>>,
 }
@@ -457,8 +458,15 @@ impl Members {
     }
 
     fn createLineClipPath(
-        self: &Rc<Self>, coordSys: &Rc<Cartesian2D>, hasAnimation: bool, seriesModel: &Rc<SeriesModel>,
-    ) -> El {
+        self: &Rc<Self>, coordSys: &Rc<dyn CoordinateSystem>, hasAnimation: bool, seriesModel: &Rc<SeriesModel>,
+    ) -> Option<El> {
+        if let Some(polar) = downcast::<Polar>(coordSys.clone()) {
+            if seriesModel.get(["endLabel", "show"]).truthy() {
+                log("endLabel is not supported for lines in polar systems.");
+            }
+            return Some(createPolarClipPath(&polar, hasAnimation, seriesModel));
+        }
+        let coordSys = downcast::<Cartesian2D>(coordSys.clone())?;
         let endLabelModel = seriesModel.getModel("endLabel");
         let valueAnimation = endLabelModel.get("valueAnimation").truthy();
         let data = seriesModel.getData();
@@ -494,7 +502,7 @@ impl Members {
                 }
             })
         };
-        let clipPath = createGridClipPath(coordSys, hasAnimation, seriesModel, Some(done), during.clone());
+        let clipPath = createGridClipPath(&coordSys, hasAnimation, seriesModel, Some(done), during.clone());
         // Expand clip shape to avoid clipping when line value exceeds axis
         if !seriesModel.getShallowIgnoreParent("clip", true).truthy() {
             if let Some(mut rectShape) = clipPath.shapeMut::<RectShape>() {
@@ -513,7 +521,7 @@ impl Members {
         if let Some(during) = during {
             during(1.0, &clipPath);
         }
-        clipPath
+        Some(clipPath)
     }
 
     /// `_changePolyState` bound to the view
@@ -577,11 +585,12 @@ impl Members {
     }
 
     fn _initSymbolLabelAnimation(
-        &self, data: &SeriesData, coordSys: &dyn CoordinateSystem, clipShape: Option<BoundingRect>,
+        &self, data: &SeriesData, coordSys: &Rc<dyn CoordinateSystem>, clipShape: Option<CoordinateSystemClipArea>,
     ) {
         let Some(baseAxis) = coordSys.getBaseAxis() else { return };
         let isAxisInverse = baseAxis.inverse.get();
-        let isHorizontalOrRadial = baseAxis.isHorizontal();
+        let polar = downcast::<Polar>(coordSys.clone());
+        let isHorizontalOrRadial = if polar.is_some() { baseAxis.dim == "angle" } else { baseAxis.isHorizontal() };
 
         let Some(seriesModel) = data.hostModel.upgrade() else { return };
         let seriesDuration = match seriesModel.get("animationDuration") {
@@ -599,16 +608,31 @@ impl Members {
         data.eachItemGraphicEl(|el, idx| {
             let [symbolX, symbolY] = [el.tf().x, el.tf().y];
             let [mut start, mut end, mut current] = [f64::NAN; 3];
-            if let Some(gridClip) = clipShape {
-                if isHorizontalOrRadial {
-                    start = gridClip.x;
-                    end = gridClip.x + gridClip.width;
-                    current = symbolX;
-                } else {
-                    start = gridClip.y + gridClip.height;
-                    end = gridClip.y;
-                    current = symbolY;
+            match clipShape {
+                Some(CoordinateSystemClipArea::Polar(polarClip)) => {
+                    let coord = polar.as_ref().map_or([f64::NAN; 2], |polar| polar.pointToCoord([symbolX, symbolY]));
+                    if isHorizontalOrRadial {
+                        start = polarClip.startAngle;
+                        end = polarClip.endAngle;
+                        current = -coord[1] / 180.0 * PI;
+                    } else {
+                        start = polarClip.r0;
+                        end = polarClip.r;
+                        current = coord[0];
+                    }
                 }
+                Some(CoordinateSystemClipArea::Rect(gridClip)) => {
+                    if isHorizontalOrRadial {
+                        start = gridClip.x;
+                        end = gridClip.x + gridClip.width;
+                        current = symbolX;
+                    } else {
+                        start = gridClip.y + gridClip.height;
+                        end = gridClip.y;
+                        current = symbolY;
+                    }
+                }
+                None => {}
             }
             // (Both ends are undefined without a clip shape.)
             let mut ratio = if clipShape.is_none() || end == start { 0.0 } else { (current - start) / (end - start) };
@@ -927,8 +951,13 @@ impl ViewHooks for LineView {
         &self, this: &Rc<View>, seriesModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, _: &Value,
     ) {
         let me = &self.0;
-        let Some(cartesian) = seriesModel.coordinateSystem().and_then(downcast::<Cartesian2D>) else { return };
-        let coordSys: Rc<dyn CoordinateSystem> = cartesian.clone();
+        let Some(coordSys) = seriesModel.coordinateSystem() else { return };
+        let isCoordSysPolar = match coordSys.type_() {
+            "cartesian2d" => false,
+            "polar" => true,
+            // (Upstream throws an error.)
+            _ => return,
+        };
         let group = &this.group;
         let data = seriesModel.getData();
         let lineStyleModel = seriesModel.getModel("lineStyle");
@@ -952,7 +981,8 @@ impl ViewHooks for LineView {
 
         let connectNulls = seriesModel.get("connectNulls").truthy();
 
-        let isIgnoreFunc = if showSymbol { getIsIgnoreFunc(seriesModel, &data, &*coordSys) } else { None };
+        let isIgnoreFunc =
+            if showSymbol && !isCoordSysPolar { getIsIgnoreFunc(seriesModel, &data, &*coordSys) } else { None };
 
         // Remove temporary symbols
         me.removeTemporarySymbols(group);
@@ -964,14 +994,21 @@ impl ViewHooks for LineView {
 
         group.add(&lineGroup);
 
-        let step = seriesModel.get("step");
+        // FIXME step not support polar
+        let step = if isCoordSysPolar { false.into() } else { seriesModel.get("step") };
         let mut clipShapeForSymbol = None;
         if seriesModel.getShallowIgnoreParent("clip", true).truthy() {
             // Avoid float number rounding error for symbol on the edge of axis extent.
             // See #7913 and `test/dataZoom-clip.html`.
-            clipShapeForSymbol = coordSys.getArea(0.0).map(|area| {
-                BoundingRect { x: area.x - 0.1, y: area.y - 0.1, width: area.width + 0.2, height: area.height + 0.2 }
-            });
+            clipShapeForSymbol = coordSys.getArea(0.0);
+            // (Upstream has a branch that expands `r0` and `r` of a polar, but never gets there because the area
+            // of a polar has a `width` too.)
+            if let Some(CoordinateSystemClipArea::Rect(area)) = &mut clipShapeForSymbol {
+                area.x -= 0.1;
+                area.y -= 0.1;
+                area.width += 0.2;
+                area.height += 0.2;
+            }
         }
         me._clipShapeForSymbol.set(clipShapeForSymbol);
         let visualColor = getVisualGradient(&data, &*coordSys, api)
@@ -1011,7 +1048,7 @@ impl ViewHooks for LineView {
             updateSymbols();
 
             if hasAnimation {
-                me._initSymbolLabelAnimation(&data, &*coordSys, clipShapeForSymbol);
+                me._initSymbolLabelAnimation(&data, &coordSys, clipShapeForSymbol);
             }
 
             turnIntoStep(&mut points, &mut stackedOnPoints);
@@ -1026,9 +1063,13 @@ impl ViewHooks for LineView {
             }
 
             // NOTE: Must update _endLabel before setClipPath.
-            me._initOrUpdateEndLabel(seriesModel, &*coordSys, convertToColorString(&visualColor, None));
+            if !isCoordSysPolar {
+                me._initOrUpdateEndLabel(seriesModel, &*coordSys, convertToColorString(&visualColor, None));
+            }
 
-            lineGroup.setClipPath(&me.createLineClipPath(&cartesian, true, seriesModel));
+            if let Some(clipPath) = me.createLineClipPath(&coordSys, true, seriesModel) {
+                lineGroup.setClipPath(&clipPath);
+            }
         } else {
             match &stackedOnPoints {
                 // If areaStyle is added
@@ -1041,14 +1082,17 @@ impl ViewHooks for LineView {
             }
 
             // NOTE: Must update _endLabel before setClipPath.
-            me._initOrUpdateEndLabel(seriesModel, &*coordSys, convertToColorString(&visualColor, None));
+            if !isCoordSysPolar {
+                me._initOrUpdateEndLabel(seriesModel, &*coordSys, convertToColorString(&visualColor, None));
+            }
 
             // Update clipPath
             if let Some(oldClipPath) = lineGroup.getClipPath() {
-                let newClipPath = me.createLineClipPath(&cartesian, false, seriesModel);
-                initProps(&oldClipPath, &obj! { shape: newClipPath.shapeObject() }, seriesModel, None);
-            } else {
-                lineGroup.setClipPath(&me.createLineClipPath(&cartesian, true, seriesModel));
+                if let Some(newClipPath) = me.createLineClipPath(&coordSys, false, seriesModel) {
+                    initProps(&oldClipPath, &obj! { shape: newClipPath.shapeObject() }, seriesModel, None);
+                }
+            } else if let Some(clipPath) = me.createLineClipPath(&coordSys, true, seriesModel) {
+                lineGroup.setClipPath(&clipPath);
             }
 
             // Always update, or it is wrong in the case turning on legend

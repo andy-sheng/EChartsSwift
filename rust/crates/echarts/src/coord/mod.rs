@@ -10,6 +10,7 @@ pub mod calendar;
 pub mod cartesian;
 pub mod matrix;
 pub mod parallel;
+pub mod polar;
 pub mod radar;
 pub mod scaleRawExtentInfo;
 
@@ -22,6 +23,7 @@ pub mod view;
 
 pub use axis::{Axis, AxisPosition, AxisTickCoord};
 pub use coordinate_system::{
-    downcast, isGeoLikeCoordSys, CoordinateSystem, CoordinateSystemDataLayout, CoordinateSystemMaster,
+    downcast, isGeoLikeCoordSys, CoordinateSystem, CoordinateSystemClipArea, CoordinateSystemDataLayout,
+    CoordinateSystemMaster,
 };
 pub use view::View;

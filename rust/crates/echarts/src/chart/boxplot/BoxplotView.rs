@@ -38,7 +38,7 @@ impl ViewHooks for BoxplotView {
         let constDim = if getWhiskerBoxesLayout(seriesModel) == "horizontal" { 1 } else { 0 };
         let needClip = seriesModel.getIgnoreParent("clip").truthy();
         let coordSys = seriesModel.coordinateSystem();
-        let clipArea = coordSys.as_ref().and_then(|coordSys| coordSys.getArea(0.0));
+        let clipArea = coordSys.as_ref().and_then(|coordSys| coordSys.getArea(0.0)?.rect());
         let clipPath =
             if needClip { createClipPath(coordSys.as_ref(), false, seriesModel, None, None) } else { None };
 

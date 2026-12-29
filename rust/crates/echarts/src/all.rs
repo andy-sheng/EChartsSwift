@@ -35,7 +35,7 @@ pub fn installAll() {
 
     crate::extension::install(&[
         component::grid::install,
-        // TODO: polar
+        component::polar::install,
         // TODO: geo
         // TODO: singleAxis
         component::parallel::install,

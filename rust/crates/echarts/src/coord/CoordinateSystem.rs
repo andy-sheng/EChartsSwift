@@ -7,6 +7,7 @@ use jsvalue::{obj, Str, Value};
 use zrender::core::matrix::MatrixArray;
 use zrender::core::BoundingRect;
 
+use super::polar::PolarArea;
 use super::Axis;
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel};
@@ -33,6 +34,29 @@ impl CoordinateSystemDataLayout {
             layout.set("matrixXYLocatorRange", range.iter().map(|range| range.to_vec().into()).collect::<Vec<Value>>());
         }
         layout.into()
+    }
+}
+
+/// upstream: `CoordinateSystemClipArea`, which is a shape with a method `contain`
+#[derive(Debug, Clone, Copy)]
+pub enum CoordinateSystemClipArea {
+    Rect(BoundingRect),
+    Polar(PolarArea),
+}
+
+impl CoordinateSystemClipArea {
+    pub fn contain(&self, x: f64, y: f64) -> bool {
+        match self {
+            CoordinateSystemClipArea::Rect(rect) => rect.contain(x, y),
+            CoordinateSystemClipArea::Polar(area) => area.contain(x, y),
+        }
+    }
+
+    pub fn rect(&self) -> Option<BoundingRect> {
+        match self {
+            CoordinateSystemClipArea::Rect(rect) => Some(*rect),
+            CoordinateSystemClipArea::Polar(_) => None,
+        }
     }
 }
 
@@ -177,9 +201,7 @@ pub trait CoordinateSystem: Any {
 
     /// Clip area will be returned by getArea of CoordinateSystem.
     /// It is used to clip the graphic elements with the contain methods.
-    ///
-    /// TODO: The area of a polar is a sector.
-    fn getArea(&self, tolerance: f64) -> Option<BoundingRect> {
+    fn getArea(&self, tolerance: f64) -> Option<CoordinateSystemClipArea> {
         None
     }
 

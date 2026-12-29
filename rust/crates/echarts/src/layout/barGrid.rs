@@ -26,7 +26,7 @@ const STACK_PREFIX: &str = "__ec_stack_";
 
 type StackId = Str;
 
-fn getSeriesStackId(seriesModel: &SeriesModel) -> StackId {
+pub fn getSeriesStackId(seriesModel: &SeriesModel) -> StackId {
     match seriesModel.get("stack") {
         stack if stack.truthy() => stack.to_js_string().into(),
         _ => format!("{STACK_PREFIX}{}", seriesModel.seriesIndex()).into(),
