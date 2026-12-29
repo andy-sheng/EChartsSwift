@@ -27,6 +27,10 @@ pub trait PainterBase {
     fn setBackgroundColor(&self, backgroundColor: &Value);
     /// `config`: `{motionBlur, lastFrameAlpha}`
     fn configLayer(&self, _zlevel: f64, _config: &Value) {}
+    /// Forgets the previous frames that the motion blur of the layer still shows.
+    ///
+    /// upstream: `painter.getLayer(zlevel).clear(true)` of the canvas painter
+    fn clearLayer(&self, _zlevel: f64) {}
     fn dispose(&self) {}
 }
 

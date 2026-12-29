@@ -341,6 +341,14 @@ fn motion_blur_keeps_a_surface_for_its_zlevel_only() {
     assert!(log[4].starts_with("surface [fade 0.9; save; color ff00ff00; fill M3 0"), "{}", log[4]);
     assert!(log[4].contains("restore; fade 0.9; save; transform 1 0 0 1 20 0"), "{}", log[4]);
 
+    // `clearLayer` starts the surface over, once.
+    chart.zr.painter.clearLayer(1.0);
+    moving.attr(&obj! { x: 40 });
+    let log = chart.frame();
+    assert!(!log[4].contains("transform 1 0 0 1 20 0") && log[4].contains("transform 1 0 0 1 40 0"), "{}", log[4]);
+    moving.attr(&obj! { x: 60 });
+    assert!(chart.frame()[4].contains("transform 1 0 0 1 40 0"));
+
     chart.zr.configLayer(1.0, &obj! { motionBlur: false }.into());
     assert_eq!(chart.frame().len(), 4 + 5);
     assert!(chart.host.surfaces.is_empty());

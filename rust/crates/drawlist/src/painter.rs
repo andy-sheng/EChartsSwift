@@ -15,6 +15,8 @@ struct Layer {
     zlevel: f64,
     last_frame_alpha: f64,
     surface: u32,
+    /// `clearLayer` was called: the next frame starts without the previous ones.
+    cleared: bool,
 }
 
 /// The surface that keeps the incremental elements of one zlevel, between the normal elements below and above them.
@@ -170,11 +172,11 @@ impl PainterBase for DrawListPainter {
             let mut seen = Vec::new();
             for elements in list.chunk_by(|a, b| a.zlevel.get() == b.zlevel.get()) {
                 let zlevel = elements[0].zlevel.get();
-                let blur = self.layers.borrow().iter().find(|layer| layer.zlevel == zlevel).map(|layer| {
-                    (layer.surface, layer.last_frame_alpha)
+                let blur = self.layers.borrow_mut().iter_mut().find(|layer| layer.zlevel == zlevel).map(|layer| {
+                    (layer.surface, layer.last_frame_alpha, std::mem::take(&mut layer.cleared))
                 });
-                if let Some((surface, fade)) = blur {
-                    recorder.update_surface(surface, fade <= 0.0, fade, |layer| layer.draw_list(elements));
+                if let Some((surface, fade, cleared)) = blur {
+                    recorder.update_surface(surface, cleared || fade <= 0.0, fade, |layer| layer.draw_list(elements));
                     recorder.draw_surface(surface);
                 } else if elements.iter().any(|el| el.incremental.get() != 0) {
                     seen.push(zlevel);
@@ -240,7 +242,13 @@ impl PainterBase for DrawListPainter {
         let last_frame_alpha = config.get("lastFrameAlpha").clone().or(0.7).to_number();
         match present {
             Some(i) => layers[i].last_frame_alpha = last_frame_alpha,
-            None => layers.push(Layer { zlevel, last_frame_alpha, surface: self.new_surface() }),
+            None => layers.push(Layer { zlevel, last_frame_alpha, surface: self.new_surface(), cleared: false }),
+        }
+    }
+
+    fn clearLayer(&self, zlevel: f64) {
+        for layer in self.layers.borrow_mut().iter_mut().filter(|layer| layer.zlevel == zlevel) {
+            layer.cleared = true;
         }
     }
 }

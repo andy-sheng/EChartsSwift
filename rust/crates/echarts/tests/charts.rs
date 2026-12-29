@@ -21,6 +21,15 @@ struct Painted {
     size: Cell<[f64; 2]>,
     list: RefCell<Vec<(El, bool)>>,
     background: RefCell<Value>,
+    layers: RefCell<Vec<Value>>,
+}
+
+impl Painted {
+    fn layerChanged(&self, zlevel: f64, change: Value) {
+        // A series without a `zlevel` has the layer `undefined` in upstream.
+        let zlevel = Some(zlevel).filter(|zlevel| !zlevel.is_nan());
+        self.layers.borrow_mut().push(vec![zlevel.into(), change].into());
+    }
 }
 
 struct RecordingPainter(Rc<Painted>);
@@ -48,6 +57,12 @@ impl PainterBase for RecordingPainter {
     }
     fn setBackgroundColor(&self, color: &Value) {
         self.0.background.replace(color.clone());
+    }
+    fn configLayer(&self, zlevel: f64, config: &Value) {
+        self.0.layerChanged(zlevel, config.clone());
+    }
+    fn clearLayer(&self, zlevel: f64) {
+        self.0.layerChanged(zlevel, "clear".into());
     }
 }
 
@@ -345,6 +360,7 @@ fn run(case: &Value) -> Result<(), String> {
                     return Err(context(format!("background {background:?}")));
                 }
                 let list = expected.get("list").as_array().unwrap();
+                let recorded = &painted;
                 let painted = painted.list.borrow();
                 for (i, (painted, expected)) in painted.iter().zip(list).enumerate() {
                     compare(painted, expected)
@@ -355,6 +371,12 @@ fn run(case: &Value) -> Result<(), String> {
                     let more = more.or_else(|| list.get(painted.len()).map(Value::to_json)).unwrap();
                     let more = more.chars().take(500).collect::<String>();
                     return Err(context(format!("{} elements instead of {}: {more}", painted.len(), list.len())));
+                }
+                let layers = recorded.layers.take();
+                let layers = if layers.is_empty() { Value::Null } else { layers.into() };
+                if !same(&layers, expected.get("layers")) {
+                    let expected = expected.get("layers").to_json();
+                    return Err(context(format!("layers {}\n    instead of {expected}", layers.to_json())));
                 }
                 let log = Value::from(events.take());
                 if !same(&log, expected.get("log")) {

@@ -25,7 +25,7 @@ pub fn installAll() {
         chart::boxplot::install,
         chart::candlestick::install,
         chart::effectScatter::install,
-        // TODO: lines
+        chart::lines::install,
         // TODO: heatmap
         // TODO: pictorialBar
         // TODO: themeRiver

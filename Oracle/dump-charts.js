@@ -74,6 +74,17 @@ class RecordingPainter {
     }
     clear() {}
     dispose() {}
+    /** Motion blur: what the chart does with the layers is in the frame, if it does anything. */
+    configLayer(zlevel, config) {
+        (this.layers = this.layers || []).push([zlevel, {...config}]);
+    }
+    getLayer(zlevel) {
+        return {
+            clear: () => {
+                (this.layers = this.layers || []).push([zlevel, 'clear']);
+            }
+        };
+    }
     refresh() {
         const list = this.storage.getDisplayList(true);
         this.painted = list.map(el => {
@@ -282,6 +293,10 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
             zr.animation.update();
             // A copy, because animations write into the arrays.
             const frame = structuredClone({background: zr.painter.background || null, list: zr.painter.painted.map(record), log});
+            if (zr.painter.layers) {
+                frame.layers = plain(zr.painter.layers);
+                zr.painter.layers = null;
+            }
             log = [];
             frames.push(frame);
         }
