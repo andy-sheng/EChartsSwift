@@ -6,13 +6,11 @@ use zrender::core::platform;
 
 use crate::coord::axisBand::{calcBandWidth, CalculateBandWidthOpt};
 use crate::coord::cartesian::COORD_SYS_TYPE_CARTESIAN_2D;
+use crate::coord::single::COORD_SYS_TYPE_SINGLE;
 use crate::coord::Axis;
 use crate::model::SeriesModel;
 use crate::scale::helper::isOrdinalScale;
 use crate::scale::ScaleType;
-
-// TODO: single axis (`COORD_SYS_TYPE_SINGLE` of `coord/single/AxisModel.ts`)
-pub const COORD_SYS_TYPE_SINGLE: &str = "single";
 
 pub fn needFixJitter(seriesModel: &SeriesModel, axis: &Axis) -> bool {
     let coordinateSystem = seriesModel.coordinateSystem();
@@ -45,8 +43,8 @@ struct JitterInner {
 /// @param radius The radius of the data point, considering the symbol is a circle.
 /// @returns updated floatCoord.
 pub fn fixJitter(fixedAxis: &Axis, fixedCoord: f64, floatCoord: f64, radius: f64) -> f64 {
-    // TODO: single axis. Until it is ported, every axis here is an `Axis2D`.
-    {
+    // upstream: `fixedAxis instanceof Axis2D`
+    if fixedAxis.dim != "single" {
         let scaleType = fixedAxis.scale.type_();
         if scaleType != ScaleType::Ordinal {
             return floatCoord;

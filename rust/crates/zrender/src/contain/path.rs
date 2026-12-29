@@ -27,7 +27,10 @@ fn windingCubic(
     let mut roots = [-1.0; 3];
     let nRoots = curve::cubicRootAt(y0, y1, y2, y3, y, &mut roots);
     let mut w = 0.0;
-    let mut extrema = [-1.0; 2];
+    // Without an extremum the first member is used all the same. Upstream keeps the array for all curves, so it has the
+    // extremum of an earlier one then. Any value in the unit interval gives the direction of a monotone curve, but not
+    // the initial -1 of upstream.
+    let mut extrema = [0.5; 2];
     let mut nExtrema = None;
     let mut y0_ = f64::NAN;
     let mut y1_ = f64::NAN;

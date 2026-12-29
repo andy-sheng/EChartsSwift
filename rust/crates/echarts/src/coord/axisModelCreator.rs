@@ -77,8 +77,9 @@ impl ComponentModel {
     /// Should be implemented by each axis model if necessary.
     /// @return coordinate system model
     pub fn getCoordSysModel(&self) -> Option<Rc<ComponentModel>> {
-        // An axis of `single` is its own coordinate system.
         let mainType = match &*self.mainType {
+            // A single axis is the component of its own coordinate system.
+            "singleAxis" => return self.ecModel().getComponent(&self.mainType, Some(self.componentIndex)),
             "xAxis" | "yAxis" => "grid",
             "angleAxis" | "radiusAxis" => "polar",
             _ => return None,

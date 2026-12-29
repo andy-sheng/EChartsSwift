@@ -28,7 +28,7 @@ pub fn installAll() {
         chart::lines::install,
         chart::heatmap::install,
         chart::bar::installPictorialBar::install,
-        // TODO: themeRiver
+        chart::themeRiver::install,
         chart::sunburst::install,
         // TODO: custom
     ]);
@@ -37,7 +37,7 @@ pub fn installAll() {
         component::grid::install,
         component::polar::install,
         // TODO: geo
-        // TODO: singleAxis
+        component::singleAxis::install,
         component::parallel::install,
         component::calendar::install,
         component::matrix::install,

@@ -272,7 +272,7 @@ function option(value, seen = new Map()) {
     }
     if (Array.isArray(value)) {
         const items = value.map(v => option(v, seen));
-        return {json: items.map(v => (v.json === undefined ? null : v.json)), live: items.map(v => v.live)};
+        return {json: items.map(v => (v.json === undefined ? {$undefined: true} : v.json)), live: items.map(v => v.live)};
     }
     if (value && typeof value === 'object') {
         if (Object.getPrototypeOf(value) !== Object.prototype && !(value.colorStops)

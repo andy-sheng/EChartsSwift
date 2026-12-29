@@ -13,6 +13,7 @@ pub mod parallel;
 pub mod polar;
 pub mod radar;
 pub mod scaleRawExtentInfo;
+pub mod single;
 
 #[path = "Axis.rs"]
 mod axis;

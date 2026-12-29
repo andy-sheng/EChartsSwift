@@ -202,33 +202,38 @@ fn buildPayloadsBySeries(value: &Value, axisInfo: &AxisInfo) -> (Vec<Value>, Val
         let dataDim = series.getData().mapDimensionsAll(dim);
         let dataDim0 = dataDim.first().cloned().unwrap_or_default();
 
-        // TODO: `series.getAxisTooltipData` (themeRiver only)
-        let dataIndices = series.indicesOfNearest(
-            dim,
-            dataDim0.clone(),
-            value.to_number(),
-            // Add a threshold to avoid find the wrong dataIndex
-            // when data length is not same.
-            // false,
-            if axis.type_ == "category" { Some(0.5) } else { None },
-        );
-        if dataIndices.is_empty() {
+        let (dataIndices, seriesNestestValue) =
+            if let Some(result) = series.getAxisTooltipData(&dataDim, value.to_number(), axis) {
+                (result.dataIndices, result.nestestValue)
+            } else {
+                let dataIndices = series.indicesOfNearest(
+                    dim,
+                    dataDim0.clone(),
+                    value.to_number(),
+                    // Add a threshold to avoid find the wrong dataIndex
+                    // when data length is not same.
+                    // false,
+                    if axis.type_ == "category" { Some(0.5) } else { None },
+                );
+                if dataIndices.is_empty() {
+                    continue;
+                }
+                let seriesNestestValue = series.getData().get(&dataDim0, dataIndices[0]);
+                (dataIndices, seriesNestestValue.into())
+            };
+
+        if !isNullableNumberFinite(&seriesNestestValue) {
             continue;
         }
-        let seriesNestestValue = series.getData().get(&dataDim0, dataIndices[0]);
 
-        if !isNullableNumberFinite(&seriesNestestValue.into()) {
-            continue;
-        }
-
-        let diff = value.to_number() - seriesNestestValue;
+        let diff = value.to_number() - seriesNestestValue.to_number();
         let dist = diff.abs();
         // Consider category case
         if dist <= minDist {
             if dist < minDist || (diff >= 0.0 && minDiff < 0.0) {
                 minDist = dist;
                 minDiff = diff;
-                snapToValue = seriesNestestValue.into();
+                snapToValue = seriesNestestValue;
                 payloadBatch.clear();
             }
             for dataIndex in dataIndices {

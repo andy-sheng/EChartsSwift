@@ -12,6 +12,8 @@ mod base_axis_pointer;
 mod cartesian_axis_pointer;
 #[path = "PolarAxisPointer.rs"]
 mod polar_axis_pointer;
+#[path = "SingleAxisPointer.rs"]
+mod single_axis_pointer;
 
 pub mod axisTrigger;
 pub mod findPointFromSeries;
@@ -25,6 +27,7 @@ pub use axis_pointer_view::AxisPointerView;
 pub use base_axis_pointer::{BaseAxisPointer, BaseAxisPointerHooks};
 pub use cartesian_axis_pointer::CartesianAxisPointer;
 pub use polar_axis_pointer::PolarAxisPointer;
+pub use single_axis_pointer::SingleAxisPointer;
 
 use jsvalue::{Object, Value};
 

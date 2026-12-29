@@ -10,8 +10,10 @@ use crate::component::helper::sliderMove::{sliderMove, SliderHandleIndex};
 use crate::component::helper::{RoamController, RoamEventParams};
 use crate::coord::cartesian::gridOfModel;
 use crate::coord::polar::polarOf;
+use crate::coord::single::singleOf;
 use crate::core::Api;
 use crate::model::{ComponentModel, GlobalModel};
+use crate::util::layout::LayoutOrient;
 use crate::view::{View, ViewHooks};
 
 use super::dataZoomModel;
@@ -272,7 +274,28 @@ fn getDirectionInfo(
                 })
             }
         }
-        // TODO: the 'singleAxis' variant needs that coordinate system, which is not ported yet.
+        "singleAxis" => {
+            let axis = axisModel.axis()?;
+            let rect = singleOf(&coordSysInfo.model)?.getRect();
+            let oldPoint = oldPoint.unwrap_or([0.0, 0.0]);
+
+            if axis.orient.get() == LayoutOrient::Horizontal {
+                Some(DirectionInfo {
+                    pixel: newPoint[0] - oldPoint[0],
+                    pixelLength: rect.width,
+                    pixelStart: rect.x,
+                    signal: if axis.inverse.get() { 1.0 } else { -1.0 },
+                })
+            } else {
+                // 'vertical'
+                Some(DirectionInfo {
+                    pixel: newPoint[1] - oldPoint[1],
+                    pixelLength: rect.height,
+                    pixelStart: rect.y,
+                    signal: if axis.inverse.get() { -1.0 } else { 1.0 },
+                })
+            }
+        }
         _ => None,
     }
 }

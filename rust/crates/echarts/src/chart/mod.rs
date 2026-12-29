@@ -18,3 +18,4 @@ pub mod scatter;
 pub mod tree;
 pub mod sunburst;
 pub mod treemap;
+pub mod themeRiver;

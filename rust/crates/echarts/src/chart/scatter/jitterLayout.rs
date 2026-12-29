@@ -6,7 +6,9 @@ use jsvalue::Value;
 
 use crate::core::StageHandler;
 use crate::coord::cartesian::COORD_SYS_TYPE_CARTESIAN_2D;
-use crate::util::jitter::{fixJitter, needFixJitter, COORD_SYS_TYPE_SINGLE};
+use crate::coord::single::COORD_SYS_TYPE_SINGLE;
+use crate::util::jitter::{fixJitter, needFixJitter};
+use crate::util::layout::LayoutOrient;
 
 pub fn jitterLayout() -> StageHandler {
     StageHandler::series(Some("scatter"), |seriesModel, _, _, _| {
@@ -21,9 +23,14 @@ pub fn jitterLayout() -> StageHandler {
         }
 
         let dim = &baseAxis.dim;
-        // TODO: single axis (`orient`, dim == "single")
-        let jitterOnY = *dim == "y";
-        let jitterOnX = *dim == "x";
+        let isSingle = *dim == "single";
+        let isSingleY = match baseAxis.orient.get() {
+            LayoutOrient::Horizontal => baseAxis.type_ != "category",
+            LayoutOrient::Vertical => baseAxis.type_ == "category",
+        };
+
+        let jitterOnY = *dim == "y" || (isSingle && isSingleY);
+        let jitterOnX = *dim == "x" || (isSingle && !isSingleY);
         if !jitterOnY && !jitterOnX {
             return;
         }

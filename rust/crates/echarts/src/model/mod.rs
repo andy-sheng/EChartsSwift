@@ -14,6 +14,7 @@ mod option_manager;
 mod series;
 
 pub use component::{
+    AxisTooltipData,
     determineSubType, getAllClassMainTypes, getClass, hasClass, inheritDefaultOption, parseClassType, registerClass,
     registerSubTypeDefaulter, topologicalTravel, BrushSelector, ComponentClass, ComponentHooks, ComponentModel, LayoutMode,
 };

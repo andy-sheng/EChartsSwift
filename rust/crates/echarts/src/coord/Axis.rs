@@ -18,6 +18,7 @@ use crate::model::{ComponentModel, Model};
 use crate::util::innerStore::Inner;
 use crate::scale::helper::isOrdinalScale;
 use crate::scale::{Scale, ScaleTick};
+use crate::util::layout::LayoutOrient;
 use crate::util::number::linearMap;
 
 const NORMALIZED_EXTENT: [f64; 2] = [0.0, 1.0];
@@ -46,8 +47,6 @@ pub enum AxisPosition {
 ///  which is based on this lifetime.
 ///
 /// This type is the axis of all coordinate systems. (In upstream `Axis2D` and others extend `Axis`.)
-///
-/// TODO: SingleAxis
 pub struct Axis {
     /// Axis type
     ///  - 'category'
@@ -96,6 +95,9 @@ pub struct Axis {
     ///  - 'right'
     pub position: AxisPosition,
 
+    /// Only of a `SingleAxis`. Injected outside.
+    pub orient: Cell<LayoutOrient>,
+
     /// Index of axis, can be used as key
     /// Injected outside.
     pub index: Cell<usize>,
@@ -139,6 +141,7 @@ impl Axis {
             tickLabelCache: AxisInnerStore::default(),
             dimIdxInCoord: Cell::new(None),
             position,
+            orient: Cell::new(LayoutOrient::Horizontal),
             index: Cell::new(0),
             coordBase: Cell::new(0.0),
             axisBuilder: RefCell::default(),
@@ -204,6 +207,10 @@ impl Axis {
         if let Some(dimIndex) = dimIndex {
             // upstream: `RadiusAxis.pointToData` and `AngleAxis.pointToData`
             return polarOf(&self.model()).map_or(f64::NAN, |polar| polar.pointToData(point, clamp)[dimIndex]);
+        }
+        if self.dim == "single" {
+            // upstream: `SingleAxis.pointToData`
+            return self.coordToData(self.toLocalCoord(point[self.orient.get().index()]), false);
         }
         self.coordToData(self.toLocalCoord(point[if self.dim == "x" { 0 } else { 1 }]), clamp)
     }
@@ -310,7 +317,7 @@ impl Axis {
 
     // ------------------------------------------------------------------ Axis2D
 
-    /// upstream: `updateAxisTransform` of `Grid.ts`
+    /// upstream: `updateAxisTransform` of `Grid.ts` and `Single.ts`
     pub(super) fn setTransform(&self, coordBase: f64) {
         self.coordBase.set(coordBase);
     }
@@ -319,14 +326,18 @@ impl Axis {
     /// i.e. let localCoord = axis.toLocalCoord(80);
     pub fn toLocalCoord(&self, coord: f64) -> f64 {
         let coordBase = self.coordBase.get();
-        if self.dim == "x" { coord - coordBase } else { self.extentSum() - coord + coordBase }
+        if self.isAlongX() { coord - coordBase } else { self.extentSum() - coord + coordBase }
     }
 
     /// Transform global coord to local coord,
     /// i.e. let globalCoord = axis.toLocalCoord(40);
     pub fn toGlobalCoord(&self, coord: f64) -> f64 {
         let coordBase = self.coordBase.get();
-        if self.dim == "x" { coord + coordBase } else { self.extentSum() - coord + coordBase }
+        if self.isAlongX() { coord + coordBase } else { self.extentSum() - coord + coordBase }
+    }
+
+    fn isAlongX(&self) -> bool {
+        self.dim == "x" || (self.dim == "single" && self.isHorizontal())
     }
 
     fn extentSum(&self) -> f64 {

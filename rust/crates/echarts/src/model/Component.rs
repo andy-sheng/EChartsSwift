@@ -40,6 +40,12 @@ pub struct ComponentClass {
 /// `(dataIndex, data, selectors)`
 pub type BrushSelector = fn(usize, &SeriesData, &crate::component::brush::selector::BrushCommonSelectorsForSeries) -> bool;
 
+/// See `ComponentHooks::getAxisTooltipData`
+pub struct AxisTooltipData {
+    pub dataIndices: Vec<usize>,
+    pub nestestValue: Value,
+}
+
 /// The methods that components override. The default implementations are the ones of upstream's `ComponentModel`,
 /// or those of `SeriesModel` if the component is a series.
 #[allow(unused_variables)]
@@ -172,6 +178,15 @@ pub trait ComponentHooks {
             dataIndex,
             multipleSeries,
         )))
+    }
+
+    /// The data items that the tooltip of an axis shows. `None` if the series does not have this method.
+    ///
+    /// upstream: `SeriesModel['getAxisTooltipData']`, which only themeRiver has
+    fn getAxisTooltipData(
+        &self, this: &ComponentModel, dim: &[Str], value: f64, baseAxis: &crate::coord::Axis,
+    ) -> Option<AxisTooltipData> {
+        None
     }
 
     /// Where the tooltip of a data item is shown. `None` if the series does not have this method.
@@ -397,6 +412,10 @@ impl ComponentModel {
         dataType: Option<&str>,
     ) -> super::mixin::TooltipFormatResult {
         self.hooks.formatTooltip(self, dataIndex, multipleSeries, dataType)
+    }
+
+    pub fn getAxisTooltipData(&self, dim: &[Str], value: f64, baseAxis: &crate::coord::Axis) -> Option<AxisTooltipData> {
+        self.hooks.getAxisTooltipData(self, dim, value, baseAxis)
     }
 
     pub fn getTooltipPosition(&self, dataIndex: usize) -> Option<Vec<f64>> {
