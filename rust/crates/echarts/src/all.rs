@@ -21,7 +21,7 @@ pub fn installAll() {
         chart::gauge::install,
         chart::funnel::install,
         chart::parallel::install,
-        // TODO: sankey
+        chart::sankey::install,
         chart::boxplot::install,
         chart::candlestick::install,
         chart::effectScatter::install,

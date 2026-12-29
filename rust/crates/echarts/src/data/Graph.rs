@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::{Rc, Weak};
 
-use jsvalue::{num_to_string, Object, Str, Value};
+use jsvalue::{num_to_string, obj, Object, Str, Value};
 
 use super::SeriesData;
 use crate::model::Model;
@@ -22,6 +22,13 @@ fn generateNodeKey(id: &str) -> Str {
 pub struct GraphDataIndices {
     pub node: Vec<usize>,
     pub edge: Vec<usize>,
+}
+
+impl From<GraphDataIndices> for Value {
+    fn from(indices: GraphDataIndices) -> Value {
+        let list = |indices: Vec<usize>| indices.into_iter().map(|idx| Value::from(idx as f64)).collect::<Vec<_>>();
+        obj! { edge: list(indices.edge), node: list(indices.node) }.into()
+    }
 }
 
 pub struct Graph {
@@ -65,8 +72,6 @@ impl Graph {
     }
 
     /// upstream: `graph.data = data` and `graph.edgeData = data` of `linkSeriesData`
-    // TODO: remove the allow when chart/helper/createGraphFromNodeEdge links the graph through this
-    #[allow(dead_code)]
     pub(crate) fn setData(&self, attr: &str, data: &Rc<SeriesData>) {
         match attr {
             "edgeData" => self.edgeData.replace(Rc::downgrade(data)),

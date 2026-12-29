@@ -11,6 +11,7 @@ pub mod lines;
 pub mod parallel;
 pub mod pie;
 pub mod radar;
+pub mod sankey;
 pub mod scatter;
 pub mod tree;
 pub mod sunburst;

@@ -1,5 +1,6 @@
 pub mod axisSnippets;
 pub mod createClipPathFromCoordSys;
+pub mod createGraphFromNodeEdge;
 pub mod createSeriesData;
 pub mod createSeriesDataSimply;
 pub mod enableAriaDecalForTree;
