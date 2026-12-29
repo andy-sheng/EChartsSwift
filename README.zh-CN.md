@@ -57,7 +57,17 @@ https://github.com/andy-sheng/EChartsSwift.git
 .product(name: "ZRenderKit", package: "EChartsSwift")
 ```
 
-版本号与上游 ECharts 一致：EChartsSwift 6.1.0 对应 ECharts 6.1.0 和 ZRender 6.1.0，具体提交见 [upstream.lock](upstream/upstream.lock)。
+版本号的前两位与 ECharts 相同，最后一位由 ECharts 的补丁号和 EChartsSwift 的修订号组成：`ECharts 补丁号 × 100 + 修订号`。
+
+| EChartsSwift | ECharts | 修订号 |
+|---|---|---|
+| 6.1.0 | 6.1.0 | 0 |
+| 6.1.1 | 6.1.0 | 1 |
+| 6.1.100 | 6.1.1 | 0 |
+| 6.1.102 | 6.1.1 | 2 |
+| 6.2.0 | 6.2.0 | 0 |
+
+例如，EChartsSwift 6.1.1 是基于 ECharts 6.1.0 的第 1 个修订版。ECharts 和 ZRender 的具体提交见 [upstream.lock](upstream/upstream.lock)。
 
 | 模块 | 内容 |
 |---|---|

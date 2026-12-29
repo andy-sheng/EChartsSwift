@@ -109,6 +109,20 @@ Incremental and WMO Release builds use separate caches so switching modes does n
 avoidable rebuild. The iOS gallery also uses an isolated `build/swiftpm-ios` scratch directory so
 cross-compilation does not invalidate the macOS galleries' build cache.
 
+## Versions and releases
+
+A release is a Git tag without a `v` prefix. SwiftPM ignores tags that are not three-part versions
+(`6.1.0.1`) and does not offer `6.1.0-1` or `6.1.0+1` as an update to `6.1.0`, so our own revision is
+encoded in the last number:
+
+    <ECharts major>.<ECharts minor>.<ECharts patch * 100 + our revision>
+
+- Our own fixes and features on the same ECharts version: add 1 (`6.1.0` -> `6.1.1`).
+- After porting a new ECharts version: start at revision 0 (ECharts 6.1.1 -> `6.1.100`, 6.2.0 -> `6.2.0`).
+- Put the ECharts version in the tag message, and update the version badge in both READMEs. The
+  `from:` version there needs a change only when the ECharts version changes.
+- `version` in `Sources/ZRenderKit/ZRender.swift` is the upstream ZRender version, not ours.
+
 ## Recommended change workflow
 
 1. Locate the Swift symbol and its exact TypeScript source named by the file header.

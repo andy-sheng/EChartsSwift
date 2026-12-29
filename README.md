@@ -57,7 +57,17 @@ To declare the dependency in `Package.swift`:
 .product(name: "ZRenderKit", package: "EChartsSwift")
 ```
 
-Version numbers follow ECharts: EChartsSwift 6.1.0 corresponds to ECharts 6.1.0 and ZRender 6.1.0. The exact commits are in [upstream.lock](upstream/upstream.lock).
+The major and minor version match ECharts. The last number combines the ECharts patch version and the EChartsSwift revision: `ECharts patch × 100 + revision`.
+
+| EChartsSwift | ECharts | Revision |
+|---|---|---|
+| 6.1.0 | 6.1.0 | 0 |
+| 6.1.1 | 6.1.0 | 1 |
+| 6.1.100 | 6.1.1 | 0 |
+| 6.1.102 | 6.1.1 | 2 |
+| 6.2.0 | 6.2.0 | 0 |
+
+For example, EChartsSwift 6.1.1 is the first revision based on ECharts 6.1.0. The exact ECharts and ZRender commits are in [upstream.lock](upstream/upstream.lock).
 
 | Module | Contents |
 |---|---|
