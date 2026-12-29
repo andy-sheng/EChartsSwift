@@ -7,12 +7,12 @@ use jsvalue::{obj, parse_float as parseFloat, str_to_number, Object, Str, Value}
 
 use super::color as colorTool;
 use super::path::{createFromString, numbers};
-use crate::core::jsMath::min as mathMin;
+use crate::core::jsMath::{max as mathMax, min as mathMin};
 use crate::core::matrix::{self, MatrixArray};
 use crate::core::vector::VectorArray;
 use crate::core::BoundingRect;
 use crate::graphic::shape::{CircleShape, EllipseShape, LineShape, Points, PolygonShape, PolylineShape, RectShape};
-use crate::graphic::{Group, Path, TSpan, ZRImage};
+use crate::graphic::{Group, Path, SceneImage, TSpan, ZRImage};
 use crate::{El, Element};
 
 // Also export parseXML to avoid breaking change.
@@ -64,9 +64,9 @@ pub struct SVGParserResultNamedItem {
 pub type SVGNodeTagLower = &'static str;
 
 /// The keys of `nodeParsers` and `paintServerParsers`, and the tags that have a meaning without a parser
-const TAGS: [SVGNodeTagLower; 15] = [
+const TAGS: [SVGNodeTagLower; 16] = [
     "g", "rect", "circle", "line", "ellipse", "polygon", "polyline", "image", "text", "tspan", "path", "defs", "switch",
-    "lineargradient", "radialgradient",
+    "lineargradient", "radialgradient", "pattern",
 ];
 
 /// upstream: `[Displayable, 'fill' | 'stroke', DefsId][]`
@@ -113,8 +113,10 @@ fn attribute<'a>(xmlNode: &'a XMLElement, name: &str) -> Option<&'a str> {
     xmlNode.getAttribute(name).filter(|value| !value.is_empty())
 }
 
-struct SVGParser {
+struct SVGParser<'a> {
     _defs: HashMap<String, Value>,
+    /// What a `<pattern>` paints depends on the element that uses it, so it is made in `applyDefs`.
+    _patterns: HashMap<&'a str, &'a XMLElement<'a>>,
     // The use of <defs> can be in front of <defs> declared.
     // So save them temporarily in `_defsUsePending`.
     _defsUsePending: DefsUsePending,
@@ -123,8 +125,8 @@ struct SVGParser {
     _textY: f64,
 }
 
-impl SVGParser {
-    fn parse(&mut self, svg: &XMLElement, opt: &SVGParserOption) -> SVGParserResult {
+impl<'a> SVGParser<'a> {
+    fn parse(&mut self, svg: &'a XMLElement<'a>, opt: &SVGParserOption) -> SVGParserResult {
         let mut root = Group::new();
         let mut named = Vec::new();
         // parse view port
@@ -148,8 +150,7 @@ impl SVGParser {
             }
         }
 
-        applyDefs(&self._defs, &self._defsUsePending);
-        self._defsUsePending.clear();
+        self.applyDefs(&mut PatternUse::default());
 
         let mut viewBoxTransform = None;
 
@@ -191,7 +192,7 @@ impl SVGParser {
     }
 
     fn _parseNode(
-        &mut self, xmlNode: &XMLElement, (parentGroup, parentStyle): (&El, &ElementStyle),
+        &mut self, xmlNode: &'a XMLElement<'a>, (parentGroup, parentStyle): (&El, &ElementStyle),
         named: &mut Vec<Rc<SVGParserResultNamedItem>>, namedFrom: Option<&Rc<SVGParserResultNamedItem>>,
         mut isInDefs: bool, mut isInText: bool,
     ) {
@@ -257,6 +258,9 @@ impl SVGParser {
                 if let Some(id) = attribute(xmlNode, "id") {
                     self._defs.insert(id.to_string(), def);
                 }
+            }
+            if let ("pattern", Some(id)) = (nodeName, attribute(xmlNode, "id")) {
+                self._patterns.insert(id, xmlNode);
             }
         }
 
@@ -462,7 +466,135 @@ impl SVGParser {
             elementStyle.__selfStyle = Some(selfStyle);
         }
     }
+
+    fn applyDefs(&mut self, patternUse: &mut PatternUse) {
+        for (el, method, id) in std::mem::take(&mut self._defsUsePending) {
+            let def = self._defs.get(&id).cloned().or_else(|| self._parsePattern(&id, &el, patternUse));
+            el.style.borrow_mut().set(method, def.unwrap_or_default());
+        }
+    }
+
+    /// The pattern `id` as it paints `el`. None if there is no such pattern, or if it paints nothing.
+    ///
+    /// Not in upstream, where `patternParser` is a TODO: a shape with such a fill is not painted. Maps that hatch their
+    /// areas lose them. Here the host draws one tile, like that of a decal, and repeats it.
+    ///
+    // TODO: a skew in `patternTransform`, lengths in percent with `userSpaceOnUse`, `preserveAspectRatio`, `overflow`, and
+    // an `<image>` in a pattern that the host does not have yet when it draws the tile.
+    fn _parsePattern(&mut self, id: &str, el: &El, patternUse: &mut PatternUse) -> Option<Value> {
+        // A pattern can not be a part of itself. The limit is for patterns in patterns in …, whose number can explode.
+        if el.isGroup() || patternUse.ids.len() >= MAX_PATTERN_DEPTH || patternUse.ids.iter().any(|used| used == id) {
+            return None;
+        }
+
+        // What a pattern does not have comes from the pattern that it refers to.
+        let mut chain: Vec<&'a XMLElement<'a>> = vec![*self._patterns.get(id)?];
+        while let Some(xmlNode) = attribute(chain[chain.len() - 1], "href")
+            .or(attribute(chain[chain.len() - 1], "xlink:href"))
+            .and_then(|href| self._patterns.get(href.trim().strip_prefix('#')?))
+            .filter(|xmlNode| !chain.iter().any(|known| std::ptr::eq(*known, **xmlNode)))
+        {
+            chain.push(xmlNode);
+        }
+        let get = |name: &str| chain.iter().find_map(|xmlNode| attribute(xmlNode, name));
+        let hasElement = |xmlNode: &&&XMLElement| xmlNode.childNodes.iter().any(|node| matches!(node, XMLNode::Element(_)));
+        let contents = *chain.iter().find(hasElement)?;
+
+        // The box of the shape without its line
+        let box_ = match el.asPath() {
+            Some(_) => el.getUpdatedPathProxy().getBoundingRect(),
+            None => el.getBoundingRect(),
+        };
+        let isInBox = get("patternUnits") != Some("userSpaceOnUse");
+        let length = |name: &str, origin: f64, size: f64| {
+            let text = get(name).unwrap_or("0");
+            let value = parseFloat(text) / if text.trim_end().ends_with('%') { 100.0 } else { 1.0 };
+            if isInBox { origin + value * size } else { value }
+        };
+        let (x, y) = (length("x", box_.x, box_.width), length("y", box_.y, box_.height));
+        let (width, height) = (length("width", 0.0, box_.width), length("height", 0.0, box_.height));
+        let isLength = |length: f64| length > 0.0 && length.is_finite();
+        if !(isLength(width) && isLength(height) && x.is_finite() && y.is_finite()) {
+            return None;
+        }
+
+        // From the contents to the tile, whose corner is their origin
+        let transform = match get("viewBox").map(splitNumberSequence).as_deref() {
+            Some(&[x, y, viewWidth, viewHeight, ..]) => {
+                if !(isLength(viewWidth) && isLength(viewHeight)) {
+                    return None;
+                }
+                let viewBoxRect = BoundingRect { x, y, width: viewWidth, height: viewHeight };
+                let tile = BoundingRect { x: 0.0, y: 0.0, width, height };
+                let ViewBoxTransform { x, y, scale } = makeViewBoxTransform(&viewBoxRect, &tile);
+                [scale, 0.0, 0.0, scale, x, y]
+            }
+            _ if get("patternContentUnits") == Some("objectBoundingBox") => [box_.width, 0.0, 0.0, box_.height, 0.0, 0.0],
+            _ => matrix::create(),
+        };
+
+        let key = (id.to_string(), [width, height, transform[0], transform[3]].map(f64::to_bits));
+        let scene = match patternUse.scenes.get(&key) {
+            Some(scene) => scene.clone(),
+            None => {
+                let content = Group::new();
+                let mut style = ElementStyle::default();
+                self.parseAttributes(Some(contents), &content, &mut style, false, false);
+                content.tfMut().setLocalTransform(&transform);
+                for child in &contents.childNodes {
+                    if let XMLNode::Element(child) = child {
+                        self._parseNode(child, (&content, &style), &mut Vec::new(), None, false, false);
+                    }
+                }
+                patternUse.ids.push(id.to_string());
+                self.applyDefs(patternUse);
+                patternUse.ids.pop();
+
+                let scene = Group::new();
+                scene.add(&content);
+                // A map is usually painted larger than it is written, and can be zoomed. So a small tile gets more pixels.
+                let size = mathMax(width, height);
+                let dpr = mathMin(mathMax(2.0, mathMin(8.0, 256.0 / size)), 2048.0 / size);
+                let scene = Rc::new(SceneImage { scene, width, height, dpr });
+                patternUse.scenes.insert(key, scene.clone());
+                scene
+            }
+        };
+
+        // The image has whole pixels.
+        let pixels = |length: f64| mathMax(1.0, (length * scene.dpr).round());
+        let patternTransform = get("patternTransform").and_then(parseTransform).unwrap_or_else(matrix::create);
+        let [a, b, c, d, x, y] = matrix::mul(&patternTransform, &[1.0, 0.0, 0.0, 1.0, x, y]);
+        let scaleX = a.hypot(b);
+        let scaleY = (a * d - b * c) / scaleX;
+        // (NaN if `scaleX` is 0)
+        if !(scaleY != 0.0 && scaleY.is_finite() && scaleX.is_finite()) {
+            return None;
+        }
+        let (pixelsX, pixelsY) = (pixels(width), pixels(height));
+        Some(
+            obj! {
+                image: Value::Native(scene),
+                repeat: "repeat",
+                x: x,
+                y: y,
+                rotation: b.atan2(a),
+                scaleX: scaleX * width / pixelsX,
+                scaleY: scaleY * height / pixelsY
+            }
+            .into(),
+        )
+    }
 }
+
+/// The patterns that are being made, from the outer one to the inner one, and the tiles that exist
+#[derive(Default)]
+struct PatternUse {
+    ids: Vec<String>,
+    scenes: HashMap<(String, [u64; 4]), Rc<SceneImage>>,
+}
+
+const MAX_PATTERN_DEPTH: usize = 3;
 
 /// upstream: `paintServerParsers[nodeName]`
 fn paintServerParser(nodeName: SVGNodeTagLower, xmlNode: &XMLElement) -> Option<Value> {
@@ -487,9 +619,7 @@ fn paintServerParser(nodeName: SVGNodeTagLower, xmlNode: &XMLElement) -> Option<
             y: number("cy", "0"),
             r: number("r", "0")
         },
-        // TODO
-        // 'pattern': function (xmlNode: SVGElement) {
-        // }
+        // 'pattern': see `_parsePattern`
         _ => return None,
     };
 
@@ -598,12 +728,6 @@ fn getFillStrokeStyle(el: &El, method: &'static str, str: &str, defsUsePending: 
     Value::str(str)
 }
 
-fn applyDefs(defs: &HashMap<String, Value>, defsUsePending: &DefsUsePending) {
-    for (el, method, id) in defsUsePending {
-        el.style.borrow_mut().set(*method, defs.get(id).cloned().unwrap_or_default());
-    }
-}
-
 // value can be like:
 // '2e-4', 'l.5.9' (ignore 0), 'M-10-10', 'l-2.43e-1,34.9983',
 // 'l-.5E1,54', '121-23-44-11' (no delimiter)
@@ -635,7 +759,12 @@ fn transformOps(transform: &str) -> Vec<(&'static str, &str)> {
 }
 
 fn parseTransformAttribute(xmlNode: &XMLElement, node: &Element) {
-    let Some(transform) = attribute(xmlNode, "transform") else { return };
+    if let Some(mt) = attribute(xmlNode, "transform").and_then(parseTransform) {
+        node.tfMut().setLocalTransform(&mt);
+    }
+}
+
+fn parseTransform(transform: &str) -> Option<MatrixArray> {
     let mut mt: Option<MatrixArray> = None;
 
     for (type_, value) in transformOps(transform).into_iter().rev() {
@@ -653,9 +782,7 @@ fn parseTransformAttribute(xmlNode: &XMLElement, node: &Element) {
             _ => [0, 1, 2, 3, 4, 5].map(|index| value(index, f64::NAN)),
         });
     }
-    if let Some(mt) = mt {
-        node.tfMut().setLocalTransform(&mt);
-    }
+    mt
 }
 
 /// The name and the value of each style.
@@ -729,7 +856,12 @@ pub fn makeViewBoxTransform(viewBoxRect: &BoundingRect, boundingRect: &BoundingR
 pub fn parseSVG(xml: &str, opt: &SVGParserOption) -> Option<SVGParserResult> {
     let svg = parseXML(xml)?;
     // (Upstream adds to `undefined` if a `tspan` is not in a `text`, which is NaN.)
-    let mut parser =
-        SVGParser { _defs: HashMap::new(), _defsUsePending: Vec::new(), _textX: f64::NAN, _textY: f64::NAN };
+    let mut parser = SVGParser {
+        _defs: HashMap::new(),
+        _patterns: HashMap::new(),
+        _defsUsePending: Vec::new(),
+        _textX: f64::NAN,
+        _textY: f64::NAN,
+    };
     Some(parser.parse(&svg, opt))
 }

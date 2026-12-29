@@ -20,3 +20,8 @@ the CSS that tooltips use: texts, blocks, floats, inline blocks, lists, tables, 
 - The place changes with every move of the pointer, and not at most every 50 ms.
 - An image of the chart has no tooltip, as in a browser, although it is painted in the chart (`core/echarts.rs`).
 - An explicit `renderMode: 'richText'` is exactly upstream's.
+
+## Maps
+
+- The fill of an SVG map can be a `<pattern>` (`zrender/src/tool/parseSVG.rs`), which upstream leaves out. A skew in its
+  `patternTransform`, `preserveAspectRatio` and `overflow` are not supported. `zrender/tests/svg.rs` tests it.
