@@ -1,0 +1,48 @@
+{
+ "z": 2,
+ "coordinateSystemUsage": "box",
+ "left": "5%",
+ "top": "5%",
+ "right": "20%",
+ "bottom": "5%",
+ "orient": "horizontal",
+ "nodeWidth": 20,
+ "nodeGap": 8,
+ "draggable": true,
+ "layoutIterations": 32,
+ "roam": false,
+ "roamTrigger": "global",
+ "center": null,
+ "zoom": 1,
+ "label": {
+  "show": true,
+  "position": "right",
+  "fontSize": 12
+ },
+ "edgeLabel": {
+  "show": false,
+  "fontSize": 12
+ },
+ "levels": [],
+ "nodeAlign": "justify",
+ "lineStyle": {
+  "color": "#86878c",
+  "opacity": 0.2,
+  "curveness": 0.5
+ },
+ "emphasis": {
+  "label": {
+   "show": true
+  },
+  "lineStyle": {
+   "opacity": 0.5
+  }
+ },
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ },
+ "animationEasing": "linear",
+ "animationDuration": 1000
+}

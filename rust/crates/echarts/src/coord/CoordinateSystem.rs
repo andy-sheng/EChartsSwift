@@ -1,0 +1,170 @@
+// Ported from echarts/src/coord/CoordinateSystem.ts — keep in sync with upstream
+
+use std::any::Any;
+use std::rc::Rc;
+
+use jsvalue::{Str, Value};
+use zrender::core::BoundingRect;
+
+use super::Axis;
+use crate::core::Api;
+use crate::model::{ComponentModel, GlobalModel};
+use crate::util::model::ParsedModelFinder;
+
+/// upstream: `CoordinateSystemDataLayout`
+#[derive(Debug, Clone, Copy)]
+pub struct CoordinateSystemDataLayout {
+    pub rect: BoundingRect,
+    pub contentRect: Option<BoundingRect>,
+}
+
+/// The instance get from `CoordinateSystemManger` is `CoordinateSystemMaster`.
+/// Consider a typical case: `grid` is a `CoordinateSystemMaster`, and it contains
+/// one or multiple `cartesian2d`s, which are `CoordinateSystem`s.
+#[allow(unused_variables)]
+pub trait CoordinateSystemMaster: Any {
+    // FIXME current dimensions must be string[].
+    // check and unify the definition.
+    // Should be the same as its coordinateSystemCreator.
+    fn dimensions(&self) -> Vec<Str>;
+
+    fn model(&self) -> Option<Rc<ComponentModel>> {
+        None
+    }
+
+    fn update(&self, ecModel: &Rc<GlobalModel>, api: &Api) {}
+
+    // This methods is also responsible for determining whether this
+    // coordinate system is applicable to the given `finder`.
+    // Each coordinate system will be tried, until one returns non-
+    // null/undefined value.
+    // Aslo support
+    //  const resultNumber = convertToPixel({someAxis: 0}, number);
+    fn convertToPixel(&self, ecModel: &GlobalModel, finder: &ParsedModelFinder, value: &Value) -> Option<Value> {
+        None
+    }
+
+    // This methods is also responsible for determining whether this
+    // coordinate system is applicable to the given `finder`.
+    // Each coordinate system will be tried, until one returns non-
+    // null/undefined value.
+    fn convertFromPixel(&self, ecModel: &GlobalModel, finder: &ParsedModelFinder, pixelValue: &Value) -> Option<Value> {
+        None
+    }
+
+    // @param point Point in global pixel coordinate system.
+    // The signature of this method should be the same as `CoordinateSystemExecutive`
+    fn containPoint(&self, point: [f64; 2]) -> bool;
+
+    // Must be implemented when `axisPointerEnabled` is `true`.
+    fn getAxes(&self) -> Vec<Rc<Axis>> {
+        Vec::new()
+    }
+
+    fn axisPointerEnabled(&self) -> bool {
+        false
+    }
+
+    /// @return baseAxes, otherAxes
+    fn getTooltipAxes(&self, dim: &str) -> [Vec<Rc<Axis>>; 2] {
+        <_>::default()
+    }
+
+    /// Get layout rect or coordinate system
+    fn getRect(&self) -> Option<BoundingRect> {
+        None
+    }
+}
+
+/// For example: cartesian is CoordinateSystem.
+/// series.coordinateSystem is CoordinateSystem.
+///
+/// TODO: `prepareCustoms`, and the methods of a `GeoLikeCoordSys`
+#[allow(unused_variables)]
+pub trait CoordinateSystem: Any {
+    fn type_(&self) -> &'static str;
+
+    /// Master of coordinate system. For example:
+    /// Grid is master of cartesian.
+    fn master(&self) -> Option<Rc<dyn CoordinateSystemMaster>> {
+        None
+    }
+
+    // Should be the same as its coordinateSystemCreator.
+    fn dimensions(&self) -> Vec<Str>;
+
+    fn model(&self) -> Option<Rc<ComponentModel>> {
+        None
+    }
+
+    /// @return Point in global pixel coordinate system.
+    ///  An invalid returned point should be represented by `[NaN, NaN]`.
+    fn dataToPoint(&self, data: &[Value], clamp: bool) -> [f64; 2];
+
+    /// @param data See the meaning in `dataToPoint`.
+    /// @return Layout in global pixel coordinate system.
+    ///  An invalid returned rect should be represented by `{x: NaN, y: NaN, width: NaN, height: NaN}`.
+    ///  `None` if this coordinate system does not have this method.
+    fn dataToLayout(&self, data: &Value) -> Option<CoordinateSystemDataLayout> {
+        None
+    }
+
+    /// Some coord sys (like Parallel) might do not have `pointToData`,
+    /// or the meaning of this kind of features is not clear yet.
+    /// @param point point Point in global pixel coordinate system.
+    /// @return data
+    ///  An invalid returned data should be represented by `[NaN, NaN]` or `NaN`,
+    ///  rather than `null/undefined`, which represents not-applicable in `convertFromPixel`.
+    ///  Return `OrdinalNumber` in ordianal (category axis) case.
+    ///  Return timestamp in time axis.
+    fn pointToData(&self, point: [f64; 2], clamp: bool) -> Vec<f64> {
+        Vec::new()
+    }
+
+    // @param point Point in global pixel coordinate system.
+    fn containPoint(&self, point: [f64; 2]) -> bool;
+
+    fn getAxes(&self) -> Vec<Rc<Axis>> {
+        Vec::new()
+    }
+
+    fn getAxis(&self, dim: &str) -> Option<Rc<Axis>> {
+        None
+    }
+
+    /// FIXME: Remove this method? See details in `Cartesian2D['getBaseAxis']`
+    fn getBaseAxis(&self) -> Option<Rc<Axis>> {
+        None
+    }
+
+    fn getOtherAxis(&self, baseAxis: &Axis) -> Option<Rc<Axis>> {
+        None
+    }
+
+    fn clampData(&self, data: &[Value]) -> Vec<f64> {
+        data.iter().map(Value::to_number).collect()
+    }
+
+    /// Clip area will be returned by getArea of CoordinateSystem.
+    /// It is used to clip the graphic elements with the contain methods.
+    ///
+    /// TODO: The area of a polar is a sector.
+    fn getArea(&self, tolerance: f64) -> Option<BoundingRect> {
+        None
+    }
+
+    fn shouldClip(&self) -> bool {
+        true
+    }
+
+    // Currently only Cartesian2D implements it.
+    // But if other coordinate systems implement it, should follow this signature.
+    fn getAxesByScale(&self, scaleType: &str) -> Vec<Rc<Axis>> {
+        Vec::new()
+    }
+}
+
+/// The coordinate system as its own type
+pub fn downcast<T: CoordinateSystem>(coordSys: Rc<dyn CoordinateSystem>) -> Option<Rc<T>> {
+    (coordSys as Rc<dyn Any>).downcast().ok()
+}

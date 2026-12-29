@@ -1,0 +1,26 @@
+{
+ "z": 2,
+ "coordinateSystem": "cartesian2d",
+ "legendHoverLink": true,
+ "layout": null,
+ "clip": true,
+ "boxWidth": [
+  7,
+  50
+ ],
+ "itemStyle": {
+  "color": "#fff",
+  "borderWidth": 1
+ },
+ "emphasis": {
+  "scale": true,
+  "itemStyle": {
+   "borderWidth": 2,
+   "shadowBlur": 5,
+   "shadowOffsetX": 1,
+   "shadowOffsetY": 1,
+   "shadowColor": "rgba(0,0,0,0.2)"
+  }
+ },
+ "animationDuration": 800
+}

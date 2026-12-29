@@ -1,0 +1,30 @@
+{
+ "z": 2,
+ "coordinateSystem": "cartesian2d",
+ "legendHoverLink": true,
+ "layout": null,
+ "clip": true,
+ "itemStyle": {
+  "color": "#eb5454",
+  "color0": "#47b262",
+  "borderColor": "#eb5454",
+  "borderColor0": "#47b262",
+  "borderColorDoji": null,
+  "borderWidth": 1
+ },
+ "emphasis": {
+  "itemStyle": {
+   "borderWidth": 2
+  }
+ },
+ "barMaxWidth": null,
+ "barMinWidth": null,
+ "barWidth": null,
+ "large": true,
+ "largeThreshold": 600,
+ "progressive": 3000,
+ "progressiveThreshold": 10000,
+ "progressiveChunkMode": "mod",
+ "animationEasing": "linear",
+ "animationDuration": 300
+}

@@ -1,0 +1,14 @@
+{
+ "coordinateSystem": "cartesian2d",
+ "z": 2,
+ "geoIndex": 0,
+ "blurSize": 30,
+ "pointSize": 20,
+ "maxOpacity": 1,
+ "minOpacity": 0,
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ }
+}

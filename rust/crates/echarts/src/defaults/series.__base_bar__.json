@@ -1,0 +1,12 @@
+{
+ "z": 2,
+ "coordinateSystem": "cartesian2d",
+ "legendHoverLink": true,
+ "barMinHeight": 0,
+ "barMinAngle": 0,
+ "large": false,
+ "largeThreshold": 400,
+ "progressive": 3000,
+ "progressiveChunkMode": "mod",
+ "defaultBarGap": "10%"
+}

@@ -1,0 +1,353 @@
+//! Runs charts and compares every frame with the real ECharts. `Oracle/dump-charts.js` writes the cases.
+//!
+//! `CASES=/tmp/x.jsonl` takes another file, `ONLY=name` the cases whose name contains it, `SHOW=10` prints more.
+
+mod common;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
+use echarts::util::innerStore::getECData;
+use jsvalue::{num_to_string, parse, Object, Str, Value};
+use zrender::core::platform;
+use zrender::graphic::{Path, TSpan, ZRImage};
+use zrender::handler::ZRRawEvent;
+use zrender::storage::Storage;
+use zrender::{El, PainterBase};
+
+#[derive(Default)]
+struct Painted {
+    size: Cell<[f64; 2]>,
+    list: RefCell<Vec<(El, bool)>>,
+    background: RefCell<Value>,
+}
+
+struct RecordingPainter(Rc<Painted>);
+
+impl PainterBase for RecordingPainter {
+    fn resize(&self, width: f64, height: f64, _: f64) {
+        self.0.size.set([width, height]);
+    }
+    fn refresh(&self, storage: &Storage, _: bool, _: bool) {
+        let [width, height] = self.0.size.get();
+        let painted = |el: &El| {
+            let result = (el.clone(), el.shouldBePainted(width, height, true, true));
+            el.__dirty.set(0);
+            result
+        };
+        let list = storage.getDisplayList(true, false).iter().map(painted).collect();
+        self.0.list.replace(list);
+    }
+    fn clear(&self) {}
+    fn getWidth(&self) -> f64 {
+        self.0.size.get()[0]
+    }
+    fn getHeight(&self) -> f64 {
+        self.0.size.get()[1]
+    }
+    fn setBackgroundColor(&self, color: &Value) {
+        self.0.background.replace(color.clone());
+    }
+}
+
+/// Whether two values are the same, with a small tolerance for numbers, also for those in a color.
+fn same(actual: &Value, expected: &Value) -> bool {
+    let close = |a: f64, b: f64| (a - b).abs() <= 2e-5 + 1e-7 * b.abs();
+    match (actual, expected) {
+        (Value::Num(a), Value::Num(b)) => close(*a, *b),
+        // The fixture has a string for a number that JSON does not have.
+        (Value::Num(a), Value::Str(b)) => num_to_string(*a) == **b,
+        (Value::Str(a), Value::Str(b)) => {
+            a == b || {
+                let (a, b): (Vec<_>, Vec<_>) = (a.split([',', '(']).collect(), b.split([',', '(']).collect());
+                a.len() == b.len()
+                    && a.iter().zip(&b).all(|(a, b)| {
+                        let number = |s: &str| s.trim_end_matches(')').parse::<f64>();
+                        a == b || matches!((number(a), number(b)), (Ok(a), Ok(b)) if close(a, b))
+                    })
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(&**b).all(|(a, b)| same(a, b)),
+        (Value::Object(a), Value::Object(b)) => {
+            let has = |a: &Object, b: &Object, same: &dyn Fn(&Value, &Value) -> bool| {
+                a.iter().all(|(k, v)| same(v, b.at(k)))
+            };
+            has(a, b, &same) && has(b, a, &|b, a| same(a, b))
+        }
+        _ => actual.is_nullish() && expected.is_nullish() || actual == expected,
+    }
+}
+
+fn numbers(values: impl IntoIterator<Item = f64>) -> Value {
+    values.into_iter().collect::<Vec<f64>>().into()
+}
+
+const ARGUMENT_KEYS: [&str; 17] = [
+    "componentType", "seriesType", "seriesIndex", "seriesName", "name", "dataIndex", "data", "value", "color",
+    "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total",
+];
+
+/// What the fixture has of an argument of a callback
+fn argument(value: &Value, depth: usize) -> Value {
+    match value {
+        Value::Array(_) | Value::Object(_) if depth > 3 => Value::Null,
+        Value::Array(items) => items.iter().map(|item| argument(item, depth + 1)).collect::<Vec<_>>().into(),
+        Value::Object(object) => {
+            let member = |key: &&'static str| Some((Str::from(*key), argument(object.get(key)?, depth + 1)));
+            Value::from(Object::from_iter(ARGUMENT_KEYS.iter().filter_map(member)))
+        }
+        Value::Func(_) | Value::Native(_) | Value::Undefined => Value::Null,
+        value => value.clone(),
+    }
+}
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+/// The option of the fixture, with callbacks that return what they returned there
+fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
+    match value {
+        Value::Array(items) => items.iter().map(|item| option(item, calls, errors)).collect::<Vec<_>>().into(),
+        Value::Object(object) => {
+            let number = |value: &Value| value.as_f64().unwrap_or_else(|| value.as_str().unwrap().parse().unwrap());
+            if let Some(date) = object.get("$date") {
+                return date.clone();
+            }
+            if let Some(special) = object.get("$number") {
+                return number(special).into();
+            }
+            if let Some(typed) = object.get("$typed") {
+                let values: Vec<f64> = typed.as_array().unwrap().iter().map(number).collect();
+                return Value::Native(Rc::new(values));
+            }
+            if let Some(id) = object.get("$callback") {
+                let table = calls.at(id.as_f64().unwrap() as usize).clone();
+                let errors = errors.clone();
+                return Value::func(move |args| {
+                    let trimmed = |args: &[Value]| -> Vec<Value> {
+                        let end = args.iter().rposition(|arg| !arg.is_nullish()).map_or(0, |last| last + 1);
+                        args[..end].to_vec()
+                    };
+                    let args = trimmed(args.iter().map(|arg| argument(arg, 1)).collect::<Vec<_>>().as_slice());
+                    let calls = table.as_array().unwrap_or(&[]);
+                    let known = calls.iter().find(|call| {
+                        same(&args.clone().into(), &trimmed(call.at(0).as_array().unwrap_or(&[])).into())
+                    });
+                    match known {
+                        Some(call) => call.at(1).clone(),
+                        None => {
+                            let first = calls.first().map_or("".into(), |call| call.at(0).to_json());
+                            let args = Value::from(args).to_json();
+                            errors.borrow_mut().push(format!("callback called with {args}, but upstream e.g. {first}"));
+                            Value::Undefined
+                        }
+                    }
+                });
+            }
+            Value::from(Object::from_iter(object.iter().map(|(k, v)| (k.clone(), option(v, calls, errors)))))
+        }
+        value => value.clone(),
+    }
+}
+
+const STYLE_KEYS: [&str; 27] = [
+    "fill", "stroke", "lineWidth", "opacity", "fillOpacity", "strokeOpacity", "shadowBlur", "shadowColor", "shadowOffsetX",
+    "shadowOffsetY", "lineDash", "lineDashOffset", "lineCap", "lineJoin", "miterLimit", "strokeFirst", "strokeNoScale",
+    "text", "x", "y", "font", "textAlign", "textBaseline", "image", "width", "height", "blend",
+];
+
+fn describe(el: &El) -> String {
+    let text = el.styleValue("text");
+    let text = if text.is_nullish() { String::new() } else { format!(" {}", text.to_json()) };
+    format!("{}{text}", el.type_)
+}
+
+fn compare((el, visible): &(El, bool), expected: &Value) -> Result<(), String> {
+    let check = |what: &str, actual: Value, expected: &Value| {
+        if same(&actual, expected) {
+            return Ok(());
+        }
+        let short = |value: &Value| {
+            let text = format!("{value:?}");
+            if text.len() > 600 { format!("{}…", text.chars().take(600).collect::<String>()) } else { text }
+        };
+        Err(format!("{what}: {}\n    instead of {}", short(&actual), short(expected)))
+    };
+    let isPath = el.asPath().is_some();
+    check("type", if isPath { "path".into() } else { el.type_.clone().into() }, expected.get("type"))?;
+    let default = match &*el.type_ {
+        "tspan" => TSpan::new(Object::new()),
+        "image" => ZRImage::new(Object::new()),
+        // Not the style that a line gets when it is created
+        _ => Path::new(zrender::graphic::shape::RectShape::default()),
+    };
+    // First what tells most about the element
+    let style = expected.get("style").as_object().unwrap();
+    check("text", el.styleValue("text"), style.at("text"))?;
+    check("painted", (*visible as u32 as f64).into(), expected.get("painted"))?;
+    check("z", numbers([el.zlevel.get(), el.z.get(), el.z2.get()]), expected.get("z"))?;
+    check("transform", el.transform().map(numbers).into(), expected.get("transform"))?;
+    if isPath {
+        let path = el.getUpdatedPathProxy();
+        check("path", numbers(path.data[..path.len()].iter().copied()), expected.get("path"))?;
+    }
+    for key in STYLE_KEYS {
+        let expected = style.get(key).cloned().unwrap_or_else(|| default.styleValue(key));
+        // `null` after `updateBlend`, which is drawn like the default
+        let expected = if key == "blend" { expected.or(default.styleValue(key)) } else { expected };
+        let own = el.styleValue(key);
+        check(key, if key == "image" && !own.is_nullish() { "image".into() } else { own }, &expected)?;
+    }
+    let own = |yes: bool| if yes { Value::Num(1.0) } else { Value::Null };
+    check("silent", own(el.silent.get()), expected.get("silent"))?;
+    let list = |values: Vec<Value>| if values.is_empty() { Value::Null } else { values.into() };
+    let states = el.currentStates.borrow().iter().cloned().map(Value::from).collect::<Vec<_>>();
+    check("states", list(states), expected.get("states"))?;
+    let clip = |clip: &El| {
+        let rect = clip.getBoundingRect();
+        numbers([rect.x, rect.y, rect.width, rect.height])
+    };
+    check("clips", list(el.__clipPaths.borrow().iter().map(clip).collect()), expected.get("clips"))?;
+    let ecData = getECData(el);
+    let ecData = ecData.borrow();
+    let data = ecData.dataIndex.map(|dataIndex| vec![Value::from(ecData.seriesIndex), dataIndex.into()]);
+    check("data", data.map(Value::from).into(), expected.get("data"))
+}
+
+fn run(case: &Value) -> Result<(), String> {
+    let now = Rc::new(Cell::new(1_000_000.0));
+    let clock = now.clone();
+    platform::setPlatformAPI(|p| p.getTime = Rc::new(move || clock.get()));
+
+    let size = [case.get("width").to_number(), case.get("height").to_number()];
+    let painted = Rc::new(Painted { size: Cell::new(size), ..Default::default() });
+    let chart = init(Box::new(RecordingPainter(painted.clone())), case.get("theme"), EChartsInitOpts::default());
+    let zr = chart.getZr().clone();
+
+    let events: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let errors = Log::default();
+    for event in [
+        "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
+        "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
+    ] {
+        let events = events.clone();
+        chart.on(event, Value::Undefined, move |params| {
+            let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
+            about.remove("data");
+            events.borrow_mut().push(vec![event.into(), Value::from(about)].into());
+        });
+    }
+
+    let mut frames = case.get("frames").as_array().unwrap().iter();
+    for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
+        match step.at(0).as_str().unwrap() {
+            "setOption" => {
+                let opts = step.at(2);
+                let names = |value: &Value| value.as_array().map_or(vec![value.clone()], <[Value]>::to_vec);
+                let replaceMerge = names(opts.get("replaceMerge")).iter().filter_map(|v| v.as_str().map(Str::new)).collect();
+                let opts = SetOptionOpts {
+                    notMerge: opts.get("notMerge").truthy(),
+                    lazyUpdate: opts.get("lazyUpdate").truthy(),
+                    silent: opts.get("silent").truthy(),
+                    replaceMerge,
+                    transition: opts.get("transition").clone(),
+                };
+                chart.setOption(option(step.at(1), case.get("calls"), &errors), opts);
+            }
+            "resize" => {
+                let (width, height) = (step.at(1).to_number(), step.at(2).to_number());
+                chart.resize(ResizeOpts { width, height, devicePixelRatio: 1.0, ..Default::default() });
+            }
+            "dispatchAction" => chart.dispatchAction(step.at(1).clone(), DispatchActionOpt::default()),
+            "setTheme" => chart.setTheme(step.at(1), None),
+            "mouse" => {
+                let names = ["mousemove", "mousedown", "mouseup", "click", "mouseout"];
+                let name = names.into_iter().find(|name| step.at(1).is(name)).unwrap();
+                let event = ZRRawEvent { zrX: step.at(2).to_number(), zrY: step.at(3).to_number(), ..Default::default() };
+                zr.handler.dispatch(name, &event);
+            }
+            "frame" => {
+                now.set(now.get() + step.at(1).to_number());
+                zr.animation.update(false);
+
+                let expected = frames.next().unwrap();
+                let context = |error: String| format!("after step {index} {}: {error}", step.at(0).to_js_string());
+                if let Some(error) = errors.borrow().first() {
+                    return Err(context(error.clone()));
+                }
+                let background = painted.background.borrow().clone();
+                if !same(&background, expected.get("background")) {
+                    return Err(context(format!("background {background:?}")));
+                }
+                let list = expected.get("list").as_array().unwrap();
+                let painted = painted.list.borrow();
+                for (i, (painted, expected)) in painted.iter().zip(list).enumerate() {
+                    compare(painted, expected)
+                        .map_err(|error| context(format!("element {i} ({}): {error}", describe(&painted.0))))?;
+                }
+                if painted.len() != list.len() {
+                    let more = painted.get(list.len()).map(|(el, _)| describe(el));
+                    let more = more.or_else(|| list.get(painted.len()).map(Value::to_json)).unwrap();
+                    let more = more.chars().take(500).collect::<String>();
+                    return Err(context(format!("{} elements instead of {}: {more}", painted.len(), list.len())));
+                }
+                let log = Value::from(events.take());
+                if !same(&log, expected.get("log")) {
+                    let expected = expected.get("log").to_json();
+                    return Err(context(format!("events {}\n    instead of {expected}", log.to_json())));
+                }
+            }
+            other => panic!("unknown step {other}"),
+        }
+    }
+    chart.dispose();
+    Ok(())
+}
+
+/// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
+/// as soon as it does not any more.
+const PENDING: [(&str, &str); 4] = [
+    ("bar/barActions", "tooltip"),
+    ("legend/legendMouse", "tooltip"),
+    ("legend/legendScrollMouse", "tooltip"),
+    ("title/titleEvents", "tooltip"),
+];
+
+/// The recorded cases: the files of `CASES`, or all fixtures
+fn readCases() -> String {
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    if let Ok(path) = std::env::var("CASES") {
+        return read(path.as_ref());
+    }
+    let folder = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/charts")).unwrap();
+    let mut files: Vec<_> = folder.map(|entry| entry.unwrap().path()).collect();
+    files.sort();
+    files.iter().map(|path| read(path)).collect()
+}
+
+#[test]
+fn charts() {
+    echarts::installAll();
+    let text = readCases();
+    let only = std::env::var("ONLY").unwrap_or_default();
+    let show = std::env::var("SHOW").map_or(5, |show| show.parse().unwrap());
+    let mut count = 0;
+    let mut errors = Vec::new();
+    for line in text.lines() {
+        let case = parse(line).unwrap();
+        let name = case.get("name").to_js_string();
+        if !name.contains(&only) {
+            continue;
+        }
+        count += 1;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&case)));
+        let result = result.unwrap_or_else(|_| Err("panic, see above".into()));
+        match (result, PENDING.iter().find(|pending| name == pending.0)) {
+            (Err(error), None) => errors.push(format!("{name}: {error}")),
+            (Ok(_), Some((_, missing))) => errors.push(format!("{name}: is the same now, no longer PENDING ({missing})")),
+            _ => {}
+        }
+    }
+    let shown = errors[..errors.len().min(show)].join("\n\n");
+    assert!(errors.is_empty(), "{} of {count} cases differ\n\n{shown}", errors.len());
+}

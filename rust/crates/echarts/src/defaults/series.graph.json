@@ -1,0 +1,59 @@
+{
+ "z": 2,
+ "coordinateSystem": "view",
+ "legendHoverLink": true,
+ "layout": null,
+ "circular": {
+  "rotateLabel": false
+ },
+ "force": {
+  "initLayout": null,
+  "repulsion": [
+   0,
+   50
+  ],
+  "gravity": 0.1,
+  "friction": 0.6,
+  "edgeLength": 30,
+  "layoutAnimation": true
+ },
+ "left": "center",
+ "top": "center",
+ "symbol": "circle",
+ "symbolSize": 10,
+ "edgeSymbol": [
+  "none",
+  "none"
+ ],
+ "edgeSymbolSize": 10,
+ "edgeLabel": {
+  "position": "middle",
+  "distance": 5
+ },
+ "draggable": false,
+ "roam": false,
+ "center": null,
+ "zoom": 1,
+ "nodeScaleRatio": 0.6,
+ "label": {
+  "show": false,
+  "formatter": "{b}"
+ },
+ "itemStyle": {},
+ "lineStyle": {
+  "color": "#86878c",
+  "width": 1,
+  "opacity": 0.5
+ },
+ "emphasis": {
+  "scale": true,
+  "label": {
+   "show": true
+  }
+ },
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ }
+}

@@ -7,16 +7,19 @@ Most code under `Sources/EChartsKit` and `Sources/ZRenderKit` intentionally mirr
 upstream TypeScript structure so changes can be compared and synchronized. Structural
 fidelity takes priority over idiomatic Swift refactoring in translated code.
 
-Before changing translated code, read `PORTING.md`. It contains the binding translation
-rules for this repository and takes precedence over this summary.
+The core is being rewritten in Rust for all platforms, see `docs/ARCHITECTURE.md`. New work on the core goes to
+`rust/`; the Swift core stays as a reference until Rust replaces it.
+
+Before changing translated code, read `rust/PORTING.md` (Rust) or `PORTING.md` (Swift). They contain the binding
+translation rules for this repository and take precedence over this summary.
 
 ## Repository map
 
+- `rust/crates`: the Rust core: `jsvalue`, `zrender`, `echarts` and `drawlist`.
 - `Sources/ZRenderKit`: faithful port of `upstream/zrender/src`.
 - `Sources/EChartsKit`: faithful port of `upstream/echarts/src`.
-- `Sources/NativePainter`: hand-written Core Graphics/Core Animation renderer.
-- `Sources/ApplePainterSupport`: shared Apple geometry, text, images and CG drawing.
-- `Sources/NativeRenderer`: ECharts CanvasRenderer extension for NativePainter.
+- `Sources/RenderCore`: the hand-written half of a painter that is the same everywhere: draw list, input, frames.
+- `Sources/EChartsApple`: Core Graphics/Core Animation renderer, text, images and the host views of iOS and macOS.
 - `RasterizerPainter/`: independent Git repository and Swift package for the Metal painter.
 - `Sources/EChartsDemoCore`: shared ECharts demo definitions.
 - `Examples/PainterGallery/Sources/DemoGallery`: macOS ZRender demo gallery.
@@ -24,7 +27,7 @@ rules for this repository and takes precedence over this summary.
   the capture, scene and validate scripts run it.
 - `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery: all examples on one page, with editable sources.
 - `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit. Shared logic is in `Sources/EChartsDemoCore`.
-- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests` and `Tests/NativePainterTests`: unit, parity, and rendering tests.
+- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests`, `Tests/RenderCoreTests` and `Tests/EChartsAppleTests`: unit, parity, and rendering tests.
 - `Oracle`: ECharts/ZRender golden-fixture generator and committed fixtures.
 - `upstream`: pinned, read-only ECharts and ZRender reference checkouts.
 - `scripts`: synchronization, build, and parity-check helpers.

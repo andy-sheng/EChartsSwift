@@ -1,0 +1,3 @@
+# The tests compare with what ECharts does in this time zone, see Oracle/dump-echarts.js.
+[env]
+TZ = { value = "America/New_York", force = true }

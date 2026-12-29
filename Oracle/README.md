@@ -132,3 +132,20 @@ re-check both formatters.
 | `bezier-curve` | cubic Bezier | `bezierCurveTo` branch (both control points) |
 | `polygon`      | Polygon      | moveTo + lineTo* + close (`helper/poly`) |
 | `combined`     | all of above | display-list ordering via explicit `z2` + per-shape math |
+
+---
+
+## Recordings for the Rust core
+
+`rust/crates` is tested in the same way, against more of upstream. These scripts write into the `tests/fixtures` folders of
+the crates. They run the pinned `dist/echarts.js` through `internals.js`, which gives access to every function inside of the
+bundle and to a clock that only moves when a script says so.
+
+| script | records |
+|--------|---------|
+| `dump-zrender.js` | math, paths, text layout, scenes with states and animation → `crates/zrender` |
+| `dump-echarts.js` | utilities, data, models, scales → `crates/echarts` |
+| `dump-charts.js`  | whole charts, `charts/*.js`: every element of every frame, and the events → `crates/echarts/tests/fixtures/charts` |
+| `dump-defaults.js`| the default options of all components and series → `crates/echarts/src/defaults` |
+
+`rust/PORTING.md` tells how to add a case and how to compare the examples of the gallery.

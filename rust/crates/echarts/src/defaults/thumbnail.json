@@ -1,0 +1,18 @@
+{
+ "show": true,
+ "right": 1,
+ "bottom": 1,
+ "height": "25%",
+ "width": "25%",
+ "itemStyle": {
+  "borderColor": "#b7b9be",
+  "borderWidth": 2
+ },
+ "windowStyle": {
+  "borderWidth": 1,
+  "color": "#b7b9be",
+  "borderColor": "#9ea0a5",
+  "opacity": 0.3
+ },
+ "z": 10
+}

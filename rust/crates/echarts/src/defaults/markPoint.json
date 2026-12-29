@@ -1,0 +1,20 @@
+{
+ "z": 5,
+ "symbol": "pin",
+ "symbolSize": 50,
+ "tooltip": {
+  "trigger": "item"
+ },
+ "label": {
+  "show": true,
+  "position": "inside"
+ },
+ "itemStyle": {
+  "borderWidth": 2
+ },
+ "emphasis": {
+  "label": {
+   "show": true
+  }
+ }
+}

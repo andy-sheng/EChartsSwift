@@ -1,0 +1,19 @@
+{
+ "coordinateSystem": "cartesian2d",
+ "z": 2,
+ "legendHoverLink": true,
+ "effectType": "ripple",
+ "progressive": 0,
+ "showEffectOn": "render",
+ "clip": true,
+ "rippleEffect": {
+  "period": 4,
+  "scale": 2.5,
+  "brushType": "fill",
+  "number": 3
+ },
+ "universalTransition": {
+  "divideShape": "clone"
+ },
+ "symbolSize": 10
+}

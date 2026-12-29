@@ -1,0 +1,436 @@
+{
+ "darkMode": true,
+ "color": [
+  "#5070dd",
+  "#b6d634",
+  "#505372",
+  "#ff994d",
+  "#0ca8df",
+  "#ffd10a",
+  "#fb628b",
+  "#785db0",
+  "#3fbe95"
+ ],
+ "backgroundColor": "rgba(4,8,16,1)",
+ "axisPointer": {
+  "lineStyle": {
+   "color": "rgba(91,94,100,1)"
+  },
+  "crossStyle": {
+   "color": "rgba(122,125,131,1)"
+  },
+  "label": {
+   "color": "rgba(179,180,183,1)"
+  }
+ },
+ "legend": {
+  "textStyle": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "pageTextStyle": {
+   "color": "rgba(179,180,183,1)"
+  }
+ },
+ "textStyle": {
+  "color": "rgba(203,203,206,1)"
+ },
+ "title": {
+  "textStyle": {
+   "color": "rgba(223,223,225,1)"
+  },
+  "subtextStyle": {
+   "color": "rgba(152,153,157,1)"
+  }
+ },
+ "toolbox": {
+  "iconStyle": {
+   "borderColor": "rgba(175,181,201,1)"
+  },
+  "feature": {
+   "dataView": {
+    "backgroundColor": "rgba(4,8,16,1)",
+    "textColor": "rgba(223,223,225,1)",
+    "textareaColor": "rgba(4,8,16,1)",
+    "textareaBorderColor": "rgba(91,94,100,1)",
+    "buttonColor": "rgba(175,181,201,1)",
+    "buttonTextColor": "rgba(0,0,0,1)"
+   }
+  }
+ },
+ "tooltip": {
+  "backgroundColor": "rgba(58,62,68,1)",
+  "defaultBorderColor": "rgba(91,94,100,1)",
+  "textStyle": {
+   "color": "rgba(179,180,183,1)"
+  }
+ },
+ "dataZoom": {
+  "borderColor": "rgba(78,87,119,1)",
+  "textStyle": {
+   "color": "rgba(179,180,183,1)"
+  },
+  "brushStyle": {
+   "color": "rgba(16,20,30,0.5)"
+  },
+  "handleStyle": {
+   "color": "rgba(0,0,0,1)",
+   "borderColor": "rgba(94,107,147,1)"
+  },
+  "moveHandleStyle": {
+   "color": "rgba(145,154,184,1)"
+  },
+  "emphasis": {
+   "handleStyle": {
+    "borderColor": "rgba(175,181,201,1)"
+   }
+  },
+  "dataBackground": {
+   "lineStyle": {
+    "color": "rgba(119,130,166,1)"
+   },
+   "areaStyle": {
+    "color": "rgba(94,107,147,1)"
+   }
+  },
+  "selectedDataBackground": {
+   "lineStyle": {
+    "color": "rgba(175,181,201,1)"
+   },
+   "areaStyle": {
+    "color": "rgba(119,130,166,1)"
+   }
+  }
+ },
+ "visualMap": {
+  "textStyle": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "handleStyle": {
+   "borderColor": "rgba(91,94,100,1)"
+  }
+ },
+ "timeline": {
+  "lineStyle": {
+   "color": "rgba(78,87,119,1)"
+  },
+  "label": {
+   "color": "rgba(179,180,183,1)"
+  },
+  "controlStyle": {
+   "color": "rgba(119,130,166,1)",
+   "borderColor": "rgba(119,130,166,1)"
+  }
+ },
+ "calendar": {
+  "itemStyle": {
+   "color": "rgba(0,0,0,1)",
+   "borderColor": "rgba(58,62,68,1)"
+  },
+  "dayLabel": {
+   "color": "rgba(179,180,183,1)"
+  },
+  "monthLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "yearLabel": {
+   "color": "rgba(203,203,206,1)"
+  }
+ },
+ "matrix": {
+  "x": {
+   "label": {
+    "color": "rgba(203,203,206,1)"
+   },
+   "itemStyle": {
+    "borderColor": "rgba(58,62,68,1)"
+   },
+   "dividerLineStyle": {
+    "color": "rgba(91,94,100,1)"
+   }
+  },
+  "y": {
+   "label": {
+    "color": "rgba(203,203,206,1)"
+   },
+   "itemStyle": {
+    "borderColor": "rgba(58,62,68,1)"
+   },
+   "dividerLineStyle": {
+    "color": "rgba(91,94,100,1)"
+   }
+  },
+  "backgroundColor": {
+   "borderColor": "rgba(203,203,206,1)"
+  },
+  "body": {
+   "itemStyle": {
+    "borderColor": "rgba(58,62,68,1)"
+   }
+  }
+ },
+ "timeAxis": {
+  "axisLine": {
+   "lineStyle": {
+    "color": "rgba(203,203,206,1)"
+   }
+  },
+  "splitLine": {
+   "lineStyle": {
+    "color": "rgba(40,44,52,1)"
+   }
+  },
+  "splitArea": {
+   "areaStyle": {
+    "color": [
+     "rgba(16,20,30,0.5)",
+     "rgba(0,0,0,0)"
+    ]
+   }
+  },
+  "minorSplitLine": {
+   "lineStyle": {
+    "color": "rgba(4,8,16,1)"
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisName": {}
+ },
+ "logAxis": {
+  "axisLine": {
+   "lineStyle": {
+    "color": "rgba(203,203,206,1)"
+   }
+  },
+  "splitLine": {
+   "lineStyle": {
+    "color": "rgba(40,44,52,1)"
+   }
+  },
+  "splitArea": {
+   "areaStyle": {
+    "color": [
+     "rgba(16,20,30,0.5)",
+     "rgba(0,0,0,0)"
+    ]
+   }
+  },
+  "minorSplitLine": {
+   "lineStyle": {
+    "color": "rgba(4,8,16,1)"
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisName": {}
+ },
+ "valueAxis": {
+  "axisLine": {
+   "lineStyle": {
+    "color": "rgba(203,203,206,1)"
+   }
+  },
+  "splitLine": {
+   "lineStyle": {
+    "color": "rgba(40,44,52,1)"
+   }
+  },
+  "splitArea": {
+   "areaStyle": {
+    "color": [
+     "rgba(16,20,30,0.5)",
+     "rgba(0,0,0,0)"
+    ]
+   }
+  },
+  "minorSplitLine": {
+   "lineStyle": {
+    "color": "rgba(4,8,16,1)"
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisName": {}
+ },
+ "categoryAxis": {
+  "axisLine": {
+   "lineStyle": {
+    "color": "rgba(203,203,206,1)"
+   }
+  },
+  "splitLine": {
+   "lineStyle": {
+    "color": "rgba(40,44,52,1)"
+   },
+   "show": false
+  },
+  "splitArea": {
+   "areaStyle": {
+    "color": [
+     "rgba(16,20,30,0.5)",
+     "rgba(0,0,0,0)"
+    ]
+   }
+  },
+  "minorSplitLine": {
+   "lineStyle": {
+    "color": "rgba(4,8,16,1)"
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisName": {}
+ },
+ "line": {
+  "symbol": "circle"
+ },
+ "graph": {
+  "color": [
+   "#5070dd",
+   "#b6d634",
+   "#505372",
+   "#ff994d",
+   "#0ca8df",
+   "#ffd10a",
+   "#fb628b",
+   "#785db0",
+   "#3fbe95"
+  ]
+ },
+ "gauge": {
+  "title": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisLine": {
+   "lineStyle": {
+    "color": [
+     [
+      1,
+      "rgba(4,8,16,1)"
+     ]
+    ]
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "detail": {
+   "color": "rgba(223,223,225,1)"
+  }
+ },
+ "candlestick": {
+  "itemStyle": {
+   "color": "#f64e56",
+   "color0": "#54ea92",
+   "borderColor": "#f64e56",
+   "borderColor0": "#54ea92"
+  }
+ },
+ "funnel": {
+  "itemStyle": {
+   "borderColor": "rgba(4,8,16,1)"
+  }
+ },
+ "radar": {
+  "axisLine": {
+   "lineStyle": {
+    "color": "rgba(58,62,68,1)"
+   }
+  },
+  "splitLine": {
+   "lineStyle": {
+    "color": "rgba(40,44,52,1)"
+   }
+  },
+  "splitArea": {
+   "areaStyle": {
+    "color": [
+     "rgba(16,20,30,0.5)",
+     "rgba(0,0,0,0)"
+    ]
+   }
+  },
+  "minorSplitLine": {
+   "lineStyle": {
+    "color": "rgba(4,8,16,1)"
+   }
+  },
+  "axisLabel": {
+   "color": "rgba(203,203,206,1)"
+  },
+  "axisName": {
+   "color": "rgba(203,203,206,1)"
+  }
+ },
+ "treemap": {
+  "breadcrumb": {
+   "itemStyle": {
+    "color": "rgba(58,62,68,1)",
+    "textStyle": {
+     "color": "rgba(203,203,206,1)"
+    }
+   },
+   "emphasis": {
+    "itemStyle": {
+     "color": "rgba(91,94,100,1)"
+    }
+   }
+  }
+ },
+ "sunburst": {
+  "itemStyle": {
+   "borderColor": "rgba(4,8,16,1)"
+  }
+ },
+ "map": {
+  "itemStyle": {
+   "borderColor": "rgba(91,94,100,1)",
+   "areaColor": "rgba(23,27,33,1)"
+  },
+  "label": {
+   "color": "rgba(179,180,183,1)"
+  },
+  "emphasis": {
+   "label": {
+    "color": "rgba(223,223,225,1)"
+   },
+   "itemStyle": {
+    "areaColor": "rgba(255,231,130,0.4)"
+   }
+  },
+  "select": {
+   "label": {
+    "color": "rgba(223,223,225,1)"
+   },
+   "itemStyle": {
+    "areaColor": "rgba(255,231,130,0.4)"
+   }
+  }
+ },
+ "geo": {
+  "itemStyle": {
+   "borderColor": "rgba(91,94,100,1)",
+   "areaColor": "rgba(23,27,33,1)"
+  },
+  "emphasis": {
+   "label": {
+    "color": "rgba(223,223,225,1)"
+   },
+   "itemStyle": {
+    "areaColor": "rgba(255,231,130,0.4)"
+   }
+  },
+  "select": {
+   "label": {
+    "color": "rgba(223,223,225,1)"
+   },
+   "itemStyle": {
+    "color": "rgba(255,231,130,0.4)"
+   }
+  }
+ }
+}

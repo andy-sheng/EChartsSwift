@@ -1,0 +1,13 @@
+[package]
+name = "zrender"
+description = "Port of ZRender: scene graph, paths, hit testing and animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jsvalue = { path = "../jsvalue" }
+
+[lints]
+workspace = true

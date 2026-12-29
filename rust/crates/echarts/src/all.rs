@@ -1,0 +1,64 @@
+// Ported from echarts/src/echarts.all.ts — keep in sync with upstream
+
+use crate::{chart, component};
+
+/// Installs all charts and components.
+pub fn installAll() {
+    // ----------------------------------------------
+    // All of the modules that are redistributed.
+    // ----------------------------------------------
+    crate::extension::install(&[
+        chart::line::install,
+        chart::bar::install,
+        chart::pie::install,
+        // TODO: scatter
+        // TODO: radar
+        // TODO: map
+        // TODO: tree
+        // TODO: treemap
+        // TODO: graph
+        // TODO: chord
+        // TODO: gauge
+        // TODO: funnel
+        // TODO: parallel
+        // TODO: sankey
+        // TODO: boxplot
+        // TODO: candlestick
+        // TODO: effectScatter
+        // TODO: lines
+        // TODO: heatmap
+        // TODO: pictorialBar
+        // TODO: themeRiver
+        // TODO: sunburst
+        // TODO: custom
+    ]);
+
+    crate::extension::install(&[
+        component::grid::install,
+        // TODO: polar
+        // TODO: geo
+        // TODO: singleAxis
+        // TODO: parallel
+        // TODO: calendar
+        // TODO: matrix
+        // TODO: graphic
+        // TODO: toolbox
+        // TODO: tooltip
+        // TODO: axisPointer
+        // TODO: brush
+        component::title::install,
+        // TODO: timeline
+        // TODO: markPoint
+        // TODO: markLine
+        // TODO: markArea
+        component::legend::install,
+        // TODO: dataZoom
+        // TODO: visualMap
+        // TODO: thumbnail
+        // TODO: aria
+        // TODO: transform
+        component::dataset::install::install,
+    ]);
+
+    // TODO: universalTransition, axisBreak, legacyGridContainLabel, scatterJitter
+}

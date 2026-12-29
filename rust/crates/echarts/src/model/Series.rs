@@ -1,0 +1,403 @@
+// Ported from echarts/src/model/Series.ts — keep in sync with upstream
+//! A series is a `ComponentModel`, whose members that only series have are in `SeriesState`.
+//!
+//! TODO: `appendData`, `indicesOfNearest`, `formatTooltip`, `getLinkedData` (`dataType`), and the tasks of
+//! progressive rendering: `getData` always returns the data as the last stage has left it.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use jsvalue::{Object, Str, Value};
+
+use super::mixin::{PaletteScope, StyleMapper};
+use super::{hasClass, ComponentModel, GlobalModel};
+use crate::coord::{Axis, CoordinateSystem};
+use crate::data::helper::sourceManager::SourceManager;
+use crate::data::{SeriesData, Source};
+use crate::util::layout::mergeLayoutParam;
+use crate::util::model::{defaultEmphasis, isNameSpecified};
+use crate::visual::LegendVisualProvider;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DrawType {
+    #[default]
+    Fill,
+    Stroke,
+}
+
+impl DrawType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DrawType::Fill => "fill",
+            DrawType::Stroke => "stroke",
+        }
+    }
+}
+
+/// Props to tell visual/style.ts about how to do visual encoding.
+#[derive(Clone, Copy)]
+pub struct SeriesProps {
+    // Access path of style for visual
+    pub visualStyleAccessPath: &'static str,
+    // Which property is treated as main color. Which can get from the palette.
+    pub visualDrawType: DrawType,
+    // Style mapping rules.
+    pub visualStyleMapper: Option<StyleMapper>,
+    // If ignore style on data. It's only for global visual/style.ts
+    // Enabled when series it self will handle it.
+    pub ignoreStyleOnData: bool,
+    // If do symbol visual encoding
+    pub hasSymbolVisual: bool,
+    // Default symbol type.
+    pub defaultSymbol: &'static str,
+    pub preventUsingHoverLayer: bool,
+}
+
+impl Default for SeriesProps {
+    fn default() -> Self {
+        SeriesProps {
+            // Make sure the values can be accessed!
+            visualStyleAccessPath: "itemStyle",
+            visualDrawType: DrawType::Fill,
+            visualStyleMapper: None,
+            ignoreStyleOnData: false,
+            hasSymbolVisual: false,
+            defaultSymbol: "circle",
+            preventUsingHoverLayer: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PipelineContext {
+    pub progressiveRender: bool,
+    pub large: bool,
+    pub modDataCount: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct SeriesState {
+    // Will be injected.
+    // @see `injectCoordinateSystem`
+    pub coordinateSystem: RefCell<Option<Rc<dyn CoordinateSystem>>>,
+
+    // Injected outside
+    // CAUTION: Can read from it; but never write to it!
+    pub pipelineContext: Cell<PipelineContext>,
+
+    // legend visual provider to the legend component
+    pub legendVisualProvider: RefCell<Option<Rc<LegendVisualProvider>>>,
+
+    // Symbol provide to legend.
+    pub legendIcon: RefCell<Value>,
+
+    // It will be set temporary when cross series transition setting is from setOption.
+    // TODO if deprecate further?
+    pub __universalTransitionEnabled: Cell<bool>,
+
+    /// key -> raw index, or -1
+    _selectedDataIndicesMap: RefCell<Object>,
+
+    // upstream: `inner(series)`
+    data: RefCell<Option<Rc<SeriesData>>>,
+    dataBeforeProcessed: RefCell<Option<Rc<SeriesData>>>,
+}
+
+fn getSelectionKey(data: &SeriesData, dataIndex: usize) -> Str {
+    match data.getName(dataIndex) {
+        name if !name.is_empty() => name,
+        _ => data.getId(dataIndex),
+    }
+}
+
+impl ComponentModel {
+    pub fn seriesIndex(&self) -> usize {
+        self.componentIndex
+    }
+
+    pub(super) fn seriesInit(self: &Rc<Self>, ecModel: &Rc<GlobalModel>) {
+        self.hooks.mergeDefaultAndTheme(self, ecModel);
+
+        let sourceManager = self.sourceManager.get_or_init(|| Rc::new(SourceManager::new(self)));
+        sourceManager.prepareSource();
+
+        // Theoretically, it is unreasonable to call `seriesModel.getData()` in the model
+        // init or merge stage, because the data can be restored. So we do not `restoreData`
+        // and `setData` here, which forbids calling `seriesModel.getData()` in this stage.
+        // Call `seriesModel.getRawData()` instead.
+        self._initData(ecModel);
+    }
+
+    fn _initData(self: &Rc<Self>, ecModel: &Rc<GlobalModel>) {
+        let data = self.hooks.getInitialData(self, ecModel).unwrap_or_else(|| {
+            let data = SeriesData::fromDimensions(Vec::new(), Rc::downgrade(self));
+            data.initData(&Value::Undefined, Vec::new(), None);
+            Rc::new(data)
+        });
+        self.series.dataBeforeProcessed.replace(Some(data.clone()));
+        autoSeriesName(self);
+        self._initSelectedMapFromData(&data);
+    }
+
+    /// Util for merge default and theme to option
+    pub(super) fn seriesMergeDefaultAndTheme(self: &Rc<Self>, ecModel: &GlobalModel) {
+        // Backward compat: using subType on theme.
+        // But if name duplicate between series subType
+        // (for example: parallel) add component mainType,
+        // add suffix 'Series'.
+        // (Upstream computes that name, but does not use it.)
+        debug_assert!(hasClass("series"));
+        self.baseMergeDefaultAndTheme(ecModel.getTheme().get([&*self.subType]), |option| {
+            // Default label emphasis `show`
+            defaultEmphasis(option, "label", &["show"]);
+            fillDataTextStyle(option);
+        });
+    }
+
+    pub(super) fn seriesMergeOption(self: &Rc<Self>, newSeriesOption: &Value, ecModel: &Rc<GlobalModel>) {
+        self.model.mergeOption(newSeriesOption);
+        self.updateOption(|option| {
+            fillDataTextStyle(option);
+            // (Upstream passes the merged option as the new one, too.)
+            if let Some(layoutMode) = self.class.layoutMode {
+                let newSeriesOption = option.clone();
+                mergeLayoutParam(option, &newSeriesOption, layoutMode);
+            }
+        });
+
+        let sourceManager = self.sourceManager.get_or_init(|| Rc::new(SourceManager::new(self)));
+        sourceManager.dirty();
+        sourceManager.prepareSource();
+
+        self._initData(ecModel);
+    }
+
+    /// Consider some method like `filter`, `map` need make new data,
+    /// We should make sure that `seriesModel.getData()` get correct
+    /// data in the stream procedure.
+    ///
+    /// (Before the first update there is only the raw data.)
+    pub fn getData(&self) -> Rc<SeriesData> {
+        self.series.data.borrow().clone().unwrap_or_else(|| self.getRawData())
+    }
+
+    /// upstream: `getData(dataType)`
+    pub fn getDataOf(&self, _dataType: Option<&str>) -> Rc<SeriesData> {
+        self.getData()
+    }
+
+    pub fn setData(&self, data: Rc<SeriesData>) {
+        self.series.data.replace(Some(data));
+    }
+
+    /// The data of a component that is not a series (markers)
+    pub fn hasData(&self) -> bool {
+        self.series.data.borrow().is_some() || self.series.dataBeforeProcessed.borrow().is_some()
+    }
+
+    pub fn getEncode(&self) -> Option<Object> {
+        self.getIgnoreParent("encode").as_object().cloned()
+    }
+
+    pub fn getSourceManager(&self) -> Rc<SourceManager> {
+        self.sourceManager.get().expect("a series and a dataset have a source manager").clone()
+    }
+
+    pub fn getSource(&self) -> Rc<Source> {
+        self.getSourceManager().getSource(0).expect("the source has been prepared")
+    }
+
+    /// Get data before processed
+    pub fn getRawData(&self) -> Rc<SeriesData> {
+        self.series.dataBeforeProcessed.borrow().clone().expect("the series has been initialized")
+    }
+
+    pub fn isColorBySeries(&self) -> bool {
+        let colorBy = self.get("colorBy");
+        !colorBy.truthy() || colorBy.is("series")
+    }
+
+    pub fn coordinateSystem(&self) -> Option<Rc<dyn CoordinateSystem>> {
+        self.series.coordinateSystem.borrow().clone()
+    }
+
+    /// Get base axis if has coordinate system and has axis.
+    /// By default use coordSys.getBaseAxis();
+    /// Can be overridden for some chart.
+    pub fn getBaseAxis(&self) -> Option<Rc<Axis>> {
+        self.coordinateSystem()?.getBaseAxis()
+    }
+
+    pub(super) fn seriesIsAnimationEnabled(&self) -> bool {
+        self.getShallow("animation").truthy()
+            && self.getData().count() as f64 <= self.getShallow("animationThreshold").to_number()
+    }
+
+    pub(super) fn seriesRestoreData(&self) {
+        // See `dataTaskReset`.
+        self.setData(self.getRawData().cloneShallow());
+    }
+
+    /// @param scope By default the series
+    pub fn getColorFromPalette(&self, name: &str, scope: Option<&PaletteScope>, requestColorNum: Option<usize>) -> Value {
+        // PENDING
+        let color = super::mixin::getColorFromPalette(self, name, scope.unwrap_or(&self.palette), requestColorNum);
+        if color.truthy() {
+            return color;
+        }
+        self.ecModel().getColorFromPalette(name, scope, requestColorNum)
+    }
+
+    pub fn clearColorPalette(&self) {
+        self.palette.clear();
+    }
+
+    // PENGING If selectedMode is null ?
+
+    pub fn select(&self, innerDataIndices: &[usize], dataType: Option<&str>) {
+        self._innerSelect(&self.getDataOf(dataType), innerDataIndices);
+    }
+
+    pub fn unselect(&self, innerDataIndices: &[usize], dataType: Option<&str>) {
+        let selectedMap = self.option().get("selectedMap").clone();
+        if !selectedMap.truthy() {
+            return;
+        }
+
+        let data = self.getDataOf(dataType);
+        if self.option().get("selectedMode").is("series") || selectedMap.is("all") {
+            self.updateOption(|option| option.set("selectedMap", Object::new()));
+            self.series._selectedDataIndicesMap.replace(Object::new());
+            return;
+        }
+
+        let mut selectedMap = selectedMap.as_object().cloned().unwrap_or_default();
+        for dataIndex in innerDataIndices {
+            let nameOrId = getSelectionKey(&data, *dataIndex);
+            selectedMap.set(nameOrId.clone(), false);
+            self.series._selectedDataIndicesMap.borrow_mut().set(nameOrId, -1.0);
+        }
+        self.updateOption(|option| option.set("selectedMap", selectedMap));
+    }
+
+    pub fn toggleSelect(&self, innerDataIndices: &[usize], dataType: Option<&str>) {
+        for dataIndex in innerDataIndices {
+            if self.isSelected(*dataIndex, dataType) {
+                self.unselect(&[*dataIndex], dataType);
+            } else {
+                self.select(&[*dataIndex], dataType);
+            }
+        }
+    }
+
+    pub fn getSelectedDataIndices(&self) -> Vec<usize> {
+        if self.option().get("selectedMap").is("all") {
+            return self.getData().getIndices().iter().map(|index| *index as usize).collect();
+        }
+        let selectedDataIndicesMap = self.series._selectedDataIndicesMap.borrow();
+        selectedDataIndicesMap.iter().filter_map(|(_, index)| index.as_f64()).filter(|n| *n >= 0.0).map(|n| n as usize).collect()
+    }
+
+    pub fn isSelected(&self, dataIndex: usize, dataType: Option<&str>) -> bool {
+        let selectedMap = self.option().get("selectedMap").clone();
+        if !selectedMap.truthy() {
+            return false;
+        }
+
+        let data = self.getDataOf(dataType);
+
+        (selectedMap.is("all") || selectedMap.get(&getSelectionKey(&data, dataIndex)).truthy())
+            && !data.getItemModel(dataIndex).get(["select", "disabled"]).truthy()
+    }
+
+    pub fn isUniversalTransitionEnabled(&self) -> bool {
+        if self.series.__universalTransitionEnabled.get() {
+            return true;
+        }
+        // Can be simply 'universalTransition: true'
+        match self.option().get("universalTransition") {
+            Value::Bool(enabled) => *enabled,
+            option => option.get("enabled").truthy(),
+        }
+    }
+
+    fn _innerSelect(&self, data: &SeriesData, innerDataIndices: &[usize]) {
+        let selectedMode = self.option().get("selectedMode").clone();
+        let Some(lastDataIndex) = innerDataIndices.last().filter(|_| selectedMode.truthy()) else {
+            return;
+        };
+
+        let rawIndex = |dataIndex: usize| data.getRawIndex(dataIndex) as f64;
+        let selectedMap: Value;
+        if selectedMode.is("series") {
+            selectedMap = "all".into();
+        } else if selectedMode.is("multiple") {
+            let mut map = self.option().get("selectedMap").as_object().cloned().unwrap_or_default();
+            for dataIndex in innerDataIndices {
+                // TODO different types of data share same object.
+                let nameOrId = getSelectionKey(data, *dataIndex);
+                map.set(nameOrId.clone(), true);
+                self.series._selectedDataIndicesMap.borrow_mut().set(nameOrId, rawIndex(*dataIndex));
+            }
+            selectedMap = map.into();
+        } else if selectedMode.is("single") || selectedMode.as_bool() == Some(true) {
+            let nameOrId = getSelectionKey(data, *lastDataIndex);
+            selectedMap = Object::from_iter([(nameOrId.clone(), true)]).into();
+            self.series._selectedDataIndicesMap.replace(Object::from_iter([(nameOrId, rawIndex(*lastDataIndex))]));
+        } else {
+            return;
+        }
+        self.updateOption(|option| option.set("selectedMap", selectedMap));
+    }
+
+    fn _initSelectedMapFromData(&self, data: &SeriesData) {
+        // Ignore select info in data if selectedMap exists.
+        // NOTE It's only for legacy usage. edge data is not supported.
+        if self.option().get("selectedMap").truthy() || !data.hasItemOption.get() {
+            return;
+        }
+        let isSelected = |idx: &usize| data.getRawDataItem(*idx).get("selected").truthy();
+        let dataIndices: Vec<usize> = (0..data.count()).filter(isSelected).collect();
+        if !dataIndices.is_empty() {
+            self._innerSelect(data, &dataIndices);
+        }
+    }
+}
+
+fn fillDataTextStyle(option: &mut Object) {
+    // Default data label emphasis `show`
+    // FIXME Tree structure data ?
+    // FIXME Performance ?
+    let hasLabel = |item: &Value| item.get("label").truthy();
+    if !option.at("data").as_array().is_some_and(|data| data.iter().any(hasLabel)) {
+        return;
+    }
+    if let Some(data) = option.get_mut("data").and_then(Value::array_mut) {
+        for item in data.iter_mut().filter(|item| hasLabel(item)) {
+            if let Some(item) = item.object_mut() {
+                defaultEmphasis(item, "label", &["show"]);
+            }
+        }
+    }
+}
+
+/// MUST be called after `prepareSource` called
+/// Here we need to make auto series, especially for auto legend. But we
+/// do not modify series.name in option to avoid side effects.
+fn autoSeriesName(seriesModel: &ComponentModel) {
+    // User specified name has higher priority, otherwise it may cause
+    // series can not be queried unexpectedly.
+    if !isNameSpecified(&seriesModel.name()) {
+        let name = getSeriesAutoName(seriesModel);
+        if !name.is_empty() {
+            seriesModel.name.replace(name.into());
+        }
+    }
+}
+
+fn getSeriesAutoName(seriesModel: &ComponentModel) -> String {
+    let data = seriesModel.getRawData();
+    let displayName = |dataDim: &Str| data.getDimensionInfo(dataDim)?.displayName.clone().filter(|name| !name.is_empty());
+    let nameArr: Vec<Str> = data.mapDimensionsAll("seriesName").iter().filter_map(displayName).collect();
+    nameArr.iter().map(|name| &**name).collect::<Vec<_>>().join(" ")
+}

@@ -1,0 +1,73 @@
+{
+ "z": 4,
+ "filterMode": "filter",
+ "start": 0,
+ "end": 100,
+ "show": true,
+ "right": "ph",
+ "top": "ph",
+ "width": "ph",
+ "height": "ph",
+ "left": null,
+ "bottom": null,
+ "borderColor": "#e0e4f2",
+ "borderRadius": 0,
+ "backgroundColor": "rgba(0,0,0,0)",
+ "dataBackground": {
+  "lineStyle": {
+   "color": "#a1aed9",
+   "width": 0.5
+  },
+  "areaStyle": {
+   "color": "#c0c9e6",
+   "opacity": 0.2
+  }
+ },
+ "selectedDataBackground": {
+  "lineStyle": {
+   "color": "#8292cc",
+   "width": 0.5
+  },
+  "areaStyle": {
+   "color": "#c0c9e6",
+   "opacity": 0.3
+  }
+ },
+ "fillerColor": "rgba(135,175,274,0.2)",
+ "handleIcon": "path://M-9.35,34.56V42m0-40V9.5m-2,0h4a2,2,0,0,1,2,2v21a2,2,0,0,1-2,2h-4a2,2,0,0,1-2-2v-21A2,2,0,0,1-11.35,9.5Z",
+ "handleSize": "100%",
+ "handleStyle": {
+  "color": "#fff",
+  "borderColor": "#c0c9e6"
+ },
+ "moveHandleSize": 7,
+ "moveHandleIcon": "path://M-320.9-50L-320.9-50c18.1,0,27.1,9,27.1,27.1V85.7c0,18.1-9,27.1-27.1,27.1l0,0c-18.1,0-27.1-9-27.1-27.1V-22.9C-348-41-339-50-320.9-50z M-212.3-50L-212.3-50c18.1,0,27.1,9,27.1,27.1V85.7c0,18.1-9,27.1-27.1,27.1l0,0c-18.1,0-27.1-9-27.1-27.1V-22.9C-239.4-41-230.4-50-212.3-50z M-103.7-50L-103.7-50c18.1,0,27.1,9,27.1,27.1V85.7c0,18.1-9,27.1-27.1,27.1l0,0c-18.1,0-27.1-9-27.1-27.1V-22.9C-130.9-41-121.8-50-103.7-50z",
+ "moveHandleStyle": {
+  "color": "#8292cc",
+  "opacity": 0.5
+ },
+ "showDetail": true,
+ "showDataShadow": "auto",
+ "realtime": true,
+ "zoomLock": false,
+ "textStyle": {
+  "color": "#6d6e73"
+ },
+ "brushSelect": true,
+ "brushStyle": {
+  "color": "#a1aed9",
+  "opacity": 0.3
+ },
+ "emphasis": {
+  "handleLabel": {
+   "show": true
+  },
+  "handleStyle": {
+   "borderColor": "#8292cc"
+  },
+  "moveHandleStyle": {
+   "opacity": 0.8
+  }
+ },
+ "defaultLocationEdgeGap": 15
+}

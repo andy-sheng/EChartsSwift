@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Runs charts in the real ECharts and records every frame, for rust/crates/echarts/tests/charts.rs. See README.md.
+ * Every file of Oracle/charts has its own output, rust/crates/echarts/tests/fixtures/charts/<file>.jsonl.
+ *
+ *     node Oracle/dump-charts.js                     the cases in Oracle/charts
+ *     node Oracle/dump-charts.js line bar            only these files of Oracle/charts
+ *     DEMOS='official-(line|bar)' OUT=/tmp/x.jsonl node Oracle/dump-charts.js
+ *                                                    the examples of the gallery whose names match
+ *
+ * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
+ *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
+ *     ['mouse', name, x, y], ['frame', milliseconds]
+ * and every `frame` has a record of what is painted and of the events of the chart.
+ */
+
+process.env.TZ = 'America/New_York';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const {load, clock} = require('./internals');
+
+const inside = load('echarts');
+const env = inside('env');
+const getECData = inside('getECData');
+
+const STYLE_KEYS = [
+    'fill', 'stroke', 'lineWidth', 'opacity', 'fillOpacity', 'strokeOpacity', 'shadowBlur', 'shadowColor', 'shadowOffsetX',
+    'shadowOffsetY', 'lineDash', 'lineDashOffset', 'lineCap', 'lineJoin', 'miterLimit', 'strokeFirst', 'strokeNoScale',
+    'text', 'x', 'y', 'font', 'textAlign', 'textBaseline', 'image', 'width', 'height', 'blend'
+];
+
+const EVENTS = [
+    'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
+    'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished'
+];
+
+class RecordingPainter {
+    constructor(root, storage, opts) {
+        this.storage = storage;
+        this.width = opts.width;
+        this.height = opts.height;
+        this.type = 'canvas';
+        this.dpr = 1;
+    }
+    getType() {
+        return 'canvas';
+    }
+    getWidth() {
+        return this.width;
+    }
+    getHeight() {
+        return this.height;
+    }
+    getViewportRoot() {}
+    setBackgroundColor(color) {
+        this.background = color;
+    }
+    resize(width, height) {
+        this.width = width;
+        this.height = height;
+    }
+    clear() {}
+    dispose() {}
+    refresh() {
+        const list = this.storage.getDisplayList(true);
+        this.painted = list.map(el => {
+            const painted = el.shouldBePainted(this.width, this.height, true, true);
+            el.__dirty = 0;
+            return [el, painted];
+        });
+    }
+    refreshHover() {}
+}
+
+/** Short, and without what JSON does not have */
+function number(value) {
+    return isFinite(value) ? Math.round(value * 1e6) / 1e6 : String(value);
+}
+
+/** Callbacks of the option: what they have returned for which arguments. */
+let calls;
+
+function argument(value, depth = 0) {
+    if (value instanceof Date) {
+        return value.getTime();
+    }
+    if (typeof value === 'number') {
+        return number(value);
+    }
+    if (Array.isArray(value)) {
+        return depth > 3 ? null : value.map(v => argument(v, depth + 1));
+    }
+    if (value && typeof value === 'object') {
+        if (depth > 3) {
+            return null;
+        }
+        const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
+            'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total'];
+        return Object.fromEntries(keys.filter(key => value[key] !== undefined && typeof value[key] !== 'function')
+            .map(key => [key, argument(value[key], depth + 1)]));
+    }
+    return typeof value === 'function' || value === undefined ? null : value;
+}
+
+function option(value, seen = new Map()) {
+    if (typeof value === 'function') {
+        const id = calls.length;
+        const table = [];
+        calls.push(table);
+        const known = new Set();
+        const wrapped = function (...args) {
+            const result = value.apply(this, args);
+            const key = JSON.stringify(argument(args));
+            if (!known.has(key)) {
+                known.add(key);
+                table.push([argument(args), plain(result)]);
+            }
+            return result;
+        };
+        return {json: {$callback: id}, live: wrapped};
+    }
+    if (typeof value === 'number') {
+        return {json: isFinite(value) ? value : {$number: String(value)}, live: value};
+    }
+    if (value instanceof Date) {
+        return {json: {$date: value.getTime()}, live: new (inside('Date'))(value.getTime())};
+    }
+    if (ArrayBuffer.isView(value)) {
+        return {json: {$typed: Array.from(value, v => (isFinite(v) ? v : String(v)))}, live: value};
+    }
+    if (Array.isArray(value)) {
+        const items = value.map(v => option(v, seen));
+        return {json: items.map(v => (v.json === undefined ? null : v.json)), live: items.map(v => v.live)};
+    }
+    if (value && typeof value === 'object') {
+        if (Object.getPrototypeOf(value) !== Object.prototype && !(value.colorStops)
+            && Object.getPrototypeOf(value) && Object.getPrototypeOf(value).constructor.name !== 'Object') {
+            throw new Error('not plain: ' + Object.getPrototypeOf(value).constructor.name);
+        }
+        const json = {};
+        const live = {};
+        for (const key of Object.keys(value)) {
+            const member = option(value[key], seen);
+            json[key] = member.json;
+            live[key] = member.live;
+        }
+        return {json, live};
+    }
+    return {json: value, live: value};
+}
+
+function plain(value) {
+    if (typeof value === 'number') {
+        return number(value);
+    }
+    if (ArrayBuffer.isView(value)) {
+        return Array.from(value, plain);
+    }
+    if (Array.isArray(value)) {
+        return value.map(plain);
+    }
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v !== 'function' && v !== undefined)
+            .map(([k, v]) => [k, plain(v)]));
+    }
+    return value === undefined ? null : value;
+}
+
+function record([el, painted]) {
+    const own = Object.prototype.hasOwnProperty.call(el, 'style') ? el.style : {};
+    const defaults = Object.getPrototypeOf(own);
+    const style = {};
+    for (const key of STYLE_KEYS) {
+        if (el.style[key] != null && el.style[key] !== defaults[key]) {
+            style[key] = key === 'image' ? 'image' : plain(el.style[key]);
+        }
+        else if (el.style[key] == null && defaults[key] != null) {
+            style[key] = null;
+        }
+    }
+    const result = {
+        type: ['tspan', 'image'].includes(el.type) ? el.type : 'path', painted: +painted,
+        z: [el.zlevel, el.z, el.z2].map(number), style
+    };
+    if (el.transform) {
+        result.transform = Array.from(el.transform, number);
+    }
+    if (result.type === 'path') {
+        const proxy = el.getUpdatedPathProxy();
+        result.path = Array.from(proxy.data.slice(0, proxy.len()), number);
+    }
+    if (el.silent) {
+        result.silent = 1;
+    }
+    const states = el.currentStates || [];
+    if (states.length) {
+        result.states = states.slice();
+    }
+    const clips = (el.__clipPaths || []).map(clip => {
+        const rect = clip.getBoundingRect();
+        return [rect.x, rect.y, rect.width, rect.height].map(number);
+    });
+    if (clips.length) {
+        result.clips = clips;
+    }
+    const {dataIndex, seriesIndex} = getECData(el);
+    if (dataIndex != null) {
+        result.data = [seriesIndex == null ? null : seriesIndex, dataIndex];
+    }
+    return result;
+}
+
+function runCase({name, width = 600, height = 400, theme, steps, script}) {
+    inside('registerPainter')('canvas', RecordingPainter);
+    clock.now = 1000000;
+    calls = [];
+    // There is no DOM for the handler of its events. Without `node`, series are animated.
+    env.node = true;
+    const chart = inside('init$1')({}, theme, {renderer: 'canvas', width, height});
+    env.node = false;
+    const zr = chart.getZr();
+    let log = [];
+    for (const event of EVENTS) {
+        chart.on(event, params => {
+            const about = argument(params || {});
+            delete about.data;
+            log.push([event, about]);
+        });
+    }
+    const recorded = [];
+    const frames = [];
+    const run = {
+        setOption(opt, opts) {
+            const both = option(opt);
+            recorded.push(['setOption', both.json, opts || null]);
+            chart.setOption(both.live, opts && structuredClone(opts));
+        },
+        resize(width, height) {
+            recorded.push(['resize', width, height]);
+            chart.resize({width, height});
+        },
+        dispatchAction(payload) {
+            recorded.push(['dispatchAction', payload]);
+            chart.dispatchAction(structuredClone(payload));
+        },
+        setTheme(theme) {
+            recorded.push(['setTheme', theme]);
+            chart.setTheme(theme);
+        },
+        mouse(event, x, y) {
+            recorded.push(['mouse', event, x, y]);
+            zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}});
+        },
+        frame(ms) {
+            recorded.push(['frame', ms]);
+            clock.now += ms;
+            zr.animation.update();
+            // A copy, because animations write into the arrays.
+            const frame = structuredClone({background: zr.painter.background || null, list: zr.painter.painted.map(record), log});
+            log = [];
+            frames.push(frame);
+        }
+    };
+    if (script) {
+        script(run, chart);
+    }
+    for (const [step, ...args] of steps || []) {
+        run[step](...args);
+    }
+    chart.dispose();
+    return {name, width, height, theme: theme || null, steps: recorded, calls, frames};
+}
+
+/** The examples of the gallery with their source in JavaScript */
+function demos(filter) {
+    const folder = path.join(__dirname, '..', 'Sources', 'EChartsDemoCore', 'Demos');
+    const result = [];
+    for (const file of fs.readdirSync(folder).sort()) {
+        const text = fs.readFileSync(path.join(folder, file), 'utf8');
+        for (const part of text.split(/EChartsDemo\(\s*name:/).slice(1)) {
+            const name = /^\s*"([^"]+)"/.exec(part);
+            const source = /webOptionJS: (#*)"""\n([\s\S]*?)\n\s*"""\1/.exec(part);
+            const size = /width: (\d+), height: (\d+)/.exec(part);
+            if (name && source && filter.test(name[1])) {
+                result.push({name: name[1], width: size ? +size[1] : 600, height: size ? +size[2] : 400, source: source[2]});
+            }
+        }
+    }
+    return result;
+}
+
+function demoCase({name, width, height, source}) {
+    return {
+        name, width, height,
+        script(run, chart) {
+            const echarts = {
+                graphic: {LinearGradient: inside('LinearGradient'), RadialGradient: inside('RadialGradient')},
+                format: inside('format$1'), number: inside('number'), time: inside('time'), util: inside('util$1')
+            };
+            // The time of an example does not matter, only that it is always the same.
+            let seed = 1;
+            const math = Object.create(Math, Object.getOwnPropertyDescriptors(Math));
+            math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+            const context = vm.createContext({
+                echarts, myChart: chart, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
+                setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {}
+            });
+            vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});
+            // Objects of the other context have another `Object.prototype`.
+            const local = value => {
+                if (Array.isArray(value)) {
+                    return Array.from(value, local);
+                }
+                if (value && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof Date)
+                    && Object.prototype.toString.call(value) === '[object Object]') {
+                    return Object.fromEntries(Object.keys(value).map(key => [key, local(value[key])]));
+                }
+                return value;
+            };
+            if (!context.option) {
+                throw new Error('no option');
+            }
+            run.setOption(local(context.option));
+            run.frame(0);
+            run.frame(150);
+            run.frame(5000);
+        }
+    };
+}
+
+/** @return The number of the cases that could not be recorded */
+function write(out, cases) {
+    const lines = [];
+    const {log, warn, error} = console;
+    for (const one of cases) {
+        console.log = console.warn = console.error = () => {};
+        try {
+            lines.push(JSON.stringify(runCase(one)));
+        }
+        catch (e) {
+            console.log = log;
+            log(`${one.name}: ${e.message.split('\n')[0]}`);
+        }
+        Object.assign(console, {log, warn, error});
+    }
+    fs.writeFileSync(out, lines.join('\n') + '\n');
+    console.log(`${out}: ${lines.length} of ${cases.length} cases, ${(fs.statSync(out).size / 1e6).toFixed(1)} MB`);
+    return cases.length - lines.length;
+}
+
+let failed = 0;
+if (process.env.DEMOS) {
+    write(process.env.OUT, demos(new RegExp(process.env.DEMOS)).map(demoCase));
+}
+else {
+    const names = process.argv.slice(2);
+    const folder = path.join(__dirname, 'charts');
+    const fixtures = path.join(__dirname, '..', 'rust', 'crates', 'echarts', 'tests', 'fixtures', 'charts');
+    fs.mkdirSync(fixtures, {recursive: true});
+    for (const file of fs.readdirSync(folder).filter(f => f.endsWith('.js')).sort()) {
+        const base = path.basename(file, '.js');
+        if (!names.length || names.includes(base)) {
+            const own = require(path.join(folder, file));
+            const cases = Object.keys(own).map(name => ({name: `${base}/${name}`, ...own[name]}));
+            failed += write(path.join(fixtures, base + '.jsonl'), cases);
+        }
+    }
+}
+// An animation that is not at its end has a timer.
+process.exit(failed ? 1 : 0);

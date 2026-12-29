@@ -1,0 +1,33 @@
+{
+ "z": 5,
+ "symbol": [
+  "circle",
+  "arrow"
+ ],
+ "symbolSize": [
+  8,
+  16
+ ],
+ "symbolOffset": 0,
+ "precision": 2,
+ "tooltip": {
+  "trigger": "item"
+ },
+ "label": {
+  "show": true,
+  "position": "end",
+  "distance": 5
+ },
+ "lineStyle": {
+  "type": "dashed"
+ },
+ "emphasis": {
+  "label": {
+   "show": true
+  },
+  "lineStyle": {
+   "width": 3
+  }
+ },
+ "animationEasing": "linear"
+}

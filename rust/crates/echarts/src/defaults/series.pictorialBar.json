@@ -1,0 +1,33 @@
+{
+ "z": 2,
+ "coordinateSystem": "cartesian2d",
+ "legendHoverLink": true,
+ "barMinHeight": 0,
+ "barMinAngle": 0,
+ "large": false,
+ "largeThreshold": 400,
+ "progressive": 0,
+ "progressiveChunkMode": "mod",
+ "defaultBarGap": "10%",
+ "symbol": "circle",
+ "symbolSize": null,
+ "symbolRotate": null,
+ "symbolPosition": null,
+ "symbolOffset": null,
+ "symbolMargin": null,
+ "symbolRepeat": false,
+ "symbolRepeatDirection": "end",
+ "symbolClip": false,
+ "symbolBoundingData": null,
+ "symbolPatternSize": 400,
+ "barGap": "-100%",
+ "clip": false,
+ "emphasis": {
+  "scale": false
+ },
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ }
+}

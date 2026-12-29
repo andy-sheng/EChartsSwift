@@ -1,0 +1,152 @@
+{
+ "darkMode": "auto",
+ "colorBy": "series",
+ "color": [
+  "#5070dd",
+  "#b6d634",
+  "#505372",
+  "#ff994d",
+  "#0ca8df",
+  "#ffd10a",
+  "#fb628b",
+  "#785db0",
+  "#3fbe95"
+ ],
+ "gradientColor": [
+  "rgba(212,220,247,1)",
+  "#5070dd"
+ ],
+ "aria": {
+  "decal": {
+   "decals": [
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "dashArrayX": [
+      1,
+      0
+     ],
+     "dashArrayY": [
+      2,
+      5
+     ],
+     "symbolSize": 1,
+     "rotation": 0.5235987755982988
+    },
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "symbol": "circle",
+     "dashArrayX": [
+      [
+       8,
+       8
+      ],
+      [
+       0,
+       8,
+       8,
+       0
+      ]
+     ],
+     "dashArrayY": [
+      6,
+      0
+     ],
+     "symbolSize": 0.8
+    },
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "dashArrayX": [
+      1,
+      0
+     ],
+     "dashArrayY": [
+      4,
+      3
+     ],
+     "rotation": -0.7853981633974483
+    },
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "dashArrayX": [
+      [
+       6,
+       6
+      ],
+      [
+       0,
+       6,
+       6,
+       0
+      ]
+     ],
+     "dashArrayY": [
+      6,
+      0
+     ]
+    },
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "dashArrayX": [
+      [
+       1,
+       0
+      ],
+      [
+       1,
+       6
+      ]
+     ],
+     "dashArrayY": [
+      1,
+      0,
+      6,
+      0
+     ],
+     "rotation": 0.7853981633974483
+    },
+    {
+     "color": "rgba(0, 0, 0, 0.2)",
+     "symbol": "triangle",
+     "dashArrayX": [
+      [
+       9,
+       9
+      ],
+      [
+       0,
+       9,
+       9,
+       0
+      ]
+     ],
+     "dashArrayY": [
+      7,
+      2
+     ],
+     "symbolSize": 0.75
+    }
+   ]
+  }
+ },
+ "textStyle": {
+  "fontFamily": "sans-serif",
+  "fontSize": 12,
+  "fontStyle": "normal",
+  "fontWeight": "normal"
+ },
+ "blendMode": null,
+ "stateAnimation": {
+  "duration": 300,
+  "easing": "cubicOut"
+ },
+ "animation": "auto",
+ "animationDuration": 1000,
+ "animationDurationUpdate": 500,
+ "animationEasing": "cubicInOut",
+ "animationEasingUpdate": "cubicInOut",
+ "animationThreshold": 2000,
+ "progressiveThreshold": 3000,
+ "progressive": 400,
+ "hoverLayerThreshold": 3000,
+ "useUTC": false
+}

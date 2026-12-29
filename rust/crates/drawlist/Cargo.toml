@@ -1,0 +1,14 @@
+[package]
+name = "drawlist"
+description = "Writes the frames of a chart as instructions that a host replays with the 2D API of its platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jsvalue = { path = "../jsvalue" }
+zrender = { path = "../zrender" }
+
+[lints]
+workspace = true
