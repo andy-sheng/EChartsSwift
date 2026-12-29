@@ -147,6 +147,7 @@ which is the release, does not have yet and that a case has met. `dom.js` has th
 | `dump-zrender.js` | math, paths, text layout, SVG, scenes with states and animation → `crates/zrender` |
 | `dump-echarts.js` | utilities, data, models, scales → `crates/echarts` |
 | `dump-charts.js`  | whole charts, `charts/*.js`: every element of every frame, and the events → `crates/echarts/tests/fixtures/charts` |
+| `maps.js`         | the small maps of the cases with a geo, and where their regions are |
 | `dump-defaults.js`| the default options of all components and series → `crates/echarts/src/defaults` |
 
 `rust/PORTING.md` tells how to add a case and how to compare the examples of the gallery.
