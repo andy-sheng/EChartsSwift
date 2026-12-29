@@ -9,7 +9,7 @@ use zrender::core::BoundingRect;
 use zrender::graphic::{Group, ZRImage, ZRText};
 use zrender::{El, ElementEvent};
 
-use super::graphicModel::useElOptionsToUpdate;
+use super::graphicModel::{setSharedStyles, useElOptionsToUpdate, ElOptionToUpdate};
 use crate::animation::basicTransition::updateProps;
 use crate::animation::customGraphicKeyframeAnimation::{applyKeyframeAnimation, stopPreviousKeyframeAnimationAndRestore};
 use crate::animation::customGraphicTransition::{
@@ -90,8 +90,10 @@ impl GraphicComponentView {
         let elMap = &self._elMap;
         let rootGroup = &this.group;
 
+        let mut sharedStyles = HashMap::new();
+
         // Top-down tranverse to assign graphic settings to each elements.
-        for mut elOption in useElOptionsToUpdate(graphicModel) {
+        for ElOptionToUpdate { option: mut elOption, sharesStyle } in useElOptionsToUpdate(graphicModel) {
             let id = convertOptionIdName(elOption.at("id")).unwrap_or_default();
             let elExisting = getEl(elMap, elOption.at("id"));
             let targetElParent = match convertOptionIdName(elOption.at("parentId")) {
@@ -123,6 +125,9 @@ impl GraphicComponentView {
                         textContentOption = textContent.into();
                     }
                 }
+            }
+            if sharesStyle && elOption.at("style").as_object().is_some() {
+                sharedStyles.insert(id.clone(), elOption.at("style").clone());
             }
             if let Some(textConfig) = convertedTextConfig {
                 elOption.set("textConfig", textConfig);
@@ -210,6 +215,8 @@ impl GraphicComponentView {
 
             inner(&el).option.replace(elOption);
         }
+
+        setSharedStyles(graphicModel, sharedStyles);
     }
 
     /// Locate graphic elements.

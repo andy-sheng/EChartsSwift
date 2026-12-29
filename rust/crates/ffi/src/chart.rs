@@ -751,7 +751,7 @@ pub unsafe extern "C" fn ech_chart_contain_pixel(chart: *mut EchChart, finder: E
 pub unsafe extern "C" fn ech_chart_show_loading(chart: *mut EchChart, cfg: EchValue) {
     guarded((), || {
         if let Some(chart) = unsafe { EchChart::get(chart) } {
-            chart.chart.showLoading(&unsafe { cfg.read(chart.owner()) }.unwrap_or_default());
+            chart.chart.showLoading(&unsafe { cfg.read(chart.owner()) }.unwrap_or_default(), &Value::Undefined);
         }
     })
 }

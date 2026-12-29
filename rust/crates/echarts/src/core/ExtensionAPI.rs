@@ -3,8 +3,11 @@
 use std::rc::Rc;
 
 use jsvalue::{Str, Value};
+use zrender::core::platform::ChartsImage;
+use zrender::core::HandlerId;
 use zrender::{El, ZRender};
 
+use super::DataURLOpts;
 use crate::coord::CoordinateSystemMaster;
 use crate::model::{ComponentModel, GlobalModel};
 use crate::util::innerStore::Inner;
@@ -13,20 +16,21 @@ use crate::view::View;
 pub type Api = Rc<dyn ExtensionAPI>;
 
 /// What the components and charts see of the chart instance
-///
-/// TODO: getConnectedDataURL, on, off
 pub trait ExtensionAPI {
     fn getZr(&self) -> Rc<ZRender>;
     fn getWidth(&self) -> f64;
     fn getHeight(&self) -> f64;
     fn getDevicePixelRatio(&self) -> f64;
     fn dispatchAction(&self, payload: Value);
-    /// Calls back while the views of the components of these main types are hidden.
-    ///
-    /// upstream: `getDataURL`. A host renders the image, see `platform::saveAsImage`.
-    fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>));
     fn isSSR(&self) -> bool;
     fn isDisposed(&self) -> bool;
+    fn on(&self, eventName: &str, query: Value, handler: Rc<dyn Fn(&Value)>) -> HandlerId;
+    fn off(&self, eventName: Option<&str>, handler: Option<HandlerId>);
+    /// See `ECharts::getDataURL`
+    fn getDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage));
+    fn getConnectedDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage));
+    fn getOption(&self) -> Value;
+    fn getId(&self) -> Str;
     fn updateLabelLayout(&self);
 
     // Implemented in echarts.js

@@ -53,6 +53,11 @@ pub fn registerPostInit(postInitFunc: fn(&Rc<ECharts>)) {
     initHandlers.with_borrow_mut(|handlers| handlers.push(postInitFunc));
 }
 
+/// Register postUpdater: the event `afterupdate`
+pub fn registerPostUpdate(postUpdateFunc: UpdateHandler) {
+    registerUpdateLifecycle(LifecycleEvent::Afterupdate, postUpdateFunc);
+}
+
 pub(super) fn trigger(name: LifecycleEvent, ecModel: &Rc<GlobalModel>, api: &Api, params: &UpdateLifecycleParams) {
     for (event, handler) in updateHandlers.with_borrow(Clone::clone) {
         if event == name {

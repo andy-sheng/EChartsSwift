@@ -17,15 +17,17 @@
  *                                                    the same, and calls what an example has given to `setInterval` three times
  *
  * A line of the output is one case: {name, width, height, steps, frames}, and {tiles} if there are decals. A step is one of
- *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
- *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
+ *     ['setOption', option, opts], ['resize', width, height, opts], ['dispatchAction', payload, opt],
+ *     ['setTheme', theme, opts], ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
  *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
  *     ['convert', method, finder, value, opt], ['registerMap', name, definition, specialAreas],
- *     ['appendData', params], ['on', event, query, index of the handler in `calls`], ['clock', tick]
+ *     ['appendData', params], ['on', event, query, index of the handler in `calls`], ['clock', tick],
+ *     ['showLoading', name, cfg], ['hideLoading'], ['clear'], ['dispose'],
+ *     ['chart', index], ['group', name], ['connect', name], ['connectCharts', indices], ['disconnect', name]
  * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `timers` lets the time pass and
  * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
- * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
- * `containPixel`, whose result is recorded with the events, `clock` lets each reading of the time take so many
+ * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel`, `containPixel`,
+ * `getVisual` or `getOption`, whose result is recorded with the events, `clock` lets each reading of the time take so many
  * milliseconds from now on (a frame of a progressive rendering has one part with 1 and four parts with 0.3; without this
  * step, all parts are in the first frame),
  * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
@@ -36,7 +38,9 @@
  * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `events`, the names of events
  * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, `transforms`, a list
  * for `registerTransform`, and `locales`, objects for `registerLocale` by their names, which are registered before the chart
- * is created.
+ * is created. `charts` is a list of further charts, {width, height, left, top, theme, locale}, where `left` and `top` are the
+ * place on the page, which the case also has for its own one. A step `chart` tells which one the next steps are for, and
+ * `others` of a frame has the frames of the further ones.
  */
 
 process.env.TZ = 'America/New_York';
@@ -139,6 +143,21 @@ class TileCanvas {
                 this.tile.scene.push({path, fill, stroke, lineWidth: stroke && lineWidth});
             }
         };
+    }
+    // `getConnectedDataURL` paints the images of the charts into one, with an instance of ZRender.
+    addEventListener() {}
+    toDataURL(type) {
+        const {width, height, painted} = this.painter;
+        const image = {type, width, height, charts: []};
+        for (const [{type, style}] of painted) {
+            if (type === 'image') {
+                image.charts.push({...JSON.parse(style.image.toDataURL()).charts[0], x: style.x, y: style.y});
+            }
+            else {
+                image.connectedBackgroundColor = style.fill;
+            }
+        }
+        return JSON.stringify(image);
     }
 }
 /**
@@ -261,10 +280,15 @@ inside('(function (brush) { brushSingle = brush; })')((ctx, el) => {
 
 /** The element of the chart in a page. It reports what the toolbox does with the page, and presses its buttons. */
 class Page extends PageElement {
-    constructor(height, report) {
+    constructor({height, left = 0, top = 0}, report) {
         super('div');
         this.clientHeight = height;
+        this.place = {left, top};
         this.report = report;
+    }
+    getBoundingClientRect() {
+        const {left, top} = this.place;
+        return {left, top, right: left + this.chart.getWidth(), bottom: top + this.chart.getHeight()};
     }
     /** For the frame: `role` and `aria-label` */
     setAttribute(name, value) {
@@ -331,6 +355,10 @@ class Page extends PageElement {
 
 class RecordingPainter {
     constructor(root, storage, opts) {
+        if (root instanceof TileCanvas) {
+            this.canvas = root;
+            root.painter = this;
+        }
         this.storage = storage;
         this.width = opts.width;
         this.height = opts.height;
@@ -346,7 +374,9 @@ class RecordingPainter {
     getHeight() {
         return this.height;
     }
-    getViewportRoot() {}
+    getViewportRoot() {
+        return this.canvas;
+    }
     setBackgroundColor(color) {
         this.background = color;
     }
@@ -380,7 +410,9 @@ class RecordingPainter {
     refreshHover() {}
     getRenderedCanvas({backgroundColor, pixelRatio}) {
         const elements = this.storage.getDisplayList(true).length;
-        return {toDataURL: type => JSON.stringify({type, backgroundColor, pixelRatio, elements})};
+        const [width, height] = [this.width * pixelRatio, this.height * pixelRatio];
+        const charts = [{x: 0, y: 0, backgroundColor, pixelRatio, elements}];
+        return {toDataURL: type => JSON.stringify({type, width, height, charts})};
     }
 }
 
@@ -596,7 +628,9 @@ function plain(value) {
         return value.map(plain);
     }
     if (value && typeof value === 'object') {
-        return Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v !== 'function' && v !== undefined)
+        // (`__ec_primitive__` is the mark of an object that `clone` of ZRender does not copy.)
+        return Object.fromEntries(Object.entries(value)
+            .filter(([k, v]) => typeof v !== 'function' && v !== undefined && k !== '__ec_primitive__')
             .map(([k, v]) => [k, plain(v)]));
     }
     return value === undefined ? null : value;
@@ -674,28 +708,16 @@ function recordTransform(external, transforms) {
     });
 }
 
-function runCase({
-    name, width = 600, height = 400, theme, locale, locales = {}, queries = [], events = [], customSeries = {},
-    transforms = [], steps, script
-}) {
-    inside('registerPainter')('canvas', RecordingPainter);
-    Object.assign(clock, {now: 1000000, tick: 0, ahead: 0});
-    seed = 1;
-    calls = [];
-    sessions = new Map();
-    tiles = [];
-    installTimers();
+/** One chart, and `log`, what it has told since the last frame */
+function createChart({width = 600, height = 400, left, top, theme, locale}, events, queries) {
+    const own = {log: []};
+    const page = own.page = new Page({height, left, top}, (what, about) => own.log.push([what, plain(about)]));
+    page.install();
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
-    let log = [];
-    const page = new Page(height, (what, about) => log.push([what, plain(about)]));
-    page.install();
-    for (const name of Object.keys(locales)) {
-        inside('registerLocale')(name, structuredClone(locales[name]));
-    }
-    const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height, locale});
+    const chart = own.chart = page.chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height, locale});
     env.node = false;
-    const zr = chart.getZr();
+    own.zr = chart.getZr();
     for (const event of [...EVENTS, ...events]) {
         chart.on(event, params => {
             const about = argument(params || {});
@@ -709,12 +731,47 @@ function runCase({
                     }
                 }
             }
-            log.push([event, about]);
+            own.log.push([event, about]);
         });
     }
     for (const [event, query] of queries) {
-        chart.on(event, query, params => log.push([event, query, params.dataIndex]));
+        chart.on(event, query, params => own.log.push([event, query, params.dataIndex]));
     }
+    return own;
+}
+
+function recordFrame(own) {
+    const {page, zr: {painter}} = own;
+    // A copy, because animations write into the arrays.
+    const frame = structuredClone({background: painter.background || null, list: painter.painted.map(record), log: own.log});
+    if (painter.layers) {
+        frame.layers = plain(painter.layers);
+        painter.layers = null;
+    }
+    if (page.attributes) {
+        frame.attributes = page.attributes;
+    }
+    own.log = [];
+    return frame;
+}
+
+function runCase({
+    name, width = 600, height = 400, left, top, theme, locale, locales = {}, queries = [], events = [], charts: others = [],
+    customSeries = {}, transforms = [], steps, script
+}) {
+    inside('registerPainter')('canvas', RecordingPainter);
+    Object.assign(clock, {now: 1000000, tick: 0, ahead: 0});
+    seed = 1;
+    calls = [];
+    sessions = new Map();
+    tiles = [];
+    installTimers();
+    for (const name of Object.keys(locales)) {
+        inside('registerLocale')(name, structuredClone(locales[name]));
+    }
+    const charts = [{width, height, left, top, theme, locale}, ...others].map(about => createChart(about, events, queries));
+    let own = charts[0];
+    own.page.install();
     const customSeriesJson = {};
     for (const name of Object.keys(customSeries)) {
         const {json, live} = session(customSeries[name]);
@@ -730,20 +787,41 @@ function runCase({
         registerTransform(external) {
             recordTransform(external, transformCalls);
         },
+        chart(index) {
+            taken.push(['chart', index]);
+            own = charts[index];
+            own.page.install();
+        },
+        group(name) {
+            taken.push(['group', name]);
+            own.chart.group = name;
+        },
+        connect(name) {
+            taken.push(['connect', name]);
+            inside('connect')(name);
+        },
+        connectCharts(indices) {
+            taken.push(['connectCharts', indices]);
+            inside('connect')(indices.map(index => charts[index].chart));
+        },
+        disconnect(name) {
+            taken.push(['disconnect', name]);
+            inside('disconnect')(name);
+        },
         setOption(opt, opts) {
             const both = option(opt);
             taken.push(['setOption', both.json, opts || null]);
-            chart.setOption(both.live, opts && structuredClone(opts));
+            own.chart.setOption(both.live, opts && structuredClone(opts));
         },
-        resize(width, height) {
-            taken.push(['resize', width, height]);
-            chart.resize({width, height});
+        resize(width, height, opts) {
+            taken.push(opts ? ['resize', width, height, opts] : ['resize', width, height]);
+            own.chart.resize({width, height, ...opts});
         },
         /** Every call of the handler is recorded as the list of the steps that it takes. */
         on(event, query, handler) {
             const list = [];
             taken.push(['on', event, query === undefined ? null : query, calls.push({listener: list}) - 1]);
-            chart.on(event, query, function (...args) {
+            own.chart.on(event, query, function (...args) {
                 const outer = taken;
                 list.push(taken = []);
                 try {
@@ -753,28 +831,45 @@ function runCase({
                 }
             });
         },
-        dispatchAction(payload) {
-            taken.push(['dispatchAction', payload]);
-            chart.dispatchAction(structuredClone(payload));
+        dispatchAction(payload, opt) {
+            taken.push(opt ? ['dispatchAction', payload, opt] : ['dispatchAction', payload]);
+            own.chart.dispatchAction(structuredClone(payload), opt);
         },
-        setTheme(theme) {
-            taken.push(['setTheme', theme]);
-            chart.setTheme(theme);
+        setTheme(theme, opts) {
+            taken.push(opts ? ['setTheme', theme, opts] : ['setTheme', theme]);
+            own.chart.setTheme(theme, opts);
+        },
+        showLoading(name, cfg) {
+            taken.push(['showLoading', name || null, cfg || null]);
+            own.chart.showLoading(name, cfg);
+        },
+        hideLoading() {
+            taken.push(['hideLoading']);
+            own.chart.hideLoading();
+        },
+        clear() {
+            taken.push(['clear']);
+            own.chart.clear();
+        },
+        dispose() {
+            taken.push(['dispose']);
+            own.chart.dispose();
         },
         mouse(event, x, y, more) {
             taken.push(more ? ['mouse', event, x, y, more] : ['mouse', event, x, y]);
-            zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}, ...more});
+            own.zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}, ...more});
         },
         pinch(x, y, scale) {
             taken.push(['pinch', x, y, scale]);
-            zr.handler.dispatchToElement({target: zr.handler.findHover(x, y).target}, 'pinch', {
+            const {handler} = own.zr;
+            handler.dispatchToElement({target: handler.findHover(x, y).target}, 'pinch', {
                 zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
             });
         },
         appendData(params) {
             const both = option(params);
             taken.push(['appendData', both.json]);
-            chart.appendData(both.live);
+            own.chart.appendData(both.live);
         },
         clock(tick) {
             taken.push(['clock', tick]);
@@ -796,11 +891,11 @@ function runCase({
         },
         dataView(button, content) {
             taken.push(['dataView', button, content == null ? null : content]);
-            page.press(button, content);
+            own.page.press(button, content);
         },
-        convert(method, finder, value, opt) {
+        convert(method, finder = null, value = null, opt) {
             taken.push(['convert', method, finder, value, opt === undefined ? null : opt]);
-            log.push([method, plain(chart[method](structuredClone(finder), structuredClone(value), opt))]);
+            own.log.push([method, plain(own.chart[method](structuredClone(finder), structuredClone(value), opt))]);
         },
         registerMap(name, definition, specialAreas) {
             taken.push(['registerMap', name, definition, specialAreas || null]);
@@ -809,32 +904,29 @@ function runCase({
         frame(ms) {
             taken.push(['frame', ms]);
             clock.now += ms;
-            zr.animation.update();
-            // A copy, because animations write into the arrays.
-            const frame = structuredClone({background: zr.painter.background || null, list: zr.painter.painted.map(record), log});
-            if (zr.painter.layers) {
-                frame.layers = plain(zr.painter.layers);
-                zr.painter.layers = null;
-            }
-            if (page.attributes) {
-                frame.attributes = page.attributes;
-            }
-            log = [];
-            frameCount = frames.push(frame);
+            const shown = charts.filter(({chart}) => !chart.isDisposed());
+            shown.forEach(({zr}) => zr.animation.update());
+            // (A chart that has been disposed has no frame.)
+            const [frame, ...others] = charts.map(own => shown.includes(own) ? recordFrame(own) : null);
+            frameCount = frames.push(others.length ? {...frame, others} : frame);
         }
     };
     if (script) {
-        script(run, chart);
+        script(run, charts[0].chart);
     }
     for (const [step, ...args] of steps || []) {
         clock.ahead = 0;
         run[step](...args);
     }
-    chart.dispose();
-    page.uninstall();
+    charts.forEach(({chart, page}) => {
+        chart.isDisposed() || chart.dispose();
+        page.uninstall();
+    });
     Object.assign(global, {setTimeout, clearTimeout});
     const more = {
-        ...(locale && {locale}), ...(Object.keys(locales).length && {locales}), ...(queries.length && {queries}), ...(events.length && {events}),
+        ...(left && {left}), ...(top && {top}), ...(others.length && {charts: others}),
+        ...(locale && {locale}), ...(Object.keys(locales).length && {locales}),
+        ...(queries.length && {queries}), ...(events.length && {events}),
         ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
         ...(Object.keys(customSeries).length && {customSeries: customSeriesJson}),
         ...(Object.keys(transformCalls).length && {transforms: transformCalls})

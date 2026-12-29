@@ -7,6 +7,7 @@ use jsvalue::{obj, parse, Object, Value};
 
 use crate::core::*;
 use crate::label::installLabelLayout::installLabelLayout;
+use crate::loading::defaultLoading;
 use crate::model::{registerClass, ComponentClass, ComponentHooks, GlobalModel, OptionPreprocessor};
 use crate::preprocessor::backwardCompat::globalBackwardCompat;
 use crate::processor::dataStack::dataStackStageHandler;
@@ -109,6 +110,9 @@ pub(crate) fn installBuiltins() {
                 .refineEvent(makeSelectChangedEvent, true),
         );
     }
+
+    // Default loading effect
+    registerLoading("default", defaultLoading);
 
     // Default theme, so that we can use `chart.setTheme('default')` to revert to
     // the default theme after changing to other themes.

@@ -15,6 +15,8 @@ mod echarts;
 pub use action::{registerAction, ActionInfo};
 pub use echarts::*;
 pub use extension_api::{Api, ExtensionAPI};
-pub use lifecycle::{registerPostInit, registerUpdateLifecycle, LifecycleEvent, UpdateLifecycleParams};
+pub use lifecycle::{
+    registerPostInit, registerPostUpdate, registerUpdateLifecycle, LifecycleEvent, UpdateLifecycleParams,
+};
 pub use scheduler::*;
 pub use task::*;

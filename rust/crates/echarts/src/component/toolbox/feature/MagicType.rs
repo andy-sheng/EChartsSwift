@@ -136,6 +136,11 @@ impl MagicType {
 /// upstream: a function for each type
 fn seriesOptGenreator(type_: &str, seriesModel: &SeriesModel, model: &ToolboxFeatureModel) -> Option<Object> {
     let seriesType = &*seriesModel.subType;
+    // (What a series does not have is looked up in the option of the chart, which has the lists of the components.)
+    let markerOption = |mainType: &str| {
+        let ofChart = || seriesModel.ecModel().getComponentOptions(mainType);
+        Some(seriesModel.get(mainType)).filter(|option| !option.is_nullish()).unwrap_or_else(ofChart)
+    };
     let mut newSeriesOpt = match type_ {
         "line" | "bar" => {
             if seriesType != (if type_ == "line" { "bar" } else { "line" }) {
@@ -147,8 +152,8 @@ fn seriesOptGenreator(type_: &str, seriesModel: &SeriesModel, model: &ToolboxFea
                 // Preserve data related option
                 data: seriesModel.get("data"),
                 stack: seriesModel.get("stack"),
-                markPoint: seriesModel.get("markPoint"),
-                markLine: seriesModel.get("markLine")
+                markPoint: markerOption("markPoint"),
+                markLine: markerOption("markLine")
             }
         }
         _ => {

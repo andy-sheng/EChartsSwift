@@ -9,13 +9,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use echarts::chart::custom::registerCustomSeries;
-use echarts::core::{init, registerLocale, registerMap, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
+use echarts::core::{
+    connect, connectCharts, disconnect, init, registerLocale, registerMap, DispatchActionOpt, ECharts, EChartsInitOpts, ResizeOpts,
+    SetOptionOpts,
+};
 use echarts::data::helper::transform::registerExternalTransform;
 use echarts::data::indexToValue;
 use echarts::util::innerStore::getECData;
 use common::natives::native;
 use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
-use zrender::core::platform::{self, DataView, DataViewContent};
+use zrender::core::platform::{self, ChartOfImage, DataView, DataViewContent};
+use zrender::core::BoundingRect;
 use zrender::graphic::{Path, PixelImage, SceneImage, TSpan, ZRImage};
 use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
@@ -45,6 +49,8 @@ fn recorded(params: &Value) -> Value {
 
 #[derive(Default)]
 struct Painted {
+    /// `left` and `top` on the page
+    place: [f64; 2],
     size: Cell<[f64; 2]>,
     list: RefCell<Vec<(El, bool)>>,
     background: RefCell<Value>,
@@ -84,6 +90,10 @@ impl PainterBase for RecordingPainter {
     }
     fn getHeight(&self) -> f64 {
         self.0.size.get()[1]
+    }
+    fn getBoundingClientRect(&self) -> BoundingRect {
+        let ([left, top], [width, height]) = (self.0.place, self.0.size.get());
+        BoundingRect::new(left, top, width, height)
     }
     fn setBackgroundColor(&self, color: &Value) {
         self.0.background.replace(color.clone());
@@ -335,6 +345,8 @@ fn plain(value: &Value) -> Value {
     match value {
         Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().into(),
         Value::Object(object) => Value::from(Object::from_iter(object.iter().map(|(k, v)| (k.clone(), plain(v))))),
+        // A typed array
+        Value::Native(_) if value.native::<Vec<f64>>().is_some() => numbers(value.native::<Vec<f64>>().unwrap().iter().copied()),
         Value::Func(_) | Value::Native(_) => Value::Null,
         value => value.clone(),
     }
@@ -544,13 +556,23 @@ fn installHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<DataVie
     let (save, show, hide, open) = (report(events), report(events), report(events), report(events));
     let (shown, hidden) = (current.clone(), current.clone());
     platform::setPlatformAPI(|p| {
-        p.saveAsImage = Rc::new(move |image| {
+        p.saveAsImage = Rc::new(move |name, image| {
+            let chart = |chart: &ChartOfImage| {
+                Value::from(obj! {
+                    x: chart.x,
+                    y: chart.y,
+                    backgroundColor: chart.backgroundColor.clone(),
+                    pixelRatio: chart.pixelRatio,
+                    elements: chart.zr.storage.getDisplayList(true, false).len()
+                })
+            };
             let about = obj! {
-                name: image.name.clone(),
+                name: name.to_string(),
                 type: format!("image/{}", image.type_),
-                backgroundColor: image.backgroundColor.clone(),
-                pixelRatio: image.pixelRatio,
-                elements: image.zr.storage.getDisplayList(true, false).len()
+                width: image.width,
+                height: image.height,
+                connectedBackgroundColor: image.connectedBackgroundColor.clone(),
+                charts: image.charts.iter().map(chart).collect::<Vec<_>>()
             };
             save("saveAsImage", about);
         });
@@ -584,6 +606,127 @@ fn installHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<DataVie
     current
 }
 
+/// A chart of a case with what it has painted, and what it has told since the last frame
+struct Shown {
+    chart: Rc<ECharts>,
+    painted: Rc<Painted>,
+    events: Rc<RefCell<Vec<Value>>>,
+}
+
+impl Shown {
+    /// `about`: the case, or one of its further `charts`
+    fn new(about: &Value, case: &Value) -> Shown {
+        let number = |key: &str, default: f64| about.get(key).as_f64().unwrap_or(default);
+        let size = Cell::new([number("width", 600.0), number("height", 400.0)]);
+        let painted = Rc::new(Painted { place: [number("left", 0.0), number("top", 0.0)], size, ..Default::default() });
+        let opts = EChartsInitOpts { locale: about.get("locale").clone(), ..Default::default() };
+        let chart = init(Box::new(RecordingPainter(painted.clone())), about.get("theme"), opts);
+        let events: Rc<RefCell<Vec<Value>>> = Rc::default();
+
+        for event in [
+            "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
+            "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
+            "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
+            "timelinechanged", "timelineplaychanged", "axisbreakchanged",
+            "geoselectchanged", "geoselected", "geounselected", "georoam",
+        ]
+        .into_iter()
+        .chain(case.get("events").as_array().unwrap_or_default().iter().filter_map(Value::as_str))
+        {
+            let name = event.to_string();
+            let events = events.clone();
+            chart.on(event, Value::Undefined, move |params| {
+                let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
+                about.remove("data");
+                for key in eventKeys(&name) {
+                    let mut value = params.get(key).clone();
+                    // The number in the id of a sender counts the objects that have been created.
+                    for item in value.array_mut().into_iter().flatten().filter_map(Value::object_mut) {
+                        if let Some(from) = item.at("from").as_str() {
+                            let from = Value::str(from.trim_end_matches(|c: char| c.is_ascii_digit()));
+                            item.set("from", from);
+                        }
+                    }
+                    about.set(*key, value);
+                }
+                events.borrow_mut().push(vec![Value::str(&name), Value::from(about)].into());
+            });
+        }
+
+        for query in case.get("queries").as_array().unwrap_or_default() {
+            let events = events.clone();
+            let about = query.clone();
+            chart.on(query.at(0).as_str().unwrap(), query.at(1).clone(), move |params| {
+                let event = vec![about.at(0).clone(), about.at(1).clone(), params.get("dataIndex").clone()];
+                events.borrow_mut().push(event.into());
+            });
+        }
+        Shown { chart, painted, events }
+    }
+
+    /// Compares what is painted, and what has happened since the last frame.
+    fn compareFrame(&self, expected: &Value, tiles: &Value) -> Result<(), String> {
+        let background = self.painted.background.borrow().clone();
+        if !same(&background, expected.get("background")) {
+            return Err(format!("background {background:?}"));
+        }
+        let list = expected.get("list").as_array().unwrap();
+        let painted = self.painted.list.borrow();
+        for (i, (painted, expected)) in painted.iter().zip(list).enumerate() {
+            compare(painted, expected, tiles).map_err(|error| format!("element {i} ({}): {error}", describe(&painted.0)))?;
+        }
+        if painted.len() != list.len() {
+            let more = painted.get(list.len()).map(|(el, _)| describe(el));
+            let more = more.or_else(|| list.get(painted.len()).map(Value::to_json)).unwrap();
+            let more = more.chars().take(500).collect::<String>();
+            return Err(format!("{} elements instead of {}: {more}", painted.len(), list.len()));
+        }
+        let orNull = |list: Vec<Value>| if list.is_empty() { Value::Null } else { list.into() };
+        let attributes = self.chart.getZr().attributes.borrow().clone();
+        let attributes = if attributes.is_empty() { Value::Null } else { attributes.into() };
+        let compareWhole = |what: &str, own: Value, expected: &Value| {
+            if same(&own, expected) {
+                return Ok(());
+            }
+            let (own_, expected_) = (own.to_json(), expected.to_json());
+            // The result of `getOption` is too long to be read.
+            if own_.len() + expected_.len() > 3000 {
+                let mut found = Vec::new();
+                differences(&own, expected, what, &mut found);
+                return Err(format!("{} differences:\n    {}", found.len(), found[..found.len().min(12)].join("\n    ")));
+            }
+            Err(format!("{what} {own_}\n    instead of {expected_}"))
+        };
+        compareWhole("layers", orNull(self.painted.layers.take()), expected.get("layers"))?;
+        compareWhole("attributes", attributes, expected.get("attributes"))?;
+        compareWhole("events", self.events.take().into(), expected.get("log"))
+    }
+}
+
+/// The parts of two values that differ
+fn differences(own: &Value, expected: &Value, path: &str, found: &mut Vec<String>) {
+    match (own, expected) {
+        _ if same(own, expected) => {}
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            for (i, (own, expected)) in a.iter().zip(&**b).enumerate() {
+                differences(own, expected, &format!("{path}[{i}]"), found);
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            for (key, own) in a.iter() {
+                differences(own, b.at(key), &format!("{path}.{key}"), found);
+            }
+            for (key, expected) in b.iter().filter(|(key, _)| a.get(key).is_none()) {
+                differences(&Value::Undefined, expected, &format!("{path}.{key}"), found);
+            }
+        }
+        _ => {
+            let short = |value: &Value| value.to_json().chars().take(200).collect::<String>();
+            found.push(format!("{path}: {} instead of {}", short(own), short(expected)));
+        }
+    }
+}
+
 fn run(case: &Value) -> Result<(), String> {
     let now = Rc::new(Cell::new(1_000_000.0));
     // How far each reading of the time moves it, and by how much it has been moved since the last step of the case
@@ -605,56 +748,14 @@ fn run(case: &Value) -> Result<(), String> {
         p.cancelTimer = Rc::new(move |id| cancelled.borrow_mut().retain(|timer| timer.1 != id));
     });
 
-    let size = [case.get("width").to_number(), case.get("height").to_number()];
-    let painted = Rc::new(Painted { size: Cell::new(size), ..Default::default() });
     for (name, locale) in case.get("locales").as_object().into_iter().flat_map(Object::iter) {
         registerLocale(name, locale.clone());
     }
-    let opts = EChartsInitOpts { locale: case.get("locale").clone(), ..Default::default() };
-    let chart = init(Box::new(RecordingPainter(painted.clone())), case.get("theme"), opts);
-    let zr = chart.getZr().clone();
-
-    let events: Rc<RefCell<Vec<Value>>> = Rc::default();
-    let dataView = installHost(&events);
+    let others = case.get("charts").as_array().unwrap_or_default();
+    let charts: Vec<Shown> = [case].into_iter().chain(others).map(|about| Shown::new(about, case)).collect();
+    let mut shown = &charts[0];
+    let mut dataView = installHost(&shown.events);
     let callbacks = Rc::new(Callbacks { calls: case.get("calls").clone(), ..Default::default() });
-    for event in [
-        "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
-        "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
-        "globalcursortaken", "restore", "magictypechanged", "dataviewchanged", "brush", "brushselected", "brushend",
-        "timelinechanged", "timelineplaychanged", "axisbreakchanged",
-        "geoselectchanged", "geoselected", "geounselected", "georoam",
-    ]
-    .into_iter()
-    .chain(case.get("events").as_array().unwrap_or_default().iter().filter_map(Value::as_str))
-    {
-        let name = event.to_string();
-        let events = events.clone();
-        chart.on(event, Value::Undefined, move |params| {
-            let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
-            about.remove("data");
-            for key in eventKeys(&name) {
-                let mut value = params.get(key).clone();
-                // The number in the id of a sender counts the objects that have been created.
-                for item in value.array_mut().into_iter().flatten().filter_map(Value::object_mut) {
-                    if let Some(from) = item.at("from").as_str() {
-                        let from = Value::str(from.trim_end_matches(|c: char| c.is_ascii_digit()));
-                        item.set("from", from);
-                    }
-                }
-                about.set(*key, value);
-            }
-            events.borrow_mut().push(vec![Value::str(&name), Value::from(about)].into());
-        });
-    }
-
-    for query in case.get("queries").as_array().unwrap_or_default() {
-        let events = events.clone();
-        let about = query.clone();
-        chart.on(query.at(0).as_str().unwrap(), query.at(1).clone(), move |params| {
-            let event = vec![about.at(0).clone(), about.at(1).clone(), params.get("dataIndex").clone()];
-            events.borrow_mut().push(event.into());
-        });
-    }
     for (name, renderItem) in case.get("customSeries").as_object().into_iter().flat_map(Object::iter) {
         registerCustomSeries(name, option(renderItem, &callbacks));
     }
@@ -675,9 +776,9 @@ fn run(case: &Value) -> Result<(), String> {
     }
 
     // (Not all steps, because the others are not taken by a handler.)
-    let takeStep: Rc<dyn Fn(&Value)> = {
-        let (chart, callbacks) = (chart.clone(), Rc::downgrade(&callbacks));
-        Rc::new(move |step| match step.at(0).as_str().unwrap() {
+    let takeStep = {
+        let callbacks = Rc::downgrade(&callbacks);
+        move |chart: &ECharts, step: &Value| match step.at(0).as_str().unwrap() {
             "setOption" => {
                 let Some(callbacks) = callbacks.upgrade() else { return };
                 let opts = step.at(2);
@@ -693,17 +794,25 @@ fn run(case: &Value) -> Result<(), String> {
                 };
                 chart.setOption(option(step.at(1), &callbacks), opts);
             }
-            "dispatchAction" => chart.dispatchAction(step.at(1).clone(), DispatchActionOpt::default()),
+            "dispatchAction" => {
+                let opt = step.at(2);
+                // (`true` alone means `{silent: true}`.)
+                let silent = opt.as_bool().unwrap_or_else(|| opt.get("silent").truthy());
+                chart.dispatchAction(step.at(1).clone(), DispatchActionOpt { silent, flush: opt.get("flush").truthy() });
+            }
             other => panic!("a handler cannot do {other}"),
-        })
+        }
     };
-    callbacks.takeStep.replace(Some(takeStep.clone()));
+    let (takeStepOfHandler, chart) = (takeStep.clone(), charts[0].chart.clone());
+    callbacks.takeStep.replace(Some(Rc::new(move |step| takeStepOfHandler(&chart, step))));
 
     let mut frames = case.get("frames").as_array().unwrap().iter();
     for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
         ahead.set(0.0);
+        let Shown { chart, events, .. } = shown;
+        let name = |i: usize| step.at(i).to_js_string();
+        let silent = |opts: &Value| Some(opts.get("silent")).filter(|silent| !silent.is_nullish()).map(Value::truthy);
         match step.at(0).as_str().unwrap() {
-            "setOption" | "dispatchAction" => takeStep(step),
             "on" => {
                 let id = step.at(3).to_number() as usize;
                 callbacks.listeners.borrow_mut().insert(id, 0);
@@ -714,11 +823,30 @@ fn run(case: &Value) -> Result<(), String> {
                     }
                 });
             }
+            "chart" => {
+                shown = &charts[step.at(1).to_number() as usize];
+                dataView = installHost(&shown.events);
+            }
+            "group" => {
+                chart.group.replace(step.at(1).as_str().map(Str::new));
+            }
+            "connect" => connect(&name(1)),
+            "connectCharts" => {
+                let indices = step.at(1).as_array().unwrap().iter();
+                connectCharts(&indices.map(|index| charts[index.to_number() as usize].chart.clone()).collect::<Vec<_>>());
+            }
+            "disconnect" => disconnect(&name(1)),
+            "setOption" | "dispatchAction" => takeStep(chart, step),
+            "showLoading" => chart.showLoading(step.at(1), step.at(2)),
+            "hideLoading" => chart.hideLoading(),
+            "clear" => chart.clear(),
+            "dispose" => chart.dispose(),
             "resize" => {
                 let (width, height) = (step.at(1).to_number(), step.at(2).to_number());
-                chart.resize(ResizeOpts { width, height, devicePixelRatio: 1.0, ..Default::default() });
+                let (animation, silent) = (step.at(3).get("animation").clone(), silent(step.at(3)));
+                chart.resize(ResizeOpts { width, height, devicePixelRatio: 1.0, animation, silent });
             }
-            "setTheme" => chart.setTheme(step.at(1), None),
+            "setTheme" => chart.setTheme(step.at(1), silent(step.at(2))),
             "mouse" => {
                 let names = ["mousemove", "mousedown", "mouseup", "click", "mouseout", "mousewheel", "dblclick"];
                 let name = names.into_iter().find(|name| step.at(1).is(name)).unwrap();
@@ -733,11 +861,11 @@ fn run(case: &Value) -> Result<(), String> {
                     which: more.get("which").clone().or(0.0).to_number() as u32,
                     ..Default::default()
                 };
-                zr.handler.dispatch(name, &event);
+                chart.getZr().handler.dispatch(name, &event);
             }
             "pinch" => {
                 let event = ZRRawEvent { zrX: step.at(1).to_number(), zrY: step.at(2).to_number(), ..Default::default() };
-                zr.handler.pinch(&event, step.at(3).to_number());
+                chart.getZr().handler.pinch(&event, step.at(3).to_number());
             }
             "appendData" => chart.appendData(&option(step.at(1), &callbacks)),
             "clock" => tick.set(step.at(1).to_number()),
@@ -770,6 +898,11 @@ fn run(case: &Value) -> Result<(), String> {
                     "convertToLayout" => chart.convertToLayout(finder, value, opt),
                     "convertFromPixel" => chart.convertFromPixel(finder, value, opt),
                     "containPixel" => chart.containPixel(finder, [0, 1].map(|i| value.at(i).to_number())).into(),
+                    "getVisual" => chart.getVisual(finder, &value.to_js_string()),
+                    "getOption" => plain(&chart.getOption()),
+                    "getWidth" => chart.getWidth().into(),
+                    "getHeight" => chart.getHeight().into(),
+                    "isDisposed" => chart.isDisposed().into(),
                     other => panic!("unknown method {other}"),
                 };
                 events.borrow_mut().push(vec![method.clone(), result].into());
@@ -777,7 +910,8 @@ fn run(case: &Value) -> Result<(), String> {
             "registerMap" => registerMap(&step.at(1).to_js_string(), step.at(2), step.at(3)),
             "frame" => {
                 now.set(now.get() + step.at(1).to_number());
-                zr.animation.update(false);
+                let isShown = |shown: &&Shown| !shown.chart.isDisposed();
+                charts.iter().filter(isShown).for_each(|shown| shown.chart.getZr().animation.update(false));
 
                 let expected = frames.next().unwrap();
                 callbacks.frame.set(callbacks.frame.get() + 1);
@@ -785,45 +919,16 @@ fn run(case: &Value) -> Result<(), String> {
                 if let Some(error) = callbacks.errors.borrow().first() {
                     return Err(context(error.clone()));
                 }
-                let background = painted.background.borrow().clone();
-                if !same(&background, expected.get("background")) {
-                    return Err(context(format!("background {background:?}")));
-                }
-                let list = expected.get("list").as_array().unwrap();
-                let recorded = &painted;
-                let painted = painted.list.borrow();
-                for (i, (painted, expected)) in painted.iter().zip(list).enumerate() {
-                    compare(painted, expected, case.get("tiles"))
-                        .map_err(|error| context(format!("element {i} ({}): {error}", describe(&painted.0))))?;
-                }
-                if painted.len() != list.len() {
-                    let more = painted.get(list.len()).map(|(el, _)| describe(el));
-                    let more = more.or_else(|| list.get(painted.len()).map(Value::to_json)).unwrap();
-                    let more = more.chars().take(500).collect::<String>();
-                    return Err(context(format!("{} elements instead of {}: {more}", painted.len(), list.len())));
-                }
-                let layers = recorded.layers.take();
-                let layers = if layers.is_empty() { Value::Null } else { layers.into() };
-                if !same(&layers, expected.get("layers")) {
-                    let expected = expected.get("layers").to_json();
-                    return Err(context(format!("layers {}\n    instead of {expected}", layers.to_json())));
-                }
-                let attributes = zr.attributes.borrow().clone();
-                let attributes = if attributes.is_empty() { Value::Null } else { attributes.into() };
-                if !same(&attributes, expected.get("attributes")) {
-                    let expected = expected.get("attributes").to_json();
-                    return Err(context(format!("attributes {}\n    instead of {expected}", attributes.to_json())));
-                }
-                let log = Value::from(events.take());
-                if !same(&log, expected.get("log")) {
-                    let expected = expected.get("log").to_json();
-                    return Err(context(format!("events {}\n    instead of {expected}", log.to_json())));
+                for (i, shown) in charts.iter().enumerate().filter(|(_, shown)| isShown(shown)) {
+                    let expected = if i == 0 { expected } else { expected.get("others").at(i - 1) };
+                    let context = |error| context(if i == 0 { error } else { format!("chart {i}: {error}") });
+                    shown.compareFrame(expected, case.get("tiles")).map_err(context)?;
                 }
             }
             other => panic!("unknown step {other}"),
         }
     }
-    chart.dispose();
+    charts.iter().filter(|shown| !shown.chart.isDisposed()).for_each(|shown| shown.chart.dispose());
     callbacks.finish()
 }
 

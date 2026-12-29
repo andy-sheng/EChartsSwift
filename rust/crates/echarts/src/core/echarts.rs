@@ -4,13 +4,15 @@
 //! See `EC_CYCLE` in upstream for the terms: a full update prepares the views, creates the coordinate systems,
 //! processes the data, computes the visuals and layouts and renders. A partial update is a shortcut for one action.
 //!
-//! TODO: `getDataURL`, `getConnectedDataURL`, `renderToCanvas`, `renderToSVGString`: the host has the pixels.
+//! The host has the pixels: so `getDataURL` and `getConnectedDataURL` tell it what to render, and there is no
+//! `renderToCanvas` and no `renderToSVGString`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 
 use jsvalue::{obj, Object, Str, Value};
+use zrender::core::platform::{ChartOfImage, ChartsImage};
 use zrender::core::{jsMath, platform, Eventful, HandlerId};
 use zrender::{El, ElementAnimateConfig, ElementEvent, PainterBase, ZRender, ZRenderInitOpt};
 
@@ -25,7 +27,7 @@ use crate::coord::geo::geoSourceManager;
 use crate::coord::CoordinateSystemMaster;
 use crate::extension::{getPreprocessors, installBuiltins};
 use crate::legacy::dataSelectAction::handleLegacySelectEvents;
-use crate::loading::{defaultLoading, LoadingEffect};
+use crate::loading::{LoadingEffect, LoadingEffectCreator};
 use crate::model::{parseClassType, ComponentModel, GlobalModel, ResetOptionType, SeriesModel};
 use crate::preprocessor::backwardCompat::globalBackwardCompat;
 use crate::util::cycleCache::{resetCachePerECFullUpdate, resetCachePerECPrepare};
@@ -90,6 +92,20 @@ pub struct DispatchActionOpt {
     /// true: Flush immediately, and then pixel in canvas can be fetched
     ///     immediately. Caution: it might affect performance.
     pub flush: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DataURLOpts {
+    /// file type 'png' by default, or 'jpeg'
+    pub type_: Str,
+    /// 0 for the one of the chart
+    pub pixelRatio: f64,
+    /// The one of the option by default
+    pub backgroundColor: Value,
+    /// Only for `getConnectedDataURL`
+    pub connectedBackgroundColor: Value,
+    /// component type array
+    pub excludeComponents: Vec<Str>,
 }
 
 #[derive(Clone)]
@@ -504,6 +520,100 @@ impl ECharts {
         self._zr.painter.getDevicePixelRatio()
     }
 
+    /// (A canvas in upstream)
+    fn renderToCanvas(&self, opts: &DataURLOpts) -> ChartOfImage {
+        let backgroundColor = || self.getModel().map_or(Value::Undefined, |ecModel| ecModel.get("backgroundColor"));
+        ChartOfImage {
+            zr: self._zr.clone(),
+            x: 0.0,
+            y: 0.0,
+            backgroundColor: if opts.backgroundColor.truthy() { opts.backgroundColor.clone() } else { backgroundColor() },
+            pixelRatio: if opts.pixelRatio > 0.0 { opts.pixelRatio } else { self.getDevicePixelRatio() },
+        }
+    }
+
+    /// Calls `render` with what an image of the chart has to show, and with the excluded components hidden.
+    ///
+    /// upstream: returns the data URL of the image
+    pub fn getDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage)) {
+        if self._warnDisposed() {
+            return;
+        }
+
+        let mut excludesComponentViews: Vec<Rc<View>> = Vec::new();
+
+        if let Some(ecModel) = self.getModel() {
+            for componentType in &opts.excludeComponents {
+                ecModel.eachComponent(componentType, |component, _| {
+                    let Some(view) = self._viewOfModel(component) else { return };
+                    if !view.group.ignore.get() {
+                        view.group.ignore.set(true);
+                        excludesComponentViews.push(view);
+                    }
+                });
+            }
+        }
+
+        let chart = self.renderToCanvas(opts);
+        render(&ChartsImage {
+            type_: imageType(opts),
+            width: self.getWidth() * chart.pixelRatio,
+            height: self.getHeight() * chart.pixelRatio,
+            connectedBackgroundColor: Value::Undefined,
+            charts: vec![chart],
+        });
+
+        for view in excludesComponentViews {
+            view.group.ignore.set(false);
+        }
+    }
+
+    /// Calls `render` with what an image of all charts of the group has to show, if `connect` has been called for it.
+    /// (As in upstream, `excludeComponents` has no effect then.) Otherwise it is an image of this chart.
+    pub fn getConnectedDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage)) {
+        if self._warnDisposed() {
+            return;
+        }
+
+        if !self._isConnected() {
+            return self.getDataURL(opts, render);
+        }
+
+        let [mut left, mut top] = [f64::INFINITY; 2];
+        let [mut right, mut bottom] = [f64::NEG_INFINITY; 2];
+        let mut canvasList: Vec<ChartOfImage> = Vec::new();
+        let dpr = if opts.pixelRatio > 0.0 { opts.pixelRatio } else { self.getDevicePixelRatio() };
+
+        for chart in getInstances() {
+            if *chart.group.borrow() == *self.group.borrow() {
+                let boundingRect = chart._zr.painter.getBoundingClientRect();
+                left = jsMath::min(boundingRect.x, left);
+                top = jsMath::min(boundingRect.y, top);
+                right = jsMath::max(boundingRect.x + boundingRect.width, right);
+                bottom = jsMath::max(boundingRect.y + boundingRect.height, bottom);
+                canvasList.push(ChartOfImage { x: boundingRect.x, y: boundingRect.y, ..chart.renderToCanvas(opts) });
+            }
+        }
+
+        left *= dpr;
+        top *= dpr;
+        right *= dpr;
+        bottom *= dpr;
+        for item in &mut canvasList {
+            item.x = item.x * dpr - left;
+            item.y = item.y * dpr - top;
+        }
+
+        render(&ChartsImage {
+            type_: imageType(opts),
+            width: right - left,
+            height: bottom - top,
+            // Background between the charts
+            connectedBackgroundColor: opts.connectedBackgroundColor.clone().or_falsy(Value::Undefined),
+            charts: canvasList,
+        });
+    }
+
     /// Convert from logical coordinate system to pixel coordinate system.
     /// See CoordinateSystem#convertToPixel.
     ///
@@ -715,34 +825,6 @@ impl ECharts {
         self.trigger(eveName, packedEvent);
     }
 
-    /// Calls back while the views of the components of these main types are hidden.
-    ///
-    /// upstream: `getDataURL`, which renders the image itself
-    pub fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>)) {
-        if self._warnDisposed() {
-            return;
-        }
-
-        let ecModel = self._getModel();
-        let mut excludesComponentViews: Vec<Rc<View>> = Vec::new();
-
-        for componentType in excludeComponents {
-            ecModel.eachComponent(componentType, |component, _| {
-                let Some(view) = self._viewOfModel(component) else { return };
-                if !view.group.ignore.get() {
-                    view.group.ignore.set(true);
-                    excludesComponentViews.push(view);
-                }
-            });
-        }
-
-        render(&self._zr);
-
-        for view in excludesComponentViews {
-            view.group.ignore.set(false);
-        }
-    }
-
     pub fn isDisposed(&self) -> bool {
         self._disposed.get()
     }
@@ -820,15 +902,22 @@ impl ECharts {
     }
 
     /// Show loading effect
-    /// @param cfg cfg of the loading effect
-    ///
-    /// TODO: `registerLoading`, for effects with another name
-    pub fn showLoading(&self, cfg: &Value) {
+    /// @param name 'default' by default. It can be left out: `showLoading(cfg, undefined)`.
+    /// @param cfg cfg of registered loading effect
+    pub fn showLoading(&self, name: &Value, cfg: &Value) {
         if self._warnDisposed() {
             return;
         }
+
+        let (name, cfg) = if name.as_object().is_some() { (&Value::Undefined, name) } else { (name, cfg) };
+        let name = name.clone().or_falsy("default").to_js_string();
+
         self.hideLoading();
-        let el = defaultLoading(&self._api, cfg);
+        let Some(loadingEffect) = loadingEffects.with_borrow(|effects| effects.get(&*name).copied()) else {
+            error(&format!("Loading effects {name} not exists."));
+            return;
+        };
+        let el = loadingEffect(&self._api, cfg);
         self._zr.add(&el.group);
         self._loadingFX.replace(Some(el));
     }
@@ -1276,6 +1365,7 @@ impl ECharts {
         };
 
         let mut eventObjBatch: Vec<Value> = Vec::new();
+        let mut eventObj: Option<Object> = None;
         let mut actionResultBatch: Vec<Object> = Vec::new();
         let batched = payload.get("batch").truthy();
 
@@ -1314,15 +1404,16 @@ impl ECharts {
                         payload = batchItem.clone();
                     }
                 }
-                let mut eventObj = None;
+                // (With `refineEvent`, upstream keeps the event of the first item for all of them. It is only for
+                // `connect`.)
                 if actionInfo.refineEvent.is_some() {
                     actionResultBatch.push(actionResult.unwrap_or_default());
                 } else {
                     eventObj = actionResult;
                 }
-                let mut eventObj = eventObj.unwrap_or_else(|| batchItem.as_object().cloned().unwrap_or_default());
+                let eventObj = eventObj.get_or_insert_with(|| batchItem.as_object().cloned().unwrap_or_default());
                 eventObj.set("type", actionInfo.nonRefinedEventType.clone());
-                eventObjBatch.push(eventObj.into());
+                eventObjBatch.push(eventObj.clone().into());
 
                 // light update does not perform data process, layout and visual.
                 if isHighDown {
@@ -1642,12 +1733,16 @@ impl ECharts {
         }
     }
 
+    /// upstream: `connectedGroups[chart.group]`
+    fn _isConnected(&self) -> bool {
+        let group = self.group.borrow();
+        group.as_ref().is_some_and(|group| connectedGroups.with_borrow(|groups| groups.contains(group)))
+    }
+
     fn enableConnect(&self) {
         for (eventType, _) in connectionEventTypes() {
             let handler = |chart: &Rc<ECharts>, event: &Value| {
-                let Some(group) = chart.group.borrow().clone() else { return };
-                let isConnected = connectedGroups.with_borrow(|groups| groups.contains(&group));
-                if !isConnected || chart.__connectUpdateStatus.get() == ConnectStatus::Pending {
+                if !chart._isConnected() || chart.__connectUpdateStatus.get() == ConnectStatus::Pending {
                     return;
                 }
                 if event.get("escapeConnect").truthy() {
@@ -1907,8 +2002,23 @@ impl ExtensionAPI for EChartsAPI {
             ecIns.dispatchAction(payload, DispatchActionOpt::default());
         }
     }
-    fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>)) {
-        self.ecIns().withoutComponents(excludeComponents, render);
+    fn on(&self, eventName: &str, query: Value, handler: Rc<dyn Fn(&Value)>) -> HandlerId {
+        self.ecIns().on(eventName, query, move |params| handler(params))
+    }
+    fn off(&self, eventName: Option<&str>, handler: Option<HandlerId>) {
+        self.ecIns().off(eventName, handler);
+    }
+    fn getDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage)) {
+        self.ecIns().getDataURL(opts, render);
+    }
+    fn getConnectedDataURL(&self, opts: &DataURLOpts, render: &dyn Fn(&ChartsImage)) {
+        self.ecIns().getConnectedDataURL(opts, render);
+    }
+    fn getOption(&self) -> Value {
+        self.ecIns().getOption()
+    }
+    fn getId(&self) -> Str {
+        self.ecIns().id.clone()
     }
     fn isSSR(&self) -> bool {
         self.ecIns().isSSR()
@@ -1978,6 +2088,7 @@ impl ExtensionAPI for EChartsAPI {
 
 thread_local! {
     static themeStorage: RefCell<HashMap<Str, Value>> = RefCell::default();
+    static loadingEffects: RefCell<HashMap<Str, LoadingEffectCreator>> = RefCell::default();
     static instances: RefCell<Vec<Weak<ECharts>>> = const { RefCell::new(Vec::new()) };
     static connectedGroups: RefCell<Vec<Str>> = const { RefCell::new(Vec::new()) };
     static idBase: Cell<f64> = const { Cell::new(0.0) };
@@ -1988,6 +2099,10 @@ fn nextId() -> f64 {
         idBase.set(platform::getTime());
     }
     idBase.replace(idBase.get() + 1.0)
+}
+
+fn imageType(opts: &DataURLOpts) -> String {
+    if opts.type_.is_empty() { "png".into() } else { opts.type_.to_string() }
 }
 
 fn getInstances() -> Vec<Rc<ECharts>> {
@@ -2026,6 +2141,7 @@ pub fn connect(groupId: &str) {
 pub fn connectCharts(charts: &[Rc<ECharts>]) -> Str {
     // If any chart has group
     let groupId = charts.iter().filter_map(|chart| chart.group.borrow().clone()).next_back();
+    let groupId = groupId.filter(|groupId| !groupId.is_empty());
     let groupId = groupId.unwrap_or_else(|| format!("g_{}", nextId()).into());
     for chart in charts {
         chart.group.replace(Some(groupId.clone()));
@@ -2047,6 +2163,10 @@ pub fn registerTheme(name: &str, theme: Value) {
     themeStorage.with_borrow_mut(|themes| themes.insert(Str::new(name), theme));
 }
 
+pub fn registerLoading(name: &str, loadingFx: LoadingEffectCreator) {
+    loadingEffects.with_borrow_mut(|effects| effects.insert(Str::new(name), loadingFx));
+}
+
 /// The parameters and usage: see `geoSourceManager::registerMap`.
 /// Compatible with previous `echarts.registerMap`.
 pub fn registerMap(mapName: &str, geoJson: &Value, specialAreas: &Value) {
@@ -2056,6 +2176,17 @@ pub fn registerMap(mapName: &str, geoJson: &Value, specialAreas: &Value) {
 /// @return `{geoJson, geoJSON, specialAreas}`
 pub fn getMap(mapName: &str) -> Option<Object> {
     geoSourceManager::getMapForUser(mapName)
+}
+
+/// Get dimensions of specified coordinate system.
+/// @return Names, or `{name, type}` for the dimensions that have a type of their own
+pub fn getCoordinateSystemDimensions(type_: &str) -> Option<Vec<Value>> {
+    let coordSysCreator = CoordinateSystemManager::get(type_)?;
+    let info = |name: &&'static str| {
+        let type_ = coordSysCreator.dimensionTypes.iter().find(|(known, _)| known == name);
+        type_.map_or(Value::str(name), |(_, type_)| obj! { name: *name, type: type_.as_str() }.into())
+    };
+    Some(coordSysCreator.dimensions.iter().map(info).collect())
 }
 
 pub use super::locale::registerLocale;

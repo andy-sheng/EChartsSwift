@@ -19,6 +19,9 @@ pub struct LoadingEffect {
     pub resize: Rc<dyn Fn()>,
 }
 
+/// It gets the second argument of `showLoading`.
+pub type LoadingEffectCreator = fn(api: &Api, cfg: &Value) -> LoadingEffect;
+
 /// `opts`: `{text, color, textColor, maskColor, zlevel, showSpinner, spinnerRadius, lineWidth, fontSize, fontWeight,
 /// fontStyle, fontFamily}`
 pub fn defaultLoading(api: &Api, opts: &Value) -> LoadingEffect {

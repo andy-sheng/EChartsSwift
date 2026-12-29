@@ -14,21 +14,32 @@ pub const DEFAULT_FONT_SIZE: f64 = 12.0;
 pub const DEFAULT_FONT_FAMILY: &str = "sans-serif";
 pub const DEFAULT_FONT: &str = "12px sans-serif";
 
-/// The user wants a chart as an image file.
-///
-/// upstream: `getConnectedDataURL` of `core/echarts.ts` and the link with the attribute `download` of
-/// `component/toolbox/feature/SaveAsImage.ts` of ECharts
-pub struct SaveAsImage {
-    /// The chart. Its elements are those of the image only until the function returns.
+/// A chart in a `ChartsImage`
+pub struct ChartOfImage {
+    /// The chart. Its elements are those of the image only until the function that gets the image returns.
     pub zr: Rc<ZRender>,
-    /// The name of the file, like `echarts.png`
-    pub name: String,
-    /// `png` or `jpeg`
-    pub type_: String,
+    /// The place of the left upper corner in the image, in pixels
+    pub x: f64,
+    pub y: f64,
     /// Is painted below the elements. A color or a gradient.
     pub backgroundColor: Value,
     /// How many pixels of the image a unit of the chart has
     pub pixelRatio: f64,
+}
+
+/// An image of a chart, or of all charts of a group at their places on the screen, which a host renders
+///
+/// upstream: the data URL that `getDataURL` and `getConnectedDataURL` of `core/echarts.ts` of ECharts return
+pub struct ChartsImage {
+    /// `png` or `jpeg`
+    pub type_: String,
+    /// In pixels
+    pub width: f64,
+    pub height: f64,
+    /// Covers the whole image, below the charts of a group. A color or a gradient, or null for nothing.
+    pub connectedBackgroundColor: Value,
+    /// In the order in which they are painted
+    pub charts: Vec<ChartOfImage>,
 }
 
 pub enum DataViewContent {
@@ -93,8 +104,10 @@ pub struct Platform {
     ///
     /// upstream: `windowOpen` of `util/format.ts` of ECharts
     pub openLink: Rc<dyn Fn(&str, &str)>,
-    /// Renders a chart into an image file for the user. Does nothing by default.
-    pub saveAsImage: Rc<dyn Fn(&SaveAsImage)>,
+    /// Renders charts into an image file for the user, which has a name like `echarts.png`. Does nothing by default.
+    ///
+    /// upstream: the link with the attribute `download` of `component/toolbox/feature/SaveAsImage.ts` of ECharts
+    pub saveAsImage: Rc<dyn Fn(&str, &ChartsImage)>,
     /// Shows a data view until `hideDataView` is called with it. Does nothing by default.
     pub showDataView: Rc<dyn Fn(&Rc<DataView>)>,
     pub hideDataView: Rc<dyn Fn(&DataView)>,
@@ -125,7 +138,7 @@ impl Default for Platform {
             imageSize: Rc::new(|_| None),
             log: Rc::new(|message| eprintln!("[ECharts] {message}")),
             openLink: Rc::new(|_, _| {}),
-            saveAsImage: Rc::new(|_| {}),
+            saveAsImage: Rc::new(|_, _| {}),
             showDataView: Rc::new(|_| {}),
             hideDataView: Rc::new(|_| {}),
             random: Rc::new(lehmerRandom),
@@ -238,9 +251,9 @@ pub fn openLink(link: &str, target: &str) {
     f(link, target);
 }
 
-pub fn saveAsImage(image: &SaveAsImage) {
+pub fn saveAsImage(name: &str, image: &ChartsImage) {
     let f = PLATFORM.with(|p| p.borrow().saveAsImage.clone());
-    f(image);
+    f(name, image);
 }
 
 pub fn showDataView(view: &Rc<DataView>) {

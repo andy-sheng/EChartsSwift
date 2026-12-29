@@ -3,6 +3,7 @@
 
 use crate::animation::Animation;
 use crate::core::platform::getTime;
+use crate::core::BoundingRect;
 use crate::element::{El, ElementEvent};
 use crate::graphic::constants::DARK_MODE_THRESHOLD;
 use crate::handler::{Handler, HoveredResult};
@@ -23,6 +24,13 @@ pub trait PainterBase {
     fn getHeight(&self) -> f64;
     fn getDevicePixelRatio(&self) -> f64 {
         1.0
+    }
+    /// Where the painter is on the screen, in the same units as its size. The image of connected charts has them at these
+    /// places. A host that does not tell it has them all over each other.
+    ///
+    /// upstream: the one of the DOM element of a chart
+    fn getBoundingClientRect(&self) -> BoundingRect {
+        BoundingRect::new(0.0, 0.0, self.getWidth(), self.getHeight())
     }
     fn setBackgroundColor(&self, backgroundColor: &Value);
     /// `config`: `{motionBlur, lastFrameAlpha}`

@@ -31,6 +31,16 @@ pub fn install() {
     );
     registerPreprocessor(parallelPreprocessor);
 
+    // In upstream the static member `type` of the base class of `ParallelAxisModel` is only declared, without a value. So
+    // the class is registered under the name that it inherits, `component`, and `getOption` of a chart with a `dataset`,
+    // on which every class depends, has an empty list `component`.
+    registerClass(ComponentClass {
+        type_: "component".into(),
+        dependencies: &[],
+        layoutMode: None,
+        defaultOption: "{}",
+        hooks: || Box::new(ParallelModelHooks),
+    });
     registerComponentView("parallelAxis", || Box::<ParallelAxisView>::default());
 
     // (The default options in `defaults` contain `defaultAxisOption` of upstream.)

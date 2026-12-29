@@ -6,7 +6,7 @@ use jsvalue::{obj, Object, Str, Value};
 use zrender::core::platform;
 
 use crate::component::toolbox::featureManager::{ToolboxFeature, ToolboxFeatureHooks};
-use crate::core::Api;
+use crate::core::{Api, DataURLOpts};
 use crate::model::GlobalModel;
 use crate::util::model::normalizeToArray;
 use crate::visual::tokens;
@@ -21,22 +21,20 @@ impl ToolboxFeatureHooks for SaveAsImage {
         // (There is no SVG painter.)
         let type_ = model.getIgnoreParent("type").or_falsy("png").to_js_string();
 
-        // upstream: `api.getConnectedDataURL`, whose result a link with the attribute `download` opens
-        // TODO: the other charts of the group (`getConnectedDataURL`), over `connectedBackgroundColor`
-        let excludeComponents: Vec<Str> =
-            normalizeToArray(&model.get("excludeComponents")).iter().map(|type_| type_.to_js_string().into()).collect();
-        api.withoutComponents(&excludeComponents, &|zr| {
-            platform::saveAsImage(&platform::SaveAsImage {
-                zr: zr.clone(),
-                name: format!("{}.{type_}", title.to_js_string()),
-                type_: type_.clone(),
-                backgroundColor: model
-                    .getIgnoreParent("backgroundColor")
-                    .or_falsy(ecModel.get("backgroundColor"))
-                    .or_falsy(tokens::color::neutral00),
-                pixelRatio: model.get("pixelRatio").or_falsy(api.getDevicePixelRatio()).to_number(),
-            });
-        });
+        let name = format!("{}.{type_}", title.to_js_string());
+        let excludeComponents = normalizeToArray(&model.get("excludeComponents"));
+        let opts = DataURLOpts {
+            type_: type_.into(),
+            backgroundColor: model
+                .getIgnoreParent("backgroundColor")
+                .or_falsy(ecModel.get("backgroundColor"))
+                .or_falsy(tokens::color::neutral00),
+            connectedBackgroundColor: model.get("connectedBackgroundColor"),
+            excludeComponents: excludeComponents.iter().map(|type_| type_.to_js_string().into()).collect(),
+            pixelRatio: model.get("pixelRatio").as_f64().unwrap_or(0.0),
+        };
+        // upstream: a link with the attribute `download` opens the data URL
+        api.getConnectedDataURL(&opts, &|image| platform::saveAsImage(&name, image));
     }
 }
 

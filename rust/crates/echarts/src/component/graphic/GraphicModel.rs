@@ -17,13 +17,14 @@
 //!   vertically)
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use jsvalue::{Object, Value};
+use jsvalue::{Object, Str, Value};
 
 use crate::model::{ComponentHooks, ComponentModel, GlobalModel, LayoutMode};
 use crate::util::layout::{getLayoutParams, mergeLayoutParam};
-use crate::util::model::{mappingToExists, MappingResultItem, MappingToExistsMode};
+use crate::util::model::{convertOptionIdName, mappingToExists, MappingResultItem, MappingToExistsMode};
 
 /// @param parentIds The ids of the elements as far as they are known. An ancestor comes first, except if only its child
 ///     exists already.
@@ -47,18 +48,21 @@ fn setKeyInfoToNewElOption(resultItem: &MappingResultItem<Value>, newElOption: &
     newElOption.set("parentOption", Value::Null);
 }
 
-fn isSetLoc(obj: &Object, props: [&str; 2]) -> bool {
-    props.iter().any(|prop| !obj.at(prop).is_nullish() && !obj.at(prop).is("auto"))
+/// @return `true` or `undefined`
+fn isSetLoc(obj: &Object, props: [&str; 2]) -> Value {
+    let isSet = props.iter().any(|prop| !obj.at(prop).is_nullish() && !obj.at(prop).is("auto"));
+    if isSet { true.into() } else { Value::Undefined }
 }
 
 /// @param existElOption upstream: `existList[index]`
-fn mergeNewElOptionToExist(existElOption: &mut Value, newElOption: &mut Object) {
+/// @return See `ElOptionToUpdate::sharesStyle`
+fn mergeNewElOptionToExist(existElOption: &mut Value, newElOption: &mut Object) -> bool {
     // Update existing options, for `getOption` feature.
-    // (Upstream makes a flat copy. So if the view changes the style of a new element, which it does for one in the format
-    // of ECharts 4, `getOption` gives the changed style there.)
+    // (Upstream makes a flat copy, see `ElOptionToUpdate::sharesStyle`.)
     let newElOptCopy = newElOption.clone();
 
     let action = newElOption.at("$action").clone().or_falsy("merge");
+    let sharesStyle = action.is("replace") || action.is("merge") && !existElOption.truthy();
     match action.as_str() {
         Some("merge") => {
             if let Some(existElOption) = existElOption.object_mut() {
@@ -88,6 +92,7 @@ fn mergeNewElOptionToExist(existElOption: &mut Value, newElOption: &mut Object) 
         Some("remove") => *existElOption = Value::Null,
         _ => {}
     }
+    sharesStyle
 }
 
 const TRANSITION_PROPS_TO_COPY: [&str; 3] = ["transition", "enterFrom", "leaveTo"];
@@ -118,9 +123,9 @@ fn setLayoutInfoToExist(existItem: &mut Value, newElOption: &mut Object) {
     let Some(existItem) = existItem.object_mut() else { return };
     let hv: Vec<Value> = vec![
         // Rigid body, don't care about `width`.
-        isSetLoc(newElOption, ["left", "right"]).into(),
+        isSetLoc(newElOption, ["left", "right"]),
         // Rigid body, don't care about `height`.
-        isSetLoc(newElOption, ["top", "bottom"]).into(),
+        isSetLoc(newElOption, ["top", "bottom"]),
     ];
     existItem.set("hv", hv.clone());
     newElOption.set("hv", hv);
@@ -139,7 +144,15 @@ fn setLayoutInfoToExist(existItem: &mut Value, newElOption: &mut Object) {
 struct GraphicModelInner {
     /// Save el options for the sake of the performance (only update modified graphics).
     /// The order is the same as those in option. (ancesters -> descendants)
-    _elOptionsToUpdate: RefCell<Vec<Object>>,
+    _elOptionsToUpdate: RefCell<Vec<ElOptionToUpdate>>,
+}
+
+pub struct ElOptionToUpdate {
+    pub option: Object,
+    /// Whether `getOption` shows what the view does with the style, like converting one in the format of ECharts 4.
+    ///
+    /// upstream: the option of a new element and its copy in the option of the component have the same object `style`.
+    pub sharesStyle: bool,
 }
 
 pub struct GraphicComponentModel;
@@ -187,11 +200,11 @@ impl ComponentHooks for GraphicComponentModel {
                 ids[index as usize] = newElOption.at("id").clone();
             }
 
-            mergeNewElOptionToExist(existElOption, &mut newElOption);
+            let sharesStyle = mergeNewElOptionToExist(existElOption, &mut newElOption);
 
             setLayoutInfoToExist(existElOption, &mut newElOption);
 
-            elOptionsToUpdate.push(newElOption);
+            elOptionsToUpdate.push(ElOptionToUpdate { option: newElOption, sharesStyle });
         }
 
         this.inner::<GraphicModelInner>()._elOptionsToUpdate.replace(elOptionsToUpdate);
@@ -253,7 +266,22 @@ fn _flatten(optionList: &Value, result: &mut Vec<Value>, parentOption: Option<us
 
 // FIXME
 // Pass to view using payload? setOption has a payload?
-pub fn useElOptionsToUpdate(this: &ComponentModel) -> Vec<Object> {
+pub fn useElOptionsToUpdate(this: &ComponentModel) -> Vec<ElOptionToUpdate> {
     // Clear to avoid render duplicately when zooming.
     this.inner::<GraphicModelInner>()._elOptionsToUpdate.take()
+}
+
+/// Puts the styles that the view has changed into the option, by the id of their elements. See `sharesStyle`.
+pub fn setSharedStyles(this: &ComponentModel, mut styles: HashMap<Str, Value>) {
+    if styles.is_empty() {
+        return;
+    }
+    this.updateOption(|thisOption| {
+        let elements = thisOption.get_mut("elements").and_then(Value::array_mut);
+        for element in elements.into_iter().flatten().filter_map(Value::object_mut) {
+            if let Some(style) = convertOptionIdName(element.at("id")).and_then(|id| styles.remove(&id)) {
+                element.set("style", style);
+            }
+        }
+    });
 }

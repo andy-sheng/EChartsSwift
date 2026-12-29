@@ -1,2 +1,2 @@
 mod default;
-pub use default::{defaultLoading, LoadingEffect};
+pub use default::{defaultLoading, LoadingEffect, LoadingEffectCreator};

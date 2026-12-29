@@ -23,7 +23,8 @@ const decalKeys: [&str; 9] = [
 
 /// Create or update pattern image from decal options
 ///
-/// (upstream also remembers the pattern of a decal object. The image in `decalCache` is enough here.)
+/// (upstream also remembers the pattern of a decal object. The image in `decalCache` is enough here. And it writes the
+/// defaults and its mark `dirty` into the object of the user, so there `getOption` shows them. Here it does not.)
 ///
 /// @param decalObject decal options, 'none' if no decal
 /// @return pattern with generated image, null if no decal

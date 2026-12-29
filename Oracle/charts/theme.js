@@ -54,7 +54,7 @@ module.exports = {
             ['setTheme', {color: ['#0f0']}], ['frame', 16], ['frame', 200], ['frame', 1500]
         ]
     },
-    // Before the first option there is nothing to draw, but the theme counts.
+    // Before the first option `setTheme` has no effect.
     themeBeforeOption: {steps: [['setTheme', 'dark'], still(options.Gauge), ['frame', 16]]},
     // What the user has changed stays.
     themeKeepsState: {

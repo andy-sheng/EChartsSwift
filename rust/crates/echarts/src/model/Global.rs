@@ -352,6 +352,20 @@ impl GlobalModel {
     }
 
     /// Get option for output (cloned option and inner info removed)
+    /// The options of the components of a main type, with a null for each one that is not there.
+    ///
+    /// upstream: `this.option[mainType]`
+    pub fn getComponentOptions(&self, mainType: &str) -> Value {
+        let componentsMap = self._componentsMap.borrow();
+        let components = componentsMap.iter().find(|(type_, _)| **type_ == *mainType);
+        let optionOf = |component: &Option<Rc<ComponentModel>>| {
+            component.as_ref().map_or(Value::Null, |component| component.option().clone())
+        };
+        components.map_or(Value::Undefined, |(_, components)| {
+            components.iter().flatten().map(optionOf).collect::<Vec<Value>>().into()
+        })
+    }
+
     pub fn getOption(&self) -> Value {
         let mut option = self.option().as_object().cloned().unwrap_or_default();
 
