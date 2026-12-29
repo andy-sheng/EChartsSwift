@@ -27,10 +27,10 @@ wrong_self_convention = "allow"
 manual_clamp = "allow"
 manual_range_contains = "allow"
 
-# What an app ships. The size of the library matters more than the last bit of speed.
+# What an app ships. The size of the library matters more than the last bit of speed; `docs/ARCHITECTURE.md`
+# has the numbers. Panics unwind so that the C interface can catch them instead of killing the app.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
 strip = true

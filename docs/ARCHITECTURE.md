@@ -31,6 +31,28 @@ commands, and pass on input and time.
 - **The port stays comparable with upstream.** Files and names are those of the TypeScript sources. The tests replay cases
   that were recorded from the real ECharts, element by element and frame by frame. See `rust/PORTING.md` and `Oracle/README.md`.
 
+## Size
+
+The reason for one core in Rust is what a chart library adds to an Android download. `scripts/measure-android-size.sh`
+builds the release `cdylib` of `rust/crates/ffi` for `aarch64-linux-android` and prints the two numbers that matter;
+`--bloat` adds the largest symbols and the bytes of each crate.
+
+With grid, legend, title, line, bar and pie ported (December 2025):
+
+| | stripped | zipped |
+| --- | ---: | ---: |
+| Rust core, release profile (`opt-level = "z"`, LTO, unwinding panics) | 2.17 MB | 1.00 MB |
+| … with `panic = "abort"` and `opt-level = "s"`, for comparison | 2.03 MB | 0.88 MB |
+| The Swift core on Android, for comparison: runtime with Foundation | | 23.4 MB |
+| … and the core itself on top | | ≈ 4 MB |
+
+What the library spends it on: `.text` is about two thirds (the `echarts` crate is the largest part, then `core`,
+`zrender` and `alloc`); unwinding costs about 300 KB of `.eh_frame` and landing pads, and is kept so that a panic can be
+caught at the C border instead of killing the app; `libstd`'s backtrace symbolizer (`gimli`, `addr2line`, `miniz_oxide`,
+`rustc_demangle`) costs about 90 KB and could only go with a nightly `-Zbuild-std`, which is not worth the unstable
+toolchain today. The option defaults and the locales are JSON strings in `.rodata` and compress well. Android libraries
+are linked with 16 KB pages (`rust/.cargo/config.toml`), which Google Play requires.
+
 ## State of the change to Rust
 
 The Swift core (`Sources/ZRenderKit`, `Sources/EChartsKit`, `Sources/RenderCore`) is complete and is what the apps in this

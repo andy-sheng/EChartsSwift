@@ -19,6 +19,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffi"
+version = "0.1.0"
+dependencies = [
+ "drawlist",
+ "echarts",
+ "jsvalue",
+ "zrender",
+]
+
+[[package]]
 name = "jsvalue"
 version = "0.1.0"
 
