@@ -181,6 +181,10 @@ struct Callbacks {
     calls: Value,
     /// Those that are a `SESSION` in `dump-charts.js`, and how often they have been called
     sessions: RefCell<HashMap<usize, (Value, Rc<Cell<usize>>)>>,
+    /// Those that are handlers of events of an element, and how often they have been called
+    handlers: RefCell<HashMap<usize, usize>>,
+    /// Takes a step like `setOption`, which a handler can do as well.
+    takeStep: RefCell<Option<Rc<dyn Fn(&Value)>>>,
     errors: RefCell<Vec<String>>,
 }
 
@@ -228,8 +232,45 @@ impl Callbacks {
         func
     }
 
+    /// The function gets an event and the element. It does the same with the chart as in upstream, and returns the same.
+    fn handler(self: &Rc<Self>, id: usize) -> Value {
+        self.handlers.borrow_mut().entry(id).or_default();
+        let this = Rc::downgrade(self);
+        Value::func(move |args| {
+            let Some(this) = this.upgrade() else { return Value::Undefined };
+            let index = this.handlers.borrow()[&id];
+            this.handlers.borrow_mut().insert(id, index + 1);
+            let call = this.calls.at(id).get("handler").at(index).clone();
+            if call.is_nullish() {
+                this.error(format!("handler {id} called {} times, but upstream {index}: {}", index + 1, args[0].to_json()));
+                return Value::Undefined;
+            }
+            for (actual, expected) in args.iter().zip(call.as_array().unwrap()) {
+                for (key, expected) in expected.as_object().unwrap().iter() {
+                    let mut actual = plain(actual.get(key));
+                    if key == "target" && actual.is_object() {
+                        actual = obj! { type: actual.get("type").clone(), name: actual.get("name").clone() }.into();
+                    }
+                    if !same(&actual, expected) {
+                        let (actual, expected) = (actual.to_json(), expected.to_json());
+                        this.error(format!("handler {id}, call {index}: {key} {actual}\n    instead of {expected}"));
+                    }
+                }
+            }
+            let takeStep = this.takeStep.borrow().clone().unwrap();
+            call.at(2).as_array().unwrap().iter().for_each(|step| takeStep(step));
+            option(call.at(3), &this)
+        })
+    }
+
     /// Whether the functions have been called as often as in upstream
     fn finish(&self) -> Result<(), String> {
+        for (id, count) in self.handlers.borrow().iter() {
+            let expected = self.calls.at(*id).get("handler").as_array().map_or(0, <[Value]>::len);
+            if *count != expected {
+                return Err(format!("handler {id} called {count} times instead of {expected}"));
+            }
+        }
         for (id, (_, count)) in self.sessions.borrow().iter() {
             let expected = self.calls.at(*id).get("session").as_array().map_or(0, <[Value]>::len);
             if count.get() != expected {
@@ -275,6 +316,9 @@ fn option(value: &Value, callbacks: &Rc<Callbacks>) -> Value {
             if let Some(id) = object.get("$callback") {
                 let id = id.as_f64().unwrap() as usize;
                 let table = callbacks.calls.at(id).clone();
+                if table.get("handler").is_array() {
+                    return callbacks.handler(id);
+                }
                 if table.is_object() {
                     return callbacks.session(id);
                 }
@@ -551,10 +595,12 @@ fn run(case: &Value) -> Result<(), String> {
         });
     }
 
-    let mut frames = case.get("frames").as_array().unwrap().iter();
-    for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
-        match step.at(0).as_str().unwrap() {
+    // (Not all steps, because the others are not taken by a handler.)
+    let takeStep: Rc<dyn Fn(&Value)> = {
+        let (chart, callbacks) = (chart.clone(), Rc::downgrade(&callbacks));
+        Rc::new(move |step| match step.at(0).as_str().unwrap() {
             "setOption" => {
+                let Some(callbacks) = callbacks.upgrade() else { return };
                 let opts = step.at(2);
                 let names = |value: &Value| value.as_array().map_or(vec![value.clone()], <[Value]>::to_vec);
                 let replaceMerge = names(opts.get("replaceMerge")).iter().filter_map(|v| v.as_str().map(Str::new)).collect();
@@ -567,11 +613,20 @@ fn run(case: &Value) -> Result<(), String> {
                 };
                 chart.setOption(option(step.at(1), &callbacks), opts);
             }
+            "dispatchAction" => chart.dispatchAction(step.at(1).clone(), DispatchActionOpt::default()),
+            other => panic!("a handler cannot do {other}"),
+        })
+    };
+    callbacks.takeStep.replace(Some(takeStep.clone()));
+
+    let mut frames = case.get("frames").as_array().unwrap().iter();
+    for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
+        match step.at(0).as_str().unwrap() {
+            "setOption" | "dispatchAction" => takeStep(step),
             "resize" => {
                 let (width, height) = (step.at(1).to_number(), step.at(2).to_number());
                 chart.resize(ResizeOpts { width, height, devicePixelRatio: 1.0, ..Default::default() });
             }
-            "dispatchAction" => chart.dispatchAction(step.at(1).clone(), DispatchActionOpt::default()),
             "setTheme" => chart.setTheme(step.at(1), None),
             "mouse" => {
                 let names = ["mousemove", "mousedown", "mouseup", "click", "mouseout", "mousewheel", "dblclick"];

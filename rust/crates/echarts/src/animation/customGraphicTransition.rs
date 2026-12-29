@@ -214,7 +214,7 @@ pub fn isTransitionAll(transition: &Value) -> bool {
 }
 
 /// `indexOf(transition, name) >= 0`, where `transition` is a name or a list of names
-fn hasTransition(transition: &Value, name: &str) -> bool {
+pub fn hasTransition(transition: &Value, name: &str) -> bool {
     match transition {
         Value::Array(names) => names.iter().any(|item| item.is(name)),
         names => names.as_str().is_some_and(|names| names.contains(name)),

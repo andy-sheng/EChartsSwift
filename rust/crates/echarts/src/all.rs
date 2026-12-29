@@ -41,7 +41,7 @@ pub fn installAll() {
         component::parallel::install,
         component::calendar::install,
         component::matrix::install,
-        // TODO: graphic
+        component::graphic::install,
         component::toolbox::install,
         component::tooltip::install,
         component::axisPointer::install,

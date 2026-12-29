@@ -23,6 +23,7 @@ names, order and comments (also the Chinese ones) stay as upstream has them, and
 | `field.type` | `type_` |
 | typed array in an option | `Value::Native(Rc<Vec<f64>>)` |
 | a callback in an option | `Value::Func(f)`, called as `(f.0)(&[args])` |
+| `this` in a callback, like `onclick` of an element | one more argument, a copy of its data: `onclick(event, element)` |
 | `a \|\| b`, `a ?? b` / `retrieve2(a, b)` | `a.or_falsy(b)`, `a.or(b)` |
 | an `out` parameter | the return value |
 | `Math.min/max/round` on user values | `zrender::core::jsMath` (they differ from Rust for NaN and halves) |

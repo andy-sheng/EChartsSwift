@@ -232,6 +232,32 @@ fn a_callback_in_the_option_crosses_the_border_both_ways() {
 }
 
 #[test]
+fn a_handler_of_a_graphic_element_gets_the_event_and_the_element() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(
+        chart,
+        r#"{"graphic": {"type": "rect", "id": "r", "name": "button", "x": 20, "y": 30, "shape": {"width": 50, "height": 50},
+            "onmousemove": {"$callback": 5}}}"#,
+    );
+    host.run_frames(chart);
+    // A move is delivered with the frame.
+    unsafe { ech_chart_mouse_move(chart, 25.0, 40.0, 0, 0) };
+    unsafe { ech_chart_frame(chart) };
+
+    let calls = host.calls.borrow();
+    let (id, arguments) = &calls[0];
+    assert_eq!((*id, calls.len()), (5.0, 1));
+    let arguments = jsvalue::parse(arguments).unwrap();
+    let (event, element) = (arguments.at(0), arguments.at(1));
+    assert!(event.get("type").is("mousemove") && event.get("offsetX").as_f64() == Some(25.0));
+    assert!(event.get("target").get("name").is("button") && element.get("id").is("r"));
+    assert_eq!((element.get("x").as_f64(), element.get("shape").get("width").as_f64()), (Some(20.0), Some(50.0)));
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
 fn a_transform_of_the_host_gets_the_rows_and_returns_others() {
     let host = Host::default();
     let rows = r#"{"dimensions": ["name", "sum"], "data": [["x", 5], ["y", 7], ["z", 9]]}"#;

@@ -381,6 +381,32 @@ let sessions;
  */
 const SESSION = ['renderItem', 'during'];
 
+/** Where the steps go that are taken now: the list of the case, or the one of a call of a handler */
+let taken;
+
+/**
+ * The calls of a handler `on…` of an element of the graphic component, as [event, element, steps, returned value], where
+ * the steps are what it does with the chart. The element is `this` of the handler.
+ */
+function handlerCall(list, func, el, event) {
+    const about = ({type, name}) => ({type, name: name === undefined ? '' : name});
+    const outer = taken;
+    taken = [];
+    const element = {
+        ...about(el), id: el.id, x: el.x, y: el.y, rotation: el.rotation, scaleX: el.scaleX, silent: el.silent, shape: el.shape
+    };
+    const {type, offsetX, offsetY, wheelDelta, target} = event;
+    const call = [plain({type, offsetX, offsetY, wheelDelta, target: target && about(target)}), plain(element), taken, null];
+    list.push(call);
+    try {
+        const result = func.call(el, event);
+        call[3] = plain(result);
+        return result;
+    } finally {
+        taken = outer;
+    }
+}
+
 /** The different tiles of the decals of a case, as JSON. The elements that are filled with them have only their index. */
 let tiles;
 
@@ -479,6 +505,10 @@ function option(value, name) {
         calls.push(table);
         const known = new Set();
         const wrapped = function (...args) {
+            if (args.length === 1 && args[0] && args[0].cancelBubble !== undefined) {
+                calls[id] = calls[id].handler ? calls[id] : {handler: []};
+                return handlerCall(calls[id].handler, value, this, args[0]);
+            }
             const result = value.apply(this, args);
             const key = JSON.stringify(argument(args));
             if (!known.has(key)) {
@@ -658,7 +688,7 @@ function runCase({
     }
     const transformCalls = {};
     transforms.forEach(external => recordTransform(external, transformCalls));
-    const recorded = [];
+    const recorded = taken = [];
     const frames = [];
     const run = {
         registerTransform(external) {
@@ -666,33 +696,33 @@ function runCase({
         },
         setOption(opt, opts) {
             const both = option(opt);
-            recorded.push(['setOption', both.json, opts || null]);
+            taken.push(['setOption', both.json, opts || null]);
             chart.setOption(both.live, opts && structuredClone(opts));
         },
         resize(width, height) {
-            recorded.push(['resize', width, height]);
+            taken.push(['resize', width, height]);
             chart.resize({width, height});
         },
         dispatchAction(payload) {
-            recorded.push(['dispatchAction', payload]);
+            taken.push(['dispatchAction', payload]);
             chart.dispatchAction(structuredClone(payload));
         },
         setTheme(theme) {
-            recorded.push(['setTheme', theme]);
+            taken.push(['setTheme', theme]);
             chart.setTheme(theme);
         },
         mouse(event, x, y, more) {
-            recorded.push(more ? ['mouse', event, x, y, more] : ['mouse', event, x, y]);
+            taken.push(more ? ['mouse', event, x, y, more] : ['mouse', event, x, y]);
             zr.handler.dispatch(event, {zrX: x, zrY: y, preventDefault() {}, stopPropagation() {}, ...more});
         },
         pinch(x, y, scale) {
-            recorded.push(['pinch', x, y, scale]);
+            taken.push(['pinch', x, y, scale]);
             zr.handler.dispatchToElement({target: zr.handler.findHover(x, y).target}, 'pinch', {
                 zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
             });
         },
         timers(ms) {
-            recorded.push(['timers', ms]);
+            taken.push(['timers', ms]);
             const end = clock.now + ms;
             for (;;) {
                 const next = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
@@ -706,19 +736,19 @@ function runCase({
             clock.now = end;
         },
         dataView(button, content) {
-            recorded.push(['dataView', button, content == null ? null : content]);
+            taken.push(['dataView', button, content == null ? null : content]);
             page.press(button, content);
         },
         convert(method, finder, value, opt) {
-            recorded.push(['convert', method, finder, value, opt === undefined ? null : opt]);
+            taken.push(['convert', method, finder, value, opt === undefined ? null : opt]);
             log.push([method, plain(chart[method](structuredClone(finder), structuredClone(value), opt))]);
         },
         registerMap(name, definition, specialAreas) {
-            recorded.push(['registerMap', name, definition, specialAreas || null]);
+            taken.push(['registerMap', name, definition, specialAreas || null]);
             inside('geoSourceManager').registerMap(name, structuredClone(definition), specialAreas && structuredClone(specialAreas));
         },
         frame(ms) {
-            recorded.push(['frame', ms]);
+            taken.push(['frame', ms]);
             clock.now += ms;
             zr.animation.update();
             // A copy, because animations write into the arrays.
