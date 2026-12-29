@@ -371,8 +371,7 @@ impl SliderTimelineViewState {
             return;
         }
 
-        let line =
-            Path::new(LineShape { x1: axisExtent[0].into(), x2: axisExtent[1].into(), ..Default::default() });
+        let line = Path::new(LineShape { x1: axisExtent[0], x2: axisExtent[1], ..Default::default() });
         let mut style = obj! { lineCap: "round" };
         style.extend(&timelineModel.getModel("lineStyle").getLineStyle(&[]));
         line.setStyle(&style);
@@ -381,7 +380,7 @@ impl SliderTimelineViewState {
         group.add(&line);
 
         let x2 = self._currentPointer.borrow().as_ref().map_or(axisExtent[0], |pointer| pointer.tf().x);
-        let progressLine = Path::new(LineShape { x1: axisExtent[0].into(), x2: x2.into(), ..Default::default() });
+        let progressLine = Path::new(LineShape { x1: axisExtent[0], x2, ..Default::default() });
         let mut style = obj! { lineCap: "round", lineWidth: line.style().at("lineWidth").clone() };
         style.defaults(&timelineModel.getModel(["progress", "lineStyle"]).getLineStyle(&[]));
         progressLine.setStyle(&style);
