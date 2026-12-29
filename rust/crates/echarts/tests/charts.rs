@@ -29,7 +29,11 @@ fn recorded(params: &Value) -> Value {
         let startIndex = data.as_array().unwrap().len() - call("count", &[]).to_number() as usize;
         let dimensions = call("cloneAllDimensionInfo", &[]);
         for dimension in dimensions.as_array().unwrap() {
-            assert_eq!(&call("getDimensionInfo", &[dimension.get("name").clone()]), dimension);
+            assert_eq!(&call("getDimensionInfo", &[dimension.get("index").clone()]), dimension);
+            // (Without a name, upstream has nothing for it.)
+            if let name @ Value::Str(_) = dimension.get("name") {
+                assert_eq!(&call("getDimensionInfo", std::slice::from_ref(name)), dimension);
+            }
         }
         let sourceFormat = source.get("sourceFormat").clone();
         obj! { sourceFormat: sourceFormat, startIndex: startIndex, data: data, dimensions: dimensions }.into()
