@@ -1,11 +1,11 @@
 // Ported from echarts/src/util/model.ts — keep in sync with upstream
-//! TODO: `getTooltipRenderMode`, `preparePipelineContext`
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::rc::Rc;
 
 use jsvalue::{num_to_string, Object, Str, Value};
+use zrender::core::env;
 
 use super::number::{getPrecision, round};
 use super::types::DimensionType;
@@ -675,6 +675,15 @@ pub fn makeQueryConditionKindA(payload: &Value, mainType: &str, subType: &str) -
         index: get("Index"),
         id: get("Id"),
         name: get("Name"),
+    }
+}
+
+pub fn getTooltipRenderMode(renderModeOption: &Value) -> Str {
+    if renderModeOption.is("auto") {
+        // Using html when `document` exists, use richText otherwise
+        if env::domSupported() { "html".into() } else { "richText".into() }
+    } else {
+        renderModeOption.clone().or_falsy("html").to_js_string().into()
     }
 }
 

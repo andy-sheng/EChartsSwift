@@ -12,7 +12,7 @@ use zrender::El;
 
 use super::helper::shouldTooltipConfine;
 use super::tooltipMarkup::{buildTooltipMarkup, TooltipMarkupFragment, TooltipMarkupSection, TooltipMarkupStyleCreator};
-use super::TooltipRichContent;
+use super::{TooltipContent, TooltipHTMLContent, TooltipRichContent};
 use crate::component::axisPointer::findPointFromSeries::findPointFromSeries;
 use crate::component::axisPointer::modelHelper::CoordSysAxesInfoStore;
 use crate::component::axisPointer::{globalListener, viewHelper as axisPointerViewHelper};
@@ -23,10 +23,10 @@ use crate::model::mixin::normalizeTooltipFormatResult;
 use crate::model::{ComponentModel, GlobalModel, Model};
 use crate::scale::ScaleTick;
 use crate::util::event::findEventDispatcher;
-use crate::util::format::{convertToColorString, formatTpl};
+use crate::util::format::{convertToColorString, encodeHTML, formatTpl};
 use crate::util::innerStore::{getECData, TooltipConfig};
 use crate::util::layout::getLayoutRect;
-use crate::util::model::{preParseFinder, queryReferringComponents, QueryReferringOpt};
+use crate::util::model::{getTooltipRenderMode, preParseFinder, queryReferringComponents, QueryReferringOpt};
 use crate::util::number::parsePercent;
 use crate::util::time::format as timeFormat;
 use crate::util::types::getECElement;
@@ -74,6 +74,7 @@ impl TooltipView {
         let state = Rc::new(TooltipViewState {
             this: RefCell::new(Weak::new()),
             uid: RefCell::default(),
+            _renderMode: RefCell::default(),
             _tooltipModel: RefCell::default(),
             _ecModel: RefCell::default(),
             _api: RefCell::default(),
@@ -92,15 +93,18 @@ impl TooltipView {
 }
 
 impl ViewHooks for TooltipView {
-    fn init(&self, this: &Rc<View>, _ecModel: &Rc<GlobalModel>, api: &Api) {
+    fn init(&self, this: &Rc<View>, ecModel: &Rc<GlobalModel>, api: &Api) {
         self.state.uid.replace(this.uid.clone());
 
         // (upstream returns early in a node environment or without a DOM; a native host always renders.)
 
-        // upstream: `getTooltipRenderMode(tooltipModel.get('renderMode'))` chooses between the HTML
-        // and the rich-text content. There is no HTML renderer on the native targets, so the render
-        // mode is always 'richText'; only `shouldTooltipConfine` reads the authored option.
-        self.state._tooltipContent.replace(Some(TooltipRichContent::new(api)));
+        let tooltipModel = ecModel.getComponent("tooltip", None);
+        let renderMode = getTooltipRenderMode(&tooltipModel.map_or(Value::Undefined, |model| model.get("renderMode")));
+        self.state._renderMode.replace(renderMode.clone());
+
+        let content: Rc<dyn TooltipContent> =
+            if &*renderMode == "richText" { TooltipRichContent::new(api) } else { TooltipHTMLContent::new(api) };
+        self.state._tooltipContent.replace(Some(content));
     }
 
     fn render(&self, this: &Rc<View>, tooltipModel: &Rc<ComponentModel>, ecModel: &Rc<GlobalModel>, api: &Api, _payload: &Value) {
@@ -123,9 +127,8 @@ impl ViewHooks for TooltipView {
 
         state._keepShow();
 
-        // PENDING
-        // upstream throttles `_updatePosition` when `transitionDuration` is set — only in the
-        // HTML render mode, which does not exist here, so nothing is ever throttled.
+        // upstream throttles `_updatePosition` in 50ms if there is a transition in the HTML render mode, because the
+        // transition of a `<div>` is laggy in some browsers. Here it is one of the animations of the canvas.
     }
 
     fn callMethod(
@@ -165,14 +168,16 @@ struct TooltipViewState {
 
     uid: RefCell<Str>,
 
-    // `_renderMode` is always 'richText', see `init`.
+    /// `html` or `richText`
+    _renderMode: RefCell<Str>,
+
     _tooltipModel: RefCell<Option<Rc<ComponentModel>>>,
 
     _ecModel: RefCell<Option<Rc<GlobalModel>>>,
 
     _api: RefCell<Option<Weak<dyn ExtensionAPI>>>,
 
-    _tooltipContent: RefCell<Option<Rc<TooltipRichContent>>>,
+    _tooltipContent: RefCell<Option<Rc<dyn TooltipContent>>>,
 
     /// A `platform::setTimeout` id; `0` is none.
     _refreshUpdateTimeout: Cell<f64>,
@@ -194,12 +199,8 @@ impl TooltipViewState {
         self._api.borrow().as_ref().and_then(Weak::upgrade)
     }
 
-    fn content(&self) -> Rc<TooltipRichContent> {
+    fn content(&self) -> Rc<dyn TooltipContent> {
         self._tooltipContent.borrow().clone().expect("`init` created the content")
-    }
-
-    fn _renderMode(&self) -> &'static str {
-        "richText"
     }
 
     fn _initGlobalListener(&self) {
@@ -336,7 +337,15 @@ impl TooltipViewState {
                 // upstream keeps a plain string and converts it in `_showComponentItemTooltip`;
                 // the Rust `TooltipConfig::option` is an object, so convert it up front.
                 option: match tooltip.as_str() {
-                    Some(content) => obj! { content: content.to_owned(), formatter: content.to_owned() },
+                    Some(content) => obj! {
+                        content: content.to_owned(),
+                        // Fixed formatter
+                        formatter: content.to_owned(),
+                        // when `tooltipConfig.option` is a string rather than an object,
+                        // we can't know if the content needs to be encoded
+                        // for the sake of security, encode it by default.
+                        encodeHTMLContent: true
+                    },
                     None => tooltip.as_object().cloned().unwrap_or_default(),
                 },
             });
@@ -573,7 +582,7 @@ impl TooltipViewState {
         let point = [e.offsetX.to_number(), e.offsetY.to_number()];
         let singleTooltipModel =
             buildTooltipModel(&[Some(TooltipModelOptionCascade::Option(e.tooltipOption.clone()))], &globalTooltipModel, None);
-        let renderMode = self._renderMode();
+        let renderMode = &*self._renderMode.borrow().clone();
         let mut cbParamsList: Vec<Object> = Vec::new();
         let mut articleMarkup = TooltipMarkupSection { noHeader: true, ..TooltipMarkupSection::default() };
         // Only for legacy: `Serise['formatTooltip']` returns a string.
@@ -729,7 +738,7 @@ impl TooltipViewState {
         let (Some(dataModel), Some(dataIndex)) = (dataModel, dataIndex) else { return };
         let seriesModel = seriesIndex.and_then(|seriesIndex| ecModel.getSeriesByIndex(seriesIndex));
         let data = dataModel.getDataOf(dataType.as_deref());
-        let renderMode = self._renderMode();
+        let renderMode = &*self._renderMode.borrow().clone();
 
         let positionDefault = &e.positionDefault;
         let tooltipModel = buildTooltipModel(
@@ -813,13 +822,17 @@ impl TooltipViewState {
     }
 
     fn _showComponentItemTooltip(&self, e: TryShowParams, el: &El, dispatchAction: &Value) {
-        // (upstream also handles the HTML render mode here: a plain-string `tooltipConfig.option`
-        // and the `encodeHTMLContent` option HTML-encode the content. There is no HTML renderer,
-        // and the string form was already normalized where the config is made.)
+        // (upstream also has a plain string as `tooltipConfig.option`, see `manuallyShowTip`.)
+        let isHTMLRenderMode = &**self._renderMode.borrow() == "html";
         let ecData = getECData(el);
         let tooltipConfig = ecData.borrow().tooltipConfig.clone();
         let Some(tooltipConfig) = tooltipConfig else { return };
-        let tooltipOpt: Value = tooltipConfig.option.into();
+        let mut tooltipOpt = tooltipConfig.option;
+        if tooltipOpt.at("encodeHTMLContent").truthy() && isHTMLRenderMode && tooltipOpt.at("content").truthy() {
+            let content = encodeHTML(&tooltipOpt.at("content").to_js_string());
+            tooltipOpt.set("content", content);
+        }
+        let tooltipOpt: Value = tooltipOpt.into();
 
         let ecModel = self._ecModel.borrow().clone().expect("`render` set it");
         let globalTooltipModel = self._tooltipModel.borrow().clone().expect("checked in `_tryShow`");
@@ -976,7 +989,7 @@ impl TooltipViewState {
         }
 
         tooltipContent.setContent(&html, markupStyleCreator, tooltipModel, &nearPointColor, &positionExpr);
-        tooltipContent.show();
+        tooltipContent.show(tooltipModel, &nearPointColor);
         self._updatePosition(tooltipModel, &positionExpr, x, y, &tooltipContent, params, el);
     }
 
@@ -1006,7 +1019,7 @@ impl TooltipViewState {
         positionExpr: &Value,
         mut x: f64, // Mouse x
         mut y: f64, // Mouse y
-        content: &Rc<TooltipRichContent>,
+        content: &Rc<dyn TooltipContent>,
         params: &Value,
         el: Option<&El>,
     ) {
@@ -1261,7 +1274,7 @@ fn dispatch(dispatchAction: &Value, payload: Value) {
 fn refixTooltipPosition(
     mut x: f64,
     mut y: f64,
-    content: &Rc<TooltipRichContent>,
+    content: &Rc<dyn TooltipContent>,
     viewWidth: f64,
     viewHeight: f64,
     gapH: Option<f64>,
@@ -1295,7 +1308,7 @@ fn refixTooltipPosition(
 fn confineTooltipPosition(
     mut x: f64,
     mut y: f64,
-    content: &Rc<TooltipRichContent>,
+    content: &Rc<dyn TooltipContent>,
     viewWidth: f64,
     viewHeight: f64,
 ) -> [f64; 2] {

@@ -8,10 +8,11 @@ pub fn shouldTooltipConfine(tooltipModel: &Model) -> bool {
         confineOption.truthy()
     } else {
         // In richText mode, the outside part can not be visible.
-        // (This reads the authored `renderMode` option, not the always-richText render mode.)
+        // (In html mode it cannot be visible here either, but `auto` is not `richText` for upstream, and with another default the
+        // tooltip would have another place than on the page.)
         tooltipModel.get("renderMode").is("richText")
     }
 }
 
 // The DOM helpers of upstream (`testStyle`, `TRANSFORM_VENDOR`, `TRANSITION_VENDOR`,
-// `toCSSVendorPrefix`, `getComputedStyle`) belong to the HTML renderer, which does not exist here.
+// `toCSSVendorPrefix`, `getComputedStyle`) are for a browser. `TooltipHTMLContent` is here without them.

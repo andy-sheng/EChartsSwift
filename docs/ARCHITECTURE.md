@@ -30,6 +30,7 @@ commands, and pass on input and time.
   `View` without AndroidX; Compose is an optional module on top of it.
 - **The port stays comparable with upstream.** Files and names are those of the TypeScript sources. The tests replay cases
   that were recorded from the real ECharts, element by element and frame by frame. See `rust/PORTING.md` and `Oracle/README.md`.
+  Where the core does something else on purpose is in `docs/DIFFERENCES.md`.
 
 ## The border
 

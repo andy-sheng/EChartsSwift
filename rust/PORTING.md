@@ -76,7 +76,7 @@ The real ECharts is the reference. Never write an expected value by hand.
 
 A difference is a bug of the port until upstream's code proves otherwise. If a case needs a part that is not ported yet, it
 goes to `PENDING` in `tests/charts.rs` with the name of that part; remove it there when the part arrives. A deviation that
-is intended has a comment in the code that says why.
+is intended has a comment in the code that says why, a test of its own, and a line in `docs/DIFFERENCES.md`.
 
 One kind of difference is neither: the morphing of shapes compares sums that are equal for symmetric shapes, and then the last
 bit of a sine or `atan2` decides, which is not the same in V8 and in the library of the system. Upstream itself changes its

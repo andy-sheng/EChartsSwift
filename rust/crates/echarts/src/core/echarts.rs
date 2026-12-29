@@ -23,6 +23,7 @@ use super::locale::{createLocaleObject, SYSTEM_LANG};
 use super::scheduler::{shownSeries, PerformStageTaskOpt, Scheduler, VisualType};
 use super::{Api, ExtensionAPI};
 use crate::animation::basicTransition::{isElementRemoved, parseEasing};
+use crate::component::tooltip::IsHTMLTooltip;
 use crate::coord::geo::geoSourceManager;
 use crate::coord::CoordinateSystemMaster;
 use crate::extension::{getPreprocessors, installBuiltins};
@@ -554,6 +555,7 @@ impl ECharts {
             }
         }
 
+        let tooltips = hideHTMLTooltips(&self._zr);
         let chart = self.renderToCanvas(opts);
         render(&ChartsImage {
             zr: self._zr.clone(),
@@ -566,6 +568,9 @@ impl ECharts {
 
         for view in excludesComponentViews {
             view.group.ignore.set(false);
+        }
+        for tooltip in tooltips {
+            tooltip.ignore.set(false);
         }
     }
 
@@ -583,6 +588,7 @@ impl ECharts {
         let [mut left, mut top] = [f64::INFINITY; 2];
         let [mut right, mut bottom] = [f64::NEG_INFINITY; 2];
         let mut canvasList: Vec<ChartOfImage> = Vec::new();
+        let mut tooltips = Vec::new();
         let dpr = if opts.pixelRatio > 0.0 { opts.pixelRatio } else { self.getDevicePixelRatio() };
 
         for chart in getInstances() {
@@ -592,6 +598,7 @@ impl ECharts {
                 top = jsMath::min(boundingRect.y, top);
                 right = jsMath::max(boundingRect.x + boundingRect.width, right);
                 bottom = jsMath::max(boundingRect.y + boundingRect.height, bottom);
+                tooltips.extend(hideHTMLTooltips(&chart._zr));
                 canvasList.push(ChartOfImage { x: boundingRect.x, y: boundingRect.y, ..chart.renderToCanvas(opts) });
             }
         }
@@ -614,6 +621,9 @@ impl ECharts {
             connectedBackgroundColor: opts.connectedBackgroundColor.clone().or_falsy(Value::Undefined),
             charts: canvasList,
         });
+        for tooltip in tooltips {
+            tooltip.ignore.set(false);
+        }
     }
 
     /// Convert from logical coordinate system to pixel coordinate system.
@@ -2105,6 +2115,13 @@ fn nextId() -> f64 {
 
 fn imageType(opts: &DataURLOpts) -> String {
     if opts.type_.is_empty() { "png".into() } else { opts.type_.to_string() }
+}
+
+/// upstream shows this tooltip above the canvas, so it is in no image. Returns those that have to be shown again.
+fn hideHTMLTooltips(zr: &ZRender) -> Vec<El> {
+    let mut tooltips = zr.storage.getRoots();
+    tooltips.retain(|el| el.tryInner::<IsHTMLTooltip>().is_some() && !el.ignore.replace(true));
+    tooltips
 }
 
 fn getInstances() -> Vec<Rc<ECharts>> {

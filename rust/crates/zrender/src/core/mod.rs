@@ -1,5 +1,6 @@
 pub mod bbox;
 pub mod curve;
+pub mod env;
 pub mod event;
 pub mod jsMath;
 pub mod matrix;

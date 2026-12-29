@@ -951,6 +951,8 @@ fn readCases() -> String {
 #[test]
 fn charts() {
     echarts::installAll();
+    // As in Node.js, where the recordings are from. (`tooltipHTML.rs` compares the tooltip with the one of a browser.)
+    zrender::core::env::setDomSupported(false);
     let text = readCases();
     let only = std::env::var("ONLY").unwrap_or_default();
     let show = std::env::var("SHOW").map_or(5, |show| show.parse().unwrap());

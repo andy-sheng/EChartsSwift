@@ -151,4 +151,7 @@ which is the release, does not have yet and that a case has met. `dom.js` has th
 | `dump-defaults.js`| the default options of all components and series → `crates/echarts/src/defaults` |
 | `dump-helpers.js` | results of `echarts.format`, `time`, `number`, `graphic` and `color` → `crates/ffi/tests/fixtures/helpers.json` |
 
+`dump-tooltip-html.js` is another kind of recording. The scripts above have no DOM, and there the tooltip is a rich text. This
+one runs Google Chrome and records where the HTML tooltip is and every text in it → `crates/echarts/tests/fixtures/tooltipHTML.jsonl`.
+
 `rust/PORTING.md` tells how to add a case and how to compare the examples of the gallery.

@@ -9,6 +9,7 @@ use zrender::graphic::ZRText;
 use zrender::{El, ZRender};
 
 use super::tooltipMarkup::{getPaddingFromTooltipModel, TooltipMarkupStyleCreator};
+use super::TooltipContent;
 use crate::core::Api;
 use crate::model::Model;
 
@@ -55,8 +56,28 @@ impl TooltipRichContent {
         content
     }
 
+    /// when `alwaysShowContent` is true,
+    /// move the tooltip after chart resized
+    fn _moveIfResized(&self) {
+        let styleCoord = *self._styleCoord.borrow();
+        // The ratio of left to width
+        let ratioX = styleCoord[2];
+        // The ratio of top to height
+        let ratioY = styleCoord[3];
+        self.moveTo(ratioX * self._zr.getWidth(), ratioY * self._zr.getHeight());
+    }
+
+    fn hide(&self) {
+        if let Some(el) = &*self.el.borrow() {
+            el.hide();
+        }
+        self._show.set(false);
+    }
+}
+
+impl TooltipContent for TooltipRichContent {
     /// Update when tooltip is rendered
-    pub fn update(&self, tooltipModel: &Model) {
+    fn update(&self, tooltipModel: &Model) {
         let alwaysShowContent = tooltipModel.get("alwaysShowContent").truthy();
         if alwaysShowContent {
             self._moveIfResized();
@@ -66,7 +87,7 @@ impl TooltipRichContent {
         self._alwaysShowContent.set(alwaysShowContent);
     }
 
-    pub fn show(&self) {
+    fn show(&self, _tooltipModel: &Model, _nearPointColor: &Value) {
         platform::clearTimeout(self._hideTimeout.replace(0.0));
 
         if let Some(el) = &*self.el.borrow() {
@@ -76,7 +97,7 @@ impl TooltipRichContent {
     }
 
     /// Set tooltip content
-    pub fn setContent(
+    fn setContent(
         &self,
         content: &Value,
         markupStyleCreator: &Rc<TooltipMarkupStyleCreator>,
@@ -140,11 +161,11 @@ impl TooltipRichContent {
         self.el.replace(Some(el));
     }
 
-    pub fn setEnterable(&self, enterable: bool) {
+    fn setEnterable(&self, enterable: bool) {
         self._enterable.set(enterable);
     }
 
-    pub fn getSize(&self) -> [f64; 2] {
+    fn getSize(&self) -> [f64; 2] {
         let Some(el) = self.el.borrow().clone() else { return [0.0, 0.0] };
         let bounding = el.getBoundingRect();
         // bounding rect does not include shadow. For renderMode richText,
@@ -156,7 +177,7 @@ impl TooltipRichContent {
         ]
     }
 
-    pub fn moveTo(&self, x: f64, y: f64) {
+    fn moveTo(&self, x: f64, y: f64) {
         if let Some(el) = self.el.borrow().clone() {
             let styleCoord = makeStyleCoord(&self._zr, x, y);
             self._styleCoord.replace(styleCoord);
@@ -173,25 +194,7 @@ impl TooltipRichContent {
         }
     }
 
-    /// when `alwaysShowContent` is true,
-    /// move the tooltip after chart resized
-    pub fn _moveIfResized(&self) {
-        let styleCoord = *self._styleCoord.borrow();
-        // The ratio of left to width
-        let ratioX = styleCoord[2];
-        // The ratio of top to height
-        let ratioY = styleCoord[3];
-        self.moveTo(ratioX * self._zr.getWidth(), ratioY * self._zr.getHeight());
-    }
-
-    pub fn hide(&self) {
-        if let Some(el) = &*self.el.borrow() {
-            el.hide();
-        }
-        self._show.set(false);
-    }
-
-    pub fn hideLater(&self, time: f64) {
+    fn hideLater(&self, time: f64) {
         if self._show.get() && !(self._inContent.get() && self._enterable.get()) && !self._alwaysShowContent.get() {
             if time != 0.0 && !time.is_nan() {
                 self._hideDelay.set(time);
@@ -212,11 +215,11 @@ impl TooltipRichContent {
         }
     }
 
-    pub fn isShow(&self) -> bool {
+    fn isShow(&self) -> bool {
         self._show.get()
     }
 
-    pub fn dispose(&self) {
+    fn dispose(&self) {
         if let Some(el) = &*self.el.borrow() {
             self._zr.remove(el);
         }

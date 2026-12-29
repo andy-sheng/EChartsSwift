@@ -3,7 +3,36 @@
 
 pub mod natives;
 
+use std::rc::Rc;
+
+use echarts::core::{init, ECharts, EChartsInitOpts};
 use jsvalue::{num_to_string, parse, Value};
+use zrender::storage::Storage;
+use zrender::PainterBase;
+
+/// A painter that paints nothing, for a chart that has only its elements looked at
+struct NoPainter {
+    width: f64,
+    height: f64,
+}
+
+impl PainterBase for NoPainter {
+    fn resize(&self, _: f64, _: f64, _: f64) {}
+    fn refresh(&self, _: &Storage, _: bool, _: bool) {}
+    fn clear(&self) {}
+    fn getWidth(&self) -> f64 {
+        self.width
+    }
+    fn getHeight(&self) -> f64 {
+        self.height
+    }
+    fn setBackgroundColor(&self, _: &Value) {}
+}
+
+pub fn chart(width: f64, height: f64) -> Rc<ECharts> {
+    echarts::installAll();
+    init(Box::new(NoPainter { width, height }), &Value::Null, EChartsInitOpts::default())
+}
 
 pub fn fixture(name: &str) -> Value {
     let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
