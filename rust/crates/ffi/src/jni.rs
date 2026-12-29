@@ -1,6 +1,6 @@
 //! The JNI face of the C interface, for Android. Hand-written, not a translation.
 //!
-//! The Kotlin side is `org.echarts.android.Native`: one `external fun` per `ech_*` function, a
+//! The Kotlin side is `io.github.andy_sheng.echarts.Native`: one `external fun` per `ech_*` function, a
 //! `Platform` interface for `ech_platform` and a `ChartHost` interface for `ech_chart_host`. A frame
 //! goes over as one direct `ByteBuffer` around the words of the core — no copy; it is valid only during
 //! `present`. Everything stays on the thread that created the chart, normally the main looper.
@@ -210,7 +210,7 @@ unsafe extern "C" fn event(ctx: *mut c_void, id: f64, name: *const c_char, param
     })
 }
 
-// ------------------------------------------------------------------ org.echarts.android.Native
+// ------------------------------------------------------------------ io.github.andy_sheng.echarts.Native
 
 fn leak_host(env: &mut JNIEnv, obj: &JObject) -> Option<*mut c_void> {
     let vm = env.get_java_vm().ok()?;
@@ -221,7 +221,7 @@ fn leak_host(env: &mut JNIEnv, obj: &JObject) -> Option<*mut c_void> {
 /// `Native.setPlatform(platform: Platform?)`. Call it once per thread, before the first chart; null
 /// restores the defaults. The platform object lives as long as the thread.
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setPlatform(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setPlatform(
     mut env: JNIEnv, _class: JClass, platform: JObject,
 ) {
     guarded((), || {
@@ -253,7 +253,7 @@ thread_local! {
 
 /// `Native.create(host: ChartHost, width, height, scale, theme: String?, locale: String?): Long`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_create(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_create(
     mut env: JNIEnv, _class: JClass, host: JObject, width: jdouble, height: jdouble, scale: jdouble, theme: JString,
     locale: JString,
 ) -> jlong {
@@ -281,7 +281,7 @@ pub extern "system" fn Java_org_echarts_android_Native_create(
 
 /// `Native.destroy(chart: Long)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_destroy(_env: JNIEnv, _class: JClass, chart: jlong) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_destroy(_env: JNIEnv, _class: JClass, chart: jlong) {
     guarded((), || {
         unsafe { ech_chart_destroy(chart as *mut EchChart) };
         if let Some(ctx) = chartHosts.with_borrow_mut(|hosts| hosts.remove(&chart)) {
@@ -292,7 +292,7 @@ pub extern "system" fn Java_org_echarts_android_Native_destroy(_env: JNIEnv, _cl
 
 /// `Native.setOption(chart: Long, json: String, flags: Int, replaceMerge: String?)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setOption(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setOption(
     mut env: JNIEnv, _class: JClass, chart: jlong, json: JString, flags: jint, replace_merge: JString,
 ) {
     guarded((), || {
@@ -304,7 +304,7 @@ pub extern "system" fn Java_org_echarts_android_Native_setOption(
 
 /// `Native.getOption(chart: Long): String?`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_getOption(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getOption(
     mut env: JNIEnv, _class: JClass, chart: jlong,
 ) -> jstring {
     guarded(std::ptr::null_mut(), || {
@@ -315,7 +315,7 @@ pub extern "system" fn Java_org_echarts_android_Native_getOption(
 
 /// `Native.resize(chart: Long, width: Double, height: Double, scale: Double)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_resize(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_resize(
     _env: JNIEnv, _class: JClass, chart: jlong, width: jdouble, height: jdouble, scale: jdouble,
 ) {
     unsafe { ech_chart_resize(chart as *mut EchChart, width, height, scale) }
@@ -323,13 +323,13 @@ pub extern "system" fn Java_org_echarts_android_Native_resize(
 
 /// `Native.frame(chart: Long)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_frame(_env: JNIEnv, _class: JClass, chart: jlong) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_frame(_env: JNIEnv, _class: JClass, chart: jlong) {
     unsafe { ech_chart_frame(chart as *mut EchChart) }
 }
 
 /// `Native.setVisible(chart: Long, visible: Boolean)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setVisible(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setVisible(
     _env: JNIEnv, _class: JClass, chart: jlong, visible: jboolean,
 ) {
     unsafe { ech_chart_set_visible(chart as *mut EchChart, visible != 0) }
@@ -337,7 +337,7 @@ pub extern "system" fn Java_org_echarts_android_Native_setVisible(
 
 /// `Native.dispatchAction(chart: Long, json: String, silent: Boolean, flush: Boolean)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_dispatchAction(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_dispatchAction(
     mut env: JNIEnv, _class: JClass, chart: jlong, json: JString, silent: jboolean, flush: jboolean,
 ) {
     guarded((), || {
@@ -348,7 +348,7 @@ pub extern "system" fn Java_org_echarts_android_Native_dispatchAction(
 
 /// `Native.on(chart: Long, name: String, queryJson: String?, id: Double)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_on(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_on(
     mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, query_json: JString, id: jdouble,
 ) {
     guarded((), || {
@@ -360,7 +360,7 @@ pub extern "system" fn Java_org_echarts_android_Native_on(
 
 /// `Native.off(chart: Long, name: String?, id: Double)` — a negative id means every handler of the name.
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_off(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_off(
     mut env: JNIEnv, _class: JClass, chart: jlong, name: JString, id: jdouble,
 ) {
     guarded((), || {
@@ -371,7 +371,7 @@ pub extern "system" fn Java_org_echarts_android_Native_off(
 
 /// `Native.mouseMove(chart: Long, x: Double, y: Double, which: Int, modifiers: Int)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_mouseMove(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_mouseMove(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, which: jint, modifiers: jint,
 ) {
     unsafe { ech_chart_mouse_move(chart as *mut EchChart, x, y, which as u32, modifiers as u32) }
@@ -379,7 +379,7 @@ pub extern "system" fn Java_org_echarts_android_Native_mouseMove(
 
 /// `Native.mouseDown(chart: Long, x: Double, y: Double, which: Int, modifiers: Int): Boolean`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_mouseDown(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_mouseDown(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, which: jint, modifiers: jint,
 ) -> jboolean {
     unsafe { ech_chart_mouse_down(chart as *mut EchChart, x, y, which as u32, modifiers as u32) as jboolean }
@@ -387,7 +387,7 @@ pub extern "system" fn Java_org_echarts_android_Native_mouseDown(
 
 /// `Native.mouseUp(chart: Long, x: Double, y: Double, which: Int, modifiers: Int, clickCount: Int)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_mouseUp(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_mouseUp(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, which: jint, modifiers: jint,
     click_count: jint,
 ) {
@@ -396,7 +396,7 @@ pub extern "system" fn Java_org_echarts_android_Native_mouseUp(
 
 /// `Native.mouseExit(chart: Long, x: Double, y: Double, buttonHeld: Boolean)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_mouseExit(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_mouseExit(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, button_held: jboolean,
 ) {
     unsafe { ech_chart_mouse_exit(chart as *mut EchChart, x, y, button_held != 0) }
@@ -404,7 +404,7 @@ pub extern "system" fn Java_org_echarts_android_Native_mouseExit(
 
 /// `Native.wheel(chart: Long, x, y, dx, dy: Double, precise: Boolean, modifiers: Int): Boolean`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_wheel(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_wheel(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, dx: jdouble, dy: jdouble,
     precise: jboolean, modifiers: jint,
 ) -> jboolean {
@@ -413,7 +413,7 @@ pub extern "system" fn Java_org_echarts_android_Native_wheel(
 
 /// `Native.pinch(chart: Long, x: Double, y: Double, scale: Double)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_pinch(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_pinch(
     _env: JNIEnv, _class: JClass, chart: jlong, x: jdouble, y: jdouble, scale: jdouble,
 ) {
     unsafe { ech_chart_pinch(chart as *mut EchChart, x, y, scale) }
@@ -421,7 +421,7 @@ pub extern "system" fn Java_org_echarts_android_Native_pinch(
 
 /// `Native.setHostRecognizesPinches(chart: Long, hostDoes: Boolean)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setHostRecognizesPinches(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setHostRecognizesPinches(
     _env: JNIEnv, _class: JClass, chart: jlong, host_does: jboolean,
 ) {
     unsafe { ech_chart_set_host_recognizes_pinches(chart as *mut EchChart, host_does != 0) }
@@ -430,7 +430,7 @@ pub extern "system" fn Java_org_echarts_android_Native_setHostRecognizesPinches(
 /// `Native.touch(chart: Long, phase: Int, touches: DoubleArray, clickCount: Int, which: Int,
 /// modifiers: Int): Boolean` — `touches` holds `id, x, y` triples of the changed touches.
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_touch(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_touch(
     env: JNIEnv, _class: JClass, chart: jlong, phase: jint, touches: JDoubleArray, click_count: jint,
     which: jint, modifiers: jint,
 ) -> jboolean {
@@ -456,7 +456,7 @@ pub extern "system" fn Java_org_echarts_android_Native_touch(
 
 /// `Native.convertToPixel(chart: Long, finderJson: String, valueJson: String): String?`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_convertToPixel(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_convertToPixel(
     mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, value_json: JString,
 ) -> jstring {
     guarded(std::ptr::null_mut(), || {
@@ -469,7 +469,7 @@ pub extern "system" fn Java_org_echarts_android_Native_convertToPixel(
 
 /// `Native.convertFromPixel(chart: Long, finderJson: String, valueJson: String): String?`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_convertFromPixel(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_convertFromPixel(
     mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, value_json: JString,
 ) -> jstring {
     guarded(std::ptr::null_mut(), || {
@@ -483,7 +483,7 @@ pub extern "system" fn Java_org_echarts_android_Native_convertFromPixel(
 
 /// `Native.containPixel(chart: Long, finderJson: String, x: Double, y: Double): Boolean`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_containPixel(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_containPixel(
     mut env: JNIEnv, _class: JClass, chart: jlong, finder_json: JString, x: jdouble, y: jdouble,
 ) -> jboolean {
     guarded(0, || {
@@ -494,7 +494,7 @@ pub extern "system" fn Java_org_echarts_android_Native_containPixel(
 
 /// `Native.showLoading(chart: Long, cfgJson: String?)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_showLoading(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_showLoading(
     mut env: JNIEnv, _class: JClass, chart: jlong, cfg_json: JString,
 ) {
     guarded((), || {
@@ -505,13 +505,13 @@ pub extern "system" fn Java_org_echarts_android_Native_showLoading(
 
 /// `Native.hideLoading(chart: Long)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_hideLoading(_env: JNIEnv, _class: JClass, chart: jlong) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_hideLoading(_env: JNIEnv, _class: JClass, chart: jlong) {
     unsafe { ech_chart_hide_loading(chart as *mut EchChart) }
 }
 
 /// `Native.setTheme(chart: Long, theme: String?)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setTheme(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setTheme(
     mut env: JNIEnv, _class: JClass, chart: jlong, theme: JString,
 ) {
     guarded((), || {
@@ -522,7 +522,7 @@ pub extern "system" fn Java_org_echarts_android_Native_setTheme(
 
 /// `Native.setGroup(chart: Long, group: String?)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_setGroup(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setGroup(
     mut env: JNIEnv, _class: JClass, chart: jlong, group: JString,
 ) {
     guarded((), || {
@@ -533,7 +533,7 @@ pub extern "system" fn Java_org_echarts_android_Native_setGroup(
 
 /// `Native.connect(group: String)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_connect(mut env: JNIEnv, _class: JClass, group: JString) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_connect(mut env: JNIEnv, _class: JClass, group: JString) {
     guarded((), || {
         if let Some(group) = c_string(&mut env, &group) {
             unsafe { ech_connect(group.as_ptr()) };
@@ -543,7 +543,9 @@ pub extern "system" fn Java_org_echarts_android_Native_connect(mut env: JNIEnv, 
 
 /// `Native.disconnect(group: String)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_disconnect(mut env: JNIEnv, _class: JClass, group: JString) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_disconnect(
+    mut env: JNIEnv, _class: JClass, group: JString,
+) {
     guarded((), || {
         if let Some(group) = c_string(&mut env, &group) {
             unsafe { ech_disconnect(group.as_ptr()) };
@@ -553,7 +555,7 @@ pub extern "system" fn Java_org_echarts_android_Native_disconnect(mut env: JNIEn
 
 /// `Native.registerTheme(name: String, themeJson: String)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_registerTheme(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTheme(
     mut env: JNIEnv, _class: JClass, name: JString, theme_json: JString,
 ) {
     guarded((), || {
@@ -566,7 +568,7 @@ pub extern "system" fn Java_org_echarts_android_Native_registerTheme(
 
 /// `Native.registerMap(name: String, geoJson: String)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_registerMap(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerMap(
     mut env: JNIEnv, _class: JClass, name: JString, geo_json: JString,
 ) {
     guarded((), || {
@@ -577,13 +579,13 @@ pub extern "system" fn Java_org_echarts_android_Native_registerMap(
 
 /// `Native.timerFired(id: Double)`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_timerFired(_env: JNIEnv, _class: JClass, id: jdouble) {
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_timerFired(_env: JNIEnv, _class: JClass, id: jdouble) {
     ech_timer_fired(id);
 }
 
 /// `Native.imageLoaded(src: String): Boolean`
 #[no_mangle]
-pub extern "system" fn Java_org_echarts_android_Native_imageLoaded(
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_imageLoaded(
     mut env: JNIEnv, _class: JClass, src: JString,
 ) -> jboolean {
     guarded(0, || match c_string(&mut env, &src) {

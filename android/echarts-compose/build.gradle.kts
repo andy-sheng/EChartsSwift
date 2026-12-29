@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "org.echarts.compose"
+    namespace = "io.github.andy_sheng.echarts.compose"
     compileSdk = 36
 
     defaultConfig {

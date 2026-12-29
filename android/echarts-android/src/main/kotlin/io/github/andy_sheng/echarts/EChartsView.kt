@@ -1,0 +1,190 @@
+// The chart as an android.view.View. Units of the chart are dp (pixels / display density), so options
+// mean the same thing as on the other platforms. Detaching from the window only pauses the chart; call
+// [dispose] when the chart is over.
+
+package io.github.andy_sheng.echarts
+
+import android.content.Context
+import android.graphics.Canvas
+import android.util.AttributeSet
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.PointerIcon
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewConfiguration
+
+class EChartsView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : View(context, attrs, defStyleAttr) {
+
+    private val density = resources.displayMetrics.density.toDouble()
+
+    val chart = EChartsChart(context, 1.0, 1.0, density)
+
+    private var framesPosted = false
+    private val frameCallback = Choreographer.FrameCallback {
+        framesPosted = false
+        if (chart.wantsFrames && isAttachedToWindow) {
+            chart.frame()
+            postFrame()
+        }
+    }
+
+    private var tracking = false
+    private var lastTapTime = 0L
+    private var lastTapX = 0.0
+    private var lastTapY = 0.0
+    private var clickCount = 1
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                chart.pinch(detector.focusX / density, detector.focusY / density, detector.scaleFactor.toDouble())
+                return true
+            }
+        }
+    )
+
+    init {
+        chart.onBitmap = { invalidate() }
+        chart.onWantsFrames = { if (it) postFrame() }
+        chart.onCursor = { cursor ->
+            pointerIcon = PointerIcon.getSystemIcon(
+                context, if (cursor == "pointer") PointerIcon.TYPE_HAND else PointerIcon.TYPE_ARROW
+            )
+        }
+        chart.setHostRecognizesPinches(true)
+    }
+
+    /** The end of the chart. The view draws nothing afterwards. */
+    fun dispose() {
+        chart.dispose()
+    }
+
+    private fun postFrame() {
+        if (framesPosted || !isAttachedToWindow || chart.isDisposed) return
+        framesPosted = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    // ------------------------------------------------------------------ View
+
+    override fun onDraw(canvas: Canvas) {
+        chart.bitmap?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w > 0 && h > 0) chart.resize(w / density, h / density, density)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        chart.setVisible(true)
+        if (chart.wantsFrames) postFrame()
+    }
+
+    override fun onDetachedFromWindow() {
+        chart.setVisible(false)
+        super.onDetachedFromWindow()
+    }
+
+    // ------------------------------------------------------------------ Touch
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (chart.isDisposed) return false
+        scaleDetector.onTouchEvent(event)
+        val which = if (event.buttonState and MotionEvent.BUTTON_SECONDARY != 0) 3 else 0
+        val modifiers = modifiers(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                clickCount = if (
+                    event.eventTime - lastTapTime < 300 &&
+                    Math.abs(event.x / density - lastTapX) < 24 && Math.abs(event.y / density - lastTapY) < 24
+                ) clickCount + 1 else 1
+                lastTapTime = event.eventTime
+                lastTapX = event.x / density
+                lastTapY = event.y / density
+                val began = triples(event, event.actionIndex)
+                tracking = chart.touch(TouchPhase.BEGAN, began, clickCount, which, modifiers)
+                if (tracking) {
+                    // The chart took the gesture: an outer scroller keeps its hands off.
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                } else {
+                    chart.touch(TouchPhase.CANCELLED, began, clickCount, which, modifiers)
+                }
+                return tracking
+            }
+            MotionEvent.ACTION_POINTER_DOWN ->
+                chart.touch(TouchPhase.BEGAN, triples(event, event.actionIndex), clickCount, which, modifiers)
+            MotionEvent.ACTION_MOVE ->
+                chart.touch(TouchPhase.MOVED, triples(event), clickCount, which, modifiers)
+            MotionEvent.ACTION_POINTER_UP ->
+                chart.touch(TouchPhase.ENDED, triples(event, event.actionIndex), clickCount, which, modifiers)
+            MotionEvent.ACTION_UP -> {
+                chart.touch(TouchPhase.ENDED, triples(event, event.actionIndex), clickCount, which, modifiers)
+                tracking = false
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                chart.touch(TouchPhase.CANCELLED, triples(event), clickCount, which, modifiers)
+                tracking = false
+            }
+            else -> return super.onTouchEvent(event)
+        }
+        return true
+    }
+
+    /** `id, x, y` of the changed pointers: one of them, or all for a move. */
+    private fun triples(event: MotionEvent, only: Int = -1): DoubleArray {
+        val indexes = if (only >= 0) only..only else 0 until event.pointerCount
+        val out = DoubleArray((indexes.last - indexes.first + 1) * 3)
+        var at = 0
+        for (i in indexes) {
+            out[at] = event.getPointerId(i).toDouble()
+            out[at + 1] = event.getX(i) / density
+            out[at + 2] = event.getY(i) / density
+            at += 3
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------ Mouse
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (chart.isDisposed) return false
+        val x = event.x / density
+        val y = event.y / density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_MOVE -> {
+                chart.mouseMove(x, y, which = 0, modifiers = modifiers(event))
+                return true
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> {
+                chart.mouseExit(x, y, buttonHeld = false)
+                return true
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val configuration = ViewConfiguration.get(context)
+                // AXIS_VSCROLL is positive when the wheel rolls away, the opposite of a web wheel event.
+                // TODO: verify the sign on a device with a wheel; written from the documentation.
+                val dx = -event.getAxisValue(MotionEvent.AXIS_HSCROLL) *
+                    configuration.scaledHorizontalScrollFactor / density
+                val dy = -event.getAxisValue(MotionEvent.AXIS_VSCROLL) *
+                    configuration.scaledVerticalScrollFactor / density
+                return chart.wheel(x, y, dx, dy, precise = false, modifiers = modifiers(event))
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    private fun modifiers(event: MotionEvent): Int {
+        var out = 0
+        if (event.metaState and android.view.KeyEvent.META_SHIFT_ON != 0) out = out or 1
+        if (event.metaState and android.view.KeyEvent.META_CTRL_ON != 0) out = out or 2
+        if (event.metaState and android.view.KeyEvent.META_ALT_ON != 0) out = out or 4
+        return out
+    }
+}

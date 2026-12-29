@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "org.echarts.demo"
+    namespace = "io.github.andy_sheng.echarts.demo"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "org.echarts.demo"
+        applicationId = "io.github.andy_sheng.echarts.demo"
         minSdk = 28
         targetSdk = 36
         versionCode = 1
