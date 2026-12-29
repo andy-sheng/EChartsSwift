@@ -268,11 +268,12 @@ fn getVisualGradient(data: &SeriesData, coordSys: &dyn CoordinateSystem, api: &A
     for stop in &mut colorStopsInRange {
         stop.offset = (stop.coord - minCoord) / coordSpan;
     }
-    let stopObject = |offset: f64, color: Value| Value::from(obj! { offset: offset, color: color });
+    let outerStop = |offset: f64, color: Value| Value::from(obj! { offset: offset, color: color });
     let offsetOf = |stop: &ColorStop| (stop.coord - minCoord) / coordSpan;
-    let mut stops = vec![stopObject(offsetOf(&first), outerColors[0].clone().or_falsy("transparent"))];
-    stops.extend(colorStopsInRange.into_iter().map(|stop| stopObject(stop.offset, stop.color.into())));
-    stops.push(stopObject(offsetOf(&last), outerColors[1].clone().or_falsy("transparent")));
+    let mut stops = vec![outerStop(offsetOf(&first), outerColors[0].clone().or_falsy("transparent"))];
+    let stopObject = |stop: ColorStop| obj! { coord: stop.coord, color: stop.color, offset: stop.offset }.into();
+    stops.extend(colorStopsInRange.into_iter().map(stopObject));
+    stops.push(outerStop(offsetOf(&last), outerColors[1].clone().or_falsy("transparent")));
 
     let mut gradient = obj! { type: "linear", x: 0.0, y: 0.0, x2: 0.0, y2: 0.0, colorStops: stops, global: true };
     let isX = coordDim == "x";

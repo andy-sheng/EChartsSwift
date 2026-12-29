@@ -59,7 +59,9 @@ fn call(name: &str, args: &Value) -> Value {
             let to_value = |i: &IntervalItem| {
                 vec![i.interval[0], i.interval[1], i.close[0] as f64, i.close[1] as f64].into()
             };
-            reformIntervals(items.collect()).iter().map(to_value).collect::<Vec<Value>>().into()
+            let mut items: Vec<IntervalItem> = items.collect();
+            reformIntervals(&mut items);
+            items.iter().map(to_value).collect::<Vec<Value>>().into()
         }
         "numericToNumber" => numericToNumber(a).into(),
         "getLeastCommonMultiple" => getLeastCommonMultiple(a.as_f64(), b.as_f64()).into(),

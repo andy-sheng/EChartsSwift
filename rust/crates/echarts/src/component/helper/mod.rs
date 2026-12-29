@@ -1,6 +1,7 @@
 pub mod cursorHelper;
 pub mod interactionMutex;
 pub mod roamHelper;
+pub mod sliderMove;
 pub mod thumbnailBridge;
 
 #[path = "listComponent.rs"]

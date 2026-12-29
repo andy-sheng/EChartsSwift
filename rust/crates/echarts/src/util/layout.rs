@@ -445,6 +445,7 @@ impl Default for PositionElementOpt {
 ///
 /// @param positionInfo.width, positionInfo.height Only for opt.boundingModel: 'raw'
 /// @return The new position. (Upstream writes it into `out`, which is the element by default.)
+#[must_use]
 pub fn positionElement(
     el: &El,
     positionInfo: &Object,

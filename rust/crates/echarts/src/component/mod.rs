@@ -6,3 +6,4 @@ pub mod helper;
 pub mod legend;
 pub mod title;
 pub mod tooltip;
+pub mod visualMap;

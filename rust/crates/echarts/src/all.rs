@@ -53,7 +53,7 @@ pub fn installAll() {
         // TODO: markArea
         component::legend::install,
         // TODO: dataZoom
-        // TODO: visualMap
+        component::visualMap::install,
         // TODO: thumbnail
         // TODO: aria
         // TODO: transform

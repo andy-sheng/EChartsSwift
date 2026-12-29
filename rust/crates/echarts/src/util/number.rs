@@ -470,19 +470,45 @@ pub fn quantile(ascArr: &[f64], p: f64) -> f64 {
     if e != 0.0 { v + e * (at(h) - v) } else { v }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct IntervalItem {
     pub interval: [f64; 2],
     /// Whether each end is closed (1) or open (0)
     pub close: [i32; 2],
 }
 
+/// Upstream reforms items that carry more than the interval (`InnerVisualPiece`) in place;
+/// here such items implement this access instead.
+pub trait HasInterval {
+    fn interval(&self) -> [f64; 2];
+    /// Whether each end is closed (1) or open (0)
+    fn close(&self) -> [i32; 2];
+    fn setInterval(&mut self, lg: usize, value: f64);
+    fn setClose(&mut self, lg: usize, close: i32);
+}
+
+impl HasInterval for IntervalItem {
+    fn interval(&self) -> [f64; 2] {
+        self.interval
+    }
+    fn close(&self) -> [i32; 2] {
+        self.close
+    }
+    fn setInterval(&mut self, lg: usize, value: f64) {
+        self.interval[lg] = value;
+    }
+    fn setClose(&mut self, lg: usize, close: i32) {
+        self.close[lg] = close;
+    }
+}
+
 /// Order intervals asc, and split them when overlap. See upstream for an example.
-pub fn reformIntervals(mut list: Vec<IntervalItem>) -> Vec<IntervalItem> {
-    fn littleThan(a: &IntervalItem, b: &IntervalItem, lg: usize) -> bool {
-        a.interval[lg] < b.interval[lg]
-            || (a.interval[lg] == b.interval[lg]
-                && ((a.close[lg] - b.close[lg] == if lg == 0 { 1 } else { -1 }) || (lg == 0 && littleThan(a, b, 1))))
+pub fn reformIntervals<T: HasInterval>(list: &mut Vec<T>) {
+    fn littleThan<T: HasInterval>(a: &T, b: &T, lg: usize) -> bool {
+        a.interval()[lg] < b.interval()[lg]
+            || (a.interval()[lg] == b.interval()[lg]
+                && ((a.close()[lg] - b.close()[lg] == if lg == 0 { 1 } else { -1 })
+                    || (lg == 0 && littleThan(a, b, 1))))
     }
     list.sort_by(|a, b| match (littleThan(a, b, 0), littleThan(b, a, 0)) {
         (true, _) => std::cmp::Ordering::Less,
@@ -492,19 +518,17 @@ pub fn reformIntervals(mut list: Vec<IntervalItem>) -> Vec<IntervalItem> {
 
     let mut curr = f64::NEG_INFINITY;
     let mut currClose = 1;
-    list.retain_mut(|IntervalItem { interval, close }| {
+    list.retain_mut(|item| {
         for lg in 0..2 {
-            if interval[lg] <= curr {
-                interval[lg] = curr;
-                close[lg] = if lg == 0 { 1 - currClose } else { 1 };
+            if item.interval()[lg] <= curr {
+                item.setInterval(lg, curr);
+                item.setClose(lg, if lg == 0 { 1 - currClose } else { 1 });
             }
-            curr = interval[lg];
-            currClose = close[lg];
+            curr = item.interval()[lg];
+            currClose = item.close()[lg];
         }
-        interval[0] != interval[1] || close[0] * close[1] == 1
+        item.interval()[0] != item.interval()[1] || item.close()[0] * item.close()[1] == 1
     });
-
-    list
 }
 
 /// [Numeric is defined as]:
