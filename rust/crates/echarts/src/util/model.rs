@@ -1,5 +1,5 @@
 // Ported from echarts/src/util/model.ts — keep in sync with upstream
-//! TODO: `getTooltipRenderMode`, `makeQueryConditionKindA`, `preparePipelineContext`
+//! TODO: `getTooltipRenderMode`, `preparePipelineContext`
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -810,4 +810,13 @@ pub fn extentHasValue(extent: [f64; 2]) -> bool {
 pub fn removeDuplicates<TItem, K: Eq + Hash>(arr: &mut Vec<TItem>, getKey: impl Fn(&TItem) -> K) {
     let mut dupMap = HashSet::new();
     arr.retain(|item| dupMap.insert(getKey(item)));
+}
+
+pub fn createSimpleOverallStageHandler(
+    seriesType: &'static str,
+    overallReset: impl Fn(&Rc<crate::model::GlobalModel>, &crate::core::Api, &Value) + 'static,
+) -> crate::core::StageHandler {
+    let mut handler = crate::core::StageHandler::overall(overallReset);
+    handler.seriesType = Some(seriesType);
+    handler
 }

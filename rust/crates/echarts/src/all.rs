@@ -14,7 +14,7 @@ pub fn installAll() {
         chart::scatter::install,
         // TODO: radar
         // TODO: map
-        // TODO: tree
+        chart::tree::install,
         // TODO: treemap
         // TODO: graph
         // TODO: chord

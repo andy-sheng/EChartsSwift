@@ -10,6 +10,7 @@ use zrender::El;
 use super::helper::dataProvider::DefaultDataProvider;
 use super::helper::dataValueHelper::DataSanitizationFilter;
 use super::helper::dimensionHelper::{summarizeDimensions, DimensionSummary};
+use super::helper::linkSeriesData::{changeInjection, cloneShallowInjection, transferInjection, DataLink};
 use super::helper::SeriesDataSchema;
 use super::{
     createSourceFromSeriesDataOption, DataDiffMode, DataDiffer, DataStore, DataStoreDimensionDefine, DimValueGetter,
@@ -78,7 +79,9 @@ pub struct SeriesData {
 
     pub dataType: RefCell<Option<Str>>,
 
-    // TODO: `graph` and `tree`: host graph (tree) if List is used to store graph nodes / edges (tree nodes).
+    /// Host graph (tree) if List is used to store graph nodes / edges (tree nodes), see `linkSeriesData`.
+    pub(crate) _link: DataLink,
+
     _store: RefCell<Option<Rc<DataStore>>>,
 
     _nameList: Names,
@@ -121,9 +124,12 @@ pub struct SeriesData {
     _idDimIdx: Option<usize>,
 
     /// Is called with the new data after a method of upstream's `CHANGABLE_METHODS` and `DOWNSAMPLE_METHODS`.
-    /// upstream: `wrapMethod`
-    /// TODO: `TRANSFERABLE_METHODS`, for `linkSeriesData`
+    /// upstream: `wrapMethod` (the wrapping of `linkSeriesData` is called directly, see `_cloneForMapAndSample`)
     _onDataChange: OnceCell<OnDataChange>,
+
+    /// The item model is passed through this before `getItemModel` returns it.
+    /// upstream: `wrapMethod('getItemModel', …)`, which `transferProperties` carries over to clones
+    _wrapItemModel: RefCell<Option<Rc<dyn Fn(Model, usize) -> Model>>>,
 }
 
 impl SeriesData {
@@ -175,6 +181,7 @@ impl SeriesData {
             _schema: schema,
             hostModel,
             dataType: RefCell::default(),
+            _link: DataLink::default(),
             _store: RefCell::default(),
             _nameList: RefCell::default(),
             _idList: RefCell::default(),
@@ -192,11 +199,17 @@ impl SeriesData {
             _nameDimIdx: nameDimIdx,
             _idDimIdx: idDimIdx,
             _onDataChange: OnceCell::new(),
+            _wrapItemModel: RefCell::default(),
         }
     }
 
     pub fn onDataChange(&self, callback: impl Fn(&SeriesData) + 'static) {
         let _ = self._onDataChange.set(Rc::new(callback));
+    }
+
+    /// upstream: `wrapMethod('getItemModel', …)`: the item model is passed through `wrap` from then on
+    pub fn wrapItemModel(&self, wrap: impl Fn(Model, usize) -> Model + 'static) {
+        self._wrapItemModel.replace(Some(Rc::new(wrap)));
     }
 
     fn _omittedSchema(&self) -> Option<&SeriesDataSchema> {
@@ -633,6 +646,7 @@ impl SeriesData {
         let store = self.getStore().filter(&self._dimIndices(dims), cb);
         self._store.replace(Some(store));
         self._changed();
+        changeInjection(self);
     }
 
     /// Select data in range. (For optimization of filter)
@@ -643,6 +657,7 @@ impl SeriesData {
         let store = self.getStore().selectRange(&innerRange);
         self._store.replace(Some(store));
         self._changed();
+        changeInjection(self);
     }
 
     /// Data mapping to a new List with given dimensions
@@ -702,9 +717,14 @@ impl SeriesData {
     // TODO: Type of data item
     pub fn getItemModel(&self, idx: usize) -> Model {
         let dataItem = self.getRawDataItem(idx);
-        match self.hostModel.upgrade() {
+        let model = match self.hostModel.upgrade() {
             Some(hostModel) => Model::child(dataItem, &hostModel),
             None => Model::new(dataItem, None, Weak::new()),
+        };
+        let wrap = self._wrapItemModel.borrow().clone();
+        match wrap {
+            Some(wrap) => wrap(model, idx),
+            None => model,
         }
     }
 
@@ -846,13 +866,17 @@ impl SeriesData {
     /// Shallow clone a new list except visual and layout properties, and graph elements.
     /// New list only change the indices.
     pub fn cloneShallow(&self) -> Rc<SeriesData> {
-        self._cloneForMapAndSample(self.getStore())
+        let list = self._cloneForMapAndSample(self.getStore());
+        // Beyond transfer, additional features should be added to `cloneShallow`: see `linkSeriesData`.
+        cloneShallowInjection(&list);
+        list
     }
 
-    /// upstream: `cloneListForMapAndSample` and `transferProperties`
+    /// upstream: `cloneListForMapAndSample` and `transferProperties`, and the common part of the
+    /// TRANSFERABLE_METHODS that `linkSeriesData` proxies
     fn _cloneForMapAndSample(&self, store: Rc<DataStore>) -> Rc<SeriesData> {
         // FIXME If needs stackedOn, value may already been stacked
-        Rc::new(SeriesData {
+        let list = Rc::new(SeriesData {
             dimensions: self.dimensions.clone(),
             _dimInfos: self._dimInfos.clone(),
             _schema: self._schema.clone(),
@@ -875,7 +899,11 @@ impl SeriesData {
             _nameDimIdx: self._nameDimIdx,
             _idDimIdx: self._idDimIdx,
             _onDataChange: self._onDataChange.clone(),
-        })
+            _wrapItemModel: self._wrapItemModel.clone(),
+            _link: DataLink::default(),
+        });
+        transferInjection(self, &list);
+        list
     }
 
     fn _prepareInvertedIndex(&self) {

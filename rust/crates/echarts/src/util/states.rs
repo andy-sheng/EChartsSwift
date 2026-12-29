@@ -539,25 +539,33 @@ pub fn toggleSelectionFromPayload(seriesModel: &SeriesModel, payload: &Value) {
     }
 }
 
-// TODO: `getAllData`, for a series with several data (graph, sankey)
 pub fn updateSeriesElementSelection(seriesModel: &SeriesModel) {
-    seriesModel.getData().eachItemGraphicEl(|el, idx| {
-        if seriesModel.isSelected(idx, None) {
-            enterSelect(el);
-        } else {
-            leaveSelect(el);
-        }
-    });
+    let allData = seriesModel.getAllData();
+    for (dataType, data) in &allData {
+        data.eachItemGraphicEl(|el, idx| {
+            if seriesModel.isSelected(idx, dataType.as_deref()) {
+                enterSelect(el);
+            } else {
+                leaveSelect(el);
+            }
+        });
+    }
 }
 
 pub fn getAllSelectedIndices(ecModel: &GlobalModel) -> Vec<Value> {
     let mut ret = Vec::new();
     ecModel.eachSeries(|seriesModel, _| {
-        // TODO: `getAllData`
-        let dataIndices = seriesModel.getSelectedDataIndices();
-        if !dataIndices.is_empty() {
-            let dataIndices: Vec<Value> = dataIndices.into_iter().map(Value::from).collect();
-            ret.push(obj! { dataIndex: dataIndices, seriesIndex: seriesModel.seriesIndex() }.into());
+        let allData = seriesModel.getAllData();
+        for (dataType, _) in &allData {
+            let dataIndices = seriesModel.getSelectedDataIndices();
+            if !dataIndices.is_empty() {
+                let dataIndices: Vec<Value> = dataIndices.into_iter().map(Value::from).collect();
+                let mut item = obj! { dataIndex: dataIndices, seriesIndex: seriesModel.seriesIndex() };
+                if let Some(dataType) = dataType {
+                    item.set("dataType", dataType.clone());
+                }
+                ret.push(item.into());
+            }
         }
     });
     ret

@@ -74,6 +74,16 @@ impl Model {
         }))
     }
 
+    /// The same option, with another parent. Upstream assigns `model.parentModel`.
+    pub fn withParentModel(&self, parentModel: Model) -> Model {
+        Model(Rc::new(Inner {
+            option: self.0.option.clone(),
+            parentModel: Some(parentModel),
+            ecModel: self.0.ecModel.clone(),
+            resolveParentPath: self.0.resolveParentPath.clone(),
+        }))
+    }
+
     pub fn parentModel(&self) -> Option<&Model> {
         self.0.parentModel.as_ref()
     }

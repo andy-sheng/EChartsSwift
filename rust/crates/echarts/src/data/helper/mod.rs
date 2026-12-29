@@ -3,6 +3,7 @@ pub mod dataProvider;
 pub mod dataStackHelper;
 pub mod dataValueHelper;
 pub mod dimensionHelper;
+pub mod linkSeriesData;
 pub mod sourceHelper;
 pub mod sourceManager;
 

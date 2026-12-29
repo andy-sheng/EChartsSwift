@@ -1,7 +1,7 @@
 // Ported from echarts/src/model/Series.ts — keep in sync with upstream
 //! A series is a `ComponentModel`, whose members that only series have are in `SeriesState`.
 //!
-//! TODO: `appendData`, `getLinkedData` (`dataType`), and the tasks of
+//! TODO: `appendData`, and the tasks of
 //! progressive rendering: `getData` always returns the data as the last stage has left it.
 
 use std::cell::{Cell, RefCell};
@@ -102,6 +102,9 @@ pub struct SeriesState {
     // upstream: `inner(series)`
     data: RefCell<Option<Rc<SeriesData>>>,
     dataBeforeProcessed: RefCell<Option<Rc<SeriesData>>>,
+    /// `restoreData` ran: the next `getData` starts over from `dataBeforeProcessed` (upstream: the dirty
+    /// flag of the data task)
+    dataDirty: Cell<bool>,
 }
 
 fn getSelectionKey(data: &SeriesData, dataIndex: usize) -> Str {
@@ -179,15 +182,37 @@ impl ComponentModel {
     ///
     /// (Before the first update there is only the raw data.)
     pub fn getData(&self) -> Rc<SeriesData> {
+        // A restore marked the data dirty; start over from the raw data (upstream: `dataTaskReset`).
+        if self.series.dataDirty.replace(false) {
+            let data = self.getRawData().cloneShallow();
+            self.series.data.replace(Some(data.clone()));
+            return data;
+        }
         self.series.data.borrow().clone().unwrap_or_else(|| self.getRawData())
     }
 
     /// upstream: `getData(dataType)`
-    pub fn getDataOf(&self, _dataType: Option<&str>) -> Rc<SeriesData> {
-        self.getData()
+    pub fn getDataOf(&self, dataType: Option<&str>) -> Rc<SeriesData> {
+        let data = self.getData();
+        if dataType.is_none() || !data.isLinked() {
+            return data;
+        }
+        data.getLinkedData(dataType).expect("the series has linked data of the type")
+    }
+
+    /// Get all the data of the series: `[(dataType, data)]` of a linked series (graph: node and edge), or just
+    /// the main data.
+    pub fn getAllData(&self) -> Vec<(Option<Str>, Rc<SeriesData>)> {
+        let mainData = self.getData();
+        if mainData.isLinked() {
+            mainData.getLinkedDataAll().into_iter().map(|(dataType, data)| (Some(dataType), data)).collect()
+        } else {
+            vec![(None, mainData)]
+        }
     }
 
     pub fn setData(&self, data: Rc<SeriesData>) {
+        self.series.dataDirty.set(false);
         self.series.data.replace(Some(data));
     }
 
@@ -291,8 +316,10 @@ impl ComponentModel {
     }
 
     pub(super) fn seriesRestoreData(&self) {
-        // See `dataTaskReset`.
-        self.setData(self.getRawData().cloneShallow());
+        // Lazy like upstream's `dataTask.dirty()`: the clone from the raw data happens on the next `getData`
+        // (see there), so that a restore directly followed by an option merge does not clone the old data —
+        // a linked struct (`data.tree()`/`data.graph()`) would otherwise point at that discarded clone.
+        self.series.dataDirty.set(true);
     }
 
     /// @param scope By default the series
