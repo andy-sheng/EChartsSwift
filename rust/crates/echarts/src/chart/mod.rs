@@ -1,6 +1,8 @@
 pub mod bar;
 pub mod candlestick;
 pub mod effectScatter;
+pub mod funnel;
+pub mod gauge;
 pub mod helper;
 pub mod line;
 pub mod pie;

@@ -276,8 +276,19 @@ impl Shape for SVGPathShape {
 /// Create a Path object from path string data
 /// http://www.w3.org/TR/SVG/paths.html#PathData
 pub fn createFromString(str: &str) -> El {
+    let mut pathProxy = createPathProxyFromString(str);
+    // upstream: `toStatic()` at the end of `createPathProxyFromString` stores the data of more than 11 numbers
+    // in a `Float32Array`. The port keeps `PathProxy` data as `f64` (toStatic is omitted, see PathProxy.rs), so
+    // apply that precision loss here, where the proxy becomes an element: a `path://` icon with large source
+    // coordinates then comes out the same after it is resized to its icon rectangle.
+    if pathProxy.len() > 11 {
+        let len = pathProxy.len();
+        for value in &mut pathProxy.data[..len] {
+            *value = *value as f32 as f64;
+        }
+    }
     // PENDING
-    Path::new(SVGPathShape { pathProxy: createPathProxyFromString(str) })
+    Path::new(SVGPathShape { pathProxy })
 }
 
 /// upstream: `el.applyTransform(m)`, which only a path from `createFromString` has. False if it is another one.

@@ -9,6 +9,7 @@ pub mod jitter;
 pub mod layout;
 pub mod model;
 pub mod number;
+pub mod shape;
 pub mod states;
 pub mod symbol;
 pub mod time;

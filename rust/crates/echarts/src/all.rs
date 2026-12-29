@@ -18,8 +18,8 @@ pub fn installAll() {
         // TODO: treemap
         // TODO: graph
         // TODO: chord
-        // TODO: gauge
-        // TODO: funnel
+        chart::gauge::install,
+        chart::funnel::install,
         // TODO: parallel
         // TODO: sankey
         // TODO: boxplot
