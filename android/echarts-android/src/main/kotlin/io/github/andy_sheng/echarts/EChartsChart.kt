@@ -310,7 +310,10 @@ class EChartsChart(
             Native.registerTransform(type, id)
         }
 
-        /** Kept for later: the geo coordinate system is not in the core yet. */
-        fun registerMap(name: String, geoJson: String) = Native.registerMap(name, geoJson)
+        /**
+         * Registers a map, to be named as `map` of a `geo` or of a map series before the option is set. [mapJson] is the
+         * text of a GeoJSON, or `{"svg": "<svg …"}` for a map whose regions are the elements of an SVG with a `name`.
+         */
+        fun registerMap(name: String, mapJson: String) = Native.registerMap(name, mapJson)
     }
 }

@@ -352,11 +352,11 @@ public final class EChartsChart {
         type.withCString { ech_register_transform($0, id) }
     }
 
-    /// Keeps a GeoJSON map under a name. The geo coordinate system is not in the core yet: the map is
-    /// stored but nothing shows it.
-    public static func registerMap(_ name: String, _ geoJSON: [String: Any]) {
+    /// Registers a map, to be named as `map` of a `geo` or of a map series before the option is set. It is a
+    /// GeoJSON, or `["svg": "<svg …"]` for a map whose regions are the elements of an SVG with a `name`.
+    public static func registerMap(_ name: String, _ map: [String: Any]) {
         var none: [Double] = []
-        guard let json = OptionJSON.encode(geoJSON, registered: &none) else { return }
+        guard let json = OptionJSON.encode(map, registered: &none) else { return }
         withCStrings(name, json) { name, map in
             ech_register_map(name, map)
         }

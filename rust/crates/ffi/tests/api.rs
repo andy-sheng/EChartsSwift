@@ -5,10 +5,12 @@ use std::ffi::{c_char, c_void, CStr, CString};
 
 use echarts_ffi::{
     ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
-    ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_move, ech_chart_off, ech_chart_on, ech_chart_resize,
-    ech_chart_set_option, ech_chart_touch, ech_chart_wheel, ech_image_loaded, ech_register_theme, ech_register_transform,
-    ech_return_string, ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
+    ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_down, ech_chart_mouse_move, ech_chart_mouse_up,
+    ech_chart_off, ech_chart_on, ech_chart_resize, ech_chart_set_option, ech_chart_touch, ech_chart_wheel,
+    ech_image_loaded, ech_register_map, ech_register_theme, ech_register_transform, ech_return_string,
+    ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
 };
+use jsvalue::Value;
 
 #[derive(Default)]
 struct Host {
@@ -20,6 +22,8 @@ struct Host {
     logs: RefCell<Vec<String>>,
     calls: RefCell<Vec<(f64, String)>>,
     call_result: RefCell<Option<CString>>,
+    /// The result of a call from its arguments, instead of `call_result`
+    answer: RefCell<Option<fn(&Value) -> Value>>,
     timers: RefCell<Vec<(f64, f64)>>,
     cancelled: RefCell<Vec<f64>>,
 }
@@ -66,7 +70,12 @@ unsafe extern "C" fn cancel_timer(ctx: *mut c_void, id: f64) {
 
 unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments_json: *const c_char, result: *mut c_void) {
     let host = host_of(ctx);
-    host.calls.borrow_mut().push((id, string_of(arguments_json)));
+    let arguments = string_of(arguments_json);
+    if let Some(answer) = *host.answer.borrow() {
+        let returned = c(&answer(&jsvalue::parse(&arguments).unwrap()).to_json());
+        unsafe { ech_return_string(result, returned.as_ptr()) };
+    }
+    host.calls.borrow_mut().push((id, arguments));
     if let Some(returned) = &*host.call_result.borrow() {
         unsafe { ech_return_string(result, returned.as_ptr()) };
     }
@@ -329,6 +338,144 @@ fn a_theme_is_registered_by_name() {
     set_option(chart, BARS);
     host.run_frames(chart);
     assert!(!host.frames.borrow().is_empty());
+    unsafe { ech_chart_destroy(chart) };
+}
+
+/// The pixel of a region in the geo of the chart. `None` if there is no such region.
+fn pixel_of_region(chart: *mut EchChart, name: &str) -> Option<[f64; 2]> {
+    let name = format!("\"{name}\"");
+    let json = unsafe { ech_chart_convert_to_pixel(chart, c(r#"{"geoIndex": 0}"#).as_ptr(), c(&name).as_ptr()) };
+    let pixel = jsvalue::parse(&string_of(json)).ok()?;
+    unsafe { ech_string_free(json) };
+    Some([pixel.at(0).as_f64()?, pixel.at(1).as_f64()?])
+}
+
+/// Presses and releases the mouse, and returns the names of the regions of the events `name` until now.
+fn click(host: &Host, chart: *mut EchChart, [x, y]: [f64; 2]) -> Vec<String> {
+    unsafe {
+        ech_chart_mouse_move(chart, x, y, 0, 0);
+        ech_chart_mouse_down(chart, x, y, 1, 0);
+        ech_chart_mouse_up(chart, x, y, 1, 0, 1);
+    }
+    host.run_frames(chart);
+    let events = host.events.borrow();
+    events.iter().map(|(.., params)| jsvalue::parse(params).unwrap().get("name").to_js_string().to_string()).collect()
+}
+
+/// Two squares next to each other
+const SQUARES: &str = r#"{"type": "FeatureCollection", "features": [
+    {"type": "Feature", "properties": {"name": "west"},
+        "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]}},
+    {"type": "Feature", "properties": {"name": "east"},
+        "geometry": {"type": "Polygon", "coordinates": [[[10, 0], [20, 0], [20, 10], [10, 10], [10, 0]]]}}
+]}"#;
+
+#[test]
+fn a_map_of_geo_json_is_shown_by_a_geo_and_a_series() {
+    let host = Host::default();
+    let chart = host.create(None);
+    unsafe {
+        ech_register_map(c("squares").as_ptr(), c(SQUARES).as_ptr());
+        ech_chart_on(chart, c("click").as_ptr(), std::ptr::null(), 1.0);
+    }
+
+    set_option(
+        chart,
+        r#"{
+            "animation": false, "geo": {"map": "squares", "label": {"show": true}},
+            "series": [{"type": "map", "geoIndex": 0, "data": [{"name": "west", "value": 3}]}]
+        }"#,
+    );
+    host.run_frames(chart);
+
+    let [west, east] = ["west", "east"].map(|name| pixel_of_region(chart, name).unwrap());
+    assert!((west[0] + east[0] - 400.0).abs() < 1e-6 && west[0] < east[0], "in the middle: {west:?} {east:?}");
+    assert!((west[1] - 150.0).abs() < 1e-6 && (east[1] - 150.0).abs() < 1e-6, "{west:?} {east:?}");
+    assert_eq!(pixel_of_region(chart, "north"), None);
+    assert_eq!(click(&host, chart, west), ["west"]);
+    assert_eq!(click(&host, chart, east), ["west", "east"]);
+    let (.., params) = host.events.borrow()[0].clone();
+    assert!(params.contains(r#""seriesType":"map""#) && params.contains(r#""value":3"#), "{params}");
+
+    // Another map with the same name is for the next option.
+    unsafe { ech_register_map(c("squares").as_ptr(), c(&SQUARES.replace("east", "north")).as_ptr()) };
+    set_option(chart, r#"{"geo": {"map": "squares"}}"#);
+    host.run_frames(chart);
+    assert_eq!(pixel_of_region(chart, "north"), Some(east));
+    assert_eq!(pixel_of_region(chart, "east"), None);
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn the_projection_of_a_map_crosses_the_border() {
+    let host = Host::default();
+    // Twice as wide as the coordinates, and north is up.
+    *host.answer.borrow_mut() = Some(|arguments| {
+        let point = arguments.at(0);
+        vec![point.at(0).to_number() * 2.0, -point.at(1).to_number()].into()
+    });
+    let chart = host.create(None);
+    unsafe { ech_register_map(c("squares").as_ptr(), c(SQUARES).as_ptr()) };
+
+    set_option(
+        chart,
+        r#"{"animation": false, "geo": {
+            "map": "squares", "left": 0, "right": 0, "top": 0, "bottom": 0,
+            "projection": {"project": {"$callback": 5}, "unproject": {"$callback": 6}}
+        }}"#,
+    );
+    host.run_frames(chart);
+
+    assert!(host.calls.borrow().iter().all(|(id, arguments)| *id == 5.0 && arguments.starts_with("[[")));
+    // The map is four times as wide as high.
+    assert_eq!(pixel_of_region(chart, "west"), Some([100.0, 150.0]));
+    assert_eq!(pixel_of_region(chart, "east"), Some([300.0, 150.0]));
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_map_of_an_svg_is_shown_and_its_regions_are_clicked() {
+    let host = Host::default();
+    let chart = host.create(None);
+    let svg = r#"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100'><rect width='200' height='100' fill='#eee'/>
+        <rect name='seat' x='20' y='20' width='40' height='40'/><circle name='door' cx='150' cy='50' r='20'/></svg>"#;
+    let map = jsvalue::obj! { svg: svg };
+    unsafe {
+        ech_register_map(c("room").as_ptr(), c(&Value::from(map).to_json()).as_ptr());
+        ech_chart_on(chart, c("geoselectchanged").as_ptr(), std::ptr::null(), 1.0);
+    }
+
+    set_option(
+        chart,
+        r#"{"animation": false, "geo": {
+            "map": "room", "left": 0, "right": 0, "top": 50, "bottom": 50, "selectedMode": "single"
+        }}"#,
+    );
+    host.run_frames(chart);
+
+    assert_eq!(pixel_of_region(chart, "seat"), Some([80.0, 130.0]));
+    assert_eq!(pixel_of_region(chart, "door"), Some([300.0, 150.0]));
+    assert_eq!(click(&host, chart, [300.0, 150.0]), ["door"]);
+    // Nothing is selected by the part without a name.
+    assert_eq!(click(&host, chart, [200.0, 60.0]), ["door"]);
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_map_that_does_not_exist_is_logged() {
+    let host = Host::default();
+    let chart = host.create(None);
+    unsafe { ech_register_map(c("broken").as_ptr(), c("{").as_ptr()) };
+    assert_eq!(host.logs.borrow().len(), 1, "{:?}", host.logs.borrow());
+
+    set_option(chart, r#"{"geo": {"map": "broken"}, "title": {"text": "still here"}}"#);
+    host.run_frames(chart);
+    assert!(host.logs.borrow().iter().any(|message| message.contains("broken")), "{:?}", host.logs.borrow());
+    assert!(!host.frames.borrow().is_empty());
+
     unsafe { ech_chart_destroy(chart) };
 }
 

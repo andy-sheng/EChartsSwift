@@ -693,21 +693,18 @@ pub unsafe extern "C" fn ech_register_transform(type_: *const c_char, id: f64) {
     })
 }
 
-thread_local!(static registeredMaps: RefCell<std::collections::HashMap<Str, Value>> = RefCell::default());
-
-/// Keeps a GeoJSON map under a name for this thread.
-///
-/// TODO: the geo coordinate system and the map series are not ported yet; the map is stored but nothing
-/// reads it. Wire it into `registerMap` of the core when geo arrives.
+/// Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map_json` is a GeoJSON,
+/// `{"geoJSON": …, "specialAreas": …}`, or `{"svg": "<svg …"}` for a map whose regions are the elements of an SVG with a
+/// `name`. A map with the same name is replaced for the charts that get an option after it.
 ///
 /// # Safety
 /// The strings are NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn ech_register_map(name: *const c_char, geo_json: *const c_char) {
+pub unsafe extern "C" fn ech_register_map(name: *const c_char, map_json: *const c_char) {
     guarded((), || {
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
-        let Some(map) = (unsafe { parse_arg(geo_json) }) else { return };
-        platform::log(&format!("registerMap(\"{name}\"): maps are not ported yet; the map is kept but not shown."));
-        registeredMaps.with_borrow_mut(|maps| maps.insert(Str::new(name), map));
+        let Some(map) = (unsafe { parse_arg(map_json) }) else { return };
+        // (`specialAreas` can also be a member of the map.)
+        echarts::core::registerMap(name, &map, &Value::Undefined);
     })
 }

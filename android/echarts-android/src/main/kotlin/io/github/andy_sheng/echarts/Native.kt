@@ -111,8 +111,8 @@ object Native {
     /** The transform is the callback [id] of the [Platform]. */
     external fun registerTransform(type: String, id: Double)
 
-    /** Kept for later: the geo coordinate system is not in the core yet. */
-    external fun registerMap(name: String, geoJson: String)
+    /** A GeoJSON, or `{"svg": "<svg …"}`. */
+    external fun registerMap(name: String, mapJson: String)
 
     /** The delay of a [Platform.scheduleTimer] has passed. */
     external fun timerFired(id: Double)

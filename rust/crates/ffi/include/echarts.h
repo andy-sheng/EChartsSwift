@@ -213,9 +213,10 @@ void ech_register_theme(const char *name, const char *theme_json);
  * are the header. */
 void ech_register_transform(const char *type, double id);
 
-/* Keeps a GeoJSON map under a name for this thread. The geo coordinate system is not ported yet: the
- * map is stored but nothing shows it. */
-void ech_register_map(const char *name, const char *geo_json);
+/* Registers a map for this thread, to be named as `map` of a `geo` or of a map series. `map_json` is a
+ * GeoJSON, {"geoJSON": …, "specialAreas": …}, or {"svg": "<svg …"} for a map whose regions are the elements
+ * of an SVG with a `name`. A map with the same name is replaced for the charts that get an option after it. */
+void ech_register_map(const char *name, const char *map_json);
 
 #ifdef __cplusplus
 }

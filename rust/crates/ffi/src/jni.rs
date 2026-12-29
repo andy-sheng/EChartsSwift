@@ -590,13 +590,13 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTransfo
     })
 }
 
-/// `Native.registerMap(name: String, geoJson: String)`
+/// `Native.registerMap(name: String, mapJson: String)`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerMap(
-    mut env: JNIEnv, _class: JClass, name: JString, geo_json: JString,
+    mut env: JNIEnv, _class: JClass, name: JString, map_json: JString,
 ) {
     guarded((), || {
-        let (Some(name), Some(map)) = (c_string(&mut env, &name), c_string(&mut env, &geo_json)) else { return };
+        let (Some(name), Some(map)) = (c_string(&mut env, &name), c_string(&mut env, &map_json)) else { return };
         unsafe { ech_register_map(name.as_ptr(), map.as_ptr()) };
     })
 }
