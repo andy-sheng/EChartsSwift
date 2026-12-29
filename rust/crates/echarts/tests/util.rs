@@ -6,6 +6,7 @@ use common::{fixture, same};
 use echarts::util::date::Date;
 use echarts::util::format::*;
 use echarts::util::number::*;
+use echarts::util::regExp::RegExp;
 use echarts::util::time::{self, primaryTimeUnits, TickTime, TimeUnit};
 use jsvalue::{Object, Value};
 
@@ -63,6 +64,11 @@ fn call(name: &str, args: &Value) -> Value {
             reformIntervals(&mut items);
             items.iter().map(to_value).collect::<Vec<Value>>().into()
         }
+        "regExpTest" => {
+            let regExp = RegExp::new(a.as_str().unwrap(), b.as_str().unwrap()).unwrap();
+            regExp.test(c.as_str().unwrap()).into()
+        }
+        "regExpIsValid" => RegExp::new(a.as_str().unwrap(), "").is_ok().into(),
         "numericToNumber" => numericToNumber(a).into(),
         "getLeastCommonMultiple" => getLeastCommonMultiple(a.as_f64(), b.as_f64()).into(),
         "parseDate" => parseDate(a).0.into(),

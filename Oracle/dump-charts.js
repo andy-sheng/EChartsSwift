@@ -24,8 +24,8 @@
  * `containPixel`, whose result is recorded with the events,
  * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
  *
- * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, and `customSeries`, functions
- * for `registerCustomSeries`.
+ * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `customSeries`, functions for
+ * `registerCustomSeries`, and `transforms`, a list for `registerTransform`.
  */
 
 process.env.TZ = 'America/New_York';
@@ -370,6 +370,9 @@ function option(value, name) {
     if (value instanceof Date) {
         return {json: {$date: value.getTime()}, live: new (inside('Date'))(value.getTime())};
     }
+    if (Object.prototype.toString.call(value) === '[object RegExp]') {
+        return {json: {source: value.source, flags: value.flags}, live: value};
+    }
     if (ArrayBuffer.isView(value)) {
         return {json: {$typed: Array.from(value, v => (isFinite(v) ? v : String(v)))}, live: value};
     }
@@ -459,7 +462,33 @@ function record([el, painted]) {
     return result;
 }
 
-function runCase({name, width = 600, height = 400, theme, locale, queries = [], customSeries = {}, steps, script}) {
+/**
+ * Every call of an external transform is recorded in its order as [parameters, result]. The parameters are what
+ * `ExternalDataTransformParam::toValue` gives.
+ */
+function recordTransform(external, transforms) {
+    const list = transforms[external.type] = [];
+    inside('registerExternalTransform')({
+        ...external,
+        transform(params) {
+            const upstreamList = params.upstreamList.map(source => {
+                const data = source.cloneRawData();
+                return {
+                    sourceFormat: source.sourceFormat, startIndex: data.length - source.count(), data,
+                    dimensions: source.cloneAllDimensionInfo()
+                };
+            });
+            const given = plain({upstreamList, config: params.config});
+            const result = external.transform(params);
+            list.push([given, option(result).json]);
+            return result;
+        }
+    });
+}
+
+function runCase({
+    name, width = 600, height = 400, theme, locale, queries = [], customSeries = {}, transforms = [], steps, script
+}) {
     inside('registerPainter')('canvas', RecordingPainter);
     clock.now = 1000000;
     seed = 1;
@@ -500,9 +529,14 @@ function runCase({name, width = 600, height = 400, theme, locale, queries = [], 
         customSeriesJson[name] = json;
         inside('registerCustomSeries')(name, live);
     }
+    const transformCalls = {};
+    transforms.forEach(external => recordTransform(external, transformCalls));
     const recorded = [];
     const frames = [];
     const run = {
+        registerTransform(external) {
+            recordTransform(external, transformCalls);
+        },
         setOption(opt, opts) {
             const both = option(opt);
             recorded.push(['setOption', both.json, opts || null]);
@@ -580,7 +614,8 @@ function runCase({name, width = 600, height = 400, theme, locale, queries = [], 
     Object.assign(global, {setTimeout, clearTimeout});
     const more = {
         ...(locale && {locale}), ...(queries.length && {queries}), ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
-        ...(Object.keys(customSeries).length && {customSeries: customSeriesJson})
+        ...(Object.keys(customSeries).length && {customSeries: customSeriesJson}),
+        ...(Object.keys(transformCalls).length && {transforms: transformCalls})
     };
     return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, frames};
 }
@@ -630,6 +665,18 @@ function demos(filter) {
     return result;
 }
 
+/** A copy without the objects of another context, which have another `Object.prototype` and are no `Array` */
+function local(value) {
+    if (Array.isArray(value)) {
+        return Array.from(value, local);
+    }
+    if (value && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof Date)
+        && Object.prototype.toString.call(value) === '[object Object]') {
+        return Object.fromEntries(Object.keys(value).map(key => [key, local(value[key])]));
+    }
+    return value;
+}
+
 function demoCase({name, width, height, source}) {
     return {
         name, width, height,
@@ -640,7 +687,10 @@ function demoCase({name, width, height, source}) {
                     clipRectByRect: inside('clipRectByRect'), clipPointsByRect: inside('clipPointsByRect')
                 },
                 format: inside('format$1'), number: inside('number'), time: inside('time'), util: inside('util$1'),
-                color: inside('color'), throttle: inside('throttle')
+                color: inside('color'), throttle: inside('throttle'),
+                registerTransform: external => run.registerTransform({
+                    ...external, transform: params => local(external.transform(params))
+                })
             };
             // The time of an example does not matter, only that it is always the same.
             let seed = 1;
@@ -664,17 +714,6 @@ function demoCase({name, width, height, source}) {
                 setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {}
             });
             vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});
-            // Objects of the other context have another `Object.prototype`.
-            const local = value => {
-                if (Array.isArray(value)) {
-                    return Array.from(value, local);
-                }
-                if (value && typeof value === 'object' && !ArrayBuffer.isView(value) && !(value instanceof Date)
-                    && Object.prototype.toString.call(value) === '[object Object]') {
-                    return Object.fromEntries(Object.keys(value).map(key => [key, local(value[key])]));
-                }
-                return value;
-            };
             if (!context.option) {
                 throw new Error('no option');
             }

@@ -56,7 +56,7 @@ pub fn installAll() {
         component::visualMap::install,
         component::thumbnail::install,
         component::aria::install,
-        // TODO: transform
+        component::transform::install,
         component::dataset::install::install,
     ]);
 

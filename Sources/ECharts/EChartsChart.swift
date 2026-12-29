@@ -124,6 +124,13 @@ public final class EChartsChart {
         return OptionJSON.decode(String(cString: text)) as? [String: Any]
     }
 
+    /// The description of the chart for accessibility that the component `aria` of the option has made.
+    public var ariaLabel: String? {
+        guard let text = ech_chart_get_aria_label(chart) else { return nil }
+        defer { ech_string_free(text) }
+        return String(cString: text)
+    }
+
     // MARK: Size and frames
 
     public func resize(width: Double, height: Double, scale: Double) {
@@ -333,6 +340,16 @@ public final class EChartsChart {
         withCStrings(name, json) { name, theme in
             ech_register_theme(name, theme)
         }
+    }
+
+    /// Registers a transform for datasets, whose name has a namespace like `"ecStat:regression"`. It gets
+    /// `["upstreamList": [source, …], "config": …]` and returns `["data": rows, "dimensions": […]]` or a
+    /// list of them. A source is `["sourceFormat": "arrayRows", "startIndex": n, "data": rows,
+    /// "dimensions": [["index": …, "name": …], …]]`, where the first `startIndex` rows are the header.
+    public static func registerTransform(_ type: String, _ transform: @escaping ([String: Any]) -> Any?) {
+        // It stays as long as the core knows the transform.
+        let id = CallbackRegistry.register { transform($0.first as? [String: Any] ?? [:]) }
+        type.withCString { ech_register_transform($0, id) }
     }
 
     /// Keeps a GeoJSON map under a name. The geo coordinate system is not in the core yet: the map is

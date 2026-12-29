@@ -8,11 +8,13 @@ use jsvalue::Value;
 
 use super::dataProvider::DefaultDataProvider;
 use super::sourceHelper::{queryDatasetUpstreamDatasetModels, querySeriesUpstreamDatasetModel};
+use super::transform::applyDataTransform;
 use super::SeriesDataSchema;
 use crate::data::{
     cloneSourceShallow, createSource, isTypedArray, DataStore, DataStoreDimensionDefine, Source, SourceMetaRawOption,
 };
 use crate::model::ComponentModel;
+use crate::util::log::log;
 use crate::util::types::SourceFormat;
 
 /// `[REQUIREMENT_MEMO]`:
@@ -230,20 +232,34 @@ impl SourceManager {
         let transformOption = datasetModel.getIgnoreParent("transform");
         let fromTransformResult = datasetModel.getIgnoreParent("fromTransformResult").as_f64();
 
-        // (Upstream throws an error if there is not one upstream dataset for `fromTransformResult`.)
         let mut upSourceList = Vec::new();
         let mut upstreamSignList = Vec::new();
         for upMgr in upMgrList {
             upMgr.prepareSource();
-            upSourceList.extend(upMgr.getSource(fromTransformResult.unwrap_or(0.0) as usize));
+            upSourceList.push(upMgr.getSource(fromTransformResult.unwrap_or(0.0) as usize));
             upstreamSignList.push(upMgr._getVersionSign());
         }
 
-        if transformOption.truthy() {
-            // TODO: `applyDataTransform` of transform.ts
-            zrender::core::platform::log("The transform of a dataset is not supported yet.");
-        }
-        let sourceList = upSourceList.first().map(|source| cloneSourceShallow(source)).into_iter().collect();
+        let applied = if fromTransformResult.is_some() && upMgrList.len() != 1 {
+            Err("When using `fromTransformResult`, there should be only one upstream dataset".to_string())
+        } else {
+            match (upSourceList.into_iter().collect::<Option<Vec<_>>>(), fromTransformResult) {
+                (None, _) => Err(format!(
+                    "Can not retrieve result by `fromTransformResult`: {}",
+                    datasetModel.getIgnoreParent("fromTransformResult").to_js_string()
+                )),
+                (Some(upSourceList), _) if transformOption.truthy() => {
+                    applyDataTransform(&transformOption, upSourceList, datasetModel.componentIndex)
+                }
+                (Some(upSourceList), _) => Ok(vec![cloneSourceShallow(&upSourceList[0])]),
+            }
+        };
+
+        // (Upstream throws the error.)
+        let sourceList = applied.unwrap_or_else(|error| {
+            log(&error);
+            vec![createSource(&Vec::<Value>::new().into(), SourceMetaRawOption::default(), None)]
+        });
 
         (sourceList, upstreamSignList)
     }

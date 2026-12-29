@@ -147,6 +147,10 @@ class EChartsChart(
             Native.getOption(chart)?.let { OptionJson.decode(it) as? Map<String, Any?> }
         }
 
+    /** The description of the chart for accessibility that the component `aria` of the option has made. */
+    val ariaLabel: String?
+        get() = withChart(null) { Native.getAriaLabel(it) }
+
     // ------------------------------------------------------------------ Life
 
     fun resize(width: Double, height: Double, scale: Double) {
@@ -291,6 +295,20 @@ class EChartsChart(
 
         fun registerTheme(name: String, theme: Map<String, Any?>) =
             Native.registerTheme(name, OptionJson.encode(theme, ArrayList()))
+
+        /**
+         * Registers a transform for datasets, whose name has a namespace like `"ecStat:regression"`. It gets
+         * `{upstreamList: [source, …], config}` and returns `{data, dimensions}` or a list of them. A source is
+         * `{sourceFormat, startIndex, data, dimensions}`, where the first `startIndex` rows of `data` are the header.
+         */
+        fun registerTransform(type: String, transform: (Map<String, Any?>) -> Any?) {
+            // It stays as long as the core knows the transform.
+            val id = CallbackRegistry.register { arguments ->
+                @Suppress("UNCHECKED_CAST")
+                transform(arguments.firstOrNull() as? Map<String, Any?> ?: emptyMap())
+            }
+            Native.registerTransform(type, id)
+        }
 
         /** Kept for later: the geo coordinate system is not in the core yet. */
         fun registerMap(name: String, geoJson: String) = Native.registerMap(name, geoJson)

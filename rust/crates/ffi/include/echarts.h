@@ -205,6 +205,14 @@ void ech_disconnect(const char *group);
 /* Registers a theme for this thread, to be named at ech_chart_create or ech_chart_set_theme. */
 void ech_register_theme(const char *name, const char *theme_json);
 
+/* Registers a transform for the datasets of this thread, whose name has a namespace like
+ * "ecStat:regression". The core calls it through `call` of the platform with the `id`. The arguments are
+ * [{"upstreamList": [source, ...], "config": ...}], and the result is {"data": rows, "dimensions": [...]}
+ * or a list of them. A source is {"sourceFormat": "arrayRows" or "objectRows", "startIndex": n,
+ * "data": rows, "dimensions": [{"index", "name", "displayName"}, ...]}, where the first `startIndex` rows
+ * are the header. */
+void ech_register_transform(const char *type, double id);
+
 /* Keeps a GeoJSON map under a name for this thread. The geo coordinate system is not ported yet: the
  * map is stored but nothing shows it. */
 void ech_register_map(const char *name, const char *geo_json);

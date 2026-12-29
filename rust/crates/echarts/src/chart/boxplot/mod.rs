@@ -10,13 +10,14 @@ pub mod boxplot_series;
 mod boxplot_view;
 
 use crate::core::{registerLayout, PRIORITY_VISUAL_LAYOUT};
+use crate::data::helper::transform::registerExternalTransform;
 use crate::view::registerChartView;
 
 pub fn install() {
     boxplot_series::register();
     registerChartView(boxplot_series::SERIES_TYPE_BOXPLOT, || Box::<boxplot_view::BoxplotView>::default());
     registerLayout(PRIORITY_VISUAL_LAYOUT, boxplotLayout::boxplotLayoutStageHandler());
-    // TODO: registers.registerTransform(boxplotTransform) — the transform registry is not ported
+    registerExternalTransform("echarts:boxplot", boxplotTransform::boxplotTransform);
 
     boxplotLayout::registerBoxplotAxisHandlers();
 }

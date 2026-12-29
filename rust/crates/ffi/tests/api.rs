@@ -6,7 +6,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use echarts_ffi::{
     ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
     ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_move, ech_chart_off, ech_chart_on, ech_chart_resize,
-    ech_chart_set_option, ech_chart_touch, ech_chart_wheel, ech_image_loaded, ech_register_theme,
+    ech_chart_set_option, ech_chart_touch, ech_chart_wheel, ech_image_loaded, ech_register_theme, ech_register_transform,
     ech_return_string, ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
 };
 
@@ -218,6 +218,40 @@ fn a_callback_in_the_option_crosses_the_border_both_ways() {
     let (id, arguments) = &calls[0];
     assert_eq!(*id, 7.0);
     assert!(arguments.starts_with("[\"a\""), "the category and its index went over as JSON: {arguments}");
+
+    unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_transform_of_the_host_gets_the_rows_and_returns_others() {
+    let host = Host::default();
+    let rows = r#"{"dimensions": ["name", "sum"], "data": [["x", 5], ["y", 7], ["z", 9]]}"#;
+    *host.call_result.borrow_mut() = Some(c(rows));
+    let chart = host.create(None);
+    unsafe { ech_register_transform(c("my:sum").as_ptr(), 11.0) };
+
+    set_option(
+        chart,
+        r#"{
+            "animation": false, "xAxis": {"type": "category"}, "yAxis": {},
+            "dataset": [
+                {"source": [["name", "a"], ["x", 1]]},
+                {"transform": {"type": "my:sum", "config": {"by": "name"}}}
+            ],
+            "series": [{"type": "bar", "datasetIndex": 1}]
+        }"#,
+    );
+    host.run_frames(chart);
+
+    let calls = host.calls.borrow();
+    let source = r#"{"sourceFormat":"arrayRows","startIndex":1,"data":[["name","a"],["x",1]],"dimensions":"#;
+    let (id, arguments) = &calls[0];
+    assert_eq!((*id, calls.len()), (11.0, 1));
+    assert!(arguments.starts_with(&format!(r#"[{{"upstreamList":[{source}"#)), "{arguments}");
+    assert!(arguments.ends_with(r#""config":{"by":"name"}}]"#), "{arguments}");
+    drop(calls);
+    let [_, high] = pixel_of(chart, r#"["z", 9]"#);
+    assert!((0.0..200.0).contains(&high), "the axis covers the result of the transform");
 
     unsafe { ech_chart_destroy(chart) };
 }

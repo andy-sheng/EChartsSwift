@@ -70,6 +70,7 @@ object Native {
     external fun destroy(chart: Long)
     external fun setOption(chart: Long, json: String, flags: Int, replaceMerge: String?)
     external fun getOption(chart: Long): String?
+    external fun getAriaLabel(chart: Long): String?
     external fun resize(chart: Long, width: Double, height: Double, scale: Double)
     external fun frame(chart: Long)
     external fun setVisible(chart: Long, visible: Boolean)
@@ -106,6 +107,9 @@ object Native {
     external fun connect(group: String)
     external fun disconnect(group: String)
     external fun registerTheme(name: String, themeJson: String)
+
+    /** The transform is the callback [id] of the [Platform]. */
+    external fun registerTransform(type: String, id: Double)
 
     /** Kept for later: the geo coordinate system is not in the core yet. */
     external fun registerMap(name: String, geoJson: String)

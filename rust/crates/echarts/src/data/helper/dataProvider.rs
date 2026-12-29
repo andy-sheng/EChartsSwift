@@ -157,7 +157,9 @@ fn itemAt(list: &Value, index: usize) -> Value {
 }
 
 /// upstream: `getRawSourceValueGetter`
-fn getRawSourceValue(sourceFormat: SourceFormat, dataItem: &Value, dimIndex: Option<usize>, property: Option<&str>) -> Value {
+pub(super) fn getRawSourceValue(
+    sourceFormat: SourceFormat, dataItem: &Value, dimIndex: Option<usize>, property: Option<&str>,
+) -> Value {
     let at = |value: &Value| dimIndex.map_or(Value::Undefined, |dimIndex| value.at(dimIndex).clone());
     match sourceFormat {
         SourceFormat::ObjectRows => property.map_or(undefined(), |property| dataItem.get(property)).clone(),

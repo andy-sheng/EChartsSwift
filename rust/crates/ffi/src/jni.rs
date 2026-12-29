@@ -13,11 +13,13 @@ use jni::{JNIEnv, JavaVM};
 
 use crate::chart::{
     ech_chart_contain_pixel, ech_chart_convert_from_pixel, ech_chart_convert_to_pixel, ech_chart_create,
-    ech_chart_destroy, ech_chart_dispatch_action, ech_chart_frame, ech_chart_get_option, ech_chart_hide_loading,
+    ech_chart_destroy, ech_chart_dispatch_action, ech_chart_frame, ech_chart_get_aria_label,
+    ech_chart_get_option, ech_chart_hide_loading,
     ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off,
     ech_chart_on, ech_chart_pinch, ech_chart_resize, ech_chart_set_group, ech_chart_set_host_recognizes_pinches,
     ech_chart_set_option, ech_chart_set_theme, ech_chart_set_visible, ech_chart_show_loading, ech_chart_touch,
-    ech_chart_wheel, ech_connect, ech_disconnect, ech_register_map, ech_register_theme, EchChart, EchChartHost,
+    ech_chart_wheel, ech_connect, ech_disconnect, ech_register_map, ech_register_theme,
+    ech_register_transform, EchChart, EchChartHost,
 };
 use crate::platform::{ech_image_loaded, ech_return_string, ech_set_platform, ech_timer_fired, EchPlatform};
 use crate::{c_str, guarded};
@@ -302,6 +304,17 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setOption(
     })
 }
 
+/// `Native.getAriaLabel(chart: Long): String?`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getAriaLabel(
+    mut env: JNIEnv, _class: JClass, chart: jlong,
+) -> jstring {
+    guarded(std::ptr::null_mut(), || {
+        let label = unsafe { ech_chart_get_aria_label(chart as *mut EchChart) };
+        return_string(&mut env, label)
+    })
+}
+
 /// `Native.getOption(chart: Long): String?`
 #[no_mangle]
 pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_getOption(
@@ -563,6 +576,17 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTheme(
             return;
         };
         unsafe { ech_register_theme(name.as_ptr(), theme.as_ptr()) };
+    })
+}
+
+/// `Native.registerTransform(type: String, id: Double)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTransform(
+    mut env: JNIEnv, _class: JClass, type_: JString, id: jdouble,
+) {
+    guarded((), || {
+        let Some(type_) = c_string(&mut env, &type_) else { return };
+        unsafe { ech_register_transform(type_.as_ptr(), id) };
     })
 }
 

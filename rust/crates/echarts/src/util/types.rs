@@ -18,6 +18,19 @@ pub enum SourceFormat {
     Unknown,
 }
 
+impl SourceFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SourceFormat::Original => "original",
+            SourceFormat::ArrayRows => "arrayRows",
+            SourceFormat::ObjectRows => "objectRows",
+            SourceFormat::KeyedColumns => "keyedColumns",
+            SourceFormat::TypedArray => "typedArray",
+            SourceFormat::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SeriesLayoutBy {
     #[default]

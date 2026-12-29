@@ -7,11 +7,13 @@ use std::ffi::{c_char, c_void, CStr};
 use std::rc::Rc;
 
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ECharts, ResizeOpts, SetOptionOpts};
+use echarts::data::helper::transform::registerExternalTransform;
 use jsvalue::{Str, Value};
 use zrender::core::{platform, HandlerId};
 
 use crate::host::{AnimationLoop, Button, FrameClock, HostHandlerProxy, PointerInput, Sample, TouchPhase, TouchSample};
-use crate::json::{revive_callbacks, to_host_json};
+use crate::json::{presentable, revive_callbacks, to_host_json};
+use crate::platform::call_host;
 use crate::{c_str, guarded, to_c_string};
 
 /// `ech_chart_host` of the header: how one chart reaches its view. Every function gets the `ctx` back
@@ -669,6 +671,25 @@ pub unsafe extern "C" fn ech_register_theme(name: *const c_char, theme_json: *co
         let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
         let Some(theme) = (unsafe { parse_arg(theme_json) }) else { return };
         echarts::core::registerTheme(name, theme);
+    })
+}
+
+/// Registers a transform for the datasets of this thread, whose name has a namespace like `"ecStat:regression"`. The
+/// core calls it through `call` of the platform with `[{"upstreamList": [source, …], "config": …}]`, and it returns
+/// `{"data": rows, "dimensions": […]}` or a list of them. A source is `{"sourceFormat": "arrayRows" | "objectRows" | …,
+/// "startIndex": n, "data": rows, "dimensions": [{"index", "name", "displayName"}]}`; its first `startIndex` rows are the
+/// header.
+///
+/// # Safety
+/// `type_` is NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_register_transform(type_: *const c_char, id: f64) {
+    guarded((), || {
+        let Ok(type_) = (unsafe { CStr::from_ptr(type_) }).to_str() else { return };
+        registerExternalTransform(type_, move |params| {
+            let arguments = Value::from(vec![presentable(&params.toValue())]);
+            Ok(call_host(id, &arguments.to_json()))
+        });
     })
 }
 

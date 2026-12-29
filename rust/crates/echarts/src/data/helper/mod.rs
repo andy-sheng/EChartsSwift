@@ -6,6 +6,7 @@ pub mod dimensionHelper;
 pub mod linkSeriesData;
 pub mod sourceHelper;
 pub mod sourceManager;
+pub mod transform;
 
 #[path = "SeriesDataSchema.rs"]
 mod series_data_schema;

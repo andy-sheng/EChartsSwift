@@ -19,4 +19,5 @@ pub mod timeline;
 pub mod title;
 pub mod toolbox;
 pub mod tooltip;
+pub mod transform;
 pub mod visualMap;

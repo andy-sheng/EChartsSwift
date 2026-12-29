@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use echarts::chart::custom::registerCustomSeries;
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
+use echarts::data::helper::transform::registerExternalTransform;
 use echarts::util::innerStore::getECData;
 use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
 use zrender::core::platform::{self, DataView, DataViewContent};
@@ -507,6 +508,21 @@ fn run(case: &Value) -> Result<(), String> {
         registerCustomSeries(name, option(renderItem, &callbacks));
     }
 
+    for (name, transformCalls) in case.get("transforms").as_object().into_iter().flat_map(Object::iter) {
+        let transformCalls = transformCalls.as_array().unwrap().to_vec();
+        let rest = RefCell::new(transformCalls.into_iter());
+        let callbacks = callbacks.clone();
+        registerExternalTransform(name, move |params| {
+            let call = rest.borrow_mut().next().ok_or("called more often than in upstream")?;
+            let params = params.toValue();
+            if !same(&params, call.at(0)) {
+                let expected = call.at(0).to_json();
+                callbacks.error(format!("transform with {}\n    instead of {expected}", params.to_json()));
+            }
+            Ok(option(call.at(1), &callbacks))
+        });
+    }
+
     let mut frames = case.get("frames").as_array().unwrap().iter();
     for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
         match step.at(0).as_str().unwrap() {
@@ -635,7 +651,7 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 1] = [("boxplot/boxTransform", "dataset transform")];
+const PENDING: [(&str, &str); 0] = [];
 
 /// The recorded cases: the files of `CASES`, or all fixtures
 fn readCases() -> String {

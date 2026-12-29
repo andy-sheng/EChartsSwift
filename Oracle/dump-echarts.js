@@ -86,6 +86,32 @@ function util() {
         .map(({interval, close}) => [...interval, ...close]));
     const texts = ['-123', '123', '2e3', '011', 'Infinity', ' -123 \n ', null, true, 'NaN', NaN, '123ab', '', ' ', '0x12', '012', 5.5, '-0', '.5', '5.'];
     record('numericToNumber', texts.map(t => [t]));
+
+    // What the conditions of a filter transform can have
+    const patterns = [
+        ['^asdf$', ''], ['a.c', ''], ['a.c', 's'], ['^b', ''], ['^b', 'm'], ['a$', 'm'], ['A|b|', 'i'], ['[a-c]+x', ''],
+        ['[^a-c]', ''], ['[\\d-]+$', ''], ['[a\\-z]', ''], ['[]', ''], ['[^]', ''], ['\\bfoo\\b', ''], ['\\Boo', ''],
+        ['(a+)+$', ''], ['(a|ab)(c|bcd)(d*)$', ''], ['a{2}', ''], ['^a{2,}$', ''], ['^a{1,2}?$', ''], ['a{,2}', ''], ['a{x', ''],
+        ['^(?:ab)*c', ''], ['^(a*)*b', ''], ['(?:)*x', ''], ['^(?:a?){3}$', ''], ['(a)\\1', ''], ['(?<x>[ab])-\\k<x>', ''],
+        ['foo(?=bar)', ''], ['foo(?!bar)', ''], ['(?<=o)b', ''], ['(?<!o)b', ''], ['\\x61\\u0062', ''], ['\\t|\\n', ''],
+        ['\\w+@\\w+\\.\\w+', ''], ['^\\s*$', ''], ['\\S', ''], ['\\W\\D', ''], ['[\\w.]+', ''], ['é', 'i'], ['[à-ý]', 'i'],
+        ['.*?c', ''], ['^.+?$', ''], ['a+?b', ''], ['2\\.5', ''], ['\\/', ''], ['[\\]]', ''], ['\\cJ', ''], ['x*', ''], ['中.*国', '']
+    ];
+    const subjects = [
+        '', 'asdf', 'abc', 'a\nc', 'a\nb', 'AB', 'aabcx', 'foo bar', 'food', 'foobar', 'aaaa', 'aa', 'abcd', 'a{,2}', 'a{x', 'ababc',
+        'a-a', 'a-b', 'b-b', '2012-12-12', '2.5', '205', 'me@home.org', '  ', '\t', 'É', 'x]/', '中华人民共和国', 'undefined'
+    ];
+    result.regExpTest = patterns.flatMap(([source, flags]) => subjects.map(
+        text => [[source, flags, text], new RegExp(source, flags).test(text)]));
+    result.regExpIsValid = ['(', ')', '[a', 'a**', '*', '+a', 'a{2,1}', '\\', '(?<x>a)\\k<y>', '(?a)', '[b-a]', '(?<>a)', 'a|*', '^*', '(?<=a)*',
+        '(?=a)*', ']', '}', '{', 'a{1', '()', '(?:', '\\k'].map(source => {
+        try {
+            return [[source], !!new RegExp(source)];
+        }
+        catch (e) {
+            return [[source], false];
+        }
+    });
     record('getLeastCommonMultiple', [[4, 6], [null, 3], [3, null], [0.1, 0.3]]);
 
     const dates = ['2012', '2012-3-1', '2012/3/1', '2012-03', '2009/6/12 2:00', '2009/6/12 2:05:08', '2009/6/12 2:05:08.123', '2012-03-01T12:22:33Z',

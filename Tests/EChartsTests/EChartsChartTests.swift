@@ -77,6 +77,32 @@ final class EChartsChartTests: XCTestCase {
         chart.dispose()
     }
 
+    func testATransformOfTheHostAndTheAriaLabel() throws {
+        var given: [String: Any] = [:]
+        EChartsChart.registerTransform("test:sum") { params in
+            given = params
+            return ["dimensions": ["name", "sum"], "data": [["x", 5], ["y", 7]]] as [String: Any]
+        }
+        let chart = try make(Captured())
+        XCTAssertNil(chart.ariaLabel)
+        chart.setOption([
+            "aria": [:] as [String: Any], "animation": false,
+            "dataset": [
+                ["source": [["name", "a"], ["x", 1]] as [[Any]]],
+                ["transform": ["type": "test:sum", "config": ["by": "name"]] as [String: Any]]
+            ] as [[String: Any]],
+            "xAxis": ["type": "category"], "yAxis": [:] as [String: Any],
+            "series": [["type": "bar", "datasetIndex": 1] as [String: Any]]
+        ])
+        runFrames(chart)
+        XCTAssertEqual((given["config"] as? [String: Any])?["by"] as? String, "name")
+        let source = try XCTUnwrap((given["upstreamList"] as? [[String: Any]])?.first)
+        XCTAssertEqual(source["startIndex"] as? Int, 1)
+        XCTAssertEqual((source["data"] as? [[Any]])?.count, 2)
+        XCTAssertTrue(chart.ariaLabel?.contains("the data for y is 1, 7") ?? false, chart.ariaLabel ?? "none")
+        chart.dispose()
+    }
+
     func testEventsArriveAndCanBeTakenOff() throws {
         let captured = Captured()
         let chart = try make(captured)
