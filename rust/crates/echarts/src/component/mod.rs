@@ -1,3 +1,4 @@
+pub mod aria;
 pub mod axis;
 pub mod axisPointer;
 pub mod brush;

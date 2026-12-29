@@ -260,6 +260,20 @@ pub unsafe extern "C" fn ech_chart_get_option(chart: *mut EchChart) -> *mut c_ch
     })
 }
 
+/// The description of the chart that the component `aria` has made for accessibility, null without one.
+/// Free it with `ech_string_free`.
+///
+/// # Safety
+/// `chart` is a live chart of this thread.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_get_aria_label(chart: *mut EchChart) -> *mut c_char {
+    guarded(std::ptr::null_mut(), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return std::ptr::null_mut() };
+        let label = chart.chart.getZr().attributes.borrow().at("aria-label").clone();
+        label.as_str().map_or(std::ptr::null_mut(), |label| to_c_string(label.to_string()))
+    })
+}
+
 /// Resizes to `width` × `height` points at `scale` pixels per point.
 ///
 /// # Safety

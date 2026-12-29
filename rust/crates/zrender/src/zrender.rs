@@ -8,7 +8,7 @@ use crate::graphic::constants::DARK_MODE_THRESHOLD;
 use crate::handler::{Handler, HoveredResult};
 use crate::storage::Storage;
 use crate::tool::color::lum;
-use jsvalue::{obj, Value};
+use jsvalue::{obj, Object, Value};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -76,6 +76,11 @@ pub struct ZRender {
 
     _backgroundColor: RefCell<Value>,
 
+    /// What the chart says about itself to the host, like the `aria-label` for its accessibility.
+    ///
+    /// upstream: the attributes of `zr.dom`
+    pub attributes: RefCell<Object>,
+
     /// Members that others keep on the ZRender instance, like `Element::inner`.
     ///
     /// upstream: `makeInner()(zr)`
@@ -110,6 +115,7 @@ impl ZRender {
                 _disposed: Cell::new(false),
                 _darkMode: Cell::new(false),
                 _backgroundColor: RefCell::default(),
+                attributes: RefCell::default(),
                 inner: RefCell::default(),
             }
         });

@@ -13,7 +13,7 @@
  *                                                    computed in Swift. A line of it is {name, width, height, source}, where
  *                                                    `source` is the `webOptionJS` of an `EChartsDemo`.
  *
- * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
+ * A line of the output is one case: {name, width, height, steps, frames}, and {tiles} if there are decals. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
  *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
@@ -22,7 +22,7 @@
  * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
  * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
  * `containPixel`, whose result is recorded with the events,
- * and every `frame` has a record of what is painted and of the events of the chart.
+ * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
  *
  * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, and `customSeries`, functions
  * for `registerCustomSeries`.
@@ -102,12 +102,51 @@ class PageElement {
     }
 }
 
+/**
+ * The canvas for the tile of a decal. The paths that are drawn into it are its record. Texts are measured with the table of
+ * ZRender, because there is no context as long as a canvas has no size.
+ */
+class TileCanvas {
+    getContext() {
+        const {width, height} = this;
+        this.tile = {width, height, scene: []};
+        return width && {
+            clearRect() {},
+            fillRect: function (...rect) {
+                this.brush([7, ...rect], {fill: this.fillStyle});
+            },
+            brush: (path, {fill, stroke, lineWidth}) => {
+                this.tile.scene.push({path, fill, stroke, lineWidth: stroke && lineWidth});
+            }
+        };
+    }
+}
+const brushSingle = inside('brushSingle');
+inside('(function (brush) { brushSingle = brush; })')((ctx, el) => {
+    if (!ctx.brush) {
+        return brushSingle(ctx, el);
+    }
+    el.innerBeforeBrush();
+    if (el.type === 'image') {
+        const {x, y, width, height, image} = el.style;
+        return ctx.brush([x, y, width, height], {fill: image});
+    }
+    const proxy = el.getUpdatedPathProxy();
+    ctx.brush(Array.from(proxy.data.slice(0, proxy.len())), el.style);
+});
+
 /** The element of the chart in a page. It reports what the toolbox does with the page, and presses its buttons. */
 class Page extends PageElement {
     constructor(height, report) {
         super('div');
         this.clientHeight = height;
         this.report = report;
+    }
+    /** For the frame: `role` and `aria-label` */
+    setAttribute(name, value) {
+        if (name !== '_echarts_instance_') {
+            this.attributes = {...this.attributes, [name]: value};
+        }
     }
     appendChild(root) {
         const [header, main, buttons] = root.children;
@@ -144,8 +183,7 @@ class Page extends PageElement {
         global.document = {
             createElement(name) {
                 if (name === 'canvas') {
-                    // Texts are measured with the table of ZRender.
-                    return null;
+                    return new TileCanvas();
                 }
                 const element = new PageElement(name);
                 // The link to the image of `saveAsImage`
@@ -228,6 +266,21 @@ let sessions;
  * recorded in its order as [parameters, [[method, arguments, result], …], returned value].
  */
 const SESSION = ['renderItem', 'during'];
+
+/** The different tiles of the decals of a case, as JSON. The elements that are filled with them have only their index. */
+let tiles;
+
+function color(value) {
+    if (!value || !(value.image instanceof TileCanvas)) {
+        return plain(value);
+    }
+    const {image, repeat, rotation, scaleX, scaleY} = value;
+    const tile = JSON.stringify(plain(image.tile));
+    if (!tiles.includes(tile)) {
+        tiles.push(tile);
+    }
+    return {tile: tiles.indexOf(tile), repeat, rotation: number(rotation), scaleX, scaleY};
+}
 
 function argument(value, depth = 0) {
     if (value instanceof Date) {
@@ -368,7 +421,7 @@ function record([el, painted]) {
     const style = {};
     for (const key of STYLE_KEYS) {
         if (el.style[key] != null && el.style[key] !== defaults[key]) {
-            style[key] = key === 'image' ? 'image' : plain(el.style[key]);
+            style[key] = key === 'image' ? 'image' : color(el.style[key]);
         }
         else if (el.style[key] == null && defaults[key] != null) {
             style[key] = null;
@@ -406,19 +459,20 @@ function record([el, painted]) {
     return result;
 }
 
-function runCase({name, width = 600, height = 400, theme, queries = [], customSeries = {}, steps, script}) {
+function runCase({name, width = 600, height = 400, theme, locale, queries = [], customSeries = {}, steps, script}) {
     inside('registerPainter')('canvas', RecordingPainter);
     clock.now = 1000000;
     seed = 1;
     calls = [];
     sessions = new Map();
+    tiles = [];
     installTimers();
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
     let log = [];
     const page = new Page(height, (what, about) => log.push([what, plain(about)]));
     page.install();
-    const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height});
+    const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height, locale});
     env.node = false;
     const zr = chart.getZr();
     for (const event of EVENTS) {
@@ -508,6 +562,9 @@ function runCase({name, width = 600, height = 400, theme, queries = [], customSe
                 frame.layers = plain(zr.painter.layers);
                 zr.painter.layers = null;
             }
+            if (page.attributes) {
+                frame.attributes = page.attributes;
+            }
             log = [];
             frames.push(frame);
         }
@@ -521,7 +578,10 @@ function runCase({name, width = 600, height = 400, theme, queries = [], customSe
     chart.dispose();
     page.uninstall();
     Object.assign(global, {setTimeout, clearTimeout});
-    const more = {...(queries.length && {queries}), ...(Object.keys(customSeries).length && {customSeries: customSeriesJson})};
+    const more = {
+        ...(locale && {locale}), ...(queries.length && {queries}), ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
+        ...(Object.keys(customSeries).length && {customSeries: customSeriesJson})
+    };
     return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, frames};
 }
 

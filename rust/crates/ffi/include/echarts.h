@@ -104,6 +104,10 @@ void ech_chart_set_option(ech_chart *chart, const char *option_json, uint32_t fl
  * revived $callback, is written as null. */
 char *ech_chart_get_option(ech_chart *chart);
 
+/* The description of the chart that the component `aria` of the option has made for accessibility, or
+ * NULL without one; free it with ech_string_free. */
+char *ech_chart_get_aria_label(ech_chart *chart);
+
 /* Resizes to width × height points at `scale` pixels per point. */
 void ech_chart_resize(ech_chart *chart, double width, double height, double scale);
 

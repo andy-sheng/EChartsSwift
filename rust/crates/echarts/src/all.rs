@@ -55,7 +55,7 @@ pub fn installAll() {
         component::dataZoom::install,
         component::visualMap::install,
         component::thumbnail::install,
-        // TODO: aria
+        component::aria::install,
         // TODO: transform
         component::dataset::install::install,
     ]);

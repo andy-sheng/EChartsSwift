@@ -13,7 +13,7 @@ use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOpt
 use echarts::util::innerStore::getECData;
 use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
 use zrender::core::platform::{self, DataView, DataViewContent};
-use zrender::graphic::{Path, TSpan, ZRImage};
+use zrender::graphic::{Path, SceneImage, TSpan, ZRImage};
 use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
 use zrender::{El, PainterBase};
@@ -309,7 +309,33 @@ fn describe(el: &El) -> String {
     format!("{}{text}", el.type_)
 }
 
-fn compare((el, visible): &(El, bool), expected: &Value) -> Result<(), String> {
+/// What the fixture has of an element of the tile of a decal
+fn tileElement(el: &El) -> Value {
+    let style = |key: &str| el.styleValue(key);
+    if el.asPath().is_none() {
+        return obj! { path: [style("x"), style("y"), style("width"), style("height")].to_vec(), fill: style("image") }.into();
+    }
+    let path = el.getUpdatedPathProxy();
+    let lineWidth = if style("stroke").truthy() { style("lineWidth") } else { Value::Null };
+    let path = numbers(path.data[..path.len()].iter().copied());
+    obj! { path: path, fill: style("fill"), stroke: style("stroke"), lineWidth: lineWidth }.into()
+}
+
+/// The pattern that an element is filled with for its decal, with the tile as the fixture has it. `None` if it is no decal.
+fn decal(fill: &Value) -> Option<Object> {
+    let image = fill.get("image").native::<SceneImage>()?;
+    let tile = obj! {
+        width: image.width * image.dpr,
+        height: image.height * image.dpr,
+        scene: image.scene.children().iter().map(tileElement).collect::<Vec<_>>()
+    };
+    let mut decal = fill.as_object()?.clone();
+    decal.remove("image");
+    decal.set("tile", tile);
+    Some(decal)
+}
+
+fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Result<(), String> {
     let check = |what: &str, actual: Value, expected: &Value| {
         if same(&actual, expected) {
             return Ok(());
@@ -343,6 +369,12 @@ fn compare((el, visible): &(El, bool), expected: &Value) -> Result<(), String> {
         // `null` after `updateBlend`, which is drawn like the default
         let expected = if key == "blend" { expected.or(default.styleValue(key)) } else { expected };
         let own = el.styleValue(key);
+        if let Some(own) = decal(&own) {
+            let mut expected = expected.as_object().cloned().unwrap_or_default();
+            expected.set("tile", tiles.at(expected.at("tile").as_f64().map_or(usize::MAX, |tile| tile as usize)).clone());
+            check(key, own.into(), &expected.into())?;
+            continue;
+        }
         check(key, if key == "image" && !own.is_nullish() { "image".into() } else { own }, &expected)?;
     }
     let own = |yes: bool| if yes { Value::Num(1.0) } else { Value::Null };
@@ -431,7 +463,8 @@ fn run(case: &Value) -> Result<(), String> {
 
     let size = [case.get("width").to_number(), case.get("height").to_number()];
     let painted = Rc::new(Painted { size: Cell::new(size), ..Default::default() });
-    let chart = init(Box::new(RecordingPainter(painted.clone())), case.get("theme"), EChartsInitOpts::default());
+    let opts = EChartsInitOpts { locale: case.get("locale").clone(), ..Default::default() };
+    let chart = init(Box::new(RecordingPainter(painted.clone())), case.get("theme"), opts);
     let zr = chart.getZr().clone();
 
     let events: Rc<RefCell<Vec<Value>>> = Rc::default();
@@ -566,7 +599,7 @@ fn run(case: &Value) -> Result<(), String> {
                 let recorded = &painted;
                 let painted = painted.list.borrow();
                 for (i, (painted, expected)) in painted.iter().zip(list).enumerate() {
-                    compare(painted, expected)
+                    compare(painted, expected, case.get("tiles"))
                         .map_err(|error| context(format!("element {i} ({}): {error}", describe(&painted.0))))?;
                 }
                 if painted.len() != list.len() {
@@ -580,6 +613,12 @@ fn run(case: &Value) -> Result<(), String> {
                 if !same(&layers, expected.get("layers")) {
                     let expected = expected.get("layers").to_json();
                     return Err(context(format!("layers {}\n    instead of {expected}", layers.to_json())));
+                }
+                let attributes = zr.attributes.borrow().clone();
+                let attributes = if attributes.is_empty() { Value::Null } else { attributes.into() };
+                if !same(&attributes, expected.get("attributes")) {
+                    let expected = expected.get("attributes").to_json();
+                    return Err(context(format!("attributes {}\n    instead of {expected}", attributes.to_json())));
                 }
                 let log = Value::from(events.take());
                 if !same(&log, expected.get("log")) {

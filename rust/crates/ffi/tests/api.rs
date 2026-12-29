@@ -5,7 +5,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 
 use echarts_ffi::{
     ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
-    ech_chart_get_option, ech_chart_mouse_move, ech_chart_off, ech_chart_on, ech_chart_resize,
+    ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_move, ech_chart_off, ech_chart_on, ech_chart_resize,
     ech_chart_set_option, ech_chart_touch, ech_chart_wheel, ech_image_loaded, ech_register_theme,
     ech_return_string, ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
 };
@@ -184,6 +184,13 @@ fn a_chart_lives_and_draws_through_the_border() {
     let option = unsafe { ech_chart_get_option(chart) };
     assert!(string_of(option).contains("\"bar\""), "getOption returns the option as JSON");
     unsafe { ech_string_free(option) };
+
+    assert!(unsafe { ech_chart_get_aria_label(chart) }.is_null(), "no description without `aria`");
+    set_option(chart, r#"{"aria": {"enabled": true}, "title": {"text": "Sales"}}"#);
+    host.run_frames(chart);
+    let label = unsafe { ech_chart_get_aria_label(chart) };
+    assert!(string_of(label).contains("Sales"), "the description of `aria`");
+    unsafe { ech_string_free(label) };
 
     unsafe { ech_chart_destroy(chart) };
     assert!(!host.wants_frames.get(), "destroying stops the clock");
