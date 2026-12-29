@@ -106,6 +106,11 @@ pub trait ComponentHooks {
         this.get("progressiveThreshold").to_number()
     }
 
+    /// The axis that the data of the series is distributed on. `whiskerBoxCommon.ts` overrides it.
+    fn getBaseAxis(&self, this: &ComponentModel) -> Option<Rc<crate::coord::Axis>> {
+        this.superGetBaseAxis()
+    }
+
     /// If `true`, a default `startValue` (`0`) is used if not specified in ec option,
     /// and axis extent will union it.
     /// Otherwise, `startValue` will be included in the union of axis extent only if

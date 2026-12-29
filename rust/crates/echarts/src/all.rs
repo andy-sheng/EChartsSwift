@@ -23,7 +23,7 @@ pub fn installAll() {
         // TODO: parallel
         // TODO: sankey
         // TODO: boxplot
-        // TODO: candlestick
+        chart::candlestick::install,
         chart::effectScatter::install,
         // TODO: lines
         // TODO: heatmap

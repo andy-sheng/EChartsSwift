@@ -4,6 +4,7 @@ pub mod createSeriesData;
 pub mod createSeriesDataSimply;
 pub mod labelHelper;
 pub mod sectorHelper;
+pub mod whiskerBoxCommon;
 
 #[path = "EffectSymbol.rs"]
 mod effect_symbol;

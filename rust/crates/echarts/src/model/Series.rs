@@ -225,6 +225,10 @@ impl ComponentModel {
     /// By default use coordSys.getBaseAxis();
     /// Can be overridden for some chart.
     pub fn getBaseAxis(&self) -> Option<Rc<Axis>> {
+        self.hooks.getBaseAxis(self)
+    }
+
+    pub fn superGetBaseAxis(&self) -> Option<Rc<Axis>> {
         self.coordinateSystem()?.getBaseAxis()
     }
 
