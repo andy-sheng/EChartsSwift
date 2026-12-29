@@ -306,8 +306,9 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 6] = [
+const PENDING: [(&str, &str); 7] = [
     ("bar/barActions", "tooltip"),
+    ("boxplot/boxTransform", "dataset transform"),
     ("legend/legendMouse", "tooltip"),
     ("legend/legendScrollMouse", "tooltip"),
     ("scatter/scatterLargeMouse", "tooltip"),

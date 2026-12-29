@@ -1,4 +1,5 @@
 pub mod bar;
+pub mod boxplot;
 pub mod candlestick;
 pub mod effectScatter;
 pub mod funnel;

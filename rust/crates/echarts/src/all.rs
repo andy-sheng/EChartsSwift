@@ -22,7 +22,7 @@ pub fn installAll() {
         chart::funnel::install,
         // TODO: parallel
         // TODO: sankey
-        // TODO: boxplot
+        chart::boxplot::install,
         chart::candlestick::install,
         chart::effectScatter::install,
         // TODO: lines
