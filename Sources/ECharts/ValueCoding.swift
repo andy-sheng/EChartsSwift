@@ -202,11 +202,11 @@ final class ValueWriter {
         text(string)
     }
 
-    private func members(_ dictionary: [String: Any]) {
+    private func members<Item>(_ dictionary: [String: Item]) {
         tag(Tag.object, count: dictionary.count)
         // The order of the keys of a dictionary is another one in each run of the app. ECharts goes by it in some places,
         // like the columns of a dataset, so it must not be random.
-        for (key, item) in dictionary.count > 1 ? dictionary.sorted(by: { $0.key < $1.key }) : Array(dictionary) {
+        for (key, item) in dictionary.sorted(by: { $0.key < $1.key }) {
             text(key)
             write(item)
         }
@@ -236,8 +236,40 @@ final class ValueWriter {
             numbers(Tag.numbers, value as! [Double])
         } else if type == Bool.self {
             tag(value as! Bool ? Tag.yes : Tag.no)
+        } else if type is AnyClass {
+            // (What ECharts gave comes back as an object. The casts to the protocols below are slow when they fail.)
+            writeObject(value as AnyObject)
+        } else if type == [String: Double].self {
+            members(value as! [String: Double])
         } else {
             writeOther(value)
+        }
+    }
+
+    private func writeObject(_ object: AnyObject) {
+        switch object {
+        case let number as NSNumber:
+            // (`true` of Objective-C is a number that says so.)
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                tag(number.boolValue ? Tag.yes : Tag.no)
+            } else {
+                tag(Tag.number, number: number.doubleValue)
+            }
+        case is NSNull:
+            tag(Tag.null)
+        case let text as NSString:
+            string(text as String)
+        case let array as NSArray:
+            tag(Tag.array, count: array.count)
+            array.forEach(write)
+        case let dictionary as NSDictionary:
+            var copy: [String: Any] = [:]
+            for (key, item) in dictionary { copy[key as? String ?? "\(key)"] = item }
+            members(copy)
+        case let date as NSDate:
+            tag(Tag.number, number: date.timeIntervalSince1970 * 1000)
+        default:
+            writeOther(object)
         }
     }
 
@@ -258,28 +290,15 @@ final class ValueWriter {
                 text(key)
                 write(item)
             }
-        case is NSNull:
-            tag(Tag.null)
-        case let number as NSNumber:
-            // (`true` of Objective-C is a number that says so.)
-            if CFGetTypeID(number) == CFBooleanGetTypeID() {
-                tag(number.boolValue ? Tag.yes : Tag.no)
-            } else {
-                tag(Tag.number, number: number.doubleValue)
-            }
         case let string as String:
             self.string(string)
         case let string as Substring:
             self.string(String(string))
         case let date as Date:
             tag(Tag.number, number: date.timeIntervalSince1970 * 1000)
-        case let array as NSArray:
-            tag(Tag.array, count: array.count)
-            array.forEach(write)
-        case let dictionary as NSDictionary:
-            var copy: [String: Any] = [:]
-            for (key, item) in dictionary { copy[key as? String ?? "\(key)"] = item }
-            members(copy)
+        case let number as NSNumber:
+            // `Float`, `Int32` and the like, which Swift turns into one
+            writeObject(number)
         default:
             guard let function = Self.function(of: value) else {
                 EChartsPlatform.log("\(type(of: value)) cannot go into an option; it was left out.")

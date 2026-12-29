@@ -90,6 +90,36 @@ struct Sent {
     turn: u32,
     /// By address. The object stays here too, so that the address belongs to it, and nobody can change it.
     objects: HashMap<*const (), (u32, Value)>,
+    /// The last objects without functions that are also somewhere else in the core. One that comes again, like the
+    /// `coordSys` of a `renderItem`, moves to `objects`. The item of a series, which comes once, does not stay for long.
+    once: [Option<Rc<Object>>; 4],
+    next_once: usize,
+}
+
+impl Sent {
+    /// Begins again if there is another turn.
+    fn present(&mut self) -> &mut Sent {
+        if self.turn != turn() {
+            *self = Sent { turn: turn(), ..Sent::default() };
+        }
+        self
+    }
+
+    /// Whether this object without functions is worth remembering
+    fn comes_again(&mut self, object: &Rc<Object>) -> bool {
+        if Rc::strong_count(object) < 2 || object.len() < 2 {
+            return false;
+        }
+        if self.objects.contains_key(&Rc::as_ptr(object).cast()) {
+            return true;
+        }
+        let known = self.once.iter().flatten().any(|other| Rc::ptr_eq(other, object));
+        if !known {
+            self.once[self.next_once] = Some(object.clone());
+            self.next_once = (self.next_once + 1) % self.once.len();
+        }
+        known
+    }
 }
 
 thread_local!(static SENT: RefCell<Sent> = RefCell::default());
@@ -151,8 +181,8 @@ impl Encoder {
                 self.string(string);
             }
             Value::Array(items) => self.array(items),
-            Value::Object(object) => match self.functions && object.iter().any(|(_, item)| item.as_func().is_some()) {
-                true => self.object_with_functions(value, object),
+            Value::Object(object) => match self.functions && Self::is_to_keep(object) {
+                true => self.object_to_keep(value, object),
                 false => {
                     self.out.push(OBJECT);
                     self.members(object);
@@ -218,10 +248,7 @@ impl Encoder {
     /// The number of the object in this turn, and whether the host has seen it
     fn number_of(address: *const (), value: &Value) -> (u32, bool) {
         SENT.with_borrow_mut(|sent| {
-            if sent.turn != turn() {
-                sent.turn = turn();
-                sent.objects.clear();
-            }
+            let sent = sent.present();
             let next = sent.objects.len() as u32;
             match sent.objects.get(&address) {
                 Some((number, _)) => (*number, true),
@@ -233,7 +260,12 @@ impl Encoder {
         })
     }
 
-    fn object_with_functions(&mut self, value: &Value, object: &Rc<Object>) {
+    fn is_to_keep(object: &Rc<Object>) -> bool {
+        object.iter().any(|(_, item)| item.as_func().is_some())
+            || SENT.with_borrow_mut(|sent| sent.present().comes_again(object))
+    }
+
+    fn object_to_keep(&mut self, value: &Value, object: &Rc<Object>) {
         let (number, is_known) = Self::number_of(Rc::as_ptr(object).cast(), value);
         self.out.push(if is_known { OBJECT_AGAIN } else { OBJECT_TO_KEEP });
         self.count(turn() as usize);
@@ -256,8 +288,8 @@ impl Encoder {
 
 /// The turn is over, and the host will not hear of these objects again.
 pub fn forget_sent() {
-    let objects = SENT.with_borrow_mut(|sent| std::mem::take(&mut sent.objects));
-    drop(objects);
+    let sent = SENT.with_borrow_mut(std::mem::take);
+    drop(sent);
 }
 
 // ------------------------------------------------------------------ From the host to the core
@@ -398,6 +430,24 @@ mod tests {
         assert!(back.get("numbers").at(3).to_number().is_sign_negative());
         assert_eq!(*back.get("typed").native::<Vec<f64>>().unwrap(), [f64::NEG_INFINITY, 2.0]);
         assert!(!back.as_object().unwrap().contains_key("nothing"));
+    }
+
+    #[test]
+    fn an_object_that_comes_again_is_sent_once() {
+        crate::functions::enter();
+        let shared: Value = obj! { x: 1, y: 2 }.into();
+        let tag = |value: &Value| encode(value)[0];
+        let tags = [tag(&shared), tag(&shared), tag(&shared), tag(&obj! { x: 1, y: 2 }.into())];
+        assert_eq!(tags, [OBJECT, OBJECT, OBJECT, OBJECT], "nobody else has it");
+        let _other = shared.clone();
+        assert_eq!([tag(&shared), tag(&shared), tag(&shared)], [OBJECT, OBJECT_TO_KEEP, OBJECT_AGAIN]);
+        let items: Vec<Value> = (0..10).map(|i| obj! { x: i, y: 2 }.into()).collect();
+        for item in items.clone().iter().chain(&items) {
+            assert_eq!(tag(item), OBJECT, "too long ago");
+        }
+        assert_eq!(encode_data(&shared)[0], OBJECT, "for later");
+        crate::functions::leave();
+        assert_eq!(tag(&shared), OBJECT, "the host has forgotten it");
     }
 
     #[test]

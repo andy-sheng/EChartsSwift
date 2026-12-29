@@ -15,6 +15,22 @@ fn milliseconds(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
+/// The `renderItem` of a bar in the core itself. The difference to one of the app is the price of the border.
+fn bar() -> Value {
+    let call = |api: &Value, name: &str, args: &[Value]| (api.get(name).as_func().expect("a function of `api`").0)(args);
+    Value::Func(jsvalue::Func(Rc::new(move |args: &[Value]| {
+        let api = &args[1];
+        let (x, y) = (call(api, "value", &[0.into()]), call(api, "value", &[1.into()]));
+        let point = call(api, "coord", &[vec![x, y.clone()].into()]);
+        let size = call(api, "size", &[vec![1.into(), y].into()]);
+        let shape = obj! {
+            x: point.at(0).to_number() - size.at(0).to_number() / 2.0, y: point.at(1).to_number(),
+            width: size.at(0).to_number(), height: size.at(1).to_number(),
+        };
+        obj! { type: "rect", shape: shape, style: call(api, "style", &[]) }.into()
+    })))
+}
+
 /// Points of a random walk, always the same
 fn points(count: usize) -> Vec<[f64; 2]> {
     let mut seed = 1_u64;
@@ -78,6 +94,8 @@ fn main() {
         measure("scatter, large, typed array", obj! { type: "scatter", data: typed(), symbolSize: 3, large: true }.into());
         measure("line", obj! { type: "line", data: list(), showSymbol: false }.into());
         measure("line, typed array", obj! { type: "line", data: typed(), showSymbol: false }.into());
+        let items = list().into_iter().take(5000).collect::<Vec<_>>();
+        measure("custom, 5000 items", obj! { type: "custom", data: items, renderItem: bar(), progressive: 0 }.into());
         measure("line, sampling", obj! { type: "line", data: list(), showSymbol: false, sampling: "lttb" }.into());
     }
 }

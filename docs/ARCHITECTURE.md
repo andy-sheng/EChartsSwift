@@ -40,8 +40,13 @@ events). A value, like an option, an argument or a result, crosses in a binary f
 custom series calls the host for each item, and because JSON has no `NaN`, no `Infinity` and no functions; a host can also
 send JSON text. A function of the app goes over as a number, and the core tells the host when it has no use for it any
 more. A function of the core that an argument has, like `api.coord` of a `renderItem`, goes over as a number too, which
-works until the call of the host that led there returns. A panic in the core is caught at the border, logged, and does not
-kill the app.
+works until the call of the host that led there returns. An object that comes again in the same turn, like `api` or
+`coordSys`, is sent once. A panic in the core is caught at the border, logged, and does not kill the app.
+
+The price of the border, measured with a custom series of 5000 bars whose `renderItem` calls `value` twice, `coord`, `size`
+and `style` (Apple M-series, release builds, the emulator for Android): the core alone needs 19 µs for each item, with a
+`renderItem` in Swift it is 37 µs, with one in Kotlin 45 µs. The same messages as JSON would take 17 µs in Swift and 39 µs in
+Kotlin for coding alone, without the side of the core. `cargo run --release -p ffi --example speed` has the first number.
 
 The hosts, from bottom to top:
 
