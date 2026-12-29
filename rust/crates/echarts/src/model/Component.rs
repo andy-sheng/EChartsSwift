@@ -68,8 +68,8 @@ pub trait ComponentHooks {
     /// For example, lines with trail effect is expected to be in an individual zlevel.
     ///
     /// See `GET_ZLEVEL_KEY_FOR_PROGRESSIVE` in upstream.
-    fn getZLevelKey(&self, this: &ComponentModel) -> &'static str {
-        ""
+    fn getZLevelKey(&self, this: &ComponentModel) -> Str {
+        "".into()
     }
 
     fn getDataParams(&self, this: &ComponentModel, dataIndex: usize, dataType: Option<&str>) -> Object {

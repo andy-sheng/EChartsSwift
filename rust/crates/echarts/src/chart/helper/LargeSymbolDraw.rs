@@ -1,0 +1,310 @@
+// Ported from echarts/src/chart/helper/LargeSymbolDraw.ts — keep in sync with upstream
+//!
+//! TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`), and with it
+//! `startIndex`/`endIndex`, `incremental`, the draw cursor `_off`, `notClear` and `reset`/`beforeBrush`.
+
+// TODO Batch by color
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use jsvalue::Value;
+use zrender::core::jsMath::{max as mathMax, min as mathMin};
+use zrender::core::{BoundingRect, PathProxy};
+use zrender::graphic::shape::{BuildOptions, FlatPoints, Shape, ShapeField};
+use zrender::graphic::{Group, Path};
+use zrender::{El, ElementHooks};
+
+use super::{ISymbolDraw, SymbolDrawUpdateOpt};
+use crate::data::SeriesData;
+use crate::util::innerStore::getECData;
+use crate::util::symbol::{createSymbol, symbolPathSetColor};
+
+const BOOST_SIZE_THRESHOLD: f64 = 4.0;
+
+/// upstream: `LargeSymbolPathShape`, with the members of `LargeSymbolPath` that `buildPath` reads
+#[derive(Clone)]
+pub struct LargeSymbolPathShape {
+    pub points: FlatPoints,
+    pub size: [f64; 2],
+
+    pub symbolProxy: Option<El>,
+    pub softClipShape: Option<BoundingRect>,
+}
+
+impl Default for LargeSymbolPathShape {
+    fn default() -> LargeSymbolPathShape {
+        LargeSymbolPathShape { points: FlatPoints::default(), size: [0.0; 2], symbolProxy: None, softClipShape: None }
+    }
+}
+
+impl Shape for LargeSymbolPathShape {
+    fn type_name(&self) -> &'static str {
+        "largeSymbol"
+    }
+
+    fn buildPath(&self, path: &mut PathProxy, _: &BuildOptions) {
+        let points = &self.points;
+        let size = &self.size;
+
+        let Some(symbolProxy) = &self.symbolProxy else { return };
+        // The boost that draws symbols smaller than `BOOST_SIZE_THRESHOLD` with `fillRect` straight into the
+        // canvas (`afterBrush`) needs a canvas; the draw list paints the one path as fast.
+        let softClipShape = self.softClipShape;
+
+        let mut i = 0;
+        while i < points.len() {
+            let x = points[i];
+            i += 1;
+            let y = points[i];
+            i += 1;
+
+            if x.is_nan() || y.is_nan() {
+                continue;
+            }
+            if softClipShape.is_some_and(|softClipShape| !softClipShape.contain(x, y)) {
+                continue;
+            }
+
+            symbolProxy.setShapeValue("x", x - size[0] / 2.0);
+            symbolProxy.setShapeValue("y", y - size[1] / 2.0);
+            symbolProxy.setShapeValue("width", size[0]);
+            symbolProxy.setShapeValue("height", size[1]);
+
+            symbolProxy.buildPath(path);
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        match key {
+            "points" => Some(self.points.to_value()),
+            "size" => Some(self.size.iter().copied().map(Value::from).collect::<Vec<_>>().into()),
+            _ => None,
+        }
+    }
+
+    fn set(&mut self, key: &str, value: &Value) -> bool {
+        match key {
+            "points" => FlatPoints::from_value(value).map(|points| self.points = points).is_some(),
+            "size" => {
+                self.size = [0, 1].map(|i| value.at(i).to_number());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn keys(&self) -> &'static [&'static str] {
+        &["points", "size"]
+    }
+
+    fn clone_shape(&self) -> Box<dyn Shape> {
+        Box::new(self.clone())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// upstream: `hoverDataIdx` of `LargeSymbolPath`
+struct LargeSymbolState {
+    hoverDataIdx: Cell<i64>,
+}
+
+impl Default for LargeSymbolState {
+    fn default() -> LargeSymbolState {
+        LargeSymbolState { hoverDataIdx: Cell::new(-1) }
+    }
+}
+
+fn findDataIndex(el: &El, x: f64, y: f64) -> i64 {
+    // TODO ???
+    // Consider transform
+
+    let Some(shape) = el.shape::<LargeSymbolPathShape>() else { return -1 };
+    let points = &shape.points;
+    let size = &shape.size;
+
+    let w = mathMax(size[0], 4.0);
+    let h = mathMax(size[1], 4.0);
+
+    // Not consider transform
+    // Treat each element as a rect
+    // top down traverse
+    for idx in (0..points.len() / 2).rev() {
+        let i = idx * 2;
+        let x0 = points[i] - w / 2.0;
+        let y0 = points[i + 1] - h / 2.0;
+        if x >= x0 && y >= y0 && x <= x0 + w && y <= y0 + h {
+            return idx as i64;
+        }
+    }
+
+    -1
+}
+
+/// The methods that `LargeSymbolPath` overrides
+struct LargeSymbolPathHooks;
+
+impl ElementHooks for LargeSymbolPathHooks {
+    fn contain(&self, el: &El, x: f64, y: f64) -> Option<bool> {
+        let [x, y] = el.tf().transformCoordToLocal(x, y);
+        let rect = el.getBoundingRect();
+
+        if rect.contain(x, y) {
+            // Cache found data index.
+            let dataIdx = findDataIndex(el, x, y);
+            el.inner::<LargeSymbolState>().hoverDataIdx.set(dataIdx);
+            return Some(dataIdx >= 0);
+        }
+        el.inner::<LargeSymbolState>().hoverDataIdx.set(-1);
+        Some(false)
+    }
+
+    fn getBoundingRect(&self, el: &El) -> Option<BoundingRect> {
+        // Ignore stroke for large symbol draw.
+        let shape = el.shape::<LargeSymbolPathShape>()?;
+        let points = &shape.points;
+        let size = &shape.size;
+        let w = size[0];
+        let h = size[1];
+        let mut minX = f64::INFINITY;
+        let mut minY = f64::INFINITY;
+        let mut maxX = f64::NEG_INFINITY;
+        let mut maxY = f64::NEG_INFINITY;
+        let mut i = 0;
+        while i < points.len() {
+            let x = points[i];
+            i += 1;
+            let y = points[i];
+            i += 1;
+            minX = mathMin(x, minX);
+            maxX = mathMax(x, maxX);
+            minY = mathMin(y, minY);
+            maxY = mathMax(y, maxY);
+        }
+
+        Some(BoundingRect::new(minX - w / 2.0, minY - h / 2.0, maxX - minX + w, maxY - minY + h))
+    }
+}
+
+pub struct LargeSymbolDraw {
+    pub group: El,
+
+    // New add element in this frame of progressive render.
+    _newAdded: RefCell<Vec<El>>,
+    _data: RefCell<Option<Rc<SeriesData>>>,
+}
+
+impl Default for LargeSymbolDraw {
+    fn default() -> LargeSymbolDraw {
+        LargeSymbolDraw { group: Group::new(), _newAdded: RefCell::default(), _data: RefCell::default() }
+    }
+}
+
+impl LargeSymbolDraw {
+    /// Update symbols draw by new data
+    pub fn updateData(&self, data: &Rc<SeriesData>, opt: &SymbolDrawUpdateOpt) {
+        self._clear();
+        *self._data.borrow_mut() = Some(data.clone());
+
+        let symbolEl = self._create();
+        symbolEl.setShapeValue("points", data.getLayout("points"));
+        self._setCommon(&symbolEl, data, opt);
+    }
+
+    pub fn updateLayout(&self, _opt: &SymbolDrawUpdateOpt) {
+        let data = self._data.borrow().clone();
+        let Some(data) = data else { return };
+        let points = data.getLayout("points");
+        self.group.eachChild(|child, _| {
+            // TODO: progressive rendering (the `points` slice of `startIndex`..`endIndex`, `reset`)
+            child.setShapeValue("points", points.clone());
+            child.stopAnimation(None, false);
+        });
+    }
+
+    fn _create(&self) -> El {
+        let symbolEl = Path::new(LargeSymbolPathShape::default());
+        symbolEl.attrKV("cursor", "default".into());
+        symbolEl.setHooks(LargeSymbolPathHooks);
+        symbolEl.ignoreCoarsePointer.set(true);
+        self.group.add(&symbolEl);
+        self._newAdded.borrow_mut().push(symbolEl.clone());
+        symbolEl
+    }
+
+    fn _setCommon(&self, symbolEl: &El, data: &Rc<SeriesData>, opt: &SymbolDrawUpdateOpt) {
+        let Some(hostModel) = data.hostModel.upgrade() else { return };
+
+        let size = data.getVisual("symbolSize");
+        let size = if size.is_array() { [0, 1].map(|i| size.at(i).to_number()) } else { [size.to_number(); 2] };
+
+        let extrudeShadow;
+        {
+            let mut shape = symbolEl.shapeMut::<LargeSymbolPathShape>().unwrap();
+            shape.size = size;
+            shape.softClipShape = opt.clipShape;
+            // Create symbolProxy to build path for each data
+            shape.symbolProxy = Some(createSymbol(
+                &data.getVisual("symbol").to_js_string(), 0.0, 0.0, 0.0, 0.0, &Value::Undefined, false,
+            ));
+            extrudeShadow = shape.size[0] < BOOST_SIZE_THRESHOLD;
+        }
+
+        let excludes: &[&str] = if extrudeShadow { &["color", "shadowBlur", "shadowColor"] } else { &["color"] };
+        // Draw shadow when doing fillRect is extremely slow.
+        symbolEl.useStyle(hostModel.getModel("itemStyle").getItemStyle(excludes, None));
+
+        let globalStyle = data.getVisual("style");
+        let visualColor = globalStyle.get("fill");
+        if visualColor.truthy() {
+            // Use symbolProxy setColor method: on this element it always sets the fill, see `symbolPathSetColor`.
+            symbolPathSetColor(symbolEl, visualColor, &Value::Undefined);
+        }
+
+        let ecData = getECData(symbolEl);
+        // Enable tooltip
+        // PENDING May have performance issue when path is extremely large
+        ecData.borrow_mut().seriesIndex = Some(hostModel.seriesIndex());
+        let weakEl = Rc::downgrade(symbolEl);
+        symbolEl.events.on("mousemove", move |_| {
+            if let Some(symbolEl) = weakEl.upgrade() {
+                let ecData = getECData(&symbolEl);
+                ecData.borrow_mut().dataIndex = None;
+                let dataIndex = symbolEl.inner::<LargeSymbolState>().hoverDataIdx.get();
+                if dataIndex >= 0 {
+                    // Provide dataIndex for tooltip
+                    ecData.borrow_mut().dataIndex = Some(dataIndex as usize);
+                }
+            }
+        });
+    }
+
+    pub fn remove(&self) {
+        self._clear();
+    }
+
+    fn _clear(&self) {
+        self._newAdded.borrow_mut().clear();
+        self.group.removeAll();
+    }
+}
+
+impl ISymbolDraw for LargeSymbolDraw {
+    fn group(&self) -> &El {
+        &self.group
+    }
+    fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt) {
+        LargeSymbolDraw::updateData(self, data, &opt);
+    }
+    fn updateLayout(&self, opt: &SymbolDrawUpdateOpt) {
+        LargeSymbolDraw::updateLayout(self, opt);
+    }
+    fn remove(&self, _enableAnimation: bool) {
+        LargeSymbolDraw::remove(self);
+    }
+}

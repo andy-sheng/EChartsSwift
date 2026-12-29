@@ -1530,7 +1530,7 @@ fn allocateZlevels(ecModel: &GlobalModel) {
         z: f64,
         zlevel: f64,
         model: Rc<ComponentModel>,
-        key: &'static str,
+        key: Str,
     }
     let mut componentZLevels = Vec::new();
     let mut seriesZLevels = Vec::new();
@@ -1551,7 +1551,7 @@ fn allocateZlevels(ecModel: &GlobalModel) {
     let mut zLevels = componentZLevels;
     zLevels.extend(seriesZLevels);
     let mut lastSeriesZLevel: Option<f64> = None;
-    let mut lastSeriesKey = "";
+    let mut lastSeriesKey = Str::from("");
 
     zLevels.sort_by(|a, b| {
         let (a, b) = if a.zlevel == b.zlevel { (a.z, b.z) } else { (a.zlevel, b.zlevel) };
@@ -1566,12 +1566,12 @@ fn allocateZlevels(ecModel: &GlobalModel) {
             if Some(zlevel) == lastSeriesZLevel && item.key != lastSeriesKey {
                 zlevel += 1.0;
             }
-            lastSeriesKey = item.key;
+            lastSeriesKey = item.key.clone();
         } else if !lastSeriesKey.is_empty() {
             if Some(zlevel) == lastSeriesZLevel {
                 zlevel += 1.0;
             }
-            lastSeriesKey = "";
+            lastSeriesKey = "".into();
         }
         lastSeriesZLevel = Some(zlevel);
         item.model.setZLevel(zlevel);

@@ -78,6 +78,13 @@ impl StageHandler {
         self
     }
 
+    /// Runs a series handler for one series, like `handler.reset(…).progress(…)` in a view of upstream.
+    pub fn runSeries(&self, seriesModel: &Rc<SeriesModel>, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value) {
+        if let Reset::Series(reset) = &self.reset {
+            reset(seriesModel, ecModel, api, payload);
+        }
+    }
+
     fn perform(&self, ecModel: &Rc<GlobalModel>, api: &Api, payload: &Value, dirtyMap: Option<&HashSet<usize>>) {
         let reset = match &self.reset {
             // An overall task is dirty if one of its series is.

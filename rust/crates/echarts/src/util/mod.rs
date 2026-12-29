@@ -5,6 +5,7 @@ pub mod event;
 pub mod format;
 pub mod graphic;
 pub mod innerStore;
+pub mod jitter;
 pub mod layout;
 pub mod model;
 pub mod number;

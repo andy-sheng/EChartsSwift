@@ -30,6 +30,9 @@ pub struct Platform {
     ///
     /// upstream: `windowOpen` of `util/format.ts` of ECharts
     pub openLink: Rc<dyn Fn(&str, &str)>,
+    /// A random number in `[0, 1)`, like `Math.random` in JavaScript. The default is a Lehmer generator with a fixed
+    /// seed, so a chart is the same every time it is rendered. A test can replace it.
+    pub random: Rc<dyn Fn() -> f64>,
 }
 
 impl Default for Platform {
@@ -45,8 +48,18 @@ impl Default for Platform {
             imageSize: Rc::new(|_| None),
             log: Rc::new(|message| eprintln!("[ECharts] {message}")),
             openLink: Rc::new(|_, _| {}),
+            random: Rc::new(lehmerRandom),
         }
     }
+}
+
+fn lehmerRandom() -> f64 {
+    thread_local!(static SEED: std::cell::Cell<u64> = const { std::cell::Cell::new(1) });
+    SEED.with(|seed| {
+        let next = seed.get() * 48271 % 2147483647;
+        seed.set(next);
+        next as f64 / 2147483647.0
+    })
 }
 
 #[cfg(unix)]
@@ -141,4 +154,10 @@ pub fn log(message: &str) {
 pub fn openLink(link: &str, target: &str) {
     let f = PLATFORM.with(|p| p.borrow().openLink.clone());
     f(link, target);
+}
+
+/// `Math.random()`
+pub fn random() -> f64 {
+    let f = PLATFORM.with(|p| p.borrow().random.clone());
+    f()
 }

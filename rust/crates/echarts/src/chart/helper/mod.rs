@@ -5,12 +5,15 @@ pub mod createSeriesDataSimply;
 pub mod labelHelper;
 pub mod sectorHelper;
 
+#[path = "LargeSymbolDraw.rs"]
+mod large_symbol_draw;
 #[path = "Symbol.rs"]
 mod symbol;
 #[path = "SymbolDraw.rs"]
 mod symbol_draw;
 
+pub use large_symbol_draw::LargeSymbolDraw;
 pub use symbol::{FadeOutOpt, Symbol, SymbolOpts};
 pub use symbol_draw::{
-    pointOfLayout, GetSymbolPoint, SymbolDraw, SymbolDrawSeriesScope, SymbolDrawUpdateOpt, SymbolLike,
+    pointOfLayout, GetSymbolPoint, ISymbolDraw, SymbolDraw, SymbolDrawSeriesScope, SymbolDrawUpdateOpt, SymbolLike,
 };

@@ -16,6 +16,32 @@ use crate::data::{DiffOp, SeriesData};
 use crate::label::labelStyle::{getLabelStatesModels, LabelStatesModels};
 use crate::model::{Model, SeriesModel};
 
+/// A draw that `ScatterView` can use: `SymbolDraw` or `LargeSymbolDraw`.
+///
+/// upstream: `ISymbolDraw` of `baseDraw.ts`.
+/// TODO: progressive rendering (`incrementalPrepareUpdate`, `incrementalUpdate`, `eachRendered`)
+pub trait ISymbolDraw {
+    fn group(&self) -> &El;
+    fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt);
+    fn updateLayout(&self, opt: &SymbolDrawUpdateOpt);
+    fn remove(&self, enableAnimation: bool);
+}
+
+impl ISymbolDraw for SymbolDraw {
+    fn group(&self) -> &El {
+        &self.group
+    }
+    fn updateData(&self, data: &Rc<SeriesData>, opt: SymbolDrawUpdateOpt) {
+        SymbolDraw::updateData(self, data, opt);
+    }
+    fn updateLayout(&self, opt: &SymbolDrawUpdateOpt) {
+        SymbolDraw::updateLayout(self, opt);
+    }
+    fn remove(&self, enableAnimation: bool) {
+        SymbolDraw::remove(self, enableAnimation);
+    }
+}
+
 /// The class of the symbols. upstream: `SymbolLikeCtor` and the methods of `SymbolLike`
 pub trait SymbolLike {
     fn new(&self, data: &Rc<SeriesData>, idx: usize, scope: Option<&SymbolDrawSeriesScope>, opt: &SymbolOpts) -> El {

@@ -11,7 +11,7 @@ pub fn installAll() {
         chart::line::install,
         chart::bar::install,
         chart::pie::install,
-        // TODO: scatter
+        chart::scatter::install,
         // TODO: radar
         // TODO: map
         // TODO: tree
@@ -60,5 +60,7 @@ pub fn installAll() {
         component::dataset::install::install,
     ]);
 
-    // TODO: universalTransition, axisBreak, legacyGridContainLabel, scatterJitter
+    crate::extension::install(&[chart::scatter::installScatterJitter]);
+
+    // TODO: universalTransition, axisBreak, legacyGridContainLabel
 }

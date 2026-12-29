@@ -13,6 +13,7 @@ use super::axisTickLabelBuilder::{
 };
 use crate::component::axis::AxisBuilder;
 use crate::model::{ComponentModel, Model};
+use crate::util::innerStore::Inner;
 use crate::scale::helper::isOrdinalScale;
 use crate::scale::{Scale, ScaleTick};
 use crate::util::number::linearMap;
@@ -105,6 +106,10 @@ pub struct Axis {
 
     /// See `getAxesOnZeroOf`
     pub(super) otherAxisOnZeroOf: RefCell<Weak<Axis>>,
+
+    /// What other modules keep on the axis with `makeInner()`, like `util/jitter.ts`. Shared by clones like
+    /// the one object of upstream.
+    innerStore: Rc<Inner>,
 }
 
 impl Axis {
@@ -136,7 +141,13 @@ impl Axis {
             coordBase: Cell::new(0.0),
             axisBuilder: RefCell::default(),
             otherAxisOnZeroOf: RefCell::default(),
+            innerStore: Rc::default(),
         }
+    }
+
+    /// upstream: `makeInner()` keyed on the axis
+    pub fn inner<T: Default + 'static>(&self) -> Rc<T> {
+        self.innerStore.get()
     }
 
     /// The model of the axis. It lives as long as its chart.
