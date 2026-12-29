@@ -398,6 +398,8 @@ public final class CGRenderer: SceneCanvas {
         let minX = tileX ? local.minX.rounded(.down) - 1 : 0, maxX = tileX ? local.maxX.rounded(.up) + 1 : imgW
         let minY = tileY ? local.minY.rounded(.down) - 1 : 0, maxY = tileY ? local.maxY.rounded(.up) + 1 : imgH
         let width = maxX - minX, height = maxY - minY
+        // The numbers come from the option: "abc", 1e300.
+        guard width.isFinite, height.isFinite, minX.isFinite, maxY.isFinite else { return }
 
         // CGContext.draw paints bottom-up, the surrounding CTM is y-down.
         ctx.translateBy(x: minX, y: maxY)
@@ -426,8 +428,8 @@ public final class CGRenderer: SceneCanvas {
             return
         }
 
-        // A tile smaller than one device pixel is a flat color, whatever its exact size.
-        if imgW * imgH * pixelArea < 1 {
+        // A tile smaller than one device pixel is a flat color, whatever its exact size. So are more tiles than pixels.
+        if imgW * imgH * pixelArea < 1 || (width / imgW) * (height / imgH) > maxTiledPixels {
             ctx.draw(scaledDown(img, width: 1, height: 1), in: area)
             return
         }

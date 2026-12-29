@@ -1,6 +1,6 @@
 // The tests of the target ECharts need the Rust core. The package links it weakly, so they can say what is missing.
 
-#if os(macOS)
+#if os(macOS) || os(iOS)
 import CoreGraphics
 import Darwin
 @testable import ECharts

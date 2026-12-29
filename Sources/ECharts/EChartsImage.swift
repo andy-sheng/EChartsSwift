@@ -138,6 +138,11 @@ extension EChartsChart {
     }
 
     private func image(_ options: EChartsImageOptions, connected: Bool) -> CGImage? {
+        return drawList(options, connected: connected).flatMap(drawImage)
+    }
+
+    /// The frame of an image. It is valid until the next one.
+    func drawList(_ options: EChartsImageOptions, connected: Bool) -> UnsafeBufferPointer<UInt32>? {
         guard !isDisposed else { return nil }
         var values: [String: Any] = ["excludeComponents": options.excludeComponents]
         values["pixelRatio"] = options.pixelRatio
@@ -145,8 +150,7 @@ extension EChartsChart {
         values["connectedBackgroundColor"] = options.connectedBackgroundColor
         var count = 0
         let words = ValueWriter.with(values) { ech_chart_get_image(chart, $0, connected, &count) }
-        guard let words else { return nil }
-        return drawImage(UnsafeBufferPointer(start: words, count: count))
+        return words.map { UnsafeBufferPointer(start: $0, count: count) }
     }
 }
 

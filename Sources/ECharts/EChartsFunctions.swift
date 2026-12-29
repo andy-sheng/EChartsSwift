@@ -22,6 +22,11 @@ private func number(_ value: Any?) -> Double {
     return value as? Double ?? .nan
 }
 
+/// 0 for what is not a number, as `Int` cannot say it
+private func integer(_ value: Any?) -> Int {
+    return Int(exactly: number(value)) ?? 0
+}
+
 private func date(_ value: Any?) -> Date? {
     let milliseconds = number(value)
     return milliseconds.isNaN ? nil : Date(timeIntervalSince1970: milliseconds / 1000)
@@ -142,16 +147,16 @@ public enum EChartsNumber {
 
     /// How many digits are after the point
     public static func getPrecision(_ val: Double) -> Int {
-        return Int(number(call("number.getPrecision", val)))
+        return integer(call("number.getPrecision", val))
     }
 
     public static func getPrecisionSafe(_ val: Double) -> Int {
-        return Int(number(call("number.getPrecisionSafe", val)))
+        return integer(call("number.getPrecisionSafe", val))
     }
 
     /// How many digits after the point make a difference of less than a pixel
     public static func getPixelPrecision(_ dataExtent: [Double], _ pixelExtent: [Double]) -> Int {
-        return Int(number(call("number.getPixelPrecision", dataExtent, pixelExtent)))
+        return integer(call("number.getPixelPrecision", dataExtent, pixelExtent))
     }
 
     /// The percentage of an item, rounded so that all of them together are 100
@@ -184,7 +189,7 @@ public enum EChartsNumber {
     }
 
     public static func quantityExponent(_ val: Double) -> Int {
-        return Int(number(call("number.quantityExponent", val)))
+        return integer(call("number.quantityExponent", val))
     }
 
     /// A "nice" number near `val`: 1, 2, 3, 5 or 10 times a power of ten

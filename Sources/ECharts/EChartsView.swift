@@ -238,7 +238,7 @@ public final class EChartsView: EChartsViewBase {
         keepsGesture = used == true && !touchIds.isEmpty
     }
 
-    @objc private func pinchChanged(_ g: UIPinchGestureRecognizer) {
+    @objc func pinchChanged(_ g: UIPinchGestureRecognizer) {
         // `.ended` and `.cancelled` repeat the last state; they are not a further step.
         guard g.state == .began || g.state == .changed else { return }
         let c = g.location(in: self)
@@ -247,7 +247,7 @@ public final class EChartsView: EChartsViewBase {
     }
 
     /// The pointer of a trackpad or a mouse, or a hovering Pencil.
-    @objc private func hoverChanged(_ g: UIHoverGestureRecognizer) {
+    @objc func hoverChanged(_ g: UIHoverGestureRecognizer) {
         let p = g.location(in: self)
         switch g.state {
         case .began, .changed: chart?.mouseMoved(x: Double(p.x), y: Double(p.y))
@@ -256,7 +256,7 @@ public final class EChartsView: EChartsViewBase {
         }
     }
 
-    @objc private func scrollChanged(_ g: UIPanGestureRecognizer) {
+    @objc func scrollChanged(_ g: UIPanGestureRecognizer) {
         guard g.state == .began || g.state == .changed else { return }
         _ = scroll(g)
     }
