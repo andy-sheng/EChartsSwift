@@ -30,7 +30,7 @@ pub fn installAll() {
         chart::bar::installPictorialBar::install,
         chart::themeRiver::install,
         chart::sunburst::install,
-        // TODO: custom
+        chart::custom::install,
     ]);
 
     crate::extension::install(&[

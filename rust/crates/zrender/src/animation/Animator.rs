@@ -495,7 +495,9 @@ pub struct Animator {
     animation: RefCell<Weak<Animation>>,
 
     /// Empty for the element itself, or `style` or `shape`.
-    pub targetName: RefCell<Str>,
+    /// "" for the members of an element in `animateTo`, but `None` for those in `animate`, so that `animateTo` does not
+    /// stop such an animator.
+    pub targetName: RefCell<Option<Str>>,
     pub scope: RefCell<Option<Str>>,
     pub __fromStateTransition: RefCell<Option<Str>>,
 
@@ -538,7 +540,7 @@ impl Animator {
     ) -> Rc<Animator> {
         Rc::new_cyclic(|this| Animator {
             animation: RefCell::default(),
-            targetName: RefCell::new("".into()),
+            targetName: RefCell::default(),
             scope: RefCell::new(None),
             __fromStateTransition: RefCell::new(None),
             _tracks: RefCell::default(),

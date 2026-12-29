@@ -625,7 +625,11 @@ impl ECharts {
                 if let Some(dataIndex) = ecData.dataIndex {
                     let dataModel = ecData.dataModel.and_then(|model| model.upgrade());
                     let dataModel = dataModel.or_else(|| ecModel.getSeriesByIndex(ecData.seriesIndex?));
-                    let dataParams = dataModel.map(|model| model.getDataParams(dataIndex, ecData.dataType.as_deref()));
+                    let dataParams = dataModel.map(|model| {
+                        let mut dataParams = model.getDataParams(dataIndex, ecData.dataType.as_deref());
+                        model.hooks.addDataParamsOfElement(&mut dataParams, parent);
+                        dataParams
+                    });
                     params = Some(dataParams.unwrap_or_default());
                 }
                 // If element has custom eventData of components

@@ -318,7 +318,7 @@ impl Element {
     }
 
     /// upstream: `getAnimationStyleProps().style[key]`
-    fn animatesStyle(&self, key: &str) -> bool {
+    pub fn animatesStyle(&self, key: &str) -> bool {
         match &self.kind {
             Kind::Path(_) => super::path::pathAnimationStyleProp(key),
             Kind::Image(_) => super::image::imageAnimationStyleProp(key),

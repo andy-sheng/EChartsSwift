@@ -359,6 +359,23 @@ impl Element {
         }
     }
 
+    /// upstream: `path.shape = shape`, which does not mark the path dirty
+    ///
+    /// Members that are missing get their default values here. In upstream they are undefined, which counts like
+    /// `false` in a flag, and like the default value in the members that a shape works without.
+    pub fn replaceShape(&self, obj: &Object) {
+        let Some(path) = self.asPath() else { return };
+        let mut shape = path.shape.borrow_mut();
+        if let Some(created) = super::shape::create(shape.type_name()) {
+            *shape = created;
+        }
+        for key in shape.keys() {
+            let isFlag = shape.get(key).is_some_and(|value| value.as_bool().is_some());
+            let missing = if isFlag { false.into() } else { Value::Undefined };
+            shape.set(key, obj.get(key).unwrap_or(&missing));
+        }
+    }
+
     /// If shape changed. used with dirtyShape
     pub fn shapeChanged(&self) -> bool {
         self.__dirty.get() & SHAPE_CHANGED_BIT != 0

@@ -2,6 +2,7 @@ pub mod bar;
 pub mod boxplot;
 pub mod candlestick;
 pub mod chord;
+pub mod custom;
 pub mod effectScatter;
 pub mod funnel;
 pub mod gauge;

@@ -1,5 +1,6 @@
 pub mod cartesianAxisHelper;
 pub mod legacyContainLabel;
+pub mod prepareCustom;
 
 #[path = "Cartesian2D.rs"]
 mod cartesian2d;

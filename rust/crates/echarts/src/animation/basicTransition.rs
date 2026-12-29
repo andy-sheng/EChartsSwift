@@ -85,7 +85,7 @@ pub enum AnimationType {
 }
 
 impl AnimationType {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             AnimationType::Enter => "enter",
             AnimationType::Update => "update",

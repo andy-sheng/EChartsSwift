@@ -23,6 +23,9 @@
  * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
  * `containPixel`, whose result is recorded with the events,
  * and every `frame` has a record of what is painted and of the events of the chart.
+ *
+ * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, and `customSeries`, functions
+ * for `registerCustomSeries`.
  */
 
 process.env.TZ = 'America/New_York';
@@ -71,6 +74,7 @@ const EVENTS = [
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
 const EVENT_KEYS = {
+    click: ['info'],
     datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch'],
     globalcursortaken: ['key', 'brushOption', 'dataZoomSelectActive'],
     // (Not `newOption`, into which upstream writes while it is merged)
@@ -214,8 +218,16 @@ function number(value) {
     return isFinite(value) ? Math.round(value * 1e6) / 1e6 : String(value);
 }
 
-/** Callbacks of the option: what they have returned for which arguments. */
+/** Callbacks of the option: what they have returned for which arguments, or for a `SESSION` the list of its calls. */
 let calls;
+/** The recorded functions of the option that are a `SESSION`, so that the same function stays the same. */
+let sessions;
+
+/**
+ * These functions get an object with methods, and what they do with it depends on the state of the chart. So each call is
+ * recorded in its order as [parameters, [[method, arguments, result], …], returned value].
+ */
+const SESSION = ['renderItem', 'during'];
 
 function argument(value, depth = 0) {
     if (value instanceof Date) {
@@ -246,7 +258,42 @@ function argument(value, depth = 0) {
     return typeof value === 'function' || value === undefined ? null : value;
 }
 
-function option(value, seen = new Map()) {
+function session(func) {
+    if (!sessions.has(func)) {
+        const list = [];
+        const id = calls.push({session: list}) - 1;
+        const live = (...args) => {
+            const api = args.pop();
+            const methods = [];
+            const call = [args.map(params => plain({...params, context: undefined})), methods, null];
+            list.push(call);
+            const recording = {};
+            for (const name of Object.keys(api)) {
+                recording[name] = (...given) => {
+                    // What the method gets, before it can change it
+                    const method = [name, option(given).json, null];
+                    methods.push(method);
+                    const result = api[name](...given);
+                    if (result === api) {
+                        return recording;
+                    }
+                    method[2] = name === 'getZr' ? null : plain(result);
+                    return result;
+                };
+            }
+            const returned = option(func(...args, recording));
+            call[2] = returned.json === undefined ? null : returned.json;
+            return returned.live;
+        };
+        sessions.set(func, {json: {$callback: id}, live});
+    }
+    return sessions.get(func);
+}
+
+function option(value, name) {
+    if (typeof value === 'function' && SESSION.includes(name)) {
+        return session(value);
+    }
     if (typeof value === 'function') {
         const id = calls.length;
         const table = [];
@@ -274,7 +321,7 @@ function option(value, seen = new Map()) {
         return {json: {$typed: Array.from(value, v => (isFinite(v) ? v : String(v)))}, live: value};
     }
     if (Array.isArray(value)) {
-        const items = value.map(v => option(v, seen));
+        const items = value.map(v => option(v));
         return {json: items.map(v => (v.json === undefined ? {$undefined: true} : v.json)), live: items.map(v => v.live)};
     }
     if (value && typeof value === 'object') {
@@ -285,7 +332,7 @@ function option(value, seen = new Map()) {
         const json = {};
         const live = {};
         for (const key of Object.keys(value)) {
-            const member = option(value[key], seen);
+            const member = option(value[key], key);
             // (A member that is undefined keeps the default value away.)
             json[key] = member.json === undefined ? {$undefined: true} : member.json;
             live[key] = member.live;
@@ -298,6 +345,9 @@ function option(value, seen = new Map()) {
 function plain(value) {
     if (typeof value === 'number') {
         return number(value);
+    }
+    if (value instanceof Date || value instanceof inside('Date')) {
+        return value.getTime();
     }
     if (ArrayBuffer.isView(value)) {
         return Array.from(value, plain);
@@ -356,11 +406,12 @@ function record([el, painted]) {
     return result;
 }
 
-function runCase({name, width = 600, height = 400, theme, steps, script}) {
+function runCase({name, width = 600, height = 400, theme, queries = [], customSeries = {}, steps, script}) {
     inside('registerPainter')('canvas', RecordingPainter);
     clock.now = 1000000;
     seed = 1;
     calls = [];
+    sessions = new Map();
     installTimers();
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
@@ -385,6 +436,15 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
             }
             log.push([event, about]);
         });
+    }
+    for (const [event, query] of queries) {
+        chart.on(event, query, params => log.push([event, query, params.dataIndex]));
+    }
+    const customSeriesJson = {};
+    for (const name of Object.keys(customSeries)) {
+        const {json, live} = session(customSeries[name]);
+        customSeriesJson[name] = json;
+        inside('registerCustomSeries')(name, live);
     }
     const recorded = [];
     const frames = [];
@@ -461,7 +521,8 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
     chart.dispose();
     page.uninstall();
     Object.assign(global, {setTimeout, clearTimeout});
-    return {name, width, height, theme: theme || null, steps: recorded, calls, frames};
+    const more = {...(queries.length && {queries}), ...(Object.keys(customSeries).length && {customSeries: customSeriesJson})};
+    return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, frames};
 }
 
 /** The values a demo file splices into its sources: raw-string `let` literals and `Upstream.repoRoot` asset reads */
@@ -514,9 +575,12 @@ function demoCase({name, width, height, source}) {
         name, width, height,
         script(run, chart) {
             const echarts = {
-                graphic: {LinearGradient: inside('LinearGradient'), RadialGradient: inside('RadialGradient')},
+                graphic: {
+                    LinearGradient: inside('LinearGradient'), RadialGradient: inside('RadialGradient'),
+                    clipRectByRect: inside('clipRectByRect'), clipPointsByRect: inside('clipPointsByRect')
+                },
                 format: inside('format$1'), number: inside('number'), time: inside('time'), util: inside('util$1'),
-                color: inside('color')
+                color: inside('color'), throttle: inside('throttle')
             };
             // The time of an example does not matter, only that it is always the same.
             let seed = 1;
@@ -536,7 +600,7 @@ function demoCase({name, width, height, source}) {
                 }
             });
             const context = vm.createContext({
-                echarts, myChart, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
+                echarts, myChart, structuredClone, option: undefined, console: {log() {}, warn() {}, error() {}}, Math: math, Date: inside('Date'),
                 setTimeout() {}, setInterval() {}, clearInterval() {}, clearTimeout() {}, app: {}
             });
             vm.runInContext(source.replace(/^export \{\};?$/m, ''), context, {timeout: 5000});

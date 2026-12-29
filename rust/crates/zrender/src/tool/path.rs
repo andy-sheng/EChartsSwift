@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::f64::consts::PI;
 
-use jsvalue::Value;
+use jsvalue::{Object, Str, Value};
 
 use super::transformPath;
 use crate::core::jsMath::round as mathRound;
@@ -244,6 +244,8 @@ pub fn createPathProxyFromString(data: &str) -> PathProxy {
 #[derive(Clone)]
 pub struct SVGPathShape {
     pub pathProxy: PathProxy,
+    /// The members that a custom series gives such a shape. They are only stored and animated, nothing is drawn with them.
+    pub props: Object,
 }
 
 impl Shape for SVGPathShape {
@@ -253,14 +255,18 @@ impl Shape for SVGPathShape {
     fn buildPath(&self, ctx: &mut PathProxy, _: &BuildOptions) {
         ctx.appendPath(&self.pathProxy);
     }
-    fn get(&self, _: &str) -> Option<Value> {
-        None
+    fn get(&self, key: &str) -> Option<Value> {
+        self.props.get(key).cloned()
     }
-    fn set(&mut self, _: &str, _: &Value) -> bool {
-        false
+    fn set(&mut self, key: &str, value: &Value) -> bool {
+        let isKnown = self.keys().contains(&key);
+        if isKnown {
+            self.props.set(Str::new(key), value.clone());
+        }
+        isKnown
     }
     fn keys(&self) -> &'static [&'static str] {
-        &[]
+        &["pathData", "d", "layout", "x", "y", "width", "height"]
     }
     fn clone_shape(&self) -> Box<dyn Shape> {
         Box::new(self.clone())
@@ -288,7 +294,7 @@ pub fn createFromString(str: &str) -> El {
         }
     }
     // PENDING
-    Path::new(SVGPathShape { pathProxy })
+    Path::new(SVGPathShape { pathProxy, props: Object::new() })
 }
 
 /// upstream: `el.applyTransform(m)`, which only a path from `createFromString` has. False if it is another one.
@@ -315,7 +321,7 @@ pub fn mergePath(pathEls: &[El]) -> El {
     for pathEl in pathEls {
         pathProxy.appendPath(&pathEl.getUpdatedPathProxy());
     }
-    Path::new(SVGPathShape { pathProxy })
+    Path::new(SVGPathShape { pathProxy, props: Object::new() })
 }
 
 /// Clone a path.
@@ -327,7 +333,7 @@ pub fn mergePath(pathEls: &[El]) -> El {
 pub fn clonePath(sourcePath: &Element, toLocal: bool) -> El {
     let path = match sourcePath.asPath() {
         Some(source) => Path::fromShape(source.shape.borrow().clone()),
-        None => Path::new(SVGPathShape { pathProxy: PathProxy::new() }),
+        None => Path::new(SVGPathShape { pathProxy: PathProxy::new(), props: Object::new() }),
     };
     path.setStyle(&sourcePath.style.borrow());
 

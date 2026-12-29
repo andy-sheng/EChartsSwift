@@ -150,7 +150,7 @@ fn getFromStateStyle(el: &El, props: &[&'static str], toStateName: &str, default
         if fromStateTransition.as_ref().is_some_and(|from| {
             // Don't consider the animation to emphasis state.
             !from.is_empty() && !from.contains(toStateName)
-        }) && *animator.targetName.borrow() == "style"
+        }) && animator.targetName.borrow().as_deref() == Some("style")
         {
             animator.saveTo(&mut fromState, Some(props), false);
         }

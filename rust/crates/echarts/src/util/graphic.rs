@@ -1,8 +1,10 @@
 // Ported from echarts/src/util/graphic.ts — keep in sync with upstream
 //!
-//! TODO: `registerShape`, `getShapeClass` and `extendPath`, for the custom series and the graphic component
+//! (`extendShape` and `extendPath` are not needed: implement `zrender::graphic::shape::Shape`, or use `makePath`.)
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use jsvalue::{obj, Object, Str, Value};
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
@@ -10,7 +12,7 @@ use zrender::core::matrix::{self, MatrixArray};
 use zrender::core::vector::{self, VectorArray};
 use zrender::core::{platform, BoundingRect, Transformable};
 use zrender::graphic::helper::subPixelOptimize as subPixelOptimizeUtil;
-use zrender::graphic::ZRImage;
+use zrender::graphic::{shape, Path, ZRImage};
 use zrender::tool::path as pathTool;
 use zrender::{El, Element};
 
@@ -20,6 +22,60 @@ pub use crate::animation::basicTransition::{
     initProps, removeElement, removeElementWithFadeOut, updateProps, AnimatableModel, AnimateOrSetPropsOption,
 };
 use crate::model::{ComponentModel, Model};
+
+/// upstream: the constructor of a shape
+pub type ShapeClass = Rc<dyn Fn() -> El>;
+
+thread_local!(static _customShapeMap: RefCell<HashMap<Str, ShapeClass>> = RefCell::default());
+
+/// Register a user defined shape.
+/// The shape class can be fetched by `getShapeClass`
+/// This method will overwrite the registered shapes, including
+/// the registered built-in shapes, if using the same `name`.
+/// The shape can be used in `custom series` and
+/// `graphic component` by declaring `{type: name}`.
+///
+/// @param ShapeClass Creates an element, for example with `Path::new`.
+pub fn registerShape(name: &str, ShapeClass: impl Fn() -> El + 'static) {
+    _customShapeMap.with_borrow_mut(|map| map.insert(Str::new(name), Rc::new(ShapeClass)));
+}
+
+/// Find shape class registered by `registerShape`. Usually used in
+/// fetching user defined shape.
+///
+/// [Caution]:
+/// (1) This method **MUST NOT be used inside echarts !!!**, unless it is prepared
+/// to use user registered shapes.
+/// Because the built-in shape (see `getBuiltInShape`) will be registered by
+/// `registerShape` by default. That enables users to get both built-in
+/// shapes as well as the shapes belonging to themsleves. But users can overwrite
+/// the built-in shapes by using names like 'circle', 'rect' via calling
+/// `registerShape`. So the echarts inner featrues should not fetch shapes from here
+/// in case that it is overwritten by users, except that some features, like
+/// `custom series`, `graphic component`, do it deliberately.
+///
+/// (2) In the features like `custom series`, `graphic component`, the user input
+/// `{tpye: 'xxx'}` does not only specify shapes but also specify other graphic
+/// elements like `'group'`, `'text'`, `'image'` or event `'path'`. Those names
+/// are reserved names, that is, if some user registers a shape named `'image'`,
+/// the shape will not be used. If we intending to add some more reserved names
+/// in feature, that might bring break changes (disable some existing user shape
+/// names). But that case probably rarely happens. So we don't make more mechanism
+/// to resolve this issue here.
+///
+/// @return The shape class. If not found, return nothing.
+pub fn getShapeClass(name: &str) -> Option<ShapeClass> {
+    _customShapeMap.with_borrow(|map| map.get(name).cloned()).or_else(|| {
+        // The shapes that upstream registers itself, with the names of their elements
+        let type_ = match name {
+            "circle" | "ellipse" | "sector" | "ring" | "polygon" | "polyline" | "rect" | "line" | "arc" => name,
+            "bezierCurve" => "bezier-curve",
+            _ => return None,
+        };
+        let type_ = type_.to_string();
+        Some(Rc::new(move || Path::fromShape(shape::create(&type_).expect("a shape of ZRender"))))
+    })
+}
 
 /// 'center' or 'cover' default to be cover
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

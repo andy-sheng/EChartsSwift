@@ -8,6 +8,7 @@ use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 use jsvalue::{Object, Str, Value};
+use zrender::El;
 
 use super::mixin::{DataParamsOpt, PaletteScope};
 use super::{GlobalModel, Model, SeriesProps, SeriesState};
@@ -84,6 +85,9 @@ pub trait ComponentHooks {
     fn getDataParams(&self, this: &ComponentModel, dataIndex: usize, dataType: Option<&str>) -> Object {
         this.baseDataParams(dataIndex, dataType)
     }
+
+    /// upstream: the parameter `el` of `getDataParams`, which only the custom series uses
+    fn addDataParamsOfElement(&self, params: &mut Object, el: &El) {}
 
     fn getFormattedLabel(&self, this: &ComponentModel, dataIndex: usize, status: &str, opt: DataParamsOpt) -> Value {
         this.baseFormattedLabel(dataIndex, status, opt)

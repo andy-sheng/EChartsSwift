@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
-use jsvalue::{obj, Str, Value};
+use jsvalue::{obj, Object, Str, Value};
 use zrender::core::matrix::MatrixArray;
 use zrender::core::BoundingRect;
 
@@ -140,8 +140,6 @@ pub trait CoordinateSystemMaster: Any {
 
 /// For example: cartesian is CoordinateSystem.
 /// series.coordinateSystem is CoordinateSystem.
-///
-/// TODO: `prepareCustoms`
 #[allow(unused_variables)]
 pub trait CoordinateSystem: Any {
     fn type_(&self) -> &'static str;
@@ -154,6 +152,12 @@ pub trait CoordinateSystem: Any {
 
     // Should be the same as its coordinateSystemCreator.
     fn dimensions(&self) -> Vec<Str>;
+
+    /// `coordSys` and `api` for the callback of a custom series, of a coordinate system outside of this crate.
+    /// (`CustomView` has the functions of the others.)
+    fn prepareCustoms(self: Rc<Self>) -> Option<(Object, Object)> {
+        None
+    }
 
     fn model(&self) -> Option<Rc<ComponentModel>> {
         None

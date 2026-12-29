@@ -762,6 +762,7 @@ impl Element {
             "cursor" => self.cursor.borrow().clone().into(),
             "style" => self.style.borrow().clone().into(),
             "textConfig" => self.textConfig.borrow().clone().into(),
+            "extra" if self.hasExtra() => self.extra.borrow().clone().into(),
             _ => self.extra.borrow().at(key).clone(),
         }
     }
@@ -792,8 +793,14 @@ impl Element {
             "name" => *self.name.borrow_mut() = string(value),
             "cursor" => *self.cursor.borrow_mut() = string(value),
             "textConfig" => *self.textConfig.borrow_mut() = value.as_object().cloned(),
+            "extra" => self.extra.borrow_mut().extend(value.as_object().unwrap_or(&Object::new())),
             _ => self.extra.borrow_mut().set(Str::new(key), value),
         }
+    }
+
+    /// Whether `el.extra` exists
+    pub fn hasExtra(&self) -> bool {
+        !self.extra.borrow().is_empty()
     }
 
     pub fn attrKV(&self, key: &str, value: Value) {
@@ -801,7 +808,6 @@ impl Element {
             ("textConfig", Value::Object(cfg)) => self.setTextConfig(&cfg),
             ("style", Value::Object(style)) => self.setStyle(&style),
             ("shape", Value::Object(shape)) => self.setShape(&shape),
-            ("extra", Value::Object(extra)) => self.extra.borrow_mut().extend(&extra),
             // They need an element. Use their own methods.
             ("textContent" | "clipPath", _) => {}
             (key, value) => self.setProp(key, value),
@@ -848,7 +854,7 @@ impl Element {
                 continue;
             }
 
-            let targetName = animator.targetName.borrow();
+            let targetName = animator.targetName.borrow().clone().unwrap_or_default();
             // Respecting the order of animation if multiple animator is
             // animating on the same property(If additive animation is used)
             let target = if targetName.is_empty() {
@@ -1254,7 +1260,7 @@ impl Element {
                 let animators = self.animators.borrow().clone();
                 for animator in animators.iter().filter(|a| !a.getLoop()) {
                     // Ignore loop animation
-                    let targetName = animator.targetName.borrow().clone();
+                    let targetName = animator.targetName.borrow().clone().unwrap_or_default();
                     let values = state.unwrap_or(normalState);
                     let values = if targetName.is_empty() { Some(values) } else { values.at(&targetName).as_object() };
                     if let Some(values) = values {
@@ -1504,7 +1510,7 @@ impl Element {
     pub fn animate(&self, key: &'static str, loop_: bool, allowDiscreteAnimation: bool) -> Rc<Animator> {
         let target = ElementTarget::new(self, key.into());
         let animator = Animator::new(target, loop_, allowDiscreteAnimation, None);
-        *animator.targetName.borrow_mut() = key.into();
+        *animator.targetName.borrow_mut() = Some(key.into()).filter(|_| !key.is_empty());
         self.addAnimator(&animator, key.into());
         animator
     }
@@ -1651,6 +1657,7 @@ impl Element {
             ("", _) => self.getProp(key),
             ("style", _) => self.styleValue(key),
             ("shape", Kind::Path(path)) => path.shape.borrow().get(key).unwrap_or_default(),
+            ("extra", _) => self.extra.borrow().at(key).clone(),
             _ => Value::Undefined,
         }
     }
@@ -1662,6 +1669,7 @@ impl Element {
             ("shape", Kind::Path(path)) => {
                 path.shape.borrow_mut().set(key, &value);
             }
+            ("extra", _) => self.extra.borrow_mut().set(key.clone(), value),
             _ => {}
         }
     }
@@ -1678,8 +1686,9 @@ impl Element {
         for (innerKey, targetVal) in target.iter() {
             // An object with members to animate, but not a gradient
             let nested = targetVal.as_object().filter(|v| !v.at("colorStops").truthy());
-            // These two exist in all elements that can have them.
-            let isObjectOfElement = topKey.is_empty() && matches!(&**innerKey, "style" | "shape");
+            // The first two exist in all elements that can have them.
+            let isObjectOfElement = topKey.is_empty()
+                && (matches!(&**innerKey, "style" | "shape") || &**innerKey == "extra" && self.hasExtra());
             let exists = || isObjectOfElement || !self.getMember(&topKey, innerKey).is_nullish();
             let animates = || {
                 isObjectOfElement || animationProps.is_none_or(|animationProps| animationProps(&topKey, innerKey))
@@ -1718,7 +1727,7 @@ impl Element {
             loop {
                 // Find last animator animating same prop.
                 let Some(animator) = self.animators.borrow().get(i).cloned() else { break };
-                if *animator.targetName.borrow() == topKey && animator.stopTracks(&animationKeys, false) {
+                if animator.targetName.borrow().as_ref() == Some(&topKey) && animator.stopTracks(&animationKeys, false) {
                     // This animator can't be used.
                     self.animators.borrow_mut().retain(|a| !Rc::ptr_eq(a, &animator));
                 }
@@ -1775,11 +1784,11 @@ impl Element {
         let animatorTarget = ElementTarget::new(self, topKey.clone());
         let additiveTo = additive.then(|| {
             // Use key string instead object reference because ref may be changed.
-            self.animators.borrow().iter().filter(|a| *a.targetName.borrow() == topKey).cloned().collect()
+            self.animators.borrow().iter().filter(|a| a.targetName.borrow().as_ref() == Some(&topKey)).cloned().collect()
         });
         let animator = Animator::new(animatorTarget, false, false, additiveTo);
 
-        *animator.targetName.borrow_mut() = topKey.clone();
+        *animator.targetName.borrow_mut() = Some(topKey.clone());
         *animator.scope.borrow_mut() = cfg.scope.clone();
 
         if let Some(source) = &sourceClone {

@@ -5,8 +5,10 @@
 mod common;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use echarts::chart::custom::registerCustomSeries;
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
 use echarts::util::innerStore::getECData;
 use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
@@ -139,6 +141,7 @@ const ARGUMENT_KEYS: [&str; 28] = [
 /// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`
 fn eventKeys(event: &str) -> &'static [&'static str] {
     match event {
+        "click" => &["info"],
         "datazoom" => &["start", "end", "startValue", "endValue", "dataZoomId", "batch"],
         "globalcursortaken" => &["key", "brushOption", "dataZoomSelectActive"],
         "magictypechanged" => &["currentType", "newTitle", "featureName"],
@@ -165,12 +168,86 @@ fn argument(value: &Value, depth: usize) -> Value {
     }
 }
 
-type Log = Rc<RefCell<Vec<String>>>;
+/// The functions of the options of a case
+#[derive(Default)]
+struct Callbacks {
+    /// `calls` of the fixture
+    calls: Value,
+    /// Those that are a `SESSION` in `dump-charts.js`, and how often they have been called
+    sessions: RefCell<HashMap<usize, (Value, Rc<Cell<usize>>)>>,
+    errors: RefCell<Vec<String>>,
+}
+
+impl Callbacks {
+    fn error(&self, error: String) {
+        self.errors.borrow_mut().push(error);
+    }
+
+    /// The function gets an object with methods. It calls the same ones as in upstream, compares what they return, and
+    /// returns the same value.
+    fn session(self: &Rc<Self>, id: usize) -> Value {
+        if let Some((func, _)) = self.sessions.borrow().get(&id) {
+            return func.clone();
+        }
+        let list = self.calls.at(id).get("session").clone();
+        let count = Rc::new(Cell::new(0));
+        let (this, counter) = (Rc::downgrade(self), count.clone());
+        let func = Value::func(move |args| {
+            let Some(this) = this.upgrade() else { return Value::Undefined };
+            let index = counter.replace(counter.get() + 1);
+            let call = list.at(index);
+            let Some((api, params)) = args.split_last().filter(|_| !call.is_nullish()) else {
+                this.error(format!("function {id} called {} times, but upstream {index}", index + 1));
+                return Value::Undefined;
+            };
+            let check = |what: &str, actual: &Value, expected: &Value| {
+                let actual = plain(actual);
+                if !same(&actual, expected) {
+                    let (actual, expected) = (actual.to_json(), expected.to_json());
+                    this.error(format!("function {id}, call {index}: {what} {actual}\n    instead of {expected}"));
+                }
+            };
+            check("parameters", &params.to_vec().into(), call.at(0));
+            for method in call.at(1).as_array().unwrap() {
+                let name = method.at(0).as_str().unwrap();
+                let given = option(method.at(1), &this);
+                match api.get(name).as_func() {
+                    Some(func) => check(name, &(func.0)(given.as_array().unwrap()), method.at(2)),
+                    None => this.error(format!("function {id}, call {index}: no method {name}")),
+                }
+            }
+            option(call.at(2), &this)
+        });
+        self.sessions.borrow_mut().insert(id, (func.clone(), count));
+        func
+    }
+
+    /// Whether the functions have been called as often as in upstream
+    fn finish(&self) -> Result<(), String> {
+        for (id, (_, count)) in self.sessions.borrow().iter() {
+            let expected = self.calls.at(*id).get("session").as_array().map_or(0, <[Value]>::len);
+            if count.get() != expected {
+                return Err(format!("function {id} called {} times instead of {expected}", count.get()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the fixture has of a parameter or a result of a function: no functions and no native objects
+fn plain(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => items.iter().map(plain).collect::<Vec<_>>().into(),
+        Value::Object(object) => Value::from(Object::from_iter(object.iter().map(|(k, v)| (k.clone(), plain(v))))),
+        Value::Func(_) | Value::Native(_) => Value::Null,
+        value => value.clone(),
+    }
+}
 
 /// The option of the fixture, with callbacks that return what they returned there
-fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
+fn option(value: &Value, callbacks: &Rc<Callbacks>) -> Value {
     match value {
-        Value::Array(items) => items.iter().map(|item| option(item, calls, errors)).collect::<Vec<_>>().into(),
+        Value::Array(items) => items.iter().map(|item| option(item, callbacks)).collect::<Vec<_>>().into(),
         Value::Object(object) => {
             let number = |value: &Value| value.as_f64().unwrap_or_else(|| value.as_str().unwrap().parse().unwrap());
             if let Some(date) = object.get("$date") {
@@ -187,8 +264,12 @@ fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
                 return Value::Native(Rc::new(values));
             }
             if let Some(id) = object.get("$callback") {
-                let table = calls.at(id.as_f64().unwrap() as usize).clone();
-                let (calls, errors) = (calls.clone(), errors.clone());
+                let id = id.as_f64().unwrap() as usize;
+                let table = callbacks.calls.at(id).clone();
+                if table.is_object() {
+                    return callbacks.session(id);
+                }
+                let callbacks = callbacks.clone();
                 return Value::func(move |args| {
                     let trimmed = |args: &[Value]| -> Vec<Value> {
                         let end = args.iter().rposition(|arg| !arg.is_nullish()).map_or(0, |last| last + 1);
@@ -200,17 +281,17 @@ fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
                         same(&args.clone().into(), &trimmed(call.at(0).as_array().unwrap_or(&[])).into())
                     });
                     match known {
-                        Some(call) => option(call.at(1), &calls, &errors),
+                        Some(call) => option(call.at(1), &callbacks),
                         None => {
                             let first = table.first().map_or("".into(), |call| call.at(0).to_json());
                             let args = Value::from(args).to_json();
-                            errors.borrow_mut().push(format!("callback called with {args}, but upstream e.g. {first}"));
+                            callbacks.error(format!("callback called with {args}, but upstream e.g. {first}"));
                             Value::Undefined
                         }
                     }
                 });
             }
-            Value::from(Object::from_iter(object.iter().map(|(k, v)| (k.clone(), option(v, calls, errors)))))
+            Value::from(Object::from_iter(object.iter().map(|(k, v)| (k.clone(), option(v, callbacks)))))
         }
         value => value.clone(),
     }
@@ -355,7 +436,7 @@ fn run(case: &Value) -> Result<(), String> {
 
     let events: Rc<RefCell<Vec<Value>>> = Rc::default();
     let dataView = installToolboxHost(&events);
-    let errors = Log::default();
+    let callbacks = Rc::new(Callbacks { calls: case.get("calls").clone(), ..Default::default() });
     for event in [
         "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
         "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
@@ -381,6 +462,18 @@ fn run(case: &Value) -> Result<(), String> {
         });
     }
 
+    for query in case.get("queries").as_array().unwrap_or_default() {
+        let events = events.clone();
+        let about = query.clone();
+        chart.on(query.at(0).as_str().unwrap(), query.at(1).clone(), move |params| {
+            let event = vec![about.at(0).clone(), about.at(1).clone(), params.get("dataIndex").clone()];
+            events.borrow_mut().push(event.into());
+        });
+    }
+    for (name, renderItem) in case.get("customSeries").as_object().into_iter().flat_map(Object::iter) {
+        registerCustomSeries(name, option(renderItem, &callbacks));
+    }
+
     let mut frames = case.get("frames").as_array().unwrap().iter();
     for (index, step) in case.get("steps").as_array().unwrap().iter().enumerate() {
         match step.at(0).as_str().unwrap() {
@@ -395,7 +488,7 @@ fn run(case: &Value) -> Result<(), String> {
                     replaceMerge,
                     transition: opts.get("transition").clone(),
                 };
-                chart.setOption(option(step.at(1), case.get("calls"), &errors), opts);
+                chart.setOption(option(step.at(1), &callbacks), opts);
             }
             "resize" => {
                 let (width, height) = (step.at(1).to_number(), step.at(2).to_number());
@@ -462,7 +555,7 @@ fn run(case: &Value) -> Result<(), String> {
 
                 let expected = frames.next().unwrap();
                 let context = |error: String| format!("after step {index} {}: {error}", step.at(0).to_js_string());
-                if let Some(error) = errors.borrow().first() {
+                if let Some(error) = callbacks.errors.borrow().first() {
                     return Err(context(error.clone()));
                 }
                 let background = painted.background.borrow().clone();
@@ -498,7 +591,7 @@ fn run(case: &Value) -> Result<(), String> {
         }
     }
     chart.dispose();
-    Ok(())
+    callbacks.finish()
 }
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
