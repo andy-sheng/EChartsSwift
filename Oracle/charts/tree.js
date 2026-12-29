@@ -192,5 +192,24 @@ module.exports = {
             ['setOption', {tooltip: {formatter: p => p.treeAncestors.map(i => i.name + i.dataIndex).join('/') + ' ' + p.collapsed}}],
             ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 3}], ['frame', 16], ['frame', 300]
         ]
+    },
+    /** Laid out in a cell of a matrix, and in one of a calendar */
+    treeOnMatrix: {
+        steps: [
+            ['setOption', {
+                animation: false, matrix: {x: {data: ['A', 'B']}, y: {data: ['u', 'v']}},
+                series: [{...{type: 'tree', data: [{name: 'a', children: [{name: 'b'}, {name: 'c', children: [{name: 'd'}]}]}]}, coordinateSystem: 'matrix', coordinateSystemUsage: 'box', coord: ['B', 'u']}]
+            }],
+            ['frame', 16], ['setOption', {series: [{coord: [['A', 'B'], 'v']}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    treeOnCalendar: {
+        steps: [
+            ['setOption', {
+                animation: false, calendar: {range: '2017-02', cellSize: 50, orient: 'vertical', left: 100, top: 60},
+                series: [{...{type: 'tree', data: [{name: 'a', children: [{name: 'b'}, {name: 'c', children: [{name: 'd'}]}]}]}, coordinateSystem: 'calendar', coordinateSystemUsage: 'box', coord: '2017-02-15'}]
+            }],
+            ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
     }
 };

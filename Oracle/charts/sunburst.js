@@ -124,5 +124,24 @@ module.exports = {
             ['setOption', {tooltip: {formatter: p => p.treePathInfo.map(i => i.name + i.dataIndex + ':' + i.value).join('/')}}], ['frame', 16],
             ['dispatchAction', {type: 'showTip', seriesIndex: 0, name: 'Me'}], ['frame', 16], ['frame', 300]
         ]
+    },
+    /** Laid out in a cell of a matrix, and in one of a calendar */
+    sunburstOnMatrix: {
+        steps: [
+            ['setOption', {
+                animation: false, matrix: {x: {data: ['A', 'B']}, y: {data: ['u', 'v']}},
+                series: [{...{type: 'sunburst', data: [{name: 'a', value: 5}, {name: 'b', value: 9, children: [{name: 'c', value: 4}, {name: 'd', value: 5}]}]}, coordinateSystem: 'matrix', coordinateSystemUsage: 'box', coord: ['B', 'u']}]
+            }],
+            ['frame', 16], ['setOption', {series: [{coord: [['A', 'B'], 'v']}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    sunburstOnCalendar: {
+        steps: [
+            ['setOption', {
+                animation: false, calendar: {range: '2017-02', cellSize: 50, orient: 'vertical', left: 100, top: 60},
+                series: [{...{type: 'sunburst', data: [{name: 'a', value: 5}, {name: 'b', value: 9, children: [{name: 'c', value: 4}, {name: 'd', value: 5}]}]}, coordinateSystem: 'calendar', coordinateSystemUsage: 'box', coord: '2017-02-15'}]
+            }],
+            ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
     }
 };

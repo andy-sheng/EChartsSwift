@@ -101,5 +101,24 @@ module.exports = {
             ['setOption', {tooltip: {formatter: p => p.dataType + ' ' + p.name + ' ' + p.value}}], ['frame', 16],
             ['mouse', 'mousemove', 38, 80], ['frame', 16], ['frame', 300], ['mouse', 'mousemove', 150, 80], ['frame', 16], ['frame', 300]
         ]
+    },
+    /** Laid out in a cell of a matrix, and in one of a calendar */
+    sankeyOnMatrix: {
+        steps: [
+            ['setOption', {
+                animation: false, matrix: {x: {data: ['A', 'B']}, y: {data: ['u', 'v']}},
+                series: [{...{type: 'sankey', data: [{name: 'a'}, {name: 'b'}, {name: 'c'}], links: [{source: 'a', target: 'b', value: 5}, {source: 'a', target: 'c', value: 3}]}, coordinateSystem: 'matrix', coordinateSystemUsage: 'box', coord: ['B', 'u']}]
+            }],
+            ['frame', 16], ['setOption', {series: [{coord: [['A', 'B'], 'v']}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    sankeyOnCalendar: {
+        steps: [
+            ['setOption', {
+                animation: false, calendar: {range: '2017-02', cellSize: 50, orient: 'vertical', left: 100, top: 60},
+                series: [{...{type: 'sankey', data: [{name: 'a'}, {name: 'b'}, {name: 'c'}], links: [{source: 'a', target: 'b', value: 5}, {source: 'a', target: 'c', value: 3}]}, coordinateSystem: 'calendar', coordinateSystemUsage: 'box', coord: '2017-02-15'}]
+            }],
+            ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
     }
 };

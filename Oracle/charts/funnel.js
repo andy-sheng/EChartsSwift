@@ -86,5 +86,24 @@ module.exports = {
             ['setOption', {tooltip: {formatter: '{a} <br/>{b} : {c}% {d}%'}}], ['frame', 16],
             ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 1}], ['frame', 16], ['frame', 300]
         ]
+    },
+    /** Laid out in a cell of a matrix, and in one of a calendar */
+    funnelOnMatrix: {
+        steps: [
+            ['setOption', {
+                animation: false, matrix: {x: {data: ['A', 'B']}, y: {data: ['u', 'v']}},
+                series: [{...{type: 'funnel', data: [{name: 'a', value: 20}, {name: 'b', value: 60}, {name: 'c', value: 100}]}, coordinateSystem: 'matrix', coordinateSystemUsage: 'box', coord: ['B', 'u']}]
+            }],
+            ['frame', 16], ['setOption', {series: [{coord: [['A', 'B'], 'v']}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    funnelOnCalendar: {
+        steps: [
+            ['setOption', {
+                animation: false, calendar: {range: '2017-02', cellSize: 50, orient: 'vertical', left: 100, top: 60},
+                series: [{...{type: 'funnel', data: [{name: 'a', value: 20}, {name: 'b', value: 60}, {name: 'c', value: 100}]}, coordinateSystem: 'calendar', coordinateSystemUsage: 'box', coord: '2017-02-15'}]
+            }],
+            ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
     }
 };

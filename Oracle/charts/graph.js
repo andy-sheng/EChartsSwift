@@ -194,5 +194,33 @@ module.exports = {
         ]
     },
     graphRemove: animated({legend: {}, series: [graph({name: 'one', roam: true}), {type: 'line', name: 'two', data: [1]}], xAxis: {}, yAxis: {}},
-        {legend: {selected: {one: false}}}, {legend: {selected: {one: true}}}, {series: [{type: 'graph', name: 'one', layout: 'circular'}]})
+        {legend: {selected: {one: false}}}, {legend: {selected: {one: true}}}, {series: [{type: 'graph', name: 'one', layout: 'circular'}]}),
+    /** Laid out in a cell of a matrix, and in one of a calendar */
+    graphInMatrix: {
+        steps: [
+            ['setOption', {
+                animation: false, matrix: {x: {data: ['A', 'B']}, y: {data: ['u', 'v']}},
+                series: [{...{type: 'graph', data: [{name: 'a', x: 0, y: 0}, {name: 'b', x: 30, y: 40}], links: [{source: 'a', target: 'b'}]}, coordinateSystem: 'matrix', coordinateSystemUsage: 'box', coord: ['B', 'u']}]
+            }],
+            ['frame', 16], ['setOption', {series: [{coord: [['A', 'B'], 'v']}]}], ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    graphInCalendar: {
+        steps: [
+            ['setOption', {
+                animation: false, calendar: {range: '2017-02', cellSize: 50, orient: 'vertical', left: 100, top: 60},
+                series: [{...{type: 'graph', data: [{name: 'a', x: 0, y: 0}, {name: 'b', x: 30, y: 40}], links: [{source: 'a', target: 'b'}]}, coordinateSystem: 'calendar', coordinateSystemUsage: 'box', coord: '2017-02-15'}]
+            }],
+            ['frame', 16], ['resize', 500, 300], ['frame', 16]
+        ]
+    },
+    graphOnPolar: {
+        steps: [
+            ['setOption', {
+                animation: false, polar: {}, angleAxis: {max: 10}, radiusAxis: {max: 10},
+                series: [{type: 'graph', coordinateSystem: 'polar', data: [[2, 3], [5, 6], {name: 'c', value: [8, 1]}], links: [{source: 0, target: 1}, {source: 1, target: 'c'}]}]
+            }],
+            ['frame', 16], ['setOption', {angleAxis: {startAngle: 0}}], ['frame', 16]
+        ]
+    }
 };

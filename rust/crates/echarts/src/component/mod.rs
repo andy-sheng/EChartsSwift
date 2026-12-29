@@ -13,6 +13,7 @@ pub mod parallel;
 pub mod polar;
 pub mod radar;
 pub mod singleAxis;
+pub mod thumbnail;
 pub mod timeline;
 pub mod title;
 pub mod toolbox;
