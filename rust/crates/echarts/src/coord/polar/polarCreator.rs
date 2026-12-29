@@ -83,7 +83,8 @@ fn createAxis(dim: &'static str, axisModel: &Rc<ComponentModel>) -> Rc<Axis> {
     axis.inverse.set(axisModel.get("inverse").truthy());
 
     if dim == "angle" {
-        axis.inverse.set(axis.inverse.get() != axisModel.get("clockwise").truthy());
+        // (The values themselves, so `clockwise: 0` is not the same as `inverse: false`.)
+        axis.inverse.set(axisModel.get("inverse") != axisModel.get("clockwise"));
         let startAngle = axisModel.get("startAngle").to_number();
         let endAngle =
             axisModel.get("endAngle").or(startAngle + if axis.inverse.get() { -360.0 } else { 360.0 }).to_number();
