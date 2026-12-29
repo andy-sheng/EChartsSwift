@@ -300,9 +300,10 @@ impl Recorder {
             style.el.withPath(|_| {});
             return;
         }
-        // The symbols of a large series are rects in bulk, not a path. The boost issues no stroke.
-        if let Some(hooks) = style.el.hooks() {
-            let el = style.el.el();
+        // The symbols of a large series are rects in bulk, not a path. The boost issues no stroke. A decal is a pattern on
+        // the same rects.
+        let el = style.el.decalHost().unwrap_or_else(|| style.el.el());
+        if let Some(hooks) = el.hooks() {
             let sent = if el.shapeChanged() { None } else { self.resources.borrow_mut().element_rects(el.id) };
             let rects = sent.or_else(|| {
                 let rects = hooks.largeSymbolBoostRects(&el)?;

@@ -186,6 +186,11 @@ impl Element {
         self.asPath().and_then(|path| path._decalEl.borrow().clone())
     }
 
+    /// The element whose shape a decal has
+    pub fn decalHost(&self) -> Option<El> {
+        self.asPath().and_then(|path| path._decalHost.borrow().upgrade())
+    }
+
     pub(crate) fn _pathInsideTextFill(&self) -> &'static str {
         let pathFill = self.styleValue("fill");
         if let Some(pathFill) = pathFill.as_str() {

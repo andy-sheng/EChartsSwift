@@ -477,6 +477,14 @@ fn the_symbols_of_a_large_series_are_rects_in_bulk() {
     el.dirty();
     chart.frame();
     assert_eq!(chart.host.rects.len(), 1);
+
+    // A decal fills the same rects with its pattern.
+    hostWithImages().set(true);
+    el.setStyle(&obj! { decal: Value::from(obj! { image: "dots.png", repeat: "repeat" }) });
+    let log = chart.frame();
+    let pattern = log.iter().position(|line| line.starts_with("pattern dots.png")).expect("a decal");
+    assert_eq!(log[pattern + 1], "rects size 2 at 1 1 6 6");
+    assert_eq!(chart.host.rects.len(), 1);
 }
 
 #[test]
