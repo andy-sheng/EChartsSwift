@@ -42,7 +42,7 @@ pub fn installAll() {
         // TODO: calendar
         // TODO: matrix
         // TODO: graphic
-        // TODO: toolbox
+        component::toolbox::install,
         component::tooltip::install,
         component::axisPointer::install,
         // TODO: brush

@@ -651,6 +651,34 @@ impl ECharts {
         self.trigger(eveName, packedEvent);
     }
 
+    /// Calls back while the views of the components of these main types are hidden.
+    ///
+    /// upstream: `getDataURL`, which renders the image itself
+    pub fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>)) {
+        if self._warnDisposed() {
+            return;
+        }
+
+        let ecModel = self._getModel();
+        let mut excludesComponentViews: Vec<Rc<View>> = Vec::new();
+
+        for componentType in excludeComponents {
+            ecModel.eachComponent(componentType, |component, _| {
+                let Some(view) = self._viewOfModel(component) else { return };
+                if !view.group.ignore.get() {
+                    view.group.ignore.set(true);
+                    excludesComponentViews.push(view);
+                }
+            });
+        }
+
+        render(&self._zr);
+
+        for view in excludesComponentViews {
+            view.group.ignore.set(false);
+        }
+    }
+
     pub fn isDisposed(&self) -> bool {
         self._disposed.get()
     }
@@ -1757,6 +1785,9 @@ impl ExtensionAPI for EChartsAPI {
         if let Some(ecIns) = self.ecIns.upgrade() {
             ecIns.dispatchAction(payload, DispatchActionOpt::default());
         }
+    }
+    fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>)) {
+        self.ecIns().withoutComponents(excludeComponents, render);
     }
     fn isSSR(&self) -> bool {
         self.ecIns().isSSR()

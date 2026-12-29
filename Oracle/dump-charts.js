@@ -11,8 +11,10 @@
  *
  * A line of the output is one case: {name, width, height, steps, frames}. A step is one of
  *     ['setOption', option, opts], ['resize', width, height], ['dispatchAction', payload], ['setTheme', theme],
- *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds]
- * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true},
+ *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
+ *     ['dataView', 'refresh', content], ['dataView', 'close']
+ * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `dataView` presses a button of
+ * the data view of the toolbox after its content has been changed,
  * and every `frame` has a record of what is painted and of the events of the chart.
  */
 
@@ -39,13 +41,91 @@ const STYLE_KEYS = [
 
 const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
-    'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished'
+    'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished',
+    'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged'
 ];
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
 const EVENT_KEYS = {
-    datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch']
+    datazoom: ['start', 'end', 'startValue', 'endValue', 'dataZoomId', 'batch'],
+    globalcursortaken: ['key', 'brushOption', 'dataZoomSelectActive'],
+    // (Not `newOption`, into which upstream writes while it is merged)
+    magictypechanged: ['currentType', 'newTitle', 'featureName']
 };
+
+/** As much of an element of a page as the toolbox needs */
+class PageElement {
+    constructor(name) {
+        this.name = name;
+        this.style = {};
+        this.children = [];
+        this.listeners = {};
+    }
+    appendChild(child) {
+        this.children.push(child);
+    }
+    addEventListener(name, listener) {
+        this.listeners[name] = listener;
+    }
+}
+
+/** The element of the chart in a page. It reports what the toolbox does with the page, and presses its buttons. */
+class Page extends PageElement {
+    constructor(height, report) {
+        super('div');
+        this.clientHeight = height;
+        this.report = report;
+    }
+    appendChild(root) {
+        const [header, main, buttons] = root.children;
+        const [close, refresh] = buttons.children.slice().reverse();
+        const [textarea] = main.children;
+        this.view = {main, textarea, close, refresh};
+        this.report('showDataView', {
+            title: header.innerHTML,
+            text: textarea && textarea.value,
+            html: main.innerHTML,
+            closeText: close.innerHTML,
+            refreshText: refresh && refresh.innerHTML,
+            colors: [
+                root.style.backgroundColor, header.style.color,
+                ...(textarea ? [textarea.style.backgroundColor, textarea.style.borderColor] : []),
+                .../background-color:(.*);color:(.*)$/.exec(close.style.cssText).slice(1)
+            ]
+        });
+    }
+    removeChild() {
+        this.view = null;
+        this.report('hideDataView', {});
+    }
+    press(button, content) {
+        const {main, textarea} = this.view;
+        if (content != null) {
+            Object.assign(textarea || main, {[textarea ? 'value' : 'innerHTML']: content});
+        }
+        this.view[button].listeners.click();
+    }
+    install() {
+        const {report} = this;
+        global.MouseEvent = class {};
+        global.document = {
+            createElement(name) {
+                if (name === 'canvas') {
+                    // Texts are measured with the table of ZRender.
+                    return null;
+                }
+                const element = new PageElement(name);
+                // The link to the image of `saveAsImage`
+                element.dispatchEvent = () => report('saveAsImage', {name: element.download, ...JSON.parse(element.href)});
+                return element;
+            }
+        };
+    }
+    uninstall() {
+        delete global.MouseEvent;
+        delete global.document;
+    }
+}
 
 class RecordingPainter {
     constructor(root, storage, opts) {
@@ -94,6 +174,10 @@ class RecordingPainter {
         });
     }
     refreshHover() {}
+    getRenderedCanvas({backgroundColor, pixelRatio}) {
+        const elements = this.storage.getDisplayList(true).length;
+        return {toDataURL: type => JSON.stringify({type, backgroundColor, pixelRatio, elements})};
+    }
 }
 
 /** Short, and without what JSON does not have */
@@ -114,8 +198,13 @@ function argument(value, depth = 0) {
     if (Array.isArray(value)) {
         return depth > 3 ? null : value.map(v => argument(v, depth + 1));
     }
+    if (value instanceof PageElement) {
+        // The host has only the content.
+        return value.innerHTML;
+    }
     if (value && typeof value === 'object') {
-        if (depth > 3) {
+        // The core does not pass its objects and its events to a function of the option.
+        if (depth > 3 || value instanceof inside('GlobalModel') || value instanceof inside('ExtensionAPI') || value.topTarget) {
             return null;
         }
         const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
@@ -242,10 +331,12 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
     calls = [];
     // There is no DOM for the handler of its events. Without `node`, series are animated.
     env.node = true;
-    const chart = inside('init$1')({}, theme, {renderer: 'canvas', width, height});
+    let log = [];
+    const page = new Page(height, (what, about) => log.push([what, plain(about)]));
+    page.install();
+    const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height});
     env.node = false;
     const zr = chart.getZr();
-    let log = [];
     for (const event of EVENTS) {
         chart.on(event, params => {
             const about = argument(params || {});
@@ -253,6 +344,10 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
             for (const key of EVENT_KEYS[event] || []) {
                 if (params[key] != null) {
                     about[key] = plain(params[key]);
+                    if (key === 'batch') {
+                        // The number in the id of a sender counts the objects that have been created.
+                        about[key].forEach(item => item.from && (item.from = item.from.replace(/\d+$/, '')));
+                    }
                 }
             }
             log.push([event, about]);
@@ -288,6 +383,10 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
                 zrX: x, zrY: y, gestureEvent: 'pinch', pinchX: x, pinchY: y, pinchScale: scale, preventDefault() {}, stopPropagation() {}
             });
         },
+        dataView(button, content) {
+            recorded.push(['dataView', button, content == null ? null : content]);
+            page.press(button, content);
+        },
         frame(ms) {
             recorded.push(['frame', ms]);
             clock.now += ms;
@@ -309,6 +408,7 @@ function runCase({name, width = 600, height = 400, theme, steps, script}) {
         run[step](...args);
     }
     chart.dispose();
+    page.uninstall();
     return {name, width, height, theme: theme || null, steps: recorded, calls, frames};
 }
 

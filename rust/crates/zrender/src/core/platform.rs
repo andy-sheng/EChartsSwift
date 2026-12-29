@@ -6,9 +6,72 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use jsvalue::Value;
+
+use crate::ZRender;
+
 pub const DEFAULT_FONT_SIZE: f64 = 12.0;
 pub const DEFAULT_FONT_FAMILY: &str = "sans-serif";
 pub const DEFAULT_FONT: &str = "12px sans-serif";
+
+/// The user wants a chart as an image file.
+///
+/// upstream: `getConnectedDataURL` of `core/echarts.ts` and the link with the attribute `download` of
+/// `component/toolbox/feature/SaveAsImage.ts` of ECharts
+pub struct SaveAsImage {
+    /// The chart. Its elements are those of the image only until the function returns.
+    pub zr: Rc<ZRender>,
+    /// The name of the file, like `echarts.png`
+    pub name: String,
+    /// `png` or `jpeg`
+    pub type_: String,
+    /// Is painted below the elements. A color or a gradient.
+    pub backgroundColor: Value,
+    /// How many pixels of the image a unit of the chart has
+    pub pixelRatio: f64,
+}
+
+pub enum DataViewContent {
+    /// A plain text, which the user can edit if the view is not read-only
+    Text(String),
+    /// What the function `optionToContent` of the option has returned
+    Html(String),
+}
+
+/// The view over a chart that shows its data as a text.
+///
+/// upstream: the elements that `component/toolbox/feature/DataView.ts` of ECharts creates
+pub struct DataView {
+    /// The chart, which the view covers
+    pub zr: Rc<ZRender>,
+    pub title: String,
+    pub content: DataViewContent,
+    /// Without the refresh button if it is true
+    pub readOnly: bool,
+    pub closeText: String,
+    pub refreshText: String,
+    pub backgroundColor: Value,
+    pub textColor: Value,
+    pub textareaColor: Value,
+    pub textareaBorderColor: Value,
+    pub buttonColor: Value,
+    pub buttonTextColor: Value,
+    pub onRefresh: Box<dyn Fn(&str)>,
+    pub onClose: Box<dyn Fn(&DataView)>,
+}
+
+impl DataView {
+    /// The host calls this when the user has pressed the refresh button, with the text or the HTML that the view shows.
+    pub fn refresh(&self, content: &str) {
+        (self.onRefresh)(content);
+        self.close();
+    }
+
+    /// The host calls this when the user has pressed the close button. It is asked to hide the view then.
+    pub fn close(&self) {
+        (self.onClose)(self);
+    }
+}
 
 #[derive(Clone)]
 pub struct Platform {
@@ -30,6 +93,11 @@ pub struct Platform {
     ///
     /// upstream: `windowOpen` of `util/format.ts` of ECharts
     pub openLink: Rc<dyn Fn(&str, &str)>,
+    /// Renders a chart into an image file for the user. Does nothing by default.
+    pub saveAsImage: Rc<dyn Fn(&SaveAsImage)>,
+    /// Shows a data view until `hideDataView` is called with it. Does nothing by default.
+    pub showDataView: Rc<dyn Fn(&Rc<DataView>)>,
+    pub hideDataView: Rc<dyn Fn(&DataView)>,
     /// A random number in `[0, 1)`, like `Math.random` in JavaScript. The default is a Lehmer generator with a fixed
     /// seed, so a chart is the same every time it is rendered. A test can replace it.
     pub random: Rc<dyn Fn() -> f64>,
@@ -57,6 +125,9 @@ impl Default for Platform {
             imageSize: Rc::new(|_| None),
             log: Rc::new(|message| eprintln!("[ECharts] {message}")),
             openLink: Rc::new(|_, _| {}),
+            saveAsImage: Rc::new(|_| {}),
+            showDataView: Rc::new(|_| {}),
+            hideDataView: Rc::new(|_| {}),
             random: Rc::new(lehmerRandom),
             scheduleTimer: Rc::new(|_, _| {}),
             cancelTimer: Rc::new(|_| {}),
@@ -165,6 +236,21 @@ pub fn log(message: &str) {
 pub fn openLink(link: &str, target: &str) {
     let f = PLATFORM.with(|p| p.borrow().openLink.clone());
     f(link, target);
+}
+
+pub fn saveAsImage(image: &SaveAsImage) {
+    let f = PLATFORM.with(|p| p.borrow().saveAsImage.clone());
+    f(image);
+}
+
+pub fn showDataView(view: &Rc<DataView>) {
+    let f = PLATFORM.with(|p| p.borrow().showDataView.clone());
+    f(view);
+}
+
+pub fn hideDataView(view: &DataView) {
+    let f = PLATFORM.with(|p| p.borrow().hideDataView.clone());
+    f(view);
 }
 
 /// `Math.random()`

@@ -29,6 +29,8 @@ pub struct EchPlatform {
     pub log_message: Option<unsafe extern "C" fn(ctx: *mut c_void, message: *const c_char)>,
     /// Opens a link that the user has clicked, in a target like `"_blank"`.
     pub open_link: Option<unsafe extern "C" fn(ctx: *mut c_void, link: *const c_char, target: *const c_char)>,
+    // TODO: `saveAsImage`, `showDataView` and `hideDataView` of the core, for the toolbox. Without them its icons for
+    // them do nothing.
     /// Calls `ech_timer_fired(id)` once, after the delay in milliseconds, on this thread.
     pub schedule_timer: Option<unsafe extern "C" fn(ctx: *mut c_void, id: f64, delay: f64)>,
     /// Takes back a `schedule_timer` that has not fired.

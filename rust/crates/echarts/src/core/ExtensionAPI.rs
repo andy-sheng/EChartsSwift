@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use jsvalue::Value;
+use jsvalue::{Str, Value};
 use zrender::{El, ZRender};
 
 use crate::coord::CoordinateSystemMaster;
@@ -14,13 +14,17 @@ pub type Api = Rc<dyn ExtensionAPI>;
 
 /// What the components and charts see of the chart instance
 ///
-/// TODO: getDataURL, getConnectedDataURL, on, off, `updateLabelLayout`
+/// TODO: getConnectedDataURL, on, off, `updateLabelLayout`
 pub trait ExtensionAPI {
     fn getZr(&self) -> Rc<ZRender>;
     fn getWidth(&self) -> f64;
     fn getHeight(&self) -> f64;
     fn getDevicePixelRatio(&self) -> f64;
     fn dispatchAction(&self, payload: Value);
+    /// Calls back while the views of the components of these main types are hidden.
+    ///
+    /// upstream: `getDataURL`. A host renders the image, see `platform::saveAsImage`.
+    fn withoutComponents(&self, excludeComponents: &[Str], render: &dyn Fn(&Rc<ZRender>));
     fn isSSR(&self) -> bool;
     fn isDisposed(&self) -> bool;
 

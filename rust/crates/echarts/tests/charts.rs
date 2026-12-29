@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
 use echarts::util::innerStore::getECData;
-use jsvalue::{num_to_string, parse, Object, Str, Value};
-use zrender::core::platform;
+use jsvalue::{num_to_string, obj, parse, Object, Str, Value};
+use zrender::core::platform::{self, DataView, DataViewContent};
 use zrender::graphic::{Path, TSpan, ZRImage};
 use zrender::handler::ZRRawEvent;
 use zrender::storage::Storage;
@@ -138,6 +138,8 @@ const ARGUMENT_KEYS: [&str; 17] = [
 fn eventKeys(event: &str) -> &'static [&'static str] {
     match event {
         "datazoom" => &["start", "end", "startValue", "endValue", "dataZoomId", "batch"],
+        "globalcursortaken" => &["key", "brushOption", "dataZoomSelectActive"],
+        "magictypechanged" => &["currentType", "newTitle", "featureName"],
         _ => &[],
     }
 }
@@ -271,6 +273,55 @@ fn compare((el, visible): &(El, bool), expected: &Value) -> Result<(), String> {
     check("data", data.map(Value::from).into(), expected.get("data"))
 }
 
+/// Logs what the toolbox asks from the host, like `Page` in `dump-charts.js`.
+///
+/// @return The data view that is open
+fn installToolboxHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<DataView>>>> {
+    let current: Rc<RefCell<Option<Rc<DataView>>>> = Rc::default();
+    let report = |events: &Rc<RefCell<Vec<Value>>>| {
+        let events = events.clone();
+        move |what: &str, about: Object| events.borrow_mut().push(vec![Value::str(what), about.into()].into())
+    };
+    let (save, show, hide) = (report(events), report(events), report(events));
+    let (shown, hidden) = (current.clone(), current.clone());
+    platform::setPlatformAPI(|p| {
+        p.saveAsImage = Rc::new(move |image| {
+            let about = obj! {
+                name: image.name.clone(),
+                type: format!("image/{}", image.type_),
+                backgroundColor: image.backgroundColor.clone(),
+                pixelRatio: image.pixelRatio,
+                elements: image.zr.storage.getDisplayList(true, false).len()
+            };
+            save("saveAsImage", about);
+        });
+        p.showDataView = Rc::new(move |view| {
+            let (text, html) = match &view.content {
+                DataViewContent::Text(text) => (Some(text.clone()), None),
+                DataViewContent::Html(html) => (None, Some(html.clone())),
+            };
+            let textarea = [&view.textareaColor, &view.textareaBorderColor].into_iter().filter(|_| text.is_some());
+            let colors = [&view.backgroundColor, &view.textColor].into_iter().chain(textarea);
+            let colors = colors.chain([&view.buttonColor, &view.buttonTextColor]).cloned().collect::<Vec<Value>>();
+            let about = obj! {
+                title: view.title.clone(),
+                text: text,
+                html: html,
+                closeText: view.closeText.clone(),
+                refreshText: (!view.readOnly).then(|| view.refreshText.clone()),
+                colors: colors
+            };
+            show("showDataView", about);
+            shown.replace(Some(view.clone()));
+        });
+        p.hideDataView = Rc::new(move |_| {
+            hide("hideDataView", Object::new());
+            hidden.take();
+        });
+    });
+    current
+}
+
 fn run(case: &Value) -> Result<(), String> {
     let now = Rc::new(Cell::new(1_000_000.0));
     let clock = now.clone();
@@ -291,17 +342,27 @@ fn run(case: &Value) -> Result<(), String> {
     let zr = chart.getZr().clone();
 
     let events: Rc<RefCell<Vec<Value>>> = Rc::default();
+    let dataView = installToolboxHost(&events);
     let errors = Log::default();
     for event in [
         "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
         "legendunselected", "legendselectall", "legendinverseselect", "datazoom", "showtip", "hidetip", "updated", "finished",
+        "globalcursortaken", "restore", "magictypechanged", "dataviewchanged",
     ] {
         let events = events.clone();
         chart.on(event, Value::Undefined, move |params| {
             let mut about = argument(params, 1).as_object().cloned().unwrap_or_default();
             about.remove("data");
             for key in eventKeys(event) {
-                about.set(*key, params.get(key).clone());
+                let mut value = params.get(key).clone();
+                // The number in the id of a sender counts the objects that have been created.
+                for item in value.array_mut().into_iter().flatten().filter_map(Value::object_mut) {
+                    if let Some(from) = item.at("from").as_str() {
+                        let from = Value::str(from.trim_end_matches(|c: char| c.is_ascii_digit()));
+                        item.set("from", from);
+                    }
+                }
+                about.set(*key, value);
             }
             events.borrow_mut().push(vec![event.into(), Value::from(about)].into());
         });
@@ -348,6 +409,16 @@ fn run(case: &Value) -> Result<(), String> {
             "pinch" => {
                 let event = ZRRawEvent { zrX: step.at(1).to_number(), zrY: step.at(2).to_number(), ..Default::default() };
                 zr.handler.pinch(&event, step.at(3).to_number());
+            }
+            "dataView" => {
+                let view = dataView.borrow().clone().expect("a data view is open");
+                let content = match &view.content {
+                    DataViewContent::Text(content) | DataViewContent::Html(content) => content,
+                };
+                match step.at(1).as_str() {
+                    Some("refresh") => view.refresh(step.at(2).as_str().unwrap_or(content)),
+                    _ => view.close(),
+                }
             }
             "frame" => {
                 now.set(now.get() + step.at(1).to_number());
@@ -396,11 +467,10 @@ fn run(case: &Value) -> Result<(), String> {
 
 /// Cases that need something that has not been ported yet. Each of them has to differ, so that it is removed from here
 /// as soon as it does not any more.
-const PENDING: [(&str, &str); 4] = [
+const PENDING: [(&str, &str); 3] = [
     ("boxplot/boxTransform", "dataset transform"),
     ("parallel/parallelBrush", "component/helper/BrushController"),
     ("parallel/parallelSelectCovers", "component/helper/BrushController"),
-    ("dataZoom/legend", "toolbox, on which the order of the components depends"),
 ];
 
 /// The recorded cases: the files of `CASES`, or all fixtures

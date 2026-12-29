@@ -8,7 +8,7 @@ use zrender::core::{platform, BoundingRect};
 
 use super::{Cartesian2D, COORD_SYS_TYPE_CARTESIAN_2D};
 use crate::component::axis::{AxisBuilder, AxisBuilderCfg, AxisBuilderSharedContext};
-use crate::coord::{AxisPosition, CoordinateSystem};
+use crate::coord::{Axis, AxisPosition, CoordinateSystem};
 use crate::model::{ComponentModel, SeriesModel};
 use crate::scale::helper::isIntervalOrLogScale;
 use crate::util::model::SINGLE_REFERRING;
@@ -144,4 +144,8 @@ pub(super) fn updateCartesianAxisViewCommonPartBuilder(
     let newRaw = layout(gridRect, axisModel, None);
 
     axisBuilder.updateCfg(newRaw.position, newRaw.labelOffset);
+}
+
+pub fn getCartesianAxisHashKey(axis: &Axis) -> String {
+    format!("{}_{}", axis.dim, axis.index.get())
 }

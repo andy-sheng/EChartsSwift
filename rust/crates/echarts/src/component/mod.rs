@@ -8,5 +8,6 @@ pub mod legend;
 pub mod parallel;
 pub mod radar;
 pub mod title;
+pub mod toolbox;
 pub mod tooltip;
 pub mod visualMap;
