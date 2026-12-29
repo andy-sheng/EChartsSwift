@@ -136,5 +136,22 @@ module.exports = {
             ['dispatchAction', {type: 'select', seriesIndex: 0, dataIndex: 4}], ['frame', 16],
             ['dispatchAction', {type: 'unselect', seriesIndex: 0, dataIndex: 4}], ['frame', 16]
         ]
+    },
+    boxTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, ...basic, series: [
+                box(stats, {name: 'boxes'}),
+                box([...stats2.slice(0, 3), {name: 'last', value: [1, null, 3.25, '-', 5]}], {dimensions: ['group', 'least', null, 'middle']}),
+                box(stats.map((item, i) => [i, ...item]), {layout: 'horizontal', tooltip: {valueFormatter: value => '~' + value}})
+            ]}],
+            ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 4}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 1}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 3}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 2, dataIndex: 2}], ['frame', 16], ['frame', 200],
+            ['setOption', {tooltip: {trigger: 'axis'}}], ['frame', 16],
+            ['mouse', 'mousemove', 220, 200], ['frame', 16], ['frame', 200]
+        ]
     }
 };

@@ -193,5 +193,23 @@ module.exports = {
             ['dispatchAction', {type: 'select', seriesIndex: 0, dataIndex: 1}], ['frame', 16],
             ['dispatchAction', {type: 'unselect', seriesIndex: 0, dataIndex: 1}], ['frame', 16]
         ]
+    },
+    candleTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, ...basic, series: [
+                candle(week, {name: 'prices'}),
+                candle(week.map(([a, b, c, d], i) => ({name: 'n' + i, value: i === 1 ? [a, b, null, '-'] : [a / 3, b, c, d]})),
+                    {dimensions: ['date', 'begin', {name: 'finish', displayName: 'the end'}, null, 'top']}),
+                candle(week.map((item, i) => [i, ...item, i * 1000]), {encode: {x: 0, y: [1, 2, 3, 4], tooltip: [5, 2]}})
+            ]}],
+            ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 5}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 1}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 2, dataIndex: 3}], ['frame', 16], ['frame', 200],
+            ['setOption', {tooltip: {trigger: 'axis'}}], ['frame', 16],
+            ['mouse', 'mousemove', 220, 200], ['frame', 16], ['frame', 200]
+        ]
     }
 };

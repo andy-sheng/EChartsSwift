@@ -105,5 +105,34 @@ module.exports = {
         yAxis: {...category, jitter: 40, jitterOverlap: false, jitterMargin: 4}, xAxis: {},
         series: [scatter([[10, 'Mon'], [10, 'Mon'], [30, 'Tue'], [30, 'Tue'], [30.5, 'Tue']], {symbolSize: [8, 8]}),
             scatter([[10, 'Mon'], [50, 'Wed']], {symbolSize: 6})]
-    })
+    }),
+    // Without an own threshold a large series has 10000, whatever the chart has. Above it the series gets its own zlevel.
+    scatterLargeThreshold: still({
+        progressiveThreshold: 20, xAxis: {type: 'value'}, yAxis: {},
+        series: [
+            scatter(wave(40, 6), {large: true, largeThreshold: 10}),
+            scatter(wave(40, 9), {large: true, largeThreshold: 10, progressive: 0, progressiveThreshold: 30}),
+            scatter(wave(40, 12), {progressive: 0})
+        ]
+    }),
+    scatterTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, xAxis: {type: 'value', name: 'length'}, yAxis: {}, series: [
+                scatter([[1, 2.5, 30], {value: [2, 1234567, 4], name: 'named'}, [3, null, 5], {value: [4, 5, 6], itemStyle: {color: 'red'}}],
+                    {name: 'three', dimensions: ['a', {name: 'b', displayName: 'the b'}, 'c'], encode: {x: 'a', y: 'b'}}),
+                scatter([[1, 2, 'text'], [2, 3, '<b>']], {encode: {tooltip: [2, 0], itemName: 2}}),
+                scatter([[1.5, 9]], {tooltip: {valueFormatter: value => value + ' m'}})
+            ]}],
+            ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 1}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 2}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 3}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 1}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 2, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['setOption', {tooltip: {trigger: 'axis'}}], ['frame', 16],
+            ['mouse', 'mousemove', 300, 200], ['frame', 16], ['frame', 200]
+        ]
+    }
 };

@@ -21,19 +21,21 @@ impl ComponentHooks for ScatterSeriesModel {
     }
 
     fn getProgressive(&self, this: &ComponentModel) -> f64 {
-        let progressive = this.getShallow("progressive");
+        let progressive = this.getShallowIgnoreParent("progressive", true);
         if progressive.is_nullish() {
             // PENDING
-            return if this.getShallow("large").truthy() { 5e3 } else { this.get("progressive").to_number() };
+            let large = this.getShallowIgnoreParent("large", true).truthy();
+            return if large { 5e3 } else { this.get("progressive").to_number() };
         }
         progressive.to_number()
     }
 
     fn getProgressiveThreshold(&self, this: &ComponentModel) -> f64 {
-        let progressiveThreshold = this.getShallow("progressiveThreshold");
+        let progressiveThreshold = this.getShallowIgnoreParent("progressiveThreshold", true);
         if progressiveThreshold.is_nullish() {
             // PENDING
-            return if this.getShallow("large").truthy() { 1e4 } else { this.get("progressiveThreshold").to_number() };
+            let large = this.getShallowIgnoreParent("large", true).truthy();
+            return if large { 1e4 } else { this.get("progressiveThreshold").to_number() };
         }
         progressiveThreshold.to_number()
     }

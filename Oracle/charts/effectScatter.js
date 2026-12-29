@@ -50,5 +50,18 @@ module.exports = {
             ['frame', 16], ['frame', 500], ['frame', 1500],
             ['resize', 400, 300], ['frame', 16]
         ]
+    },
+    effectTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, ...basic, series: [
+                effect(values, {name: 'effects'}), effect([['Tue', 100, 7], {name: 'point', value: ['Wed', 50, 8]}], {encode: {tooltip: [1, 2]}})
+            ]}],
+            ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 2}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 0}], ['frame', 16], ['frame', 200],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 1, dataIndex: 1}], ['frame', 16], ['frame', 200],
+            ['setOption', {tooltip: {trigger: 'axis'}}], ['frame', 16],
+            ['mouse', 'mousemove', 220, 200], ['frame', 16], ['frame', 200]
+        ]
     }
 };

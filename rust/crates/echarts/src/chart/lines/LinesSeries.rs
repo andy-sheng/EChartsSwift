@@ -245,7 +245,8 @@ impl ComponentHooks for LinesSeriesModel {
     fn getProgressive(&self, this: &ComponentModel) -> f64 {
         let progressive = this.getShallowIgnoreParent("progressive", true);
         if progressive.is_nullish() {
-            return if this.getShallow("large").truthy() { 1e4 } else { this.get("progressive").to_number() };
+            let large = this.getShallowIgnoreParent("large", true).truthy();
+            return if large { 1e4 } else { this.get("progressive").to_number() };
         }
         progressive.to_number()
     }
@@ -253,7 +254,8 @@ impl ComponentHooks for LinesSeriesModel {
     fn getProgressiveThreshold(&self, this: &ComponentModel) -> f64 {
         let progressiveThreshold = this.getShallowIgnoreParent("progressiveThreshold", true);
         if progressiveThreshold.is_nullish() {
-            return if this.getShallow("large").truthy() { 2e4 } else { this.get("progressiveThreshold").to_number() };
+            let large = this.getShallowIgnoreParent("large", true).truthy();
+            return if large { 2e4 } else { this.get("progressiveThreshold").to_number() };
         }
         progressiveThreshold.to_number()
     }
