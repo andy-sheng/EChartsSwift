@@ -61,6 +61,11 @@ pub struct Scale {
 
     // Inject
     pub rawExtentInfo: RefCell<Option<Rc<ScaleRawExtentInfo>>>,
+
+    /// The values that `getTicks` returns instead of its own ticks.
+    ///
+    /// upstream: `scale.getTicks = function …` in `SliderTimelineView.ts`
+    pub customTicks: RefCell<Option<Vec<f64>>>,
 }
 
 impl From<IntervalScale> for Scale {
@@ -86,7 +91,7 @@ impl From<OrdinalScale> for Scale {
 
 impl Scale {
     fn new(kind: ScaleKind) -> Scale {
-        Scale { kind, _isBlank: Cell::new(false), rawExtentInfo: RefCell::new(None) }
+        Scale { kind, _isBlank: Cell::new(false), rawExtentInfo: RefCell::new(None), customTicks: RefCell::default() }
     }
 
     pub fn type_(&self) -> ScaleType {
@@ -179,6 +184,9 @@ impl Scale {
 
     /// Create ticks. The result can be modified by the caller.
     pub fn getTicks(&self, opt: ScaleGetTicksOpt) -> Vec<ScaleTick> {
+        if let Some(customTicks) = &*self.customTicks.borrow() {
+            return customTicks.iter().copied().map(ScaleTick::new).collect();
+        }
         match &self.kind {
             ScaleKind::Interval(scale) => scale.getTicks(opt),
             ScaleKind::Log(scale) => scale.getTicks(opt),

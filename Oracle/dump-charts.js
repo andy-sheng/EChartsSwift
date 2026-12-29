@@ -65,7 +65,8 @@ const STYLE_KEYS = [
 const EVENTS = [
     'click', 'mouseover', 'mouseout', 'highlight', 'downplay', 'selectchanged', 'legendselectchanged', 'legendselected',
     'legendunselected', 'legendselectall', 'legendinverseselect', 'datazoom', 'showtip', 'hidetip', 'updated', 'finished',
-    'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged', 'brush', 'brushselected', 'brushend'
+    'globalcursortaken', 'restore', 'magictypechanged', 'dataviewchanged', 'brush', 'brushselected', 'brushend',
+    'timelinechanged', 'timelineplaychanged'
 ];
 
 /** What is recorded of the parameters of an event in addition to `argument`. The test has the same list. */
@@ -76,7 +77,9 @@ const EVENT_KEYS = {
     magictypechanged: ['currentType', 'newTitle', 'featureName'],
     brush: ['brushId', 'command', 'areas'],
     brushend: ['brushId', 'areas'],
-    brushselected: ['batch']
+    brushselected: ['batch'],
+    timelinechanged: ['currentIndex'],
+    timelineplaychanged: ['playState']
 };
 
 /** As much of an element of a page as the toolbox needs */

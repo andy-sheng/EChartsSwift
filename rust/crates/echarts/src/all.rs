@@ -47,7 +47,7 @@ pub fn installAll() {
         component::axisPointer::install,
         component::brush::install,
         component::title::install,
-        // TODO: timeline
+        component::timeline::install,
         component::marker::installMarkPoint,
         component::marker::installMarkLine,
         component::marker::installMarkArea,

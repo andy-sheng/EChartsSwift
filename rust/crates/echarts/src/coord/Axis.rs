@@ -271,7 +271,10 @@ impl Axis {
     }
 
     pub fn getLabelModel(&self) -> Model {
-        self.model().getModel("axisLabel")
+        let model = self.model();
+        // upstream: `TimelineAxis.getLabelModel`
+        // Force override
+        model.getModel(if model.mainType == "timeline" { "label" } else { "axisLabel" })
     }
 
     /// Notice here we only get the default tick model. For splitLine

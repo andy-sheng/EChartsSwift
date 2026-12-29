@@ -7,6 +7,7 @@ use jsvalue::{Str, Value};
 use super::Axis;
 use crate::data::helper::dataStackHelper::getStackedDimension;
 use crate::data::{OrdinalMeta, SeriesData};
+use crate::component::timeline::timelineModel::getCategories;
 use crate::model::{ComponentModel, Model};
 use crate::scale::helper::{extentDiffers, isOrdinalScale};
 use crate::scale::scaleMapper::{getScaleExtentForMappingUnsafe, Extent};
@@ -32,8 +33,9 @@ pub fn determineAxisType(model: &Model) -> &'static str {
 pub fn createScaleByModel(model: &ComponentModel, type_: &str) -> Scale {
     match type_ {
         "category" => {
-            let ordinalMeta =
-                model.getOrdinalMeta().unwrap_or_else(|| Rc::new(OrdinalMeta::new(Vec::new(), false, false, None)));
+            let ordinalMeta = model
+                .getOrdinalMeta()
+                .unwrap_or_else(|| Rc::new(OrdinalMeta::new(getCategories(model), false, false, None)));
             OrdinalScale::new(ordinalMeta, Some(initExtentForUnion())).into()
         }
         "time" => {
