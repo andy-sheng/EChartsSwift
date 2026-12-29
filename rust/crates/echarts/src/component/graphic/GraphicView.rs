@@ -415,6 +415,13 @@ pub fn eventOfHandler(event: &ElementEvent) -> Value {
         topTarget: event.topTarget.as_ref().map(elementOfHandler),
         wheelDelta: event.wheelDelta,
         which: event.event.which,
+        // (Upstream has the event of the browser here. These are the members that a host knows.)
+        event: obj! {
+            which: event.event.which,
+            shiftKey: event.event.shiftKey,
+            ctrlKey: event.event.ctrlKey,
+            altKey: event.event.altKey
+        },
         stop: Value::func(move |_| {
             zrEvent.defaultPrevented.set(true);
             Value::Undefined

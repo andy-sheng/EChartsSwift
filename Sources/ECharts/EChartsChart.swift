@@ -287,7 +287,8 @@ public final class EChartsChart {
 
         /// Subscribes `"click"`, `"dblclick"`, `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`,
         /// `"contextmenu"`, `"rendered"` and so on. The event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
-        /// function `stop`, and `target` and `topTarget` if there is an element at the point. Returns the id for `off`.
+        /// function `stop`, `target` and `topTarget` if there is an element at the point, and `event` with `shiftKey`,
+        /// `ctrlKey` and `altKey`. Returns the id for `off`.
         @discardableResult
         public func on(_ event: String, _ handler: @escaping ([String: Any]) -> Void) -> Double {
             let id = chart.listen(event, ofZRender: true, handler)

@@ -297,6 +297,12 @@ public final class EChartsView: EChartsViewBase {
         if window != nil { sizeChart() }
     }
 
+    /// The window is on another screen.
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        sizeChart()
+    }
+
     // MARK: AppKit input — the reading of NativeInputAdapter, pointed at the core
 
     public override func mouseMoved(with event: NSEvent) { chart?.mouseMoved(point(event), which: 0, event) }

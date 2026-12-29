@@ -288,7 +288,8 @@ class EChartsChart(
         /**
          * Subscribes `"click"`, `"dblclick"`, `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`,
          * `"contextmenu"`, `"rendered"` and so on. The event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
-         * function `stop`, and `target` and `topTarget` if there is an element at the point.
+         * function `stop`, `target` and `topTarget` if there is an element at the point, and `event` with `shiftKey`,
+         * `ctrlKey` and `altKey`.
          */
         fun on(name: String, handler: (Map<String, Any?>) -> Unit): Double {
             val id = listen(name, true, handler)

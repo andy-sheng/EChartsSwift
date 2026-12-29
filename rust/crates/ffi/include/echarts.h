@@ -239,7 +239,8 @@ void ech_chart_off(ech_chart *chart, const char *name, double id);
 /* getZr().on(name): the events of the whole canvas, also where there is no element: "click", "dblclick",
  * "mousedown", "mousemove", "mouseup", "mousewheel", "globalout", "contextmenu", "pinch", "rendered" and so on.
  * They come through `event` of ech_chart_host as well. An event has `offsetX`, `offsetY`, `which`, `wheelDelta`, the
- * function `stop`, and `target` and `topTarget` if there is an element at the point. */
+ * function `stop`, `target` and `topTarget` if there is an element at the point, and `event` with `shiftKey`,
+ * `ctrlKey` and `altKey`. */
 void ech_chart_zr_on(ech_chart *chart, const char *name, double id);
 
 /* Unsubscribes from the canvas, as ech_chart_off does. */

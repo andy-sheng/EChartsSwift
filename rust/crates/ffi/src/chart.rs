@@ -727,7 +727,8 @@ pub unsafe extern "C" fn ech_chart_off(chart: *mut EchChart, name: *const c_char
 /// `getZr().on(name)`: the events of the whole canvas, also where there is no element: `"click"`, `"dblclick"`,
 /// `"mousedown"`, `"mousemove"`, `"mouseup"`, `"mousewheel"`, `"globalout"`, `"contextmenu"`, `"pinch"`, `"rendered"`
 /// and so on. The host hears it through `event` of `ech_chart_host`, with the `id` it chose here. The event has
-/// `offsetX`, `offsetY`, `which`, `wheelDelta`, and `target` and `topTarget` if there is an element at the point.
+/// `offsetX`, `offsetY`, `which`, `wheelDelta`, `target` and `topTarget` if there is an element at the point, and `event`
+/// with `shiftKey`, `ctrlKey` and `altKey`.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread; `name` is NUL-terminated UTF-8.
