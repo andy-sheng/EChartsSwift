@@ -810,7 +810,7 @@ impl Element {
         !self.extra.borrow().is_empty()
     }
 
-    pub fn attrKV(&self, key: &str, value: Value) {
+    fn attrKV(&self, key: &str, value: Value) {
         match (key, value) {
             ("textConfig", Value::Object(cfg)) => self.setTextConfig(&cfg),
             ("style", Value::Object(style)) => self.setStyle(&style),
@@ -830,6 +830,12 @@ impl Element {
     /// Show the element
     pub fn show(&self) {
         self.ignore.set(false);
+        self.markRedraw();
+    }
+
+    /// upstream: `el.attr(key, value)`
+    pub fn attrKey(&self, key: &str, value: Value) {
+        self.attrKV(key, value);
         self.markRedraw();
     }
 

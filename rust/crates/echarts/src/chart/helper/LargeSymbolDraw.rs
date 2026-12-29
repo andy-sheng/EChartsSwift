@@ -346,7 +346,7 @@ impl LargeSymbolDraw {
 
     fn _create(&self) -> El {
         let symbolEl = Path::new(LargeSymbolPathShape::default());
-        symbolEl.attrKV("cursor", "default".into());
+        symbolEl.attrKey("cursor", "default".into());
         symbolEl.setHooks(LargeSymbolPathHooks);
         symbolEl.ignoreCoarsePointer.set(true);
         self.group.add(&symbolEl);

@@ -5,6 +5,9 @@
  */
 
 const {execFileSync} = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const READ_XML = `
 import json, sys
@@ -55,7 +58,8 @@ parser.EndCdataSectionHandler = lambda: cdata(False)
 parser.CommentHandler = lambda data: add([8, '#comment', None, data])
 parser.ProcessingInstructionHandler = lambda target, data: add([7, target, None, data])
 parser.StartDoctypeDeclHandler = lambda name, *rest: add([10, name, None, ''])
-parser.Parse(sys.stdin.buffer.read(), True)
+with open(sys.argv[1], 'rb') as file:
+    parser.Parse(file.read(), True)
 json.dump(root, sys.stdout)
 `;
 
@@ -79,8 +83,19 @@ class Node {
 
 class DOMParser {
     parseFromString(text) {
-        const options = {input: text, maxBuffer: 1 << 28, env: {...process.env, PYTHONIOENCODING: 'utf-8'}};
-        return new Node(JSON.parse(execFileSync('python3', ['-I', '-c', READ_XML], options)));
+        // A file, because Python sometimes waited forever for the end of its input when several recorders ran at once.
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dump-charts-'));
+        const file = path.join(folder, 'document.xml');
+        try {
+            fs.writeFileSync(file, text);
+            const options = {
+                stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1 << 28, env: {...process.env, PYTHONIOENCODING: 'utf-8'}
+            };
+            return new Node(JSON.parse(execFileSync('python3', ['-I', '-c', READ_XML, file], options)));
+        }
+        finally {
+            fs.rmSync(folder, {recursive: true});
+        }
     }
 }
 

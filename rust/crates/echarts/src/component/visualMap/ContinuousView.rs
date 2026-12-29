@@ -263,7 +263,7 @@ fn _createHandle(
     let cursor = getCursor(orient);
     // upstream also sets `onmousemove: eventTool.stop`, preventing the screen from
     // sliding on mobile devices; nothing to stop here.
-    handleThumb.attrKV("cursor", cursor.into());
+    handleThumb.attrKey("cursor", cursor.into());
     _mountDrag(this, visualMapModel, api, &handleThumb, SliderHandleIndex::Handle(handleIndex));
     handleThumb.tfMut().x = itemSize[0] / 2.0;
 
@@ -295,7 +295,7 @@ fn _createHandle(
         false,
     ));
     // upstream also sets `onmousemove: eventTool.stop` for mobile devices.
-    handleLabel.attrKV("cursor", cursor.into());
+    handleLabel.attrKey("cursor", cursor.into());
     _mountDrag(this, visualMapModel, api, &handleLabel, SliderHandleIndex::Handle(handleIndex));
     handleLabel.ensureState("blur", |state| {
         state.set("style", obj! { opacity: 0.1 });
@@ -748,7 +748,7 @@ fn _showIndicator(
         )
     };
 
-    indicator.attrKV("invisible", false.into());
+    indicator.attrKey("invisible", false.into());
 
     // upstream: `opts = {convertOpacityToAlpha: true}`
     let color = visualMapView::getControllerVisual(visualMapModel, cursorValue, "color", None, true);
@@ -765,7 +765,7 @@ fn _showIndicator(
     }
     let textPoint = applyTransform(indicatorLabelPoint, &getTransform(&indicator, Some(&this.group)), false);
 
-    indicatorLabel.attrKV("invisible", false.into());
+    indicatorLabel.attrKey("invisible", false.into());
     let align = _applyTransformDir(this, "left", &mainGroup, false);
     let isHorizontal = *inner.orient.borrow() == "horizontal";
     indicatorLabel.setStyle(&obj! {
@@ -994,10 +994,10 @@ fn _hideIndicator(this: &Rc<View>, api: &Api) {
         (shapes.indicator.clone(), shapes.indicatorLabel.clone(), shapes.handleLabels.clone())
     };
     if let Some(indicator) = indicator {
-        indicator.attrKV("invisible", true.into());
+        indicator.attrKey("invisible", true.into());
     }
     if let Some(indicatorLabel) = indicatorLabel {
-        indicatorLabel.attrKV("invisible", true.into());
+        indicatorLabel.attrKey("invisible", true.into());
     }
 
     for handleLabel in &handleLabels {
@@ -1045,7 +1045,7 @@ fn createPolygon(cursor: Value) -> El {
     let polygon = Path::new(PolygonShape::default());
     // upstream also sets `onmousemove: eventTool.stop`, preventing the screen from
     // sliding on mobile devices; nothing to stop here.
-    polygon.attrKV("cursor", cursor);
+    polygon.attrKey("cursor", cursor);
     polygon
 }
 

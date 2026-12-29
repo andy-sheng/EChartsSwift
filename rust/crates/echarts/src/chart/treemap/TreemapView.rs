@@ -895,7 +895,7 @@ impl Rendering<'_> {
 
             let cursorStyle = nodeModel.getShallow("cursor");
             if let Some(content) = content.filter(|_| cursorStyle.truthy()) {
-                content.attrKV("cursor", cursorStyle);
+                content.attrKey("cursor", cursorStyle);
             }
 
             enableHoverFocus(&group, &focusOrIndices, &blurScope);

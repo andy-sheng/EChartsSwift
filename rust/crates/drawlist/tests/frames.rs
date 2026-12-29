@@ -396,12 +396,39 @@ fn an_image_can_have_computed_pixels() {
 #[test]
 fn a_compound_path_is_one_path() {
     let mut chart = Chart::new();
-    let el = CompoundPath::new(vec![circle(1.0, "red"), circle(2.0, "red")]);
+    let parts = vec![circle(1.0, "red"), circle(2.0, "red")];
+    let el = CompoundPath::new(parts.clone());
     el.setStyle(&obj! { fill: "red" });
     chart.zr.add(&el);
     let log = chart.frame();
     assert_eq!(log.len(), 4);
     assert_eq!(log[2].matches('M').count(), 2);
+
+    // A pointer that moves over it does not paint it again, but a change of one of its parts does.
+    let paints = |chart: &mut Chart| {
+        el.getBoundingRect();
+        chart.zr.flush();
+        chart.frames.borrow_mut().drain(..).count()
+    };
+    chart.zr.flush();
+    assert_eq!((paints(&mut chart), paints(&mut chart)), (0, 0));
+    parts[0].setShape(&obj! { r: 3 });
+    assert_eq!((paints(&mut chart), paints(&mut chart)), (1, 0));
+}
+
+#[test]
+fn a_path_that_changes_while_it_is_clipped_is_built_later() {
+    let mut chart = Chart::new();
+    let group = Group::new();
+    let el = rect(1.0, 1.0, 1.0, 1.0, obj! { fill: "red" });
+    group.add(&el);
+    chart.zr.add(&group);
+    assert_eq!(chart.frame()[2], "fill M1 1L2 1L2 2L1 2Z");
+    group.setClipPath(&rect(0.0, 0.0, 50.0, 0.0, Object::new()));
+    el.setShape(&obj! { x: 5 });
+    assert_eq!(chart.frame(), [""; 0]);
+    group.setClipPath(&rect(0.0, 0.0, 50.0, 50.0, Object::new()));
+    assert!(chart.frame().iter().any(|line| line == "fill M5 1L6 1L6 2L5 2Z"));
 }
 
 #[test]

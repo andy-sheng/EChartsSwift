@@ -16,6 +16,9 @@ fn shapeCompareFunc(a: &El, b: &El) -> Ordering {
 pub struct Storage {
     _roots: RefCell<Vec<El>>,
     _displayList: RefCell<Vec<El>>,
+    /// The groups and the texts of the elements in `_displayList`. A child does not keep its parent alive. Until the next
+    /// frame a pointer can still find elements that have been removed, and their events bubble to these parents.
+    _parents: RefCell<Vec<El>>,
 }
 
 impl Storage {
@@ -44,9 +47,12 @@ impl Storage {
         // Taken out: an update can call something that asks for the list.
         let mut displayList = std::mem::take(&mut *self._displayList.borrow_mut());
         displayList.clear();
+        let mut parents = std::mem::take(&mut *self._parents.borrow_mut());
+        parents.clear();
         for root in self.getRoots() {
-            _updateAndAddDisplayable(&mut displayList, &root, &[], includeIgnore);
+            _updateAndAddDisplayable(&mut displayList, &mut parents, &root, &[], includeIgnore);
         }
+        *self._parents.borrow_mut() = parents;
 
         // PENDING: Indicatively, it may cost over 10~20ms when list length is over 1e5.
         // See PENDING_SEPARATE_DISPLAY_LIST
@@ -71,6 +77,7 @@ impl Storage {
     pub fn delAllRoots(&self) {
         self._roots.borrow_mut().clear();
         self._displayList.borrow_mut().clear();
+        self._parents.borrow_mut().clear();
     }
 
     pub fn getRoots(&self) -> Vec<El> {
@@ -78,7 +85,9 @@ impl Storage {
     }
 }
 
-fn _updateAndAddDisplayable(displayList: &mut Vec<El>, el: &El, parentClipPaths: &[El], includeIgnore: bool) {
+fn _updateAndAddDisplayable(
+    displayList: &mut Vec<El>, parents: &mut Vec<El>, el: &El, parentClipPaths: &[El], includeIgnore: bool,
+) {
     if el.ignore.get() && !includeIgnore {
         return;
     }
@@ -122,12 +131,13 @@ fn _updateAndAddDisplayable(displayList: &mut Vec<El>, el: &El, parentClipPaths:
                 child.addDirty(REDRAW_BIT);
             }
 
-            _updateAndAddDisplayable(displayList, &child, &thisClipPaths, includeIgnore);
+            _updateAndAddDisplayable(displayList, parents, &child, &thisClipPaths, includeIgnore);
             i += 1;
         }
 
         // Mark group clean here
         el.__dirty.set(0);
+        parents.push(el.clone());
     } else {
         // Avoid invalid z, z2, zlevel cause sorting error.
         let valid = |z: &Cell<f64>| {
@@ -144,16 +154,16 @@ fn _updateAndAddDisplayable(displayList: &mut Vec<El>, el: &El, parentClipPaths:
 
     // Add decal
     if let Some(decalEl) = el.getDecalElement() {
-        _updateAndAddDisplayable(displayList, &decalEl, &thisClipPaths, includeIgnore);
+        _updateAndAddDisplayable(displayList, parents, &decalEl, &thisClipPaths, includeIgnore);
     }
 
     // Add attached text element and guide line.
     if let Some(textGuide) = el.getTextGuideLine() {
-        _updateAndAddDisplayable(displayList, &textGuide, &thisClipPaths, includeIgnore);
+        _updateAndAddDisplayable(displayList, parents, &textGuide, &thisClipPaths, includeIgnore);
     }
 
     if let Some(textEl) = el.getTextContent() {
-        _updateAndAddDisplayable(displayList, &textEl, &thisClipPaths, includeIgnore);
+        _updateAndAddDisplayable(displayList, parents, &textEl, &thisClipPaths, includeIgnore);
     }
 
     *el.__clipPaths.borrow_mut() = thisClipPaths;

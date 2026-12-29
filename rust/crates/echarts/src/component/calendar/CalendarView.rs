@@ -87,7 +87,7 @@ fn _renderDayRect(
         // every rect
         let rect =
             Path::new(RectShape { x: point[0], y: point[1], width: sw, height: sh, ..RectShape::default() });
-        rect.attrKV("cursor", "default".into());
+        rect.attrKey("cursor", "default".into());
         rect.setStyle(&itemRectStyleModel);
 
         group.add(&rect);

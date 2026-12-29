@@ -21,7 +21,7 @@
  *     ['mouse', name, x, y, more], ['pinch', x, y, scale], ['frame', milliseconds],
  *     ['timers', milliseconds], ['dataView', 'refresh', content], ['dataView', 'close'],
  *     ['convert', method, finder, value, opt], ['registerMap', name, definition, specialAreas],
- *     ['appendData', params], ['clock', tick]
+ *     ['appendData', params], ['on', event, query, index of the handler in `calls`], ['clock', tick]
  * where `more` can have other members of the event, like {zrDelta: 1, shiftKey: true}, `timers` lets the time pass and
  * calls what `setTimeout` has scheduled for it (nothing else does), `dataView` presses a button of the data view of the
  * toolbox after its content has been changed, `convert` calls a method of the chart like `convertToPixel` or
@@ -30,7 +30,8 @@
  * step, all parts are in the first frame),
  * and every `frame` has a record of what is painted, of the events of the chart, and of the attributes of its element.
  *
- * A handler of an element, like `onclick`, has its calls in `calls`, each with the steps that it takes itself.
+ * A handler of an element, like `onclick`, or of `chart.on` has its calls in `calls`, each with the steps that it takes
+ * itself.
  *
  * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `events`, the names of events
  * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, `transforms`, a list
@@ -302,7 +303,13 @@ class Page extends PageElement {
     }
     install() {
         const {report} = this;
+        const openLink = (link, target) => report('openLink', {link, target});
         global.MouseEvent = class {};
+        // See `windowOpen` of `util/format.ts`
+        global.window = {
+            open: (link, target) => (link === undefined
+                ? {location: {set href(url) { openLink(url, '_blank'); }}} : openLink(link, target))
+        };
         global.document = {
             createElement(name) {
                 if (name === 'canvas') {
@@ -317,6 +324,7 @@ class Page extends PageElement {
     }
     uninstall() {
         delete global.MouseEvent;
+        delete global.window;
         delete global.document;
     }
 }
@@ -363,6 +371,8 @@ class RecordingPainter {
         const list = this.storage.getDisplayList(true);
         this.painted = list.map(el => {
             const painted = el.shouldBePainted(this.width, this.height, true, true);
+            // The parts of a compound path are no longer dirty.
+            painted && el.afterBrush && el.afterBrush();
             el.__dirty = 0;
             return [el, painted];
         });
@@ -383,6 +393,8 @@ function number(value) {
 let calls;
 /** The recorded functions of the option that are a `SESSION`, so that the same function stays the same. */
 let sessions;
+/** The number of frames of the case until now */
+let frameCount;
 
 /**
  * These functions get an object with methods, and what they do with it depends on the state of the chart. So each call is
@@ -455,8 +467,9 @@ function argument(value, depth = 0) {
         return value.innerHTML;
     }
     if (value && typeof value === 'object') {
-        // The core does not pass its objects and its events to a function of the option.
-        if (depth > 3 || value instanceof inside('GlobalModel') || value instanceof inside('ExtensionAPI') || value.topTarget) {
+        // The core does not pass its objects, its elements and its events to a function of the option.
+        if (depth > 3 || value.topTarget
+            || ['GlobalModel', 'ExtensionAPI', 'Element'].some(name => value instanceof inside(name))) {
             return null;
         }
         const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
@@ -512,7 +525,7 @@ function option(value, name) {
         const id = calls.length;
         const table = [];
         calls.push(table);
-        const known = new Set();
+        const known = new Map();
         const wrapped = function (...args) {
             if (args.length === 1 && args[0] && args[0].cancelBubble !== undefined) {
                 calls[id] = calls[id].handler ? calls[id] : {handler: []};
@@ -524,12 +537,12 @@ function option(value, name) {
                 args = args.map(point => Array.from(point).slice(0, 2));
             }
             const key = JSON.stringify(argument(args));
-            if (!known.has(key)) {
-                known.add(key);
-                const isSpecial = typeof result === 'number' && !isFinite(result);
-                // (A number is not rounded, because a delay with another last digit is another progress of the animation.)
-                table.push([argument(args),
-                    isSpecial ? {$number: String(result)} : typeof result === 'number' ? result : plain(result)]);
+            // (A number is not rounded, because a delay with another last digit is another progress of the animation.)
+            const returned = typeof result !== 'number' ? plain(result) : isFinite(result) ? result : {$number: String(result)};
+            if (known.get(key) !== JSON.stringify(returned)) {
+                // The same arguments can have another result later, for example if it depends on the size of the chart.
+                table.push([argument(args), returned, ...(known.has(key) ? [frameCount] : [])]);
+                known.set(key, JSON.stringify(returned));
             }
             return result;
         };
@@ -712,6 +725,7 @@ function runCase({
     transforms.forEach(external => recordTransform(external, transformCalls));
     const recorded = taken = [];
     const frames = [];
+    frameCount = 0;
     const run = {
         registerTransform(external) {
             recordTransform(external, transformCalls);
@@ -724,6 +738,20 @@ function runCase({
         resize(width, height) {
             taken.push(['resize', width, height]);
             chart.resize({width, height});
+        },
+        /** Every call of the handler is recorded as the list of the steps that it takes. */
+        on(event, query, handler) {
+            const list = [];
+            taken.push(['on', event, query === undefined ? null : query, calls.push({listener: list}) - 1]);
+            chart.on(event, query, function (...args) {
+                const outer = taken;
+                list.push(taken = []);
+                try {
+                    return handler.apply(this, args);
+                } finally {
+                    taken = outer;
+                }
+            });
         },
         dispatchAction(payload) {
             taken.push(['dispatchAction', payload]);
@@ -792,7 +820,7 @@ function runCase({
                 frame.attributes = page.attributes;
             }
             log = [];
-            frames.push(frame);
+            frameCount = frames.push(frame);
         }
     };
     if (script) {
@@ -900,6 +928,10 @@ function demoCase({name, width, height, source}) {
                             run.setOption(opt, typeof opts === 'boolean' ? {notMerge: opts} : local(opts));
                         };
                     }
+                    if (key === 'on') {
+                        return (event, query, handler) => (handler ? run.on(event, local(query), handler)
+                            : run.on(event, undefined, query));
+                    }
                     if (key === 'dispatchAction' || key === 'appendData') {
                         return payload => run[key](local(payload));
                     }
@@ -950,9 +982,14 @@ function demoCase({name, width, height, source}) {
  * and at last another size.
  */
 function usePointer(run, chart, width, height) {
-    const {handler, storage} = chart.getZr();
-    const list = storage.getDisplayList().filter(el => !el.silent && !el.ignore && !el.invisible);
-    if (list.length > 20000) {
+    const zr = chart.getZr();
+    const {handler, storage, _needsRefresh} = zr;
+    const painted = storage.getDisplayList();
+    const list = painted.filter(el => !el.silent && !el.ignore && !el.invisible);
+    // Every frame has the paths of all elements. That many numbers of them can be recorded for one example.
+    const size = painted.reduce((sum, el) => sum + 20 + (el.path ? el.path.len() : 0), 0);
+    const steps = Math.min(16, Math.floor(1.5e6 / size));
+    if (steps < 4) {
         return;
     }
     const places = [[0.5, 0.5], [0.3, 0.6], [0.5, 0.95]].map(([x, y]) => [Math.round(width * x), Math.round(height * y)]);
@@ -967,9 +1004,10 @@ function usePointer(run, chart, width, height) {
             targets.push({target, place});
         }
     }
-    // Many elements make many bytes.
-    const clicked = [...targets.map(({place}) => place), ...places].slice(0, list.length > 1500 ? 3 : 10);
-    for (const place of clicked) {
+    // To look for the places is not a part of the recording. It asks for the rects of elements, which can ask for a frame.
+    zr._needsRefresh = _needsRefresh;
+    const clicked = [...targets.map(({place}) => place).slice(0, Math.max(1, steps - 6)), ...places];
+    for (const place of clicked.slice(0, steps - 3)) {
         run.mouse('mousemove', ...place);
         run.frame(100);
         run.mouse('mousedown', ...place);

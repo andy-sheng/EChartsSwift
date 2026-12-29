@@ -90,6 +90,15 @@ module.exports = {
             ['setOption', {series: [{leafDepth: 2}]}], ['frame', 16], ['frame', 800]
         ]
     },
+    treemapLinks: {
+        steps: [
+            ['setOption', {animation: false, series: [treemap({nodeClick: 'link', left: 0, top: 0, right: 0, bottom: 0}, [
+                {name: 'a', value: 1, link: 'https://a.example/'}, {name: 'b', value: 1, link: 'b', target: 'self'}, {name: 'c', value: 1},
+                {name: 'd', value: 1, link: 'd', target: 'blank'}
+            ])]}], ['frame', 16],
+            ...[[100, 100], [100, 300], [500, 100], [500, 300]].flatMap(place => [...click(...place), ['frame', 16]])
+        ]
+    },
     treemapZoomToNode: {
         steps: [
             ['setOption', {series: [treemap({animationDurationUpdate: 500, zoomToNodeRatio: 0.5})]}], ['frame', 16],

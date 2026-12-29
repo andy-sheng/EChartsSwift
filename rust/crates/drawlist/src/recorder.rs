@@ -175,9 +175,14 @@ impl Recorder {
             el.__isRendered.set(false);
             return;
         }
-        if let Some(hooks) = el.hooks() {
-            hooks.beforeBrush(el, retained);
+        self.set_clips(el);
+        if self.all_clipped {
+            // The path still has to be updated when something of it can be seen.
+            el.__dirty.set(el.__dirty.get() & !REDRAW_BIT);
+            el.__isRendered.set(false);
+            return;
         }
+        el.beforeBrush(retained);
         if el.asIncremental().is_some() {
             self.draw_incremental(el, if retained { el.getCursor() } else { 0 });
             el.innerAfterBrush();
@@ -187,9 +192,7 @@ impl Recorder {
             let style = el.style().clone();
             self.draw_with(el, &style);
         }
-        if let Some(hooks) = el.hooks() {
-            hooks.afterBrush(el);
-        }
+        el.afterBrush();
         el.__dirty.set(0);
         el.__isRendered.set(true);
     }
@@ -197,7 +200,6 @@ impl Recorder {
     fn draw_with(&mut self, el: &El, style: &jsvalue::Object) {
         self.set_clips(el);
         if self.all_clipped {
-            // The path still has to be updated later.
             return;
         }
         let style = Style { el, values: style };

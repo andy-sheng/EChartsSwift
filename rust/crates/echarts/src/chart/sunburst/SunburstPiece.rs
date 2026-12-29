@@ -103,7 +103,7 @@ impl SunburstPiece {
 
         let cursorStyle = itemModel.getShallow("cursor");
         if cursorStyle.truthy() {
-            sector.attrKV("cursor", cursorStyle);
+            sector.attrKey("cursor", cursorStyle);
         }
 
         let focus = emphasisModel.get("focus");

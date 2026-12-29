@@ -3,10 +3,11 @@
 # Runs all examples of the gallery (assets/examples) in the real ECharts and in the Rust core, and compares every element
 # of every recorded frame. It takes about a minute for each sweep. See rust/PORTING.md.
 #
-#   scripts/compare-examples.sh [--sweep pointer|dark] [--out <dir>] [regular expression of the names]
+#   scripts/compare-examples.sh [--sweep pointer|dark|intervals] [--out <dir>] [regular expression of the names]
 #
 # Without a sweep: the first frame, one in the middle of the animation and the last one. `pointer` also hovers, clicks,
-# scrolls, drags and resizes. `dark` has the dark theme, decals and the Chinese locale.
+# scrolls, drags and resizes. `dark` has the dark theme, decals and the Chinese locale. `intervals` calls what an example
+# has given to `setInterval` three times.
 # What differs is in <dir>/compared*.txt, by default in build/compare-examples. The recordings are deleted if all is the same.
 set -euo pipefail
 
@@ -16,7 +17,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --sweep) SWEEP="$2"; shift ;;
     --out) OUT="$2"; shift ;;
-    -h|--help) sed -n '3,12s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,13s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) NAMES="$1" ;;
   esac
   shift
@@ -51,6 +52,7 @@ JS
 
 cd "$ROOT/rust/crates/echarts"
 export SWEEP
+if [ "$SWEEP" = intervals ]; then export INTERVALS=3; fi
 for names in "$OUT"/names*.txt; do
   part="${names##*/names}"
   part="${part%.txt}"
@@ -64,7 +66,7 @@ wait
 
 grep -hv ' cases, ' "$OUT"/recorded*.txt || true
 recorded="$(cat "$OUT"/recorded*.jsonl | wc -l | tr -d ' ')"
-different="$(grep -ho '^[0-9]* of [0-9]* cases differ' "$OUT"/compared*.txt | awk '{n += $1} END {print n + 0}')"
+different="$(awk '/^[0-9]+ of [0-9]+ cases differ/ {n += $1} END {print n + 0}' "$OUT"/compared*.txt)"
 grep -hoE '^[a-zA-Z0-9-]+: (after step|panic|callback|the number).{0,160}' "$OUT"/compared*.txt || true
 echo "$((recorded - different)) of $recorded examples are identical${SWEEP:+ (sweep $SWEEP)}; details in ${OUT#"$ROOT"/}/compared*.txt"
 if [ "$different" = 0 ]; then rm -f "$OUT"/recorded*.jsonl; else exit 1; fi

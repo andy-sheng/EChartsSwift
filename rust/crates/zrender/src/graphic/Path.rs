@@ -12,6 +12,7 @@ use crate::tool::color::lum;
 use crate::tool::morphPath::MorphingPath;
 use jsvalue::{obj, Object, Str, Value};
 use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
+use std::rc::{Rc, Weak};
 
 /// upstream: `DEFAULT_PATH_STYLE`
 pub fn pathDefaultStyle(key: &str) -> Option<Value> {
@@ -54,6 +55,8 @@ pub struct PathData {
 
     _rectStroke: Cell<Option<BoundingRect>>,
     pub(crate) _decalEl: RefCell<Option<El>>,
+    /// The element whose decal this is, for `buildPath`
+    _decalHost: RefCell<Weak<Element>>,
     /// What `morphPath` adds to a path
     pub(crate) morphing: OnceCell<Box<MorphingPath>>,
 }
@@ -100,6 +103,7 @@ impl Path {
             autoBatch: Cell::new(false),
             _rectStroke: Cell::new(None),
             _decalEl: RefCell::new(None),
+            _decalHost: RefCell::default(),
             morphing: OnceCell::new(),
         };
         Element::create(type_, Kind::Path(data), REDRAW_BIT | STYLE_CHANGED_BIT | SHAPE_CHANGED_BIT)
@@ -147,15 +151,14 @@ impl Element {
             path._decalEl.borrow_mut().take();
             return;
         }
-        let decalEl = path._decalEl.borrow().clone().unwrap_or_else(|| Path::ofType("path", path.shape.borrow().clone()));
+        let decalEl = path._decalEl.borrow().clone().unwrap_or_else(|| {
+            let decalEl = Path::ofType("path", Box::<CompoundPathShape>::default());
+            if let Some(decalPath) = decalEl.asPath() {
+                *decalPath._decalHost.borrow_mut() = Rc::downgrade(&self.el());
+            }
+            decalEl
+        });
         *path._decalEl.borrow_mut() = Some(decalEl.clone());
-
-        // upstream: the `buildPath` of the decal calls that of this element.
-        if let (true, Some(decalPath)) = (decalEl.shapeChanged(), decalEl.asPath()) {
-            *decalPath.shape.borrow_mut() = path.shape.borrow().clone();
-            decalPath.subPixelOptimize.set(path.subPixelOptimize.get());
-            decalEl._copyMorphBuildPath(self);
-        }
 
         decalEl.silent.set(true);
 
@@ -222,6 +225,10 @@ impl Element {
             return;
         }
         if let Some(path) = self.asPath() {
+            // upstream: the `buildPath` of the decal calls that of this element.
+            if let Some(host) = path._decalHost.borrow().upgrade() {
+                return host.buildPath(ctx);
+            }
             let options = BuildOptions {
                 subPixelOptimize: path.subPixelOptimize.get(),
                 lineWidth: self.styleNumber("lineWidth"),

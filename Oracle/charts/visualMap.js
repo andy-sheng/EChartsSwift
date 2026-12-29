@@ -243,6 +243,16 @@ module.exports = {
             ['frame', 16]
         ]
     },
+    // The indicator is hidden again, which asks for a frame, whenever the pointer leaves an element.
+    vmLeaveElements: {
+        steps: [
+            ['setOption', {animation: false, ...fixedAxes, title: [{text: 'one', left: 200, triggerEvent: true}, {text: 'two', left: 300, triggerEvent: true}],
+                visualMap: {min: 0, max: 100, left: 0, bottom: 0}, series: [scatter({symbolSize: 20})]}],
+            ['frame', 16], ['frame', 400],
+            ['mouse', 'mousemove', 210, 25], ['frame', 100], ['mouse', 'mousemove', 310, 25], ['frame', 100],
+            ['mouse', 'mousemove', 400, 25], ['frame', 100]
+        ]
+    },
     vmContinuousImages: {
         steps: [
             ['setOption', {animation: false, ...fixedAxes,

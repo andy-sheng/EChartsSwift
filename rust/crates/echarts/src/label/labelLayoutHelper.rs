@@ -472,10 +472,10 @@ impl<T: ShiftLayoutItem> Shift<'_, T> {
 pub fn restoreIgnore(labelList: &[LabelLayoutData]) {
     for labelItem in labelList {
         let base = &labelItem.base;
-        base.label.attrKV("ignore", base.defaultAttr.ignore.into());
+        base.label.attrKey("ignore", base.defaultAttr.ignore.into());
         base.label.markRedraw();
         if let Some(labelLine) = &base.labelLine {
-            labelLine.attrKV("ignore", base.defaultAttr.labelGuideIgnore.into());
+            labelLine.attrKey("ignore", base.defaultAttr.labelGuideIgnore.into());
             labelLine.markRedraw();
         }
     }

@@ -295,7 +295,7 @@ fn setBoxCommon(el: &El, data: &Rc<SeriesData>, dataIndex: usize, isSimpleBox: b
 
     let cursorStyle = itemModel.getShallow("cursor");
     if cursorStyle.truthy() {
-        el.attrKV("cursor", cursorStyle);
+        el.attrKey("cursor", cursorStyle);
     }
 
     el.setShapeValue("__simpleBox", isSimpleBox);
@@ -415,6 +415,6 @@ fn setLargeStyle(sign: f64, el: &El, seriesModel: &SeriesModel) {
 
     let cursorStyle = seriesModel.get("cursor");
     if cursorStyle.truthy() {
-        el.attrKV("cursor", cursorStyle);
+        el.attrKey("cursor", cursorStyle);
     }
 }

@@ -97,6 +97,15 @@ module.exports = {
             ['resize', 300, 200], ['frame', 16]
         ]
     },
+    sunburstLinks: {
+        steps: [
+            ['setOption', {animation: false, series: [sunburst({nodeClick: 'link'}, [
+                {name: 'a', value: 1, link: 'https://a.example/'}, {name: 'b', value: 1, link: 'b', target: 'self'}, {name: 'c', value: 1},
+                {name: 'd', value: 1, link: 'd', target: 'blank'}
+            ])]}], ['frame', 16],
+            ...[[330, 170], [330, 230], [270, 230], [270, 170]].flatMap(place => [...click(...place), ['frame', 16]])
+        ]
+    },
     sunburstHighlight: {
         steps: [
             ['setOption', {animation: false, series: [sunburst({emphasis: {itemStyle: {shadowBlur: 5}, label: {fontSize: 16, rotate: 0}}})]}],

@@ -100,5 +100,13 @@ module.exports = {
             ['mouse', 'click', 190, 12], ['frame', 16], ['frame', 1000], ['resize', 2000, 300], ['frame', 16]
         ]
     },
+    // The pointer leaves an item after the legend has been built again, but before the next frame.
+    legendLeaveAfterUpdate: {
+        steps: [
+            ['setOption', {animation: false, ...axes, legend: {top: 0, left: 0}, series: three}], ['frame', 16],
+            ['mouse', 'mousemove', 20, 12], ['frame', 16],
+            ['dispatchAction', {type: 'legendToggleSelect', name: 'nobody'}], ['mouse', 'mousemove', 300, 200], ['frame', 16], ['frame', 400]
+        ]
+    },
     legendScrollFits: still({...axes, legend: {type: 'scroll', selector: [{type: 'all', title: 'everything'}]}, series: three})
 };

@@ -19,5 +19,16 @@ module.exports = {
             ['setOption', {title: [{text: 'a title', link: 'x', left: 0, top: 0, triggerEvent: true}, {text: 'another', top: 100, left: 0}]}], ['frame', 16],
             ['mouse', 'mousemove', 20, 15], ['frame', 16], ['mouse', 'mousemove', 20, 115], ['frame', 16]
         ]
+    },
+    titleLinks: {
+        steps: [
+            ['setOption', {title: [
+                {text: 'a title', link: 'https://a.example/', left: 0, top: 0, subtext: 'below', sublink: 'b', subtarget: 'self'},
+                {text: 'another', link: 'c', target: 'self', top: 100, left: 0}
+            ]}], ['frame', 16],
+            ...[15, 40, 115].flatMap(y => [
+                ...['mousemove', 'mousedown', 'mouseup', 'click'].map(type => ['mouse', type, 20, y]), ['frame', 16]
+            ])
+        ]
     }
 };

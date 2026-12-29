@@ -137,6 +137,15 @@ module.exports = {
         ['setOption', {aria: {decal: {show: true}}, ...charts.pie}], ['frame', 16], ['frame', 400], ['frame', 1000],
         ['mouse', 'mousemove', 160, 180], ['frame', 100], ['frame', 1000]
     ]},
+    // The bars change their places and sizes, and with them those of their decals.
+    ariaDecalSort: {steps: [
+        ['setOption', {
+            aria: {decal: {show: true}}, xAxis: {max: 'dataMax'}, yAxis: {type: 'category', data: ['a', 'b', 'c'], inverse: true, max: 1},
+            animationDuration: 0, animationDurationUpdate: 1000, animationEasing: 'linear', animationEasingUpdate: 'linear',
+            series: [{type: 'bar', realtimeSort: true, data: [3, 5, 4], label: {show: true, valueAnimation: true}}]
+        }], ['frame', 0], ['frame', 150], ['frame', 2000],
+        ...[[9, 5, 8], [9, 20, 12]].flatMap(data => [['setOption', {series: [{data}]}], ['frame', 16], ['frame', 400], ['frame', 2000]])
+    ]},
 
     // The description
     ariaOff: label(undefined),
@@ -170,6 +179,16 @@ module.exports = {
     ]}),
     ariaExclude: label({label: {data: {excludeDimensionId: [0, 2]}}}, {...values, series: [
         {type: 'scatter', data: [[1, 2, 3, 4], [5, 6, 7, 8]]}
+    ]}),
+    // The volume is no dimension of the series.
+    ariaCandlestickVolume: label({}, {...axes, xAxis: {type: 'category', data: ['x', 'y', 'z']}, series: [
+        {type: 'candlestick', data: [[1, 3, 0, 4, 100], {value: [3, 2, 1, 5, 200]}, [2, 4, 1, 6, 300]]}
+    ]}),
+    ariaCandlestickDimensions: label({}, {...axes, xAxis: {type: 'category', data: ['x', 'y', 'z']}, series: [
+        {type: 'candlestick', dimensions: ['o', 'c', 'l', 'h', 'v'], data: [[1, 3, 0, 4, 100], [3, 2, 1, 5, 200], [2, 4, 1, 6, 300]]}
+    ]}),
+    ariaBoxplotMore: label({}, {...axes, xAxis: {type: 'category', data: ['x', 'y']}, series: [
+        {type: 'boxplot', data: [[1, 2, 3, 4, 5, 6, 7], [2, 3, 4, 6, 7, 8, 9]]}
     ]}),
     ariaChinese: {locale: 'ZH', ...label({}, {...charts.pie, title: {text: '标题'}})},
     ariaTypes: label({label: {series: {maxCount: 20}, data: {maxCount: 1}}}, {

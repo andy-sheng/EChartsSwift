@@ -68,9 +68,12 @@ impl PainterBase for RecordingPainter {
     fn refresh(&self, storage: &Storage, _: bool, _: bool) {
         let [width, height] = self.0.size.get();
         let painted = |el: &El| {
-            let result = (el.clone(), el.shouldBePainted(width, height, true, true));
+            let visible = el.shouldBePainted(width, height, true, true);
+            if visible {
+                el.afterBrush();
+            }
             el.__dirty.set(0);
-            result
+            (el.clone(), visible)
         };
         let list = storage.getDisplayList(true, false).iter().map(painted).collect();
         self.0.list.replace(list);
@@ -119,7 +122,13 @@ fn canonicalMarkerIds(text: &str) -> String {
 
 /// Whether two values are the same, with a small tolerance for numbers, also for those in a color.
 fn same(actual: &Value, expected: &Value) -> bool {
-    let close = |a: f64, b: f64| (a - b).abs() <= 2e-5 + 1e-7 * b.abs();
+    sameWithin(1e-7, actual, expected)
+}
+
+/// `tolerance`: the part of a number that it can differ by
+fn sameWithin(tolerance: f64, actual: &Value, expected: &Value) -> bool {
+    let same = |a: &Value, b: &Value| sameWithin(tolerance, a, b);
+    let close = |a: f64, b: f64| (a - b).abs() <= 2e-5 + tolerance * b.abs();
     let sameStr = |a: &str, b: &str| {
         a == b || {
             let (a, b): (Vec<_>, Vec<_>) = (a.split([',', '(']).collect(), b.split([',', '(']).collect());
@@ -205,6 +214,10 @@ struct Callbacks {
     sessions: RefCell<HashMap<usize, (Value, Rc<Cell<usize>>)>>,
     /// Those that are handlers of events of an element, and how often they have been called
     handlers: RefCell<HashMap<usize, usize>>,
+    /// The same for those of `chart.on`
+    listeners: RefCell<HashMap<usize, usize>>,
+    /// The number of frames until now
+    frame: Cell<usize>,
     /// Takes a step like `setOption`, which a handler can do as well.
     takeStep: RefCell<Option<Rc<dyn Fn(&Value)>>>,
     errors: RefCell<Vec<String>>,
@@ -285,12 +298,26 @@ impl Callbacks {
         })
     }
 
+    /// A handler of `chart.on` does the same with the chart as in upstream.
+    fn listen(&self, id: usize) {
+        let index = self.listeners.borrow()[&id];
+        self.listeners.borrow_mut().insert(id, index + 1);
+        let steps = self.calls.at(id).get("listener").at(index).clone();
+        if steps.is_nullish() {
+            self.error(format!("listener {id} called {} times, but upstream {index}", index + 1));
+        }
+        let takeStep = self.takeStep.borrow().clone().unwrap();
+        steps.as_array().unwrap_or(&[]).iter().for_each(|step| takeStep(step));
+    }
+
     /// Whether the functions have been called as often as in upstream
     fn finish(&self) -> Result<(), String> {
-        for (id, count) in self.handlers.borrow().iter() {
-            let expected = self.calls.at(*id).get("handler").as_array().map_or(0, <[Value]>::len);
-            if *count != expected {
-                return Err(format!("handler {id} called {count} times instead of {expected}"));
+        for (kind, counts) in [("handler", &self.handlers), ("listener", &self.listeners)] {
+            for (id, count) in counts.borrow().iter() {
+                let expected = self.calls.at(*id).get(kind).as_array().map_or(0, <[Value]>::len);
+                if *count != expected {
+                    return Err(format!("{kind} {id} called {count} times instead of {expected}"));
+                }
             }
         }
         for (id, (_, count)) in self.sessions.borrow().iter() {
@@ -352,14 +379,22 @@ fn option(value: &Value, callbacks: &Rc<Callbacks>) -> Value {
                     };
                     let args = trimmed(args.iter().map(|arg| argument(arg, 1)).collect::<Vec<_>>().as_slice());
                     let table = table.as_array().unwrap_or(&[]);
-                    let known = table.iter().find(|call| {
-                        same(&args.clone().into(), &trimmed(call.at(0).as_array().unwrap_or(&[])).into())
-                    });
+                    let args = Value::from(args);
+                    // The same arguments can have another result from a frame on, so the last one is valid. Times that are
+                    // near to each other are not the same arguments, therefore first without a tolerance.
+                    let find = |tolerance: f64| {
+                        table.iter().rfind(|call| {
+                            let isValid = call.at(2).as_f64().is_none_or(|frame| frame as usize <= callbacks.frame.get());
+                            let expected = trimmed(call.at(0).as_array().unwrap_or(&[]));
+                            isValid && sameWithin(tolerance, &args, &expected.into())
+                        })
+                    };
+                    let known = find(1e-13).or_else(|| find(1e-7));
                     match known {
                         Some(call) => option(call.at(1), &callbacks),
                         None => {
                             let first = table.first().map_or("".into(), |call| call.at(0).to_json());
-                            let args = Value::from(args).to_json();
+                            let args = args.to_json();
                             callbacks.error(format!("callback called with {args}, but upstream e.g. {first}"));
                             Value::Undefined
                         }
@@ -497,16 +532,16 @@ fn compare((el, visible): &(El, bool), expected: &Value, tiles: &Value) -> Resul
     check("data", data.map(Value::from).into(), expected.get("data"))
 }
 
-/// Logs what the toolbox asks from the host, like `Page` in `dump-charts.js`.
+/// Logs what the chart asks from the host, like `Page` in `dump-charts.js`.
 ///
 /// @return The data view that is open
-fn installToolboxHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<DataView>>>> {
+fn installHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<DataView>>>> {
     let current: Rc<RefCell<Option<Rc<DataView>>>> = Rc::default();
     let report = |events: &Rc<RefCell<Vec<Value>>>| {
         let events = events.clone();
         move |what: &str, about: Object| events.borrow_mut().push(vec![Value::str(what), about.into()].into())
     };
-    let (save, show, hide) = (report(events), report(events), report(events));
+    let (save, show, hide, open) = (report(events), report(events), report(events), report(events));
     let (shown, hidden) = (current.clone(), current.clone());
     platform::setPlatformAPI(|p| {
         p.saveAsImage = Rc::new(move |image| {
@@ -542,6 +577,9 @@ fn installToolboxHost(events: &Rc<RefCell<Vec<Value>>>) -> Rc<RefCell<Option<Rc<
             hide("hideDataView", Object::new());
             hidden.take();
         });
+        // In a page, both are the same.
+        let target = |target: &str| if target == "blank" { "_blank".into() } else { target.to_string() };
+        p.openLink = Rc::new(move |link, to| open("openLink", obj! { link: link.to_string(), target: target(to) }));
     });
     current
 }
@@ -577,7 +615,7 @@ fn run(case: &Value) -> Result<(), String> {
     let zr = chart.getZr().clone();
 
     let events: Rc<RefCell<Vec<Value>>> = Rc::default();
-    let dataView = installToolboxHost(&events);
+    let dataView = installHost(&events);
     let callbacks = Rc::new(Callbacks { calls: case.get("calls").clone(), ..Default::default() });
     for event in [
         "click", "mouseover", "mouseout", "highlight", "downplay", "selectchanged", "legendselectchanged", "legendselected",
@@ -666,6 +704,16 @@ fn run(case: &Value) -> Result<(), String> {
         ahead.set(0.0);
         match step.at(0).as_str().unwrap() {
             "setOption" | "dispatchAction" => takeStep(step),
+            "on" => {
+                let id = step.at(3).to_number() as usize;
+                callbacks.listeners.borrow_mut().insert(id, 0);
+                let callbacks = Rc::downgrade(&callbacks);
+                chart.on(&step.at(1).to_js_string(), step.at(2).clone(), move |_| {
+                    if let Some(callbacks) = callbacks.upgrade() {
+                        callbacks.listen(id);
+                    }
+                });
+            }
             "resize" => {
                 let (width, height) = (step.at(1).to_number(), step.at(2).to_number());
                 chart.resize(ResizeOpts { width, height, devicePixelRatio: 1.0, ..Default::default() });
@@ -732,6 +780,7 @@ fn run(case: &Value) -> Result<(), String> {
                 zr.animation.update(false);
 
                 let expected = frames.next().unwrap();
+                callbacks.frame.set(callbacks.frame.get() + 1);
                 let context = |error: String| format!("after step {index} {}: {error}", step.at(0).to_js_string());
                 if let Some(error) = callbacks.errors.borrow().first() {
                     return Err(context(error.clone()));

@@ -83,34 +83,27 @@ pub fn whiskerBoxGetInitialData(
     // Clone a new data for next setOption({}) usage.
     // Avoid modifying current data will affect further update.
     if let Some(items) = data.as_array().filter(|_| addOrdinal) {
-        let mut newOptionData: Vec<Value> = Vec::new();
-        let mut usingData: Vec<Value> = Vec::new();
-        for (index, item) in items.iter().enumerate() {
+        // (The items of the option are not changed here, therefore it needs no copy of them.)
+        let usingData = items.iter().enumerate().map(|(index, item)| {
             let prepend = |value: &[Value]| {
                 let mut values = vec![Value::from(index as f64)];
                 values.extend(value.iter().cloned());
                 Value::from(values)
             };
-            if let Some(item_) = item.as_array() {
-                newOptionData.push(item.clone());
-                usingData.push(prepend(item_));
+            if let Some(item) = item.as_array() {
+                prepend(item)
             } else if let Some(value) = item.get("value").as_array() {
-                newOptionData.push(item.clone());
                 let mut usingItem = item.as_object().cloned().unwrap_or_default();
                 usingItem.set("value", prepend(value));
-                usingData.push(usingItem.into());
+                usingItem.into()
             } else {
-                newOptionData.push(item.clone());
-                usingData.push(item.clone());
+                item.clone()
             }
-        }
-        // Upstream prepends the ordinal to the items of the array that the source shares with the option;
-        // here the option values are copy-on-write, so the source is prepared again from the changed data.
-        this.updateOption(|option| option.set("data", Value::from(usingData)));
-        let sourceManager = this.getSourceManager();
-        sourceManager.dirty();
-        sourceManager.prepareSource();
-        this.updateOption(|option| option.set("data", Value::from(newOptionData)));
+        });
+        // Upstream prepends the ordinal to the items of the array that the source shares with the option. What the
+        // source knows of its data, like the number of dimensions, stays as it was found without the ordinal.
+        let usingData = Value::from(usingData.collect::<Vec<Value>>());
+        *this.getSource().data.borrow_mut() = usingData;
     }
 
     let coordDimensions = vec![

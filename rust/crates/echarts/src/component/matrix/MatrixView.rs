@@ -238,7 +238,7 @@ fn createMatrixCell(
 
     let cursorOption = cellModel.get("cursor");
     if !cursorOption.is_nullish() {
-        cellRect.attrKV("cursor", cursorOption);
+        cellRect.attrKey("cursor", cursorOption);
     }
     let mut cellText = None;
 

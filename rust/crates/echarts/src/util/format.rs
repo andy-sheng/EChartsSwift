@@ -1,6 +1,6 @@
 // Ported from echarts/src/util/format.ts — keep in sync with upstream
 
-// TODO: `formatTime`, which is deprecated, and `windowOpen`
+// TODO: `formatTime`, which is deprecated. (`windowOpen` is `platform::openLink`.)
 
 use super::number::{isNumeric, numericToNumber, parseDate};
 use super::time;

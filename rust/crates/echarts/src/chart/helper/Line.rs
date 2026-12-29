@@ -397,7 +397,7 @@ impl ElementHooks for LineHooks {
                 let tangent = shape.tangentAt(percent);
                 (if percent == 1.0 { -1.0 } else { 1.0 }) * PI / 2.0 - tangent[1].atan2(tangent[0])
             });
-            symbol.attrKV("rotation", rotation.into());
+            symbol.attrKey("rotation", rotation.into());
         };
         let placeSymbol = |symbol: &El, position: VectorArray, at: f64| {
             symbol.setPosition(position[0], position[1]);

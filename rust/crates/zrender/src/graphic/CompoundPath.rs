@@ -51,19 +51,26 @@ impl CompoundPath {
 }
 
 impl Element {
-    /// upstream: `CompoundPath.beforeBrush`
-    // (Upstream gives the scale to the paths here, too. It only matters for a `segmentIgnoreThreshold` of theirs, which
-    // nothing sets; the painter applies the one of the compound path itself.)
-    pub(crate) fn _compoundBeforeBrush(&self) {
+    /// A painter calls it before it draws the element.
+    // (Upstream gives the scale to the parts of a compound path here, too. It only matters for a
+    // `segmentIgnoreThreshold` of theirs, which nothing sets; the painter applies the one of the compound path itself.)
+    pub fn beforeBrush(&self, contentRetained: bool) {
         if let Some(path) = self.asPath() {
             self._updateCompoundDirty(path);
         }
+        if let Some(hooks) = self.hooks() {
+            hooks.beforeBrush(&self.el(), contentRetained);
+        }
     }
 
-    /// upstream: `CompoundPath.afterBrush`
-    pub(crate) fn _compoundAfterBrush(&self) {
+    /// A painter calls it after it has drawn the element.
+    pub fn afterBrush(&self) {
+        // Otherwise the parts of a compound path stay dirty, and every question for its rect paints it again.
         if let Some(shape) = self.shape::<CompoundPathShape>() {
             shape.paths.iter().for_each(|path| path.pathUpdated());
+        }
+        if let Some(hooks) = self.hooks() {
+            hooks.afterBrush(&self.el());
         }
     }
 }

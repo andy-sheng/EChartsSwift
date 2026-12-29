@@ -897,7 +897,7 @@ fn updateStyle(
 
     let cursorStyle = itemModel.getShallow("cursor");
     if cursorStyle.truthy() {
-        el.attrKV("cursor", cursorStyle);
+        el.attrKey("cursor", cursorStyle);
     }
 
     let labelPositionOutside = match (layout, coordSys, isHorizontalOrRadial) {

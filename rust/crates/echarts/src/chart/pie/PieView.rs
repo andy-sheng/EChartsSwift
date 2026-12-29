@@ -108,7 +108,7 @@ impl PiePiece {
 
         let cursorStyle = itemModel.getShallow("cursor");
         if cursorStyle.truthy() {
-            sector.attrKV("cursor", cursorStyle);
+            sector.attrKey("cursor", cursorStyle);
         }
 
         PiePiece::_updateLabel(sector, seriesModel, data, idx);
