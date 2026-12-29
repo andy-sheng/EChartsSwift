@@ -93,18 +93,16 @@ pub struct Resources {
     /// By the address of the image, which lives at least as long as its entry
     drawn_images: HashMap<*const (), (u32, u64, Rc<dyn Any>)>,
 
-    /// The rects of the large series that are shown. An unchanged series hands out the same buffer again.
-    rects: Vec<RectsEntry>,
+    /// The rects of the large series that are shown, by the id of the element: the id, or 0 if there are none, and the
+    /// last frame that used them
+    element_rects: HashMap<u32, (u32, u64)>,
+    /// What elements had before their shape changed
+    replaced_rects: Vec<u32>,
+    /// Other single rects
+    rects: HashMap<[u64; 4], (u32, u64)>,
     last_rects: u32,
 
     surfaces: HashSet<u32>,
-}
-
-struct RectsEntry {
-    /// The bits of the values
-    key: Vec<u64>,
-    id: u32,
-    used: bool,
 }
 
 /// A label that blinks is not sent again each time.
@@ -144,13 +142,17 @@ impl Resources {
         }
 
         // Rects are large, and those that change are made again for each frame.
-        let mut unused = Vec::new();
-        self.rects.retain_mut(|entry| {
-            if !entry.used {
-                unused.push(entry.id);
+        let mut unused = std::mem::take(&mut self.replaced_rects);
+        let mut keep = |(id, last_use): &(u32, u64)| {
+            let keeps = *last_use == frame;
+            if !keeps && *id != 0 {
+                unused.push(*id);
             }
-            std::mem::take(&mut entry.used)
-        });
+            keeps
+        };
+        self.element_rects.retain(|_, entry| keep(entry));
+        self.rects.retain(|_, entry| keep(entry));
+        unused.sort_unstable();
         for id in unused {
             self.write(resource::DELETE_RECTS, &[id]);
         }
@@ -180,25 +182,48 @@ impl Resources {
         self.fonts.clear();
         self.images.clear();
         self.drawn_images.clear();
+        self.element_rects.clear();
+        self.replaced_rects.clear();
         self.rects.clear();
         self.surfaces.clear();
         self.words.clear();
     }
 
-    /// The id of rectangles in bulk, packed as x, y, width, height each. Equal sizes become squares,
-    /// which are sent as their centers.
-    pub fn rects(&mut self, values: &[f64]) -> u32 {
-        let key: Vec<u64> = values.iter().map(|value| value.to_bits()).collect();
-        if let Some(entry) = self.rects.iter_mut().find(|entry| entry.key == key) {
-            entry.used = true;
-            return entry.id;
+    /// The rects that the element has had in its last frame
+    pub fn element_rects(&mut self, element: u32) -> Option<u32> {
+        let entry = self.element_rects.get_mut(&element)?;
+        entry.1 = self.frame;
+        Some(entry.0)
+    }
+
+    /// Rectangles in bulk, packed as x, y, width, height each. Returns 0 if there are none.
+    pub fn define_element_rects(&mut self, element: u32, values: &[f64]) -> u32 {
+        let id = self.define_rects(values);
+        let replaced = self.element_rects.insert(element, (id, self.frame));
+        self.replaced_rects.extend(replaced.map(|(id, _)| id).filter(|id| *id != 0));
+        id
+    }
+
+    pub fn rects(&mut self, rect: [f64; 4]) -> u32 {
+        let key = rect.map(f64::to_bits);
+        if let Some(entry) = self.rects.get_mut(&key) {
+            entry.1 = self.frame;
+            return entry.0;
+        }
+        let id = self.define_rects(&rect);
+        self.rects.insert(key, (id, self.frame));
+        id
+    }
+
+    /// Equal sizes become squares, which are sent as their centers.
+    fn define_rects(&mut self, values: &[f64]) -> u32 {
+        let whole = &values[..values.len() / 4 * 4];
+        let size = values.get(2).copied().unwrap_or(0.0);
+        if whole.is_empty() {
+            return 0;
         }
         self.last_rects += 1;
         let id = self.last_rects;
-        self.rects.push(RectsEntry { key, id, used: true });
-
-        let whole = &values[..values.len() / 4 * 4];
-        let size = values.get(2).copied().unwrap_or(0.0);
         let mut words = vec![id];
         if whole.chunks_exact(4).all(|rect| rect[2] == size && rect[3] == size) {
             words.push(float(size));

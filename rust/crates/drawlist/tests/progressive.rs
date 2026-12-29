@@ -76,7 +76,14 @@ fn figures(log: &[String]) -> Vec<String> {
                 paint.sort_unstable();
                 figures.extend(rest.split('M').skip(1).map(|figure| format!("{state} {paint:?} {name} {figure}")));
             }
-            "text" | "image" | "rects" => figures.push(format!("{:?} {op}", states.last().unwrap())),
+            "rects" => {
+                let (size, places) = rest.split_once(" at ").unwrap_or(("", rest.trim_end_matches(" compound")));
+                let places: Vec<&str> = places.split(' ').collect();
+                let state = states.last().unwrap();
+                let count = if size.is_empty() { 4 } else { 2 };
+                figures.extend(places.chunks(count).map(|place| format!("{state:?} {size} {place:?}")));
+            }
+            "text" | "image" => figures.push(format!("{:?} {op}", states.last().unwrap())),
             _ => {
                 let state = &mut states.last_mut().unwrap().0;
                 *state = format!("{state} {op}");
@@ -113,6 +120,8 @@ fn options() -> Vec<(&'static str, String)> {
         ("scatter", grid(&[series(scatter, &points)])),
         ("large scatter", grid(&[large(scatter, &points)])),
         ("two scatters", grid(&[series(scatter, &points), large(scatter, &points)])),
+        // Less than 4 pixels: `BOOST_SIZE_THRESHOLD`
+        ("large scatter of tiny symbols", grid(&[large(r#""type": "scatter", "symbolSize": 2"#, &points)])),
         ("lines", grid(&[series(lines, &segments)])),
         ("large lines", grid(&[large(lines, &segments)])),
         ("large bar", grid(&[large(r#""type": "bar""#, &points)])),

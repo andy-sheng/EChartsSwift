@@ -10,7 +10,7 @@ use zrender::core::platform::log;
 use zrender::core::{BoundingRect, HandlerId, PathProxy};
 use zrender::graphic::shape::{BuildOptions, FlatPoints, RectShape, SectorShape};
 use zrender::graphic::{Group, Path};
-use zrender::{El, ElementEvent};
+use zrender::{El, ElementEvent, ElementHooks};
 
 use crate::animation::basicTransition::{initProps, removeElementWithFadeOut, saveOldStyle, updateProps};
 use crate::chart::helper::createClipPathFromCoordSys::createClipPath;
@@ -1016,6 +1016,25 @@ impl LargeBarShape {
     }
 }
 
+/// The painter fills the bars in bulk, like one path. It cannot give them a border.
+struct LargeBarHooks;
+
+impl ElementHooks for LargeBarHooks {
+    fn largeSymbolBoostRects(&self, el: &El) -> Option<Vec<f64>> {
+        if el.hasStroke() {
+            return None;
+        }
+        let rects = el.shape::<LargeBarShape>()?.rects().flat_map(|[x, y, width, height]| {
+            [x.min(x + width), y.min(y + height), width.abs(), height.abs()]
+        }).collect();
+        Some(rects)
+    }
+
+    fn largeRectsAreCompound(&self, _: &El) -> bool {
+        true
+    }
+}
+
 /// @return The new elements, for `_progressiveEls`
 fn createLarge(seriesModel: &SeriesModel, group: &El, incremental: bool) -> Vec<El> {
     // TODO support polar
@@ -1028,6 +1047,7 @@ fn createLarge(seriesModel: &SeriesModel, group: &El, incremental: bool) -> Vec<
     let createPath = |points: FlatPoints| {
         let el = Path::new(LargeBarShape { points, baseDimIdx, barWidth, largeDataIndices: largeDataIndices.clone() });
         el.incremental.set(incrementalId);
+        el.setHooks(LargeBarHooks);
         el
     };
     let mut els = Vec::new();

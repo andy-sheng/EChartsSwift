@@ -85,18 +85,10 @@ impl Default for LargeSymbolPathShape {
     }
 }
 
-impl Shape for LargeSymbolPathShape {
-    fn type_name(&self) -> &'static str {
-        "largeSymbol"
-    }
-
-    fn buildPath(&self, path: &mut PathProxy, options: &BuildOptions) {
+impl LargeSymbolPathShape {
+    /// The points that are drawn, from the draw cursor on, which moves to the end
+    fn _drawPoints(&self, options: &BuildOptions, mut draw: impl FnMut(f64, f64)) {
         let points = &self.points;
-        let size = &self.size;
-
-        let Some(symbolProxy) = &self.symbolProxy else { return };
-        // The boost that draws symbols smaller than `BOOST_SIZE_THRESHOLD` with `fillRect` straight into the
-        // canvas (`afterBrush`) needs a canvas; the draw list paints the one path as fast.
         let softClipShape = self.softClipShape;
 
         let off = self._off.get();
@@ -111,14 +103,30 @@ impl Shape for LargeSymbolPathShape {
                 continue;
             }
 
+            draw(x, y);
+        }
+        self._off.moveTo(points.len(), options);
+    }
+}
+
+impl Shape for LargeSymbolPathShape {
+    fn type_name(&self) -> &'static str {
+        "largeSymbol"
+    }
+
+    fn buildPath(&self, path: &mut PathProxy, options: &BuildOptions) {
+        let size = &self.size;
+
+        let Some(symbolProxy) = &self.symbolProxy else { return };
+
+        self._drawPoints(options, |x, y| {
             symbolProxy.setShapeValue("x", x - size[0] / 2.0);
             symbolProxy.setShapeValue("y", y - size[1] / 2.0);
             symbolProxy.setShapeValue("width", size[0]);
             symbolProxy.setShapeValue("height", size[1]);
 
             symbolProxy.buildPath(path);
-        }
-        self._off.moveTo(points.len(), options);
+        });
     }
 
     fn get(&self, key: &str) -> Option<Value> {
@@ -215,6 +223,25 @@ impl ElementHooks for LargeSymbolPathHooks {
     fn afterBrush(&self, el: &El) {
         // upstream: at the end of `buildPath`
         el.notClear.set(el.incremental.get() != 0);
+    }
+
+    /// upstream: `afterBrush`, which draws symbols smaller than `BOOST_SIZE_THRESHOLD` with `fillRect`
+    fn largeSymbolBoostRects(&self, el: &El) -> Option<Vec<f64>> {
+        let shape = el.shape::<LargeSymbolPathShape>()?;
+        let size = shape.size;
+        if size[0].is_nan() || size[0] >= BOOST_SIZE_THRESHOLD {
+            return None;
+        }
+
+        // PENDING If style or other canvas status changed?
+        let mut rects = Vec::with_capacity(shape.points.len() * 2);
+        let options = BuildOptions { incremental: el.incremental.get() != 0, ..Default::default() };
+        shape._drawPoints(&options, |x, y| {
+            // fillRect is faster than building a rect path and draw.
+            // And it support light globalCompositeOperation.
+            rects.extend([x - size[0] / 2.0, y - size[1] / 2.0, size[0], size[1]]);
+        });
+        Some(rects)
     }
 
     fn contain(&self, el: &El, x: f64, y: f64) -> Option<bool> {

@@ -293,10 +293,19 @@ impl Recorder {
         }
         // The symbols of a large series are rects in bulk, not a path. The boost issues no stroke.
         if let Some(hooks) = style.el.hooks() {
-            if let Some(rects) = hooks.largeSymbolBoostRects(&style.el.el()) {
-                return self.fill_rects(style, &rects, hooks.largeRectsAreCompound(&style.el.el()));
+            let el = style.el.el();
+            let sent = if el.shapeChanged() { None } else { self.resources.borrow_mut().element_rects(el.id) };
+            let rects = sent.or_else(|| {
+                let rects = hooks.largeSymbolBoostRects(&el)?;
+                Some(self.resources.borrow_mut().define_element_rects(el.id, &rects))
+            });
+            if let Some(rects) = rects {
+                return self.fill_rects(style, rects, hooks.largeRectsAreCompound(&el));
             }
         }
+        // TODO: a path with thousands of symbols that overlap (large scatter from 4 pixels on) takes seconds in Core Graphics.
+        // The Swift core fills it in parts, `paintChunks` of CGRenderer.swift. `FILL_PATH` and `STROKE_PATH` need a flag
+        // for that, because only the host can draw a translucent paint in parts without adding it up.
         // Fill and stroke both follow the part that is left of the path: "Not support separate fill and stroke".
         let percent = style.number("strokePercent", 1.0);
         let path = self.path_of(style.el, if percent < 1.0 { percent } else { 1.0 });
@@ -318,12 +327,10 @@ impl Recorder {
     }
 
     /// Fills rectangles in bulk, as one path where they overlap when `compound`.
-    fn fill_rects(&mut self, style: Style, rects: &[f64], compound: bool) {
-        if rects.len() < 4 || !self.set_paint(style, "fill", "fillOpacity") {
-            return;
+    fn fill_rects(&mut self, style: Style, rects: u32, compound: bool) {
+        if rects != 0 && self.set_paint(style, "fill", "fillOpacity") {
+            self.draw(op::FILL_RECTS, &[rects, compound as u32]);
         }
-        let id = self.resources.borrow_mut().rects(rects);
-        self.draw(op::FILL_RECTS, &[id, compound as u32]);
     }
 
     /// ECharts' background when it is a gradient or a pattern, under everything (canvas/Layer.ts `clear`).
@@ -331,7 +338,7 @@ impl Recorder {
         let Some(words) = paint::background(self, background) else { return };
         self.put(words[0], &words[1..]);
         self.sent_paint = words;
-        let id = self.resources.borrow_mut().rects(&[0.0, 0.0, self.width, self.height]);
+        let id = self.resources.borrow_mut().rects([0.0, 0.0, self.width, self.height]);
         self.draw(op::FILL_RECTS, &[id, 0]);
     }
 

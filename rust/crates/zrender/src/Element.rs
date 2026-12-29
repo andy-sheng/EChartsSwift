@@ -66,7 +66,8 @@ pub trait ElementHooks {
     /// Renderer seam for `LargeSymbolDraw.afterBrush` of ECharts: a large path of tiny symbols is filled
     /// as one axis-aligned rect per datum instead of one giant path, which a rasterizer cannot take.
     /// Packed x, y, width, height for each datum, in the coordinates of the element, NaN already applied.
-    /// None for a normal path.
+    /// None for a normal path. A painter asks again only if the shape has changed, and an incremental element
+    /// returns what is new.
     fn largeSymbolBoostRects(&self, _el: &El) -> Option<Vec<f64>> {
         None
     }
