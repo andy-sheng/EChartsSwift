@@ -480,5 +480,57 @@ final class NativeChartHostWindowTests: XCTestCase {
         dispatch("highlight")
         XCTAssertEqual(bar.currentStates, [])
     }
+
+    /// A real scroll wheel `NSEvent` whose location maps to the view point (`x`, `y`).
+    /// `NSEvent(cgEvent:)` carries no window, so `locationInWindow` is in screen coordinates
+    /// (bottom-left origin) while `CGEvent.location` is top-left global; probe where (0, 0)
+    /// lands and shift so the event hits that point of the borderless window at the screen origin.
+    private func wheelEvent(_ x: Double, _ y: Double, lines: Int32) throws -> NSEvent {
+        let cg = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0
+        ))
+        cg.location = .zero
+        let zero = try XCTUnwrap(NSEvent(cgEvent: cg)).locationInWindow
+        cg.location = CGPoint(x: x - zero.x, y: zero.y - (300 - y))
+        return try XCTUnwrap(NSEvent(cgEvent: cg))
+    }
+
+    /// `onmousewheel` of a `graphic` element fires for a wheel scrolled over the shape
+    /// (https://github.com/andy-sheng/EChartsSwift/issues/5), and `onclick` keeps working.
+    func testGraphicOnMouseWheelFires() throws {
+        let host = NativeChartHost(frame: frame)
+        window.contentView = host
+        let chart = try makeChart(host)
+        defer { chart.dispose() }
+        var clicks = 0
+        var wheels = 0
+        var wheelDelta: Double?
+        let onClick: GraphicElementEventCallback = { _, _ in clicks += 1 }
+        let onWheel: GraphicElementEventCallback = { _, event in
+            wheels += 1
+            wheelDelta = event.wheelDelta
+        }
+        chart.setOption([
+            "animation": false,
+            "graphic": [[
+                "type": "rect",
+                "shape": ["x": 50.0, "y": 50.0, "width": 200.0, "height": 100.0],
+                "style": ["fill": "#5470c6"],
+                "onclick": onClick,
+                "onmousewheel": onWheel
+            ] as [String: Any]]
+        ])
+        chart.zr.flush()
+
+        host.scrollWheel(with: try wheelEvent(100, 100, lines: 1))
+        XCTAssertEqual(wheels, 1, "a wheel over the rect calls onmousewheel")
+        XCTAssertNotEqual(wheelDelta ?? 0, 0)
+        host.scrollWheel(with: try wheelEvent(320, 250, lines: 1))
+        XCTAssertEqual(wheels, 1, "a wheel outside the rect does not")
+
+        host.mouseDown(with: try event(.leftMouseDown, 100, 100))
+        host.mouseUp(with: try event(.leftMouseUp, 100, 100))
+        XCTAssertEqual(clicks, 1, "onclick still fires")
+    }
 }
 #endif
