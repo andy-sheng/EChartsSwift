@@ -15,7 +15,7 @@ pub fn installAll() {
         chart::radar::install,
         // TODO: map
         chart::tree::install,
-        // TODO: treemap
+        chart::treemap::install,
         // TODO: graph
         // TODO: chord
         chart::gauge::install,

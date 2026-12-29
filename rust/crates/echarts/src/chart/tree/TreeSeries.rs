@@ -6,8 +6,10 @@ use std::rc::{Rc, Weak};
 use jsvalue::{obj, Object, Str};
 
 use crate::chart::helper::treeHelper::wrapTreePathInfo;
+use crate::component::tooltip::{TooltipMarkupFragment, TooltipMarkupNameValueBlock};
 use crate::coord::View;
 use crate::data::{SeriesData, Tree, TreeTraverseOption};
+use crate::model::mixin::TooltipFormatResult;
 use crate::model::{
     registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, LayoutMode, Model, SeriesProps,
 };
@@ -100,7 +102,29 @@ impl ComponentHooks for TreeSeriesModel {
         Some(treeData)
     }
 
-    // TODO: `formatTooltip` needs `tooltipMarkup`, which is not ported yet
+    fn formatTooltip(
+        &self, this: &Rc<ComponentModel>, dataIndex: usize, _multipleSeries: bool, _dataType: Option<&str>,
+    ) -> TooltipFormatResult {
+        let tree = this.getData().tree().expect("the data of a tree series hosts a tree");
+        let realRoot = tree.root().children.borrow()[0].clone();
+        let mut node = tree.getNodeByDataIndex(dataIndex);
+        let value = node.as_ref().map(|node| node.getValue(None)).unwrap_or(f64::NAN);
+        let mut name = node.as_ref().map(|node| node.name.to_string()).unwrap_or_default();
+        while let Some(current) = node.filter(|node| !Rc::ptr_eq(node, &realRoot)) {
+            let parentNode = current.parentNode.borrow().upgrade();
+            if let Some(parentNode) = &parentNode {
+                name = format!("{}.{name}", parentNode.name);
+            }
+            node = parentNode;
+        }
+
+        TooltipFormatResult::Fragment(TooltipMarkupFragment::NameValue(TooltipMarkupNameValueBlock {
+            name: name.into(),
+            value: value.into(),
+            noValue: value.is_nan(),
+            ..Default::default()
+        }))
+    }
 
     // Add tree path to tooltip param
     fn getDataParams(&self, this: &ComponentModel, dataIndex: usize, dataType: Option<&str>) -> Object {

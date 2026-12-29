@@ -1,3 +1,4 @@
+pub mod animation;
 pub mod cycleCache;
 pub mod date;
 pub mod decal;

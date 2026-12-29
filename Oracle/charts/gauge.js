@@ -79,5 +79,15 @@ module.exports = {
             ['dispatchAction', {type: 'downplay', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 400],
             ['resize', 300, 200], ['frame', 16]
         ]
+    },
+    gaugeTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, series: [gauge([{value: 44, name: 'X'}, {value: 70, name: 'Y'}], {name: 'Gauge'})]}],
+            ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 1}], ['frame', 16], ['frame', 300],
+            ['mouse', 'mousemove', 300, 200], ['frame', 16], ['frame', 300],
+            ['setOption', {tooltip: {formatter: '{a} <br/>{b} : {c}%'}}], ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 0}], ['frame', 16], ['frame', 300]
+        ]
     }
 };

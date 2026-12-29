@@ -77,5 +77,14 @@ module.exports = {
             ['dispatchAction', {type: 'select', seriesIndex: 0, name: 'Order'}], ['frame', 16], ['frame', 400],
             ['resize', 300, 200], ['frame', 16]
         ]
+    },
+    funnelTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, series: [funnel(values, {name: 'Funnel'})]}], ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 2}], ['frame', 16], ['frame', 300],
+            ['mouse', 'mousemove', 300, 100], ['frame', 16], ['frame', 300],
+            ['setOption', {tooltip: {formatter: '{a} <br/>{b} : {c}% {d}%'}}], ['frame', 16],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 1}], ['frame', 16], ['frame', 300]
+        ]
     }
 };

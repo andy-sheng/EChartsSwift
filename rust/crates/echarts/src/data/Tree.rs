@@ -435,7 +435,7 @@ impl Tree {
             },
         );
 
-        let list = Rc::new(SeriesData::new(schema, Rc::downgrade(hostModel)));
+        let list = Rc::new(SeriesData::fromDimensions(schema.dimensions, Rc::downgrade(hostModel)));
         list.initData(source, Vec::new(), None);
 
         if let Some(beforeLink) = beforeLink {

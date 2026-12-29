@@ -2,6 +2,7 @@ pub mod axisSnippets;
 pub mod createClipPathFromCoordSys;
 pub mod createSeriesData;
 pub mod createSeriesDataSimply;
+pub mod enableAriaDecalForTree;
 pub mod labelHelper;
 pub mod sectorHelper;
 pub mod treeHelper;

@@ -171,6 +171,13 @@ pub trait ComponentHooks {
         None
     }
 
+    /// Sets the decals of the items itself. False if the series does not have this method.
+    ///
+    /// upstream: `SeriesModel['enableAriaDecal']`, which `visual/aria.ts` calls
+    fn enableAriaDecal(&self, this: &Rc<ComponentModel>) -> bool {
+        false
+    }
+
     /// Get legend icon symbol according to each series type
     fn getLegendIcon(&self, this: &ComponentModel, opt: &crate::component::legend::LegendIconParams) -> Option<zrender::El> {
         None

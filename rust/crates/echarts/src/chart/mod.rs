@@ -10,3 +10,4 @@ pub mod pie;
 pub mod radar;
 pub mod scatter;
 pub mod tree;
+pub mod treemap;

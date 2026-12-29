@@ -173,5 +173,24 @@ module.exports = {
             ['dispatchAction', {type: 'treeRoam', seriesIndex: 0, zoom: 0.5, originX: 120, originY: 80}],
             ['frame', 16]
         ]
+    },
+    treeWheel: {
+        steps: [
+            ['setOption', {animation: false, series: [tree({roam: true, scaleLimit: {min: 0.5, max: 2}}, small)]}], ['frame', 16],
+            ['mouse', 'mousewheel', 250, 200, {zrDelta: 1}], ['frame', 16], ['mouse', 'mousewheel', 250, 200, {zrDelta: 5}], ['frame', 16],
+            ['mouse', 'mousewheel', 200, 150, {zrDelta: -2}], ['frame', 16], ['pinch', 200, 150, 1.4], ['frame', 16],
+            ['mouse', 'mousedown', 300, 20], ['mouse', 'mousemove', 310, 40], ['mouse', 'mousemove', 360, 60],
+            ['mouse', 'mouseup', 360, 60], ['frame', 16]
+        ]
+    },
+    treeTooltip: {
+        steps: [
+            ['setOption', {animation: false, tooltip: {}, series: [tree({name: 'Tree'})]}], ['frame', 16],
+            ...[0, 1, 4, 8].flatMap(dataIndex => [
+                ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex}], ['frame', 16], ['frame', 300]
+            ]),
+            ['setOption', {tooltip: {formatter: p => p.treeAncestors.map(i => i.name + i.dataIndex).join('/') + ' ' + p.collapsed}}],
+            ['dispatchAction', {type: 'showTip', seriesIndex: 0, dataIndex: 3}], ['frame', 16], ['frame', 300]
+        ]
     }
 };
