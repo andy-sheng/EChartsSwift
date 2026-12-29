@@ -28,6 +28,13 @@ module.exports = {
         xAxis: {type: 'time', min: Date.UTC(2023, 0, 5), max: Date.UTC(2023, 3, 10)},
         yAxis: {type: 'log', min: 1, max: 100000}
     }),
+    timeFormatter: still({
+        xAxis: {
+            type: 'time', min: Date.UTC(2023, 0, 5), max: Date.UTC(2023, 3, 10),
+            axisLabel: {formatter: (value, index, {level, time}) => `${index}/${level}/${time.lowerTimeUnit}`}
+        },
+        yAxis: {min: 0, max: 100}
+    }),
     twoGrids: still({
         grid: [{left: 40, right: '55%'}, {left: '55%', right: 20}],
         xAxis: [{type: 'category', data: days, gridIndex: 0}, {type: 'value', min: 0, max: 1, gridIndex: 1}],

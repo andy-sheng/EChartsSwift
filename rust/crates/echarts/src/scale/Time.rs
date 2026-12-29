@@ -62,15 +62,8 @@ impl TimeScale {
         format(Date::from_time(tick.value), fullLeveledFormatter(precision), self._useUTC, self.locale())
     }
 
-    /// `extra`: the third parameter of a formatter function, see `leveledFormat`
-    pub fn getFormattedLabel(
-        &self,
-        tick: &ScaleTick,
-        idx: usize,
-        labelFormatter: &TimeAxisLabelFormatter,
-        extra: impl FnOnce() -> Value,
-    ) -> String {
-        leveledFormat(tick.value, tick.time.as_ref(), idx, labelFormatter, extra, self._useUTC, self.locale())
+    pub fn getFormattedLabel(&self, tick: &ScaleTick, idx: usize, labelFormatter: &TimeAxisLabelFormatter) -> String {
+        leveledFormat(tick.value, tick.time.as_ref(), idx, labelFormatter, self._useUTC, self.locale())
     }
 
     pub(super) fn getTicks(&self) -> Vec<ScaleTick> {

@@ -129,10 +129,11 @@ fn numbers(values: impl IntoIterator<Item = f64>) -> Value {
     values.into_iter().collect::<Vec<f64>>().into()
 }
 
-const ARGUMENT_KEYS: [&str; 25] = [
+const ARGUMENT_KEYS: [&str; 28] = [
     "componentType", "seriesType", "seriesIndex", "seriesName", "name", "dataIndex", "data", "value", "color",
     "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total", "index",
-    "count", "nameMap", "yyyy", "yy", "MM", "M", "coord",
+    "count", "nameMap", "yyyy", "yy", "MM", "M", "coord", "time", "upperTimeUnit",
+    "lowerTimeUnit",
 ];
 
 /// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`

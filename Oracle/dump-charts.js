@@ -217,7 +217,8 @@ function argument(value, depth = 0) {
         }
         const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
             'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total', 'index', 'count',
-            'nameMap', 'yyyy', 'yy', 'MM', 'M', 'coord'];
+            'nameMap', 'yyyy', 'yy', 'MM', 'M', 'coord', 'time',
+            'upperTimeUnit', 'lowerTimeUnit'];
         return Object.fromEntries(keys.filter(key => value[key] !== undefined && typeof value[key] !== 'function')
             .map(key => [key, argument(value[key], depth + 1)]));
     }

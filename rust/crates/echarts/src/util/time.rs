@@ -3,7 +3,7 @@
 use super::date::{Date, DateField};
 use super::number::parseDate;
 use crate::core::locale::getDefaultLocale;
-use jsvalue::{num_to_string, Value};
+use jsvalue::{num_to_string, obj, Value};
 
 pub const ONE_SECOND: f64 = 1000.0;
 pub const ONE_MINUTE: f64 = ONE_SECOND * 60.0;
@@ -314,18 +314,28 @@ pub struct TickTime {
     pub lowerTimeUnit: TimeUnit,
 }
 
-/// `extra`: what a formatter function gets as its third argument
 pub fn leveledFormat(
-    value: f64, time: Option<&TickTime>, idx: usize, formatter: &TimeAxisLabelFormatter, extra: impl FnOnce() -> Value,
-    isUTC: bool, locale: Option<&Value>,
+    value: f64, time: Option<&TickTime>, idx: usize, formatter: &TimeAxisLabelFormatter, isUTC: bool,
+    locale: Option<&Value>,
 ) -> String {
     let template = match formatter {
         // Single formatter for all units at all levels
         TimeAxisLabelFormatter::Template(template) => template.clone(),
-        TimeAxisLabelFormatter::Func(func) => match (func.0)(&[value.into(), idx.into(), extra()]) {
-            result if result.truthy() => result.to_js_string(),
-            _ => String::new(),
-        },
+        TimeAxisLabelFormatter::Func(func) => {
+            let tickTime = time.map(|time| {
+                obj! {
+                    level: time.level,
+                    upperTimeUnit: time.upperTimeUnit.name(),
+                    lowerTimeUnit: time.lowerTimeUnit.name()
+                }
+            });
+            // TODO: `makeAxisLabelFormatterParamBreak`
+            let extra = obj! { time: tickTime, level: time.map_or(0, |time| time.level) };
+            match (func.0)(&[value.into(), idx.into(), extra.into()]) {
+                result if result.truthy() => result.to_js_string(),
+                _ => String::new(),
+            }
+        }
         TimeAxisLabelFormatter::Dictionary(dict) => {
             let templates = |lower: TimeUnit, upper: TimeUnit| &dict[lower.primaryIndex()][upper.primaryIndex()];
             match time {

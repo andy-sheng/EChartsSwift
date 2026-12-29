@@ -94,7 +94,7 @@ pub fn makeLabelFormatter(axis: &Axis) -> Box<dyn Fn(&ScaleTick, usize) -> Str +
 
     if let Some(scale) = axis.scale.time().filter(|_| axis.type_ == "time") {
         let parsed = parseTimeAxisLabelFormatter(&labelFormatter);
-        return Box::new(move |tick, idx| scale.getFormattedLabel(tick, idx, &parsed, || Value::Null).into());
+        return Box::new(move |tick, idx| scale.getFormattedLabel(tick, idx, &parsed).into());
     }
     match labelFormatter {
         Value::Str(labelFormatter) => Box::new(move |tick, _| {

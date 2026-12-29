@@ -80,7 +80,7 @@ fn call(name: &str, args: &Value) -> Value {
                 lowerTimeUnit: unit(time.get("lowerTimeUnit")),
             });
             let formatter = time::parseTimeAxisLabelFormatter(b);
-            time::leveledFormat(n(a.get("value")), time.as_ref(), 0, &formatter, Value::default, true, None).into()
+            time::leveledFormat(n(a.get("value")), time.as_ref(), 0, &formatter, true, None).into()
         }
         "addCommas" => addCommas(&number).into(),
         "toCamelCase" => toCamelCase(a.as_str().unwrap(), b.truthy()).into(),
