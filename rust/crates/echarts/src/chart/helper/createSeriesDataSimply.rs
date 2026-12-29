@@ -15,7 +15,8 @@ pub fn createSeriesDataSimply(seriesModel: &Rc<SeriesModel>, mut opt: PrepareSer
 
     let schema = prepareSeriesDataSchema(&source, opt);
 
-    let list = SeriesData::new(schema, Rc::downgrade(seriesModel));
+    // (Without the schema, a callback gets no `dimensionNames`.)
+    let list = SeriesData::fromDimensions(schema.dimensions, Rc::downgrade(seriesModel));
     list.initData(source, Vec::new(), None);
 
     Rc::new(list)

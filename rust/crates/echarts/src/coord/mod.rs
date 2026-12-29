@@ -7,6 +7,7 @@ pub mod axisStatistics;
 mod axisStatisticsMetricsImpl;
 pub mod axisTickLabelBuilder;
 pub mod cartesian;
+pub mod radar;
 pub mod scaleRawExtentInfo;
 
 #[path = "Axis.rs"]

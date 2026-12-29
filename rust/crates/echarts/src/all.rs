@@ -12,7 +12,7 @@ pub fn installAll() {
         chart::bar::install,
         chart::pie::install,
         chart::scatter::install,
-        // TODO: radar
+        chart::radar::install,
         // TODO: map
         chart::tree::install,
         // TODO: treemap

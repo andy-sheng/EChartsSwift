@@ -229,6 +229,11 @@ impl Deref for ComponentModel {
     }
 }
 
+/// See `ComponentModel::newWithoutClass`
+struct ComponentWithoutClass;
+
+impl ComponentHooks for ComponentWithoutClass {}
+
 thread_local! {
     static base: Cell<u32> = const { Cell::new(0) };
 }
@@ -254,8 +259,15 @@ impl ComponentModel {
         componentIndex: usize,
         keyInfo: KeyInfo,
     ) -> Rc<ComponentModel> {
+        let model = Model::new(option, Some(ecModel.model.clone()), ecModelRef);
+        ComponentModel::fromModel(class, model, componentIndex, keyInfo, getUID("ec_cpt_model"))
+    }
+
+    fn fromModel(
+        class: Rc<ComponentClass>, model: Model, componentIndex: usize, keyInfo: KeyInfo, uid: Str,
+    ) -> Rc<ComponentModel> {
         Rc::new(ComponentModel {
-            model: Model::new(option, Some(ecModel.model.clone()), ecModelRef),
+            model,
             hooks: (class.hooks)(),
             class,
             id: keyInfo.id,
@@ -263,7 +275,7 @@ impl ComponentModel {
             mainType: keyInfo.mainType,
             subType: keyInfo.subType,
             componentIndex,
-            uid: getUID("ec_cpt_model"),
+            uid,
             boxCoordinateSystem: RefCell::default(),
             preventAutoZ: Cell::new(false),
             __viewId: RefCell::default(),
@@ -273,6 +285,26 @@ impl ComponentModel {
             sourceManager: OnceCell::new(),
             series: SeriesState::default(),
         })
+    }
+
+    /// The model of an axis that belongs to another component (`owner`) and is not a component of the option itself,
+    /// like that of an indicator of a radar. It has no parent.
+    ///
+    /// upstream: `new Model(option, null, ecModel)`, which then gets `mainType`, `componentIndex` and `uid`
+    pub fn newWithoutClass(
+        mainType: &'static str, uidType: &str, option: Value, owner: &ComponentModel,
+    ) -> Rc<ComponentModel> {
+        let class = ComponentClass {
+            type_: mainType.into(),
+            dependencies: &[],
+            layoutMode: None,
+            defaultOption: "{}",
+            hooks: || Box::new(ComponentWithoutClass),
+        };
+        let model = Model::new(option, None, Rc::downgrade(&owner.ecModel()));
+        let keyInfo =
+            KeyInfo { name: Str::default(), id: Str::default(), mainType: mainType.into(), subType: Str::default() };
+        ComponentModel::fromModel(Rc::new(class), model, owner.componentIndex, keyInfo, getUID(uidType))
     }
 
     pub fn type_(&self) -> &Str {
