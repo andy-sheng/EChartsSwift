@@ -562,8 +562,8 @@ private func updateCommonAttrs(
     // Assign event handlers. Upstream writes `el[onEvent] = handler`; Eventful listeners are the native
     // equivalent. Clear the prior option-owned listener first so a graphic merge replaces rather than
     // accumulates callbacks.
-    // TODO: `onmousewheel`, `oncontextmenu`, `ondragenter`, `ondragover`, `ondragleave` and `ondrop` are ignored.
-    for eventName in ["click", "dblclick", "mousedown", "mouseup", "mousemove", "mouseout",
+    // TODO: `oncontextmenu`, `ondragenter`, `ondragover`, `ondragleave` and `ondrop` are ignored.
+    for eventName in ["click", "dblclick", "mousewheel", "mousedown", "mouseup", "mousemove", "mouseout",
                       "mouseover", "drag", "dragstart", "dragend"] {
         let optionName = "on\(eventName)"
         guard elOption.option.keys.contains(optionName) else { continue }
