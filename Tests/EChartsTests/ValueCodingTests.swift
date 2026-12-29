@@ -61,6 +61,18 @@ final class ValueCodingTests: XCTestCase {
         XCTAssertEqual(roundTrip([] as [Any]) as? [Int], [])
     }
 
+    func testAnEmptyLiteralIsAnObject() throws {
+        // Swift has no other type for it than `[AnyHashable: Any]`.
+        let option: [String: Any] = [
+            "yAxis": [:], "list": [], "numbers": [2: "b", 1: "a"], "mixed": ["a": 1, 2: "x"] as [AnyHashable: Any]
+        ]
+        let back = try XCTUnwrap(roundTrip(option) as? [String: Any])
+        XCTAssertEqual(back["yAxis"] as? [String: Int], [:])
+        XCTAssertEqual(back["list"] as? [Int], [])
+        XCTAssertEqual(back["numbers"] as? [String: String], ["1": "a", "2": "b"])
+        XCTAssertEqual((back["mixed"] as? [String: Any])?.count, 2)
+    }
+
     func testTheKeysKeepTheirOrder() {
         func bytes(_ value: Any) -> [UInt8] {
             return ValueWriter.with(value) { Array(UnsafeBufferPointer(start: $0.bytes, count: $0.length)) }

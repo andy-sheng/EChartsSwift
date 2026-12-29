@@ -390,9 +390,11 @@ private protocol AnyMembers {
     func eachMember(_ body: (String, Any) -> Void)
 }
 
-extension Dictionary: AnyMembers where Key == String {
+// (Not only with keys that are strings: `[:]` as an `Any`, like in `["yAxis": [:]]`, is an `[AnyHashable: Any]`.)
+extension Dictionary: AnyMembers {
     func eachMember(_ body: (String, Any) -> Void) {
-        for (key, item) in sorted(by: { $0.key < $1.key }) { body(key, item) }
+        let named = map { (name: $0.key as? String ?? "\($0.key)", item: $0.value) }
+        for (name, item) in named.sorted(by: { $0.name < $1.name }) { body(name, item) }
     }
 }
 
