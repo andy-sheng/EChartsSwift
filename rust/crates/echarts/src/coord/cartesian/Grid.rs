@@ -13,7 +13,6 @@ use zrender::core::BoundingRect;
 use super::cartesianAxisHelper::{
     createCartesianAxisViewCommonPartBuilder, findAxisModels, updateCartesianAxisViewCommonPartBuilder,
 };
-use super::legacyContainLabel::legacyLayOutGridByContained;
 use super::{Cartesian2D, CARTESIAN_2D_DIMENSIONS, COORD_SYS_TYPE_CARTESIAN_2D};
 use super::grid_model::{gridOfModel, GridModelProps, OUTER_BOUNDS_CLAMP_DEFAULT, OUTER_BOUNDS_DEFAULT};
 use crate::component::axis::{
@@ -152,8 +151,20 @@ impl Grid {
 
         let mut noPxChange = false;
         if optionContainLabel {
-            legacyLayOutGridByContained(&self._axesList, &mut gridRect);
-            updateAllAxisExtentTransByGridRect(axesMap, &gridRect);
+            if let Some(layOut) = legacyLayOutGridByContainLabel.get() {
+                layOut(&self._axesList, &mut gridRect);
+                updateAllAxisExtentTransByGridRect(axesMap, &gridRect);
+            } else {
+                noPxChange = layOutGridByOuterBounds(
+                    &gridRect.clone(),
+                    ParsedOuterBoundsContain::AxisLabel,
+                    [0.0; 2],
+                    &mut gridRect,
+                    axesMap,
+                    &axisBuilderSharedCtx,
+                    &refContainer,
+                );
+            }
         } else {
             let (outerBoundsRect, parsedOuterBoundsContain, outerBoundsClamp) =
                 prepareOuterBounds(gridModel, &gridRect, &refContainer);
@@ -688,6 +699,14 @@ impl Overflow<'_> {
 fn applyProportion(overflow: f64, proportion: f64) -> f64 {
     // proportion is not likely to near zero. If so, give up shrink
     if overflow > 0.0 && proportion > 1e-4 { overflow / proportion } else { overflow }
+}
+
+pub type LegacyLayOutGridByContainLabel = fn(axesList: &[Rc<Axis>], gridRect: &mut BoundingRect);
+
+thread_local!(static legacyLayOutGridByContainLabel: Cell<Option<LegacyLayOutGridByContainLabel>> = const { Cell::new(None) });
+
+pub fn registerLegacyGridContainLabelImpl(impl_: LegacyLayOutGridByContainLabel) {
+    legacyLayOutGridByContainLabel.set(Some(impl_));
 }
 
 /// Return noPxChange.

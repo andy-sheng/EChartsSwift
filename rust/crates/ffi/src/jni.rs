@@ -18,7 +18,7 @@ use crate::chart::{
     ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off,
     ech_chart_on, ech_chart_pinch, ech_chart_resize, ech_chart_set_group, ech_chart_set_host_recognizes_pinches,
     ech_chart_set_option, ech_chart_set_theme, ech_chart_set_visible, ech_chart_show_loading, ech_chart_touch,
-    ech_chart_wheel, ech_connect, ech_disconnect, ech_register_map, ech_register_theme,
+    ech_chart_wheel, ech_connect, ech_disconnect, ech_register_locale, ech_register_map, ech_register_theme,
     ech_register_transform, EchChart, EchChartHost,
 };
 use crate::platform::{ech_image_loaded, ech_return_string, ech_set_platform, ech_timer_fired, EchPlatform};
@@ -604,6 +604,19 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerTheme(
             return;
         };
         unsafe { ech_register_theme(name.as_ptr(), theme.as_ptr()) };
+    })
+}
+
+/// `Native.registerLocale(name: String, localeJson: String)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_registerLocale(
+    mut env: JNIEnv, _class: JClass, name: JString, locale_json: JString,
+) {
+    guarded((), || {
+        let (Some(name), Some(locale)) = (c_string(&mut env, &name), c_string(&mut env, &locale_json)) else {
+            return;
+        };
+        unsafe { ech_register_locale(name.as_ptr(), locale.as_ptr()) };
     })
 }
 

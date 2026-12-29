@@ -111,6 +111,7 @@ object Native {
     external fun connect(group: String)
     external fun disconnect(group: String)
     external fun registerTheme(name: String, themeJson: String)
+    external fun registerLocale(name: String, localeJson: String)
 
     /** The transform is the callback [id] of the [Platform]. */
     external fun registerTransform(type: String, id: Double)

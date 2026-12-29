@@ -714,6 +714,20 @@ pub unsafe extern "C" fn ech_register_theme(name: *const c_char, theme_json: *co
     })
 }
 
+/// Registers the texts of a language for this thread, to be named at `ech_chart_create`, where the name is not
+/// case-sensitive. What `locale_json` leaves out is English. EN and ZH are always there.
+///
+/// # Safety
+/// The strings are NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_register_locale(name: *const c_char, locale_json: *const c_char) {
+    guarded((), || {
+        let Ok(name) = (unsafe { CStr::from_ptr(name) }).to_str() else { return };
+        let Some(locale) = (unsafe { parse_arg(locale_json) }) else { return };
+        echarts::core::registerLocale(name, locale);
+    })
+}
+
 /// Registers a transform for the datasets of this thread, whose name has a namespace like `"ecStat:regression"`. The
 /// core calls it through `call` of the platform with `[{"upstreamList": [source, …], "config": …}]`, and it returns
 /// `{"data": rows, "dimensions": […]}` or a list of them. A source is `{"sourceFormat": "arrayRows" | "objectRows" | …,

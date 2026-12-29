@@ -217,6 +217,12 @@ void ech_disconnect(const char *group);
 /* Registers a theme for this thread, to be named at ech_chart_create or ech_chart_set_theme. */
 void ech_register_theme(const char *name, const char *theme_json);
 
+/* Registers the texts of a language for this thread, to be named at ech_chart_create, where the name is not
+ * case-sensitive. EN and ZH are always there. The object is the one of a file in `src/i18n` of ECharts, like
+ * {"time": {"month": [...], ...}, "legend": ..., "toolbox": ..., "series": ..., "aria": ...}; what it leaves
+ * out is English. */
+void ech_register_locale(const char *name, const char *locale_json);
+
 /* Registers a transform for the datasets of this thread, whose name has a namespace like
  * "ecStat:regression". The core calls it through `call` of the platform with the `id`. The arguments are
  * [{"upstreamList": [source, ...], "config": ...}], and the result is {"data": rows, "dimensions": [...]}

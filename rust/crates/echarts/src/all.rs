@@ -1,6 +1,6 @@
 // Ported from echarts/src/echarts.all.ts — keep in sync with upstream
 
-use crate::{animation, chart, component};
+use crate::{animation, chart, component, coord};
 
 /// Installs all charts and components.
 pub fn installAll() {
@@ -60,8 +60,6 @@ pub fn installAll() {
         component::dataset::install::install,
     ]);
 
-    crate::extension::install(&[chart::scatter::installScatterJitter]);
-
     // universal transition
     // chart.setOption({
     //     series: {
@@ -70,6 +68,10 @@ pub fn installAll() {
     // })
     crate::extension::install(&[animation::universalTransition::installUniversalTransition]);
 
-    crate::extension::install(&[component::axis::installBreak::installAxisBreak]);
-    // (`LegacyGridContainLabel` is always there, see `Grid.rs`.)
+    // (`LabelLayout` is one of the builtins, see `extension.rs`.)
+    crate::extension::install(&[
+        component::axis::installBreak::installAxisBreak,
+        coord::cartesian::legacyContainLabel::installLegacyGridContainLabel,
+        chart::scatter::installScatterJitter,
+    ]);
 }

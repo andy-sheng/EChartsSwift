@@ -2039,6 +2039,8 @@ pub fn getMap(mapName: &str) -> Option<Object> {
     geoSourceManager::getMapForUser(mapName)
 }
 
+pub use super::locale::registerLocale;
+
 pub fn registerCoordinateSystem(type_: &'static str, coordSysCreator: CoordinateSystemCreator) {
     CoordinateSystemManager::register(type_, coordSysCreator);
 }

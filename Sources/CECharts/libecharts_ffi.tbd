@@ -36,6 +36,7 @@ exports:
       - _ech_connect
       - _ech_disconnect
       - _ech_image_loaded
+      - _ech_register_locale
       - _ech_register_map
       - _ech_register_theme
       - _ech_register_transform

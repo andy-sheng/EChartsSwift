@@ -35,8 +35,9 @@
  * A handler of an element, like `onclick`, has its calls in `calls`, each with the steps that it takes itself.
  *
  * A case of Oracle/charts can also have `queries`, a list of [event, query] for `chart.on`, `events`, the names of events
- * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, and `transforms`, a list
- * for `registerTransform`.
+ * that are recorded in addition to `EVENTS`, `customSeries`, functions for `registerCustomSeries`, `transforms`, a list
+ * for `registerTransform`, and `locales`, objects for `registerLocale` by their names, which are registered before the chart
+ * is created.
  */
 
 process.env.TZ = 'America/New_York';
@@ -663,8 +664,8 @@ function recordTransform(external, transforms) {
 }
 
 function runCase({
-    name, width = 600, height = 400, theme, locale, queries = [], events = [], customSeries = {}, transforms = [], steps,
-    script
+    name, width = 600, height = 400, theme, locale, locales = {}, queries = [], events = [], customSeries = {},
+    transforms = [], steps, script
 }) {
     inside('registerPainter')('canvas', RecordingPainter);
     Object.assign(clock, {now: 1000000, tick: 0, ahead: 0});
@@ -678,6 +679,9 @@ function runCase({
     let log = [];
     const page = new Page(height, (what, about) => log.push([what, plain(about)]));
     page.install();
+    for (const name of Object.keys(locales)) {
+        inside('registerLocale')(name, structuredClone(locales[name]));
+    }
     const chart = inside('init$1')(page, theme, {renderer: 'canvas', width, height, locale});
     env.node = false;
     const zr = chart.getZr();
@@ -804,7 +808,7 @@ function runCase({
     page.uninstall();
     Object.assign(global, {setTimeout, clearTimeout});
     const more = {
-        ...(locale && {locale}), ...(queries.length && {queries}), ...(events.length && {events}),
+        ...(locale && {locale}), ...(Object.keys(locales).length && {locales}), ...(queries.length && {queries}), ...(events.length && {events}),
         ...(tiles.length && {tiles: tiles.map(tile => JSON.parse(tile))}),
         ...(Object.keys(customSeries).length && {customSeries: customSeriesJson}),
         ...(Object.keys(transformCalls).length && {transforms: transformCalls})

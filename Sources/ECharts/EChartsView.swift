@@ -35,7 +35,7 @@ public final class EChartsView: EChartsViewBase {
     private var touchIds: [ObjectIdentifier: Double] = [:]
     private var nextTouchId: Double = 1
 
-    public init(frame: CGRect, theme: Any? = nil, locale: String? = nil) {
+    public init(frame: CGRect, theme: Any? = nil, locale: Any? = nil) {
         super.init(frame: frame)
         let scale = defaultDPR()
         let chart = EChartsChart(

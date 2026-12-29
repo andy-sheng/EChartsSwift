@@ -40,8 +40,9 @@ public final class EChartsChart {
     /// The functions that options registered, released on dispose.
     private var callbacks: [Double] = []
 
-    /// `theme` is a registered name or a dictionary.
-    public init?(width: Double, height: Double, scale: Double, theme: Any? = nil, locale: String? = nil) {
+    /// `theme` is a registered name or a dictionary. `locale` as well: `"EN"`, `"ZH"`, a name of
+    /// `registerLocale`, or a dictionary with the texts that differ from the English ones.
+    public init?(width: Double, height: Double, scale: Double, theme: Any? = nil, locale: Any? = nil) {
         EChartsPlatform.install()
         var host = ech_chart_host(
             ctx: Unmanaged.passUnretained(self).toOpaque(),
@@ -69,7 +70,8 @@ public final class EChartsChart {
             }
         )
         let themeText = theme.flatMap { $0 as? String ?? OptionJSON.encodeFragment($0) }
-        chart = withCStrings(themeText, locale) { theme, locale in
+        let localeText = locale.flatMap { $0 as? String ?? OptionJSON.encodeFragment($0) }
+        chart = withCStrings(themeText, localeText) { theme, locale in
             ech_chart_create(&host, width, height, scale, theme, locale)
         }
         if chart == nil { return nil }
@@ -354,6 +356,18 @@ public final class EChartsChart {
         guard let json = OptionJSON.encode(theme, registered: &none) else { return }
         withCStrings(name, json) { name, theme in
             ech_register_theme(name, theme)
+        }
+    }
+
+    /// Registers the texts of a language, to be named as `locale` at creation, where the name is not
+    /// case-sensitive. `"EN"` and `"ZH"` are always there. The dictionary is the object of a file in `src/i18n`
+    /// of ECharts, like `["time": ["month": […], …], "legend": …, "toolbox": …, "series": …, "aria": …]`; what
+    /// it leaves out is English.
+    public static func registerLocale(_ name: String, _ locale: [String: Any]) {
+        var none: [Double] = []
+        guard let json = OptionJSON.encode(locale, registered: &none) else { return }
+        withCStrings(name, json) { name, locale in
+            ech_register_locale(name, locale)
         }
     }
 

@@ -7,7 +7,7 @@ use echarts_ffi::{
     ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
     ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_down, ech_chart_mouse_move, ech_chart_mouse_up,
     ech_chart_off, ech_chart_on, ech_chart_resize, ech_chart_set_option, ech_chart_touch, ech_chart_wheel,
-    ech_image_loaded, ech_register_map, ech_register_theme, ech_register_transform, ech_return_string,
+    ech_image_loaded, ech_register_locale, ech_register_map, ech_register_theme, ech_register_transform, ech_return_string,
     ech_set_platform, ech_string_free, ech_timer_fired, EchChart, EchChartHost, EchPlatform,
 };
 use jsvalue::Value;
@@ -418,6 +418,30 @@ fn a_theme_is_registered_by_name() {
     host.run_frames(chart);
     assert!(!host.frames.borrow().is_empty());
     unsafe { ech_chart_destroy(chart) };
+}
+
+#[test]
+fn a_locale_is_registered_by_name_or_given() {
+    let host = Host::default();
+    let label = |locale: &str| {
+        let chart = unsafe {
+            ech_set_platform(&host.platform());
+            ech_chart_create(&host.chart_host(), 400.0, 300.0, 1.0, std::ptr::null(), c(locale).as_ptr())
+        };
+        set_option(chart, r#"{"aria": {}, "series": [{"type": "pie", "data": [1]}]}"#);
+        let label = unsafe { ech_chart_get_aria_label(chart) };
+        let text = string_of(label);
+        unsafe {
+            ech_string_free(label);
+            ech_chart_destroy(chart);
+        }
+        text
+    };
+    let german = r#"{"series": {"typeNames": {"pie": "Tortendiagramm"}}}"#;
+    assert!(label("De").contains("with type Pie chart"), "{}", label("De"));
+    unsafe { ech_register_locale(c("dE").as_ptr(), c(german).as_ptr()) };
+    assert!(label("De").contains("with type Tortendiagramm"), "{}", label("De"));
+    assert!(label(german).contains("with type Tortendiagramm"), "{}", label(german));
 }
 
 /// The pixel of a region in the geo of the chart. `None` if there is no such region.

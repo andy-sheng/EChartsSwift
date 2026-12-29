@@ -4,12 +4,17 @@ use std::rc::Rc;
 
 use zrender::core::BoundingRect;
 
+use super::grid::registerLegacyGridContainLabelImpl;
 use crate::coord::axisHelper::makeLabelFormatter;
 use crate::coord::{Axis, AxisPosition};
 use crate::scale::{ScaleGetTicksOpt, ScaleTick};
 
+pub fn installLegacyGridContainLabel() {
+    registerLegacyGridContainLabelImpl(legacyLayOutGridByContained);
+}
+
 /// The input gridRect and axes will be modified.
-pub(super) fn legacyLayOutGridByContained(axesList: &[Rc<Axis>], gridRect: &mut BoundingRect) {
+fn legacyLayOutGridByContained(axesList: &[Rc<Axis>], gridRect: &mut BoundingRect) {
     for axis in axesList {
         let axisModel = axis.model();
         if axisModel.get(["axisLabel", "inside"]).truthy() {

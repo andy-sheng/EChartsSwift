@@ -26,6 +26,7 @@ class EChartsChart(
     /** Pixels per chart unit; a view passes the display density so units are dp. */
     scale: Double = 1.0,
     theme: String? = null,
+    /** `"EN"`, `"ZH"` or a name of [registerLocale], or a JSON object with the texts that differ from the English ones. */
     locale: String? = null,
 ) {
     /** A new frame is drawn into [bitmap]. The same bitmap is reused between frames. */
@@ -316,6 +317,14 @@ class EChartsChart(
 
         fun registerTheme(name: String, theme: Map<String, Any?>) =
             Native.registerTheme(name, OptionJson.encode(theme, ArrayList()))
+
+        /**
+         * Registers the texts of a language, to be named as `locale` at creation, where the name is not case-sensitive.
+         * `"EN"` and `"ZH"` are always there. The map is the object of a file in `src/i18n` of ECharts, like
+         * `{time: {month: […], …}, legend, toolbox, series, aria}`; what it leaves out is English.
+         */
+        fun registerLocale(name: String, locale: Map<String, Any?>) =
+            Native.registerLocale(name, OptionJson.encode(locale, ArrayList()))
 
         /**
          * Registers a transform for datasets, whose name has a namespace like `"ecStat:regression"`. It gets

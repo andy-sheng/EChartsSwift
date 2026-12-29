@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use echarts::chart::custom::registerCustomSeries;
-use echarts::core::{init, registerMap, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
+use echarts::core::{init, registerLocale, registerMap, DispatchActionOpt, EChartsInitOpts, ResizeOpts, SetOptionOpts};
 use echarts::data::helper::transform::registerExternalTransform;
 use echarts::data::indexToValue;
 use echarts::util::innerStore::getECData;
@@ -547,6 +547,9 @@ fn run(case: &Value) -> Result<(), String> {
 
     let size = [case.get("width").to_number(), case.get("height").to_number()];
     let painted = Rc::new(Painted { size: Cell::new(size), ..Default::default() });
+    for (name, locale) in case.get("locales").as_object().into_iter().flat_map(Object::iter) {
+        registerLocale(name, locale.clone());
+    }
     let opts = EChartsInitOpts { locale: case.get("locale").clone(), ..Default::default() };
     let chart = init(Box::new(RecordingPainter(painted.clone())), case.get("theme"), opts);
     let zr = chart.getZr().clone();

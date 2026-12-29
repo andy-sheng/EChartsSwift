@@ -103,6 +103,17 @@ final class EChartsChartTests: CoreTestCase {
         chart.dispose()
     }
 
+    func testALocaleIsRegisteredOrGiven() throws {
+        let words = ["series": ["typeNames": ["pie": "Tortendiagramm"]]]
+        EChartsChart.registerLocale("de", words)
+        for locale in ["DE", words] as [Any] {
+            let chart = try XCTUnwrap(EChartsChart(width: 400, height: 300, scale: 1, locale: locale))
+            chart.setOption(["aria": [:] as [String: Any], "series": [["type": "pie", "data": [1]] as [String: Any]]])
+            XCTAssertTrue(chart.ariaLabel?.contains("with type Tortendiagramm") ?? false, chart.ariaLabel ?? "none")
+            chart.dispose()
+        }
+    }
+
     func testAppendedDataIsPaintedInTheNextFrames() throws {
         let captured = Captured()
         let chart = try make(captured)
