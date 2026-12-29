@@ -696,11 +696,10 @@ list is in `rust/crates/echarts/src/all.rs`.
 
 ### Swift
 
-Build the core once and the `ECharts` package target appears next to the existing ones (without it, `swift build` and
-`swift test` work as before):
+The package target `ECharts` is the Swift API. Its tests need the core on this machine, and are skipped until it is built:
 
 ```bash
-scripts/build-rust-core.sh            # the core for this machine → the ECharts target
+scripts/build-rust-core.sh            # the core for this machine, then: swift test --filter EChartsTests
 scripts/build-echarts-xcframework.sh  # build/ECharts.xcframework for app projects
 ```
 

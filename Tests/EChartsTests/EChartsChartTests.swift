@@ -1,11 +1,11 @@
 // The Rust core through the Swift API: drawing, options with functions, events, input, timers, disposal.
 
-#if canImport(QuartzCore)
+#if os(macOS)
 import CoreGraphics
 @testable import ECharts
 import XCTest
 
-final class EChartsChartTests: XCTestCase {
+final class EChartsChartTests: CoreTestCase {
 
     private let bars: [String: Any] = [
         "animation": false,

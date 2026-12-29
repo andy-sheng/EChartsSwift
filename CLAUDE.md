@@ -95,6 +95,10 @@ finishing. SwiftPM test filters use XCTest case or method names:
 swift test --filter <TestCaseOrMethod>
 ```
 
+A filter that matches nothing also ends with exit code 0, so read how many tests were executed. `EChartsTests`, the tests of
+the Rust core through its Swift API, are skipped with a message until `scripts/build-rust-core.sh` has built the core; run
+that script again after a change in `rust/`.
+
 Useful demo commands:
 
 ```bash

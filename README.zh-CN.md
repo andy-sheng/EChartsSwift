@@ -694,10 +694,10 @@ Swift 引擎仍是基准实现。在 Android 上整个库只给安装包增加�
 
 ### Swift
 
-先构建一次内核，`ECharts` 包目标就会出现在现有目标旁边（不构建时 `swift build` 和 `swift test` 一切照旧）：
+包目标 `ECharts` 是 Swift 接口。它的测试需要本机的内核，构建内核之前这些测试会被跳过：
 
 ```bash
-scripts/build-rust-core.sh            # 本机内核 → ECharts 目标
+scripts/build-rust-core.sh            # 本机内核，之后运行 swift test --filter EChartsTests
 scripts/build-echarts-xcframework.sh  # 给应用工程用的 build/ECharts.xcframework
 ```
 

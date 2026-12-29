@@ -1,0 +1,44 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '@rpath/libecharts_ffi.dylib'
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:
+      - _ech_chart_contain_pixel
+      - _ech_chart_convert_from_pixel
+      - _ech_chart_convert_to_pixel
+      - _ech_chart_create
+      - _ech_chart_destroy
+      - _ech_chart_dispatch_action
+      - _ech_chart_frame
+      - _ech_chart_get_aria_label
+      - _ech_chart_get_option
+      - _ech_chart_hide_loading
+      - _ech_chart_mouse_down
+      - _ech_chart_mouse_exit
+      - _ech_chart_mouse_move
+      - _ech_chart_mouse_up
+      - _ech_chart_off
+      - _ech_chart_on
+      - _ech_chart_pinch
+      - _ech_chart_resize
+      - _ech_chart_set_group
+      - _ech_chart_set_host_recognizes_pinches
+      - _ech_chart_set_option
+      - _ech_chart_set_theme
+      - _ech_chart_set_visible
+      - _ech_chart_show_loading
+      - _ech_chart_touch
+      - _ech_chart_wheel
+      - _ech_connect
+      - _ech_disconnect
+      - _ech_image_loaded
+      - _ech_register_map
+      - _ech_register_theme
+      - _ech_register_transform
+      - _ech_return_string
+      - _ech_set_platform
+      - _ech_string_free
+      - _ech_timer_fired
+...

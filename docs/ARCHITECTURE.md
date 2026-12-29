@@ -41,8 +41,9 @@ arguments as JSON. A panic in the core is caught at the border, logged, and does
 
 The hosts, from bottom to top:
 
-- **Swift**: the `ECharts` package target (with `Sources/CECharts` over the header) appears once
-  `scripts/build-rust-core.sh` has built the core; without it, the package builds and tests as before.
+- **Swift**: the `ECharts` package target (with `Sources/CECharts` over the header). On a Mac it is linked weakly against
+  the list of functions `Sources/CECharts/libecharts_ffi.tbd` and loads what `scripts/build-rust-core.sh` has built when a
+  test starts. So the package builds without Rust, and `EChartsTests` are skipped with a message until the core is there.
   `EChartsChart` is a chart, `EChartsView` the UIKit/AppKit view over it; frames are replayed by the existing
   `DrawListReader` with Core Graphics. `scripts/build-echarts-xcframework.sh` makes `build/ECharts.xcframework`
   for app projects.

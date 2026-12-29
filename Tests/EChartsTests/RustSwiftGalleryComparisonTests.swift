@@ -11,7 +11,7 @@ import RenderCore
 import XCTest
 import ZRenderKit
 
-final class RustSwiftGalleryComparisonTests: XCTestCase {
+final class RustSwiftGalleryComparisonTests: CoreTestCase {
 
     /// Demos whose chart types the Rust core has. Grows with the port.
     private static let names = [

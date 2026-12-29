@@ -1,5 +1,4 @@
 // swift-tools-version:5.9
-import Foundation
 import PackageDescription
 
 // Apache ECharts + ZRender in Swift for iOS and macOS. See docs/ARCHITECTURE.md, also for the Rust core that replaces it.
@@ -7,18 +6,22 @@ import PackageDescription
 //   ZRenderKit, EChartsKit   the translated library. Foundation only, structurally identical to upstream.
 //   RenderCore               the hand-written half of a painter that is the same everywhere.
 //   EChartsApple             Core Graphics / Core Animation, UIKit and AppKit.
-//   ECharts                  the Rust core behind the same kind of view. Present only when the core is built,
-//                            so that `swift build` and `swift test` work without Rust.
+//   ECharts                  the Rust core behind the same kind of view.
 let apple: TargetDependencyCondition? = .when(platforms: [.iOS, .macOS])
 
-/// Where `scripts/build-rust-core.sh` put the static library of the Rust core, if it did.
-let rustCore: String? = {
-    for profile in ["release", "debug"] {
-        let path = Context.packageDirectory + "/rust/target/\(profile)"
-        if FileManager.default.fileExists(atPath: path + "/libecharts_ffi.a") { return path }
-    }
-    return nil
-}()
+/// On this machine, the target `ECharts` loads the library that `scripts/build-rust-core.sh` builds, when a test starts.
+/// It is linked weakly against a list of its functions, so `swift build` and `swift test` work without Rust, and
+/// `EChartsTests` then says that it is skipped. (Do not ask for the library here: SwiftPM keeps the answer of a manifest
+/// in its cache, and would not notice when the library appears.)
+let rustCore: [LinkerSetting] = [
+    .unsafeFlags(
+        ["-Xlinker", "-weak_library", "-Xlinker", Context.packageDirectory + "/Sources/CECharts/libecharts_ffi.tbd"]
+            + ["release", "debug"].flatMap {
+                ["-Xlinker", "-rpath", "-Xlinker", Context.packageDirectory + "/rust/target/\($0)"]
+            },
+        .when(platforms: [.macOS])
+    )
+]
 
 let package = Package(
     name: "EChartsSwift",
@@ -31,7 +34,8 @@ let package = Package(
         .library(name: "EChartsKit", targets: ["EChartsKit"]),
         .library(name: "RenderCore", targets: ["RenderCore"]),
         .library(name: "EChartsApple", targets: ["EChartsApple"]),
-        .library(name: "EChartsDemoCore", targets: ["EChartsDemoCore"])
+        .library(name: "EChartsDemoCore", targets: ["EChartsDemoCore"]),
+        .library(name: "ECharts", targets: ["ECharts"])
     ],
     dependencies: [],
     targets: [
@@ -60,6 +64,15 @@ let package = Package(
         .executableTarget(
             name: "EChartsDemoGalleryMac",
             dependencies: ["ZRenderKit", "EChartsApple", "EChartsKit", "EChartsDemoCore"]
+        ),
+
+        // The C interface of rust/crates/ffi. The module map names the header there.
+        .systemLibrary(name: "CECharts"),
+        // The Rust core behind the same kind of view. Compiles to nothing elsewhere.
+        .target(
+            name: "ECharts",
+            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)],
+            linkerSettings: rustCore
         ),
 
         .executableTarget(
@@ -96,27 +109,12 @@ let package = Package(
             dependencies: [
                 "EChartsKit", "ZRenderKit", "EChartsDemoCore", .target(name: "EChartsApple", condition: apple)
             ]
-        )
-    ]
-)
-
-// The Rust core and its view. `scripts/build-rust-core.sh` builds the static library; without it these
-// targets do not exist and the package is the pure Swift one above.
-if let rustCore {
-    package.products.append(.library(name: "ECharts", targets: ["ECharts"]))
-    package.targets.append(contentsOf: [
-        // The C interface of rust/crates/ffi. The module map names the header there and links libecharts_ffi.
-        .systemLibrary(name: "CECharts", path: "Sources/CECharts"),
-        .target(
-            name: "ECharts",
-            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)],
-            linkerSettings: [.unsafeFlags(["-L\(rustCore)"])]
         ),
+        // The Rust core through its Swift API. Skipped until `scripts/build-rust-core.sh` has built it.
         .testTarget(
             name: "EChartsTests",
             dependencies: ["ECharts", "EChartsKit", "EChartsDemoCore", "RenderCore",
-                           .target(name: "EChartsApple", condition: apple)],
-            linkerSettings: [.unsafeFlags(["-L\(rustCore)"])]
+                           .target(name: "EChartsApple", condition: apple)]
         )
-    ])
-}
+    ]
+)
