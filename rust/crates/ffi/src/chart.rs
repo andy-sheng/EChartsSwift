@@ -8,11 +8,11 @@ use std::rc::Rc;
 
 use echarts::core::{init, DispatchActionOpt, EChartsInitOpts, ECharts, ResizeOpts, SetOptionOpts};
 use echarts::data::helper::transform::registerExternalTransform;
-use jsvalue::{Str, Value};
+use jsvalue::{obj, Str, Value};
 use zrender::core::{platform, HandlerId};
 
 use crate::host::{AnimationLoop, Button, FrameClock, HostHandlerProxy, PointerInput, Sample, TouchPhase, TouchSample};
-use crate::json::{presentable, revive_callbacks, to_host_json};
+use crate::json::{presentable, revive, to_host_json, typed_array};
 use crate::platform::call_host;
 use crate::{c_str, guarded, to_c_string};
 
@@ -217,7 +217,7 @@ pub const ECH_SILENT: u32 = 4;
 /// Sets the option from JSON. `flags`: `ECH_NOT_MERGE` 1, `ECH_LAZY_UPDATE` 2, `ECH_SILENT` 4.
 /// `replace_merge` names main types separated by commas, like `"series,xAxis"`, or is null.
 /// A function inside the option is sent as `{"$callback": id}`; the core calls it back through
-/// `call` of the platform.
+/// `call` of the platform. A typed array is sent as `{"$typed": [1, 2, …]}`, where `null` is `NaN`.
 ///
 /// # Safety
 /// `chart` is a live chart of this thread; the strings are NUL-terminated UTF-8 or null.
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn ech_chart_set_option(
     guarded((), || {
         let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
         let Some(option) = (unsafe { parse_arg(option_json) }) else { return };
-        let option = revive_callbacks(&option);
+        let option = revive(&option);
         let replace_merge = match replace_merge.is_null() {
             true => Vec::new(),
             false => (unsafe { CStr::from_ptr(replace_merge) })
@@ -247,6 +247,46 @@ pub unsafe extern "C" fn ech_chart_set_option(
             },
         );
     })
+}
+
+/// `appendData`: more data for a series, while the chart shows or still paints the data before. Only the new
+/// data is painted, which upstream supports for the series with progressive rendering; the extents of the
+/// axes stay as they are until the next update. `data_json` is a list of items, or an object of columns for
+/// a dataset of columns.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `data_json` is NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_append_data(chart: *mut EchChart, series_index: u32, data_json: *const c_char) {
+    guarded((), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        let Some(data) = (unsafe { parse_arg(data_json) }) else { return };
+        append_data(chart, series_index, revive(&data));
+    })
+}
+
+/// `appendData` with a typed array, without JSON: the values of the first item, then the ones of the second and
+/// so on, or the flat coordinates of a `lines` series. The data of the series has to be a typed array as well,
+/// `{"$typed": []}` in the option for an empty one, with the `dimensions` of the items next to it.
+///
+/// # Safety
+/// `chart` is a live chart of this thread; `numbers` points to `count` doubles, which are copied.
+#[no_mangle]
+pub unsafe extern "C" fn ech_chart_append_numbers(
+    chart: *mut EchChart, series_index: u32, numbers: *const f64, count: usize,
+) {
+    guarded((), || {
+        let Some(chart) = (unsafe { EchChart::get(chart) }) else { return };
+        if numbers.is_null() {
+            return;
+        }
+        let numbers = unsafe { std::slice::from_raw_parts(numbers, count) };
+        append_data(chart, series_index, typed_array(numbers.to_vec()));
+    })
+}
+
+fn append_data(chart: &EchChart, series_index: u32, data: Value) {
+    chart.chart.appendData(&obj! { seriesIndex: f64::from(series_index), data: data }.into());
 }
 
 /// The present option as JSON. Free it with `ech_string_free`. A function inside the option, such as a

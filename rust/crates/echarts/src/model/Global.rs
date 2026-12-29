@@ -78,6 +78,9 @@ pub struct GlobalModel {
     /// Model for store update payload
     _payload: RefCell<Value>,
 
+    /// What an action has made of its payload. (Upstream changes the payload itself, and goes on with it.)
+    pub changedPayload: RefCell<Option<Value>>,
+
     // If in ssr mode.
     // TODO put in a better place?
     pub ssr: Cell<bool>,
@@ -112,6 +115,7 @@ impl GlobalModel {
             _componentsMap: RefCell::default(),
             _seriesIndices: RefCell::default(),
             _payload: RefCell::default(),
+            changedPayload: RefCell::default(),
             ssr: Cell::new(false),
             palette: PaletteScope::default(),
             cycleCache: CycleCache::default(),

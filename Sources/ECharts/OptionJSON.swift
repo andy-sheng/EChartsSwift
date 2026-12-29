@@ -8,6 +8,16 @@ import Foundation
 
 #if canImport(QuartzCore)
 
+/// The numbers of a series as the typed array of JavaScript: the values of the first item, then the ones of the second
+/// and so on, with the `dimensions` of the items next to `data`. It takes less memory than a list of items.
+public struct EChartsTypedArray {
+    public var numbers: [Double]
+
+    public init(_ numbers: [Double] = []) {
+        self.numbers = numbers
+    }
+}
+
 enum OptionJSON {
 
     /// The JSON of a dictionary or an array. `registered` collects the ids of the functions inside.
@@ -44,6 +54,8 @@ enum OptionJSON {
             let id = CallbackRegistry.register(function)
             registered.append(id)
             return ["$callback": id]
+        case let typed as EChartsTypedArray:
+            return ["$typed": typed.numbers.map { $0.isFinite ? $0 as Any : NSNull() }]
         case let dictionary as [String: Any]:
             return dictionary.mapValues { sanitize($0, registered: &registered) }
         case let array as [Any]:

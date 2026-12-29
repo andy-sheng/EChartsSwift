@@ -1,5 +1,7 @@
 //! Between the trees of the core and the JSON of the border. Hand-written, not a translation.
 
+use std::rc::Rc;
+
 use jsvalue::{Object, Value};
 
 use crate::platform::call_host;
@@ -10,7 +12,7 @@ use crate::platform::call_host;
 pub fn presentable(value: &Value) -> Value {
     match value {
         Value::Native(_) => match value.native::<Vec<f64>>() {
-            Some(numbers) => Value::Array(std::rc::Rc::new(numbers.iter().copied().map(Value::Num).collect())),
+            Some(numbers) => Value::Array(Rc::new(numbers.iter().copied().map(Value::Num).collect())),
             None => Value::Undefined,
         },
         Value::Func(_) => Value::Undefined,
@@ -39,9 +41,17 @@ pub fn to_host_json(value: &Value) -> String {
 /// the arguments go over as a JSON array, the result comes back as JSON.
 ///
 /// `getOption` returns such a function as `null`: the core does not remember the id.
-pub fn revive_callbacks(value: &Value) -> Value {
+///
+/// Likewise the host sends the typed array of a series as `{"$typed": [1, 2, …]}`, where `null` is `NaN`.
+///
+/// TODO: These numbers go through JSON. A host with many of them can give the series an empty typed array and
+/// append the numbers with `ech_chart_append_numbers`, which needs no JSON.
+pub fn revive(value: &Value) -> Value {
     match value {
         Value::Object(object) => {
+            if let Some(numbers) = object.get("$typed").and_then(Value::as_array) {
+                return typed_array(numbers.iter().map(|n| n.as_f64().unwrap_or(f64::NAN)).collect());
+            }
             if let Some(id) = object.get("$callback").and_then(Value::as_f64) {
                 return Value::func(move |args| {
                     let args: Value = args.iter().map(presentable).collect::<Vec<Value>>().into();
@@ -50,11 +60,16 @@ pub fn revive_callbacks(value: &Value) -> Value {
             }
             let mut copy = Object::new();
             for (key, item) in object.iter() {
-                copy.set(key.clone(), revive_callbacks(item));
+                copy.set(key.clone(), revive(item));
             }
             copy.into()
         }
-        Value::Array(items) => items.iter().map(revive_callbacks).collect::<Vec<Value>>().into(),
+        Value::Array(items) => items.iter().map(revive).collect::<Vec<Value>>().into(),
         other => other.clone(),
     }
+}
+
+/// The typed array of an option or of `appendData`
+pub fn typed_array(numbers: Vec<f64>) -> Value {
+    Value::Native(Rc::new(numbers))
 }

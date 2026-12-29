@@ -279,6 +279,11 @@ impl SourceManager {
         })
     }
 
+    /// The sources that are not shared with an upstream dataset
+    pub fn localSources(&self) -> Vec<Rc<Source>> {
+        self._sourceList.borrow().clone()
+    }
+
     /// @param sourceIndex 0 means "main source".
     ///                    In most cases there is only one source.
     pub fn getSource(&self, sourceIndex: usize) -> Option<Rc<Source>> {

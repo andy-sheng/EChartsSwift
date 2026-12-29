@@ -140,6 +140,27 @@ class EChartsChart(
         withChart { Native.setOption(it, json, flags, replaceMerge?.joinToString(",")) }
     }
 
+    /**
+     * More data for a series, while the chart shows or still paints the data before. Only the new data is painted,
+     * which ECharts supports for the series with progressive rendering; the extents of the axes stay as they are
+     * until the next update. [data] is a list of items, or a map of columns for a dataset of columns.
+     */
+    fun appendData(seriesIndex: Int, data: Any) {
+        val registered = ArrayList<Double>()
+        val json = OptionJson.encode(data, registered)
+        callbackIds.addAll(registered)
+        withChart { Native.appendData(it, seriesIndex, json) }
+    }
+
+    /**
+     * The same for a typed array, without JSON: the values of the first item, then the ones of the second and so on,
+     * or the flat coordinates of a `lines` series. The data of the series in the option has to be an
+     * [EChartsTypedArray] as well, which can be empty, with the `dimensions` of the items next to it.
+     */
+    fun appendData(seriesIndex: Int, numbers: DoubleArray) {
+        withChart { Native.appendNumbers(it, seriesIndex, numbers) }
+    }
+
     /** The current option. Functions that went in come back as null. */
     val option: Map<String, Any?>?
         get() = withChart(null) { chart ->

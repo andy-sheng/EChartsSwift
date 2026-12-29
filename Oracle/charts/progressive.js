@@ -1,5 +1,7 @@
 'use strict';
 
+const {toy, svg, registerMap} = require('../maps');
+
 // Rendering in several frames. `clock` 1 gives each frame one part, 0.3 four parts, and 0 lets the first frame do everything.
 
 const frames = (n, ms = 16) => Array.from({length: n}, () => ['frame', ms]);
@@ -59,6 +61,17 @@ const custom = option => ({
     },
     ...small, ...option
 });
+
+/** In the area of the map `toy` */
+const places = n => Array.from({length: n}, (_, i) => [100 + i * 7 % 21, 18 + i * 5 % 17, 5 + i]);
+const roads = n => places(n).map(([x, y], i) => ({coords: [[x, y], [120 - i % 9, 20 + i % 13], ...(i % 2 ? [[110, 30]] : [])]}));
+/** The parts, then a zoom and a move */
+const onGeo = (count, series, geo, more) => {
+    const {events, steps} = stream(count, {geo: {map: 'toy', roam: true, ...geo}, ...more, series: [series]},
+        ['dispatchAction', {type: 'geoRoam', componentType: 'geo', geoIndex: 0, zoom: 1.5, originX: 200, originY: 150}], ...frames(count + 2),
+        ['dispatchAction', {type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 20, dy: -30}], ['frame', 16], ['frame', 16]);
+    return {events, steps: [registerMap('toy', toy), registerMap('svg', {svg}), ...steps]};
+};
 
 module.exports = {
     scatterParts: stream(3, {...linear, series: [scatter(wave(35))]}),
@@ -302,5 +315,28 @@ module.exports = {
         ['dispatchAction', {type: 'highlight', seriesIndex: 0, dataIndex: 5}], ['frame', 16],
         ['dispatchAction', {type: 'downplay', seriesIndex: 0, dataIndex: 5}], ['frame', 16],
         ['setOption', {hoverLayerThreshold: 1000}], ['frame', 16],
-        ['dispatchAction', {type: 'highlight', seriesIndex: 0, dataIndex: 5}], ['frame', 16])
+        ['dispatchAction', {type: 'highlight', seriesIndex: 0, dataIndex: 5}], ['frame', 16]),
+
+    geoScatter: onGeo(3, scatter(places(35), {coordinateSystem: 'geo'})),
+    geoScatterLabels: onGeo(3, scatter(places(35), {coordinateSystem: 'geo', label: {show: true}, symbolSize: ([, , size]) => size})),
+    geoScatterLarge: onGeo(3, scatter(places(35), {coordinateSystem: 'geo', large: true, largeThreshold: 20})),
+    geoScatterSVG: onGeo(3, scatter(places(35).map(([x, y]) => [(x - 100) * 8, (y - 20) * 8]), {coordinateSystem: 'geo'}), {map: 'svg'}),
+    geoLines: onGeo(3, lines(roads(35), {coordinateSystem: 'geo', animation: false}).series[0]),
+    geoLinesPolyline: onGeo(3, lines(roads(35), {coordinateSystem: 'geo', animation: false, polyline: true}).series[0]),
+    geoLinesLarge: onGeo(3, lines(roads(35), {coordinateSystem: 'geo', large: true, largeThreshold: 20}).series[0]),
+    geoHeatmap: onGeo(3, {type: 'heatmap', coordinateSystem: 'geo', data: places(35), ...small, pointSize: 10}, {}, {visualMap: {min: 0, max: 40, show: false}}),
+    geoCustom: onGeo(3, custom({coordinateSystem: 'geo', data: places(35)})),
+    /** The transform changes while the parts are painted. */
+    geoRoamWhileRunning: {
+        events: ['rendered'],
+        steps: [
+            registerMap('toy', toy), ['clock', 1],
+            ['setOption', {geo: {map: 'toy', roam: true}, series: [
+                scatter(places(39), {coordinateSystem: 'geo'}), lines(roads(39), {coordinateSystem: 'geo', animation: false, progressive: 7}).series[0]
+            ]}], ...frames(2),
+            ['dispatchAction', {type: 'geoRoam', componentType: 'geo', geoIndex: 0, zoom: 1.5, originX: 200, originY: 150}], ...frames(2),
+            ['dispatchAction', {type: 'geoRoam', componentType: 'geo', geoIndex: 0, dx: 20, dy: -30}], ...frames(8),
+            ['mouse', 'mousewheel', 300, 200, {zrDelta: 1}], ...frames(8)
+        ]
+    }
 };

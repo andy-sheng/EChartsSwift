@@ -69,6 +69,10 @@ object Native {
 
     external fun destroy(chart: Long)
     external fun setOption(chart: Long, json: String, flags: Int, replaceMerge: String?)
+    external fun appendData(chart: Long, seriesIndex: Int, dataJson: String)
+
+    /** [numbers] are copied and do not go through JSON. The data of the series has to be an [EChartsTypedArray]. */
+    external fun appendNumbers(chart: Long, seriesIndex: Int, numbers: DoubleArray)
     external fun getOption(chart: Long): String?
     external fun getAriaLabel(chart: Long): String?
     external fun resize(chart: Long, width: Double, height: Double, scale: Double)

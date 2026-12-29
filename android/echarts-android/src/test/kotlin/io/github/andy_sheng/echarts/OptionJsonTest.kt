@@ -61,6 +61,12 @@ class OptionJsonTest {
     }
 
     @Test
+    fun `a typed array is marked`() {
+        val json = OptionJson.encodeFragment(mapOf("data" to EChartsTypedArray(1.0, 2.0, Double.NaN)))
+        assertEquals(mapOf("data" to mapOf("\$typed" to listOf(1, 2, null))), OptionJson.decode(json))
+    }
+
+    @Test
     fun `decode reads every shape`() {
         assertEquals(listOf(1, "a", true, null), OptionJson.decode("[1, \"a\", true, null]"))
         assertEquals(mapOf("a" to 1), OptionJson.decode("{\"a\": 1}"))

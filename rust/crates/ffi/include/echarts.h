@@ -96,9 +96,21 @@ enum {
 
 /* Sets the option from JSON. `replace_merge` names main types separated by commas, like "series,xAxis",
  * or is NULL. A function inside the option is sent as {"$callback": id}; the core calls it back through
- * `call` of the platform. */
+ * `call` of the platform. A typed array is sent as {"$typed": [1, 2, ...]}, where null is NaN. */
 void ech_chart_set_option(ech_chart *chart, const char *option_json, uint32_t flags,
                           const char *replace_merge);
+
+/* appendData: more data for a series, while the chart shows or still paints the data before. Only the new
+ * data is painted, which ECharts supports for the series with progressive rendering; the extents of the axes
+ * stay as they are until the next update. `data_json` is a list of items, or an object of columns for a
+ * dataset of columns. */
+void ech_chart_append_data(ech_chart *chart, uint32_t series_index, const char *data_json);
+
+/* appendData with a typed array, without JSON: the values of the first item, then the ones of the second and
+ * so on, or the flat coordinates of a `lines` series. The data of the series has to be a typed array as well,
+ * {"$typed": []} in the option for an empty one, with the `dimensions` of the items next to it. The numbers
+ * are copied. */
+void ech_chart_append_numbers(ech_chart *chart, uint32_t series_index, const double *numbers, size_t count);
 
 /* The present option as JSON; free it with ech_string_free. A function inside the option, such as a
  * revived $callback, is written as null. */

@@ -613,7 +613,8 @@ fn run(case: &Value) -> Result<(), String> {
                 let names = |value: &Value| value.as_array().map_or(vec![value.clone()], <[Value]>::to_vec);
                 let replaceMerge = names(opts.get("replaceMerge")).iter().filter_map(|v| v.as_str().map(Str::new)).collect();
                 let opts = SetOptionOpts {
-                    notMerge: opts.get("notMerge").truthy(),
+                    // (`true` alone means `{notMerge: true}`.)
+                    notMerge: opts.as_bool().unwrap_or_else(|| opts.get("notMerge").truthy()),
                     lazyUpdate: opts.get("lazyUpdate").truthy(),
                     silent: opts.get("silent").truthy(),
                     replaceMerge,

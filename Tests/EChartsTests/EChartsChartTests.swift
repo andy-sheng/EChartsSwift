@@ -103,6 +103,42 @@ final class EChartsChartTests: CoreTestCase {
         chart.dispose()
     }
 
+    func testAppendedDataIsPaintedInTheNextFrames() throws {
+        let captured = Captured()
+        let chart = try make(captured)
+        defer { chart.dispose() }
+        let scatter: [String: Any] = ["type": "scatter", "symbolSize": 20, "itemStyle": ["color": "#ff0000"]]
+        chart.setOption([
+            "animation": false,
+            "grid": ["left": 0, "top": 0, "right": 0, "bottom": 0],
+            "xAxis": ["show": false, "min": 0, "max": 4], "yAxis": ["show": false, "min": 0, "max": 3],
+            "series": [
+                scatter.merging(["data": [[1, 1]]]) { $1 },
+                scatter.merging(["data": EChartsTypedArray(), "dimensions": ["x", "y"]]) { $1 }
+            ]
+        ])
+        runFrames(chart)
+        func isPainted(_ x: Double, _ y: Double) throws -> Bool {
+            let image = try XCTUnwrap(captured.images.last)
+            let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: x * 100, y: 300 - y * 100, width: 1, height: 1)))
+            var bytes = [UInt8](repeating: 0, count: 4)
+            let context = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return bytes[0] > 200 && bytes[1] < 100
+        }
+        XCTAssertTrue(try isPainted(1, 1))
+        XCTAssertFalse(try isPainted(2, 2))
+
+        chart.appendData(seriesIndex: 0, data: [[2, 2]])
+        chart.appendData(seriesIndex: 1, numbers: [3, 1, 3, 2])
+        XCTAssertTrue(chart.wantsFrames)
+        runFrames(chart)
+        for (x, y) in [(1, 1), (2, 2), (3, 1), (3, 2)] {
+            XCTAssertTrue(try isPainted(Double(x), Double(y)), "\(x), \(y)")
+        }
+    }
+
     func testEventsArriveAndCanBeTakenOff() throws {
         let captured = Captured()
         let chart = try make(captured)

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use jsvalue::{undefined, Object, Str, Value};
 
 use crate::data::{SeriesData, Source};
+use crate::util::log::log;
 use crate::util::model::getDataItemValue;
 use crate::util::types::{DimensionLoose, SeriesLayoutBy, SourceFormat};
 
@@ -119,9 +120,20 @@ impl DefaultDataProvider {
         let source = &self._source;
         if source.sourceFormat == SourceFormat::TypedArray {
             // Added data must be TypedArray if data in initialization is TypedArray
-            self._data.replace(newData.native::<Vec<f64>>());
+            // (Without its check for development upstream takes an array of numbers as well.)
+            let numbers = |list: &[Value]| Rc::new(list.iter().map(Value::to_number).collect());
+            self._data.replace(newData.native::<Vec<f64>>().or_else(|| newData.as_array().map(numbers)));
             return;
         }
+        if source.sourceFormat == SourceFormat::ArrayRows && source.seriesLayoutBy == SeriesLayoutBy::Row {
+            // (Upstream throws the error.)
+            log("Do not support appendData when set seriesLayoutBy: \"row\".");
+            return;
+        }
+        let items = |list: &Value| match list.native::<Vec<f64>>() {
+            Some(numbers) => numbers.iter().copied().map(Value::Num).collect(),
+            None => list.as_array().unwrap_or(&[]).to_vec(),
+        };
         let mut data = source.data.borrow_mut();
         if let (SourceFormat::KeyedColumns, Some(columns)) = (source.sourceFormat, newData.as_object()) {
             for (key, newCol) in columns.iter() {
@@ -132,12 +144,11 @@ impl DefaultDataProvider {
                     data.set(key.clone(), Vec::<Value>::new());
                 }
                 if let Some(oldCol) = data.get_mut(key).and_then(Value::array_mut) {
-                    oldCol.extend_from_slice(newCol.as_array().unwrap_or(&[]));
+                    oldCol.extend(items(newCol));
                 }
             }
         } else if let Some(data) = data.array_mut() {
-            // TODO: Do not support appendData when set seriesLayoutBy: "row" (upstream throws).
-            data.extend_from_slice(newData.as_array().unwrap_or(&[]));
+            data.extend(items(newData));
         }
     }
 

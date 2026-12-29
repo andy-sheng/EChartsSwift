@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void, CStr, CString};
 
 use echarts_ffi::{
-    ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
+    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_to_pixel, ech_chart_create, ech_chart_destroy, ech_chart_frame,
     ech_chart_get_aria_label, ech_chart_get_option, ech_chart_mouse_down, ech_chart_mouse_move, ech_chart_mouse_up,
     ech_chart_off, ech_chart_on, ech_chart_resize, ech_chart_set_option, ech_chart_touch, ech_chart_wheel,
     ech_image_loaded, ech_register_map, ech_register_theme, ech_register_transform, ech_return_string,
@@ -203,6 +203,59 @@ fn a_chart_lives_and_draws_through_the_border() {
 
     unsafe { ech_chart_destroy(chart) };
     assert!(!host.wants_frames.get(), "destroying stops the clock");
+}
+
+#[test]
+fn appended_data_is_painted_in_the_next_frames() {
+    let host = Host::default();
+    let chart = host.create(None);
+    set_option(
+        chart,
+        r#"{"animation": false, "xAxis": {"min": 0, "max": 9}, "yAxis": {"min": 0, "max": 9}, "series": [
+            {"type": "scatter", "data": [[1, 1]]},
+            {"type": "scatter", "dimensions": ["x", "y"], "data": {"$typed": [2, 2, null, 3]}}
+        ]}"#,
+    );
+    host.run_frames(chart);
+    let frames = host.frames.borrow().len();
+    let data = |series: usize| {
+        let option = unsafe { ech_chart_get_option(chart) };
+        let parsed = jsvalue::parse(&string_of(option)).unwrap();
+        unsafe { ech_string_free(option) };
+        parsed.get("series").at(series).get("data").to_json()
+    };
+    assert_eq!((data(0), data(1)), ("[[1,1]]".into(), "[2,2,null,3]".into()));
+
+    unsafe { ech_chart_append_data(chart, 0, c(r#"[{"value": [4, 4], "name": "a"}, [5, 5]]"#).as_ptr()) };
+    assert!(host.wants_frames.get(), "appendData starts the clock");
+    host.run_frames(chart);
+    assert_eq!(data(0), r#"[[1,1],{"value":[4,4],"name":"a"},[5,5]]"#);
+
+    let numbers = [6.0, 6.0, 7.0, 7.0];
+    unsafe { ech_chart_append_numbers(chart, 1, numbers.as_ptr(), numbers.len()) };
+    host.run_frames(chart);
+    assert_eq!(host.frames.borrow().len(), frames + 2, "each of them is painted");
+
+    unsafe { ech_chart_on(chart, c("click").as_ptr(), std::ptr::null(), 1.0) };
+    click(&host, chart, pixel_of(chart, "[4, 4]"));
+    click(&host, chart, pixel_of(chart, "[7, 7]"));
+    let clicked: Vec<_> = (host.events.borrow().iter())
+        .map(|(.., params)| jsvalue::parse(params).unwrap())
+        .map(|params| (params.get("seriesIndex").to_number(), params.get("dataIndex").to_number()))
+        .collect();
+    assert_eq!(clicked, [(0.0, 1.0), (1.0, 3.0)]);
+
+    // Nothing of these stops the chart.
+    unsafe {
+        ech_chart_append_data(chart, 7, c("[1]").as_ptr());
+        ech_chart_append_data(chart, 0, c("[1").as_ptr());
+        ech_chart_append_data(chart, 0, std::ptr::null());
+        ech_chart_append_numbers(chart, 0, std::ptr::null(), 0);
+        ech_chart_append_data(std::ptr::null_mut(), 0, c("[1]").as_ptr());
+    }
+    host.run_frames(chart);
+    assert!(!host.logs.borrow().iter().any(|log| log.contains("panicked")), "{:?}", host.logs.borrow());
+    unsafe { ech_chart_destroy(chart) };
 }
 
 #[test]

@@ -117,6 +117,21 @@ public final class EChartsChart {
         }
     }
 
+    /// More data for a series, while the chart shows or still paints the data before. Only the new data is painted,
+    /// which ECharts supports for the series with progressive rendering; the extents of the axes stay as they are
+    /// until the next update. `data` is a list of items, or a dictionary of columns for a dataset of columns.
+    public func appendData(seriesIndex: Int, data: Any) {
+        guard let json = OptionJSON.encode(data, registered: &callbacks) else { return }
+        json.withCString { ech_chart_append_data(chart, UInt32(seriesIndex), $0) }
+    }
+
+    /// The same for a typed array, without JSON: the values of the first item, then the ones of the second and so on,
+    /// or the flat coordinates of a `lines` series. The data of the series in the option has to be an
+    /// `EChartsTypedArray` as well, which can be empty, with the `dimensions` of the items next to it.
+    public func appendData(seriesIndex: Int, numbers: [Double]) {
+        ech_chart_append_numbers(chart, UInt32(seriesIndex), numbers, numbers.count)
+    }
+
     /// The present option. A function inside it comes back as `NSNull`.
     public var option: [String: Any]? {
         guard let text = ech_chart_get_option(chart) else { return nil }

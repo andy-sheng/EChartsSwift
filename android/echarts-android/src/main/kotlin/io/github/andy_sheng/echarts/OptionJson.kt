@@ -7,6 +7,12 @@ import java.util.Date
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * The numbers of a series as the typed array of JavaScript: the values of the first item, then the ones of the second
+ * and so on, with the `dimensions` of the items next to `data`. It takes less memory than a list of items.
+ */
+class EChartsTypedArray(vararg val numbers: Double)
+
 object OptionJson {
 
     /** The JSON of a map or a list. [registered] collects the ids of the functions inside. */
@@ -56,6 +62,7 @@ object OptionJson {
             for (item in value) array.put(sanitize(item, registered))
             array
         }
+        is EChartsTypedArray -> JSONObject().put("\$typed", sanitize(value.numbers, registered))
         is Array<*> -> sanitize(value.toList(), registered)
         is IntArray -> sanitize(value.toList(), registered)
         is DoubleArray -> sanitize(value.toList(), registered)

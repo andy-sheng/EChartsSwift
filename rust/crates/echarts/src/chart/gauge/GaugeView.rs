@@ -597,6 +597,11 @@ impl GaugeView {
 
         let contentGroup = Group::new();
 
+        let silentText = || {
+            let text = ZRText::new(Object::new());
+            text.silent.set(true);
+            text
+        };
         let mut newTitleEls: Vec<Option<El>> = vec![None; data.count()];
         let mut newDetailEls: Vec<Option<El>> = vec![None; data.count()];
         let hasAnimation = seriesModel.isAnimationEnabled();
@@ -609,16 +614,14 @@ impl GaugeView {
         for op in data.diff(oldData.as_deref()).execute() {
             match op {
                 DiffOp::Add(idx) => {
-                    let title = ZRText::new(Object::new());
-                    title.silent.set(true);
-                    newTitleEls[idx] = Some(title);
-                    let detail = ZRText::new(Object::new());
-                    detail.silent.set(true);
-                    newDetailEls[idx] = Some(detail);
+                    newTitleEls[idx] = Some(silentText());
+                    newDetailEls[idx] = Some(silentText());
                 }
                 DiffOp::Update(idx, oldIdx) => {
-                    newTitleEls[idx] = oldTitleEls.get(oldIdx).cloned().flatten();
-                    newDetailEls[idx] = oldDetailEls.get(oldIdx).cloned().flatten();
+                    // (Appended data is in the old data as well, but has no elements. Upstream throws then.)
+                    let oldOrNew = |els: &[Option<El>]| els.get(oldIdx).cloned().flatten().or_else(|| Some(silentText()));
+                    newTitleEls[idx] = oldOrNew(&oldTitleEls);
+                    newDetailEls[idx] = oldOrNew(&oldDetailEls);
                 }
                 _ => {}
             }

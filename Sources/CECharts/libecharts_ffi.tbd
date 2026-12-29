@@ -5,6 +5,8 @@ install-name:    '@rpath/libecharts_ffi.dylib'
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
     symbols:
+      - _ech_chart_append_data
+      - _ech_chart_append_numbers
       - _ech_chart_contain_pixel
       - _ech_chart_convert_from_pixel
       - _ech_chart_convert_to_pixel

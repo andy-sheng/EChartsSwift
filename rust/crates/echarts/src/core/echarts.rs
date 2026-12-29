@@ -1254,7 +1254,7 @@ impl ECharts {
         triggerLifecycle(LifecycleEvent::Afterupdate, &ecModel, api, &UpdateLifecycleParams::default());
     }
 
-    fn doDispatchAction(&self, payload: Value, silent: bool) {
+    fn doDispatchAction(&self, mut payload: Value, silent: bool) {
         let ecModel = self._getModel();
         let api = &self._api;
         let Some(actionInfo) = payload.get("type").as_str().and_then(getAction) else { return };
@@ -1274,7 +1274,7 @@ impl ECharts {
             let _cycle = Cycle::begin(self);
 
             // Batch action
-            let payloads = if batched {
+            let mut payloads = if batched {
                 let batch = payload.get("batch").as_array().unwrap_or(&[]);
                 let own = payload.as_object().cloned().unwrap_or_default();
                 let item = |item: &Value| {
@@ -1296,9 +1296,15 @@ impl ECharts {
                 allLeaveBlur(api);
             }
 
-            for batchItem in &payloads {
+            for batchItem in &mut payloads {
                 // Action can specify the event by return it.
                 let actionResult = (actionInfo.action)(batchItem, &ecModel, api);
+                if let Some(changed) = ecModel.changedPayload.take() {
+                    *batchItem = changed;
+                    if !batched {
+                        payload = batchItem.clone();
+                    }
+                }
                 let mut eventObj = None;
                 if actionInfo.refineEvent.is_some() {
                     actionResultBatch.push(actionResult.unwrap_or_default());

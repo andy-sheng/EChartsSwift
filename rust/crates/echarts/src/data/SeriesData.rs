@@ -59,8 +59,10 @@ impl From<&Value> for InitData {
 
 type OnDataChange = Rc<dyn Fn(&SeriesData)>;
 type Extent = [f64; 2];
+/// Shared by a data and its clones, so that all of them see what `appendData` adds.
+type Shared<T> = RefCell<Rc<RefCell<T>>>;
 /// A list with holes
-type Names = RefCell<Rc<Vec<Option<Str>>>>;
+type Names = Shared<Vec<Option<Str>>>;
 
 pub struct SeriesData {
     /// Name of dimensions list of SeriesData.
@@ -107,7 +109,7 @@ pub struct SeriesData {
 
     _dimSummary: RefCell<Rc<DimensionSummary>>,
 
-    _invertedIndicesMap: RefCell<HashMap<Str, Rc<Vec<Option<usize>>>>>,
+    _invertedIndicesMap: Shared<HashMap<Str, Vec<Option<usize>>>>,
 
     _calculationInfo: RefCell<DataCalculationInfo>,
 
@@ -119,7 +121,7 @@ pub struct SeriesData {
 
     // id or name is used on dynamic data, mapping old and new items.
     // When generating id from name, avoid repeat.
-    _nameRepeatCount: RefCell<HashMap<Str, usize>>,
+    _nameRepeatCount: Shared<HashMap<Str, usize>>,
     _nameDimIdx: Option<usize>,
     _idDimIdx: Option<usize>,
 
@@ -371,9 +373,9 @@ impl SeriesData {
         self._store.replace(Some(store));
 
         // Reset
-        self._nameList.replace(Rc::new(nameList));
+        self._nameList.replace(Rc::new(RefCell::new(nameList)));
         self._idList.replace(Rc::default());
-        self._nameRepeatCount.borrow_mut().clear();
+        self._nameRepeatCount.replace(Rc::default());
 
         self._doInit(0, count);
 
@@ -621,6 +623,7 @@ impl SeriesData {
     /// @return rawIndex
     pub fn rawIndexOf(&self, dim: &str, value: f64) -> Option<usize> {
         let map = self._invertedIndicesMap.borrow();
+        let map = map.borrow();
         let invertedIndices = map.get(dim)?;
         if value >= 0.0 && value.fract() == 0.0 { *invertedIndices.get(value as usize)? } else { None }
     }
@@ -945,7 +948,7 @@ impl SeriesData {
                     invertedIndices[value as usize] = Some(i);
                 }
             }
-            self._invertedIndicesMap.borrow_mut().insert(dim.clone(), Rc::new(invertedIndices));
+            self._invertedIndicesMap.borrow().borrow_mut().insert(dim.clone(), invertedIndices);
         }
     }
 
@@ -970,7 +973,8 @@ impl SeriesData {
         let Some(name) = name.filter(|_| nameAt(&self._idList, idx).is_none()) else {
             return;
         };
-        let mut nameRepeatCount = self._nameRepeatCount.borrow_mut();
+        let nameRepeatCount = self._nameRepeatCount.borrow();
+        let mut nameRepeatCount = nameRepeatCount.borrow_mut();
         let nmCnt = nameRepeatCount.entry(name.clone()).or_insert(0);
         *nmCnt += 1;
         let id = if *nmCnt > 1 { format!("{name}__ec__{nmCnt}").into() } else { name };
@@ -984,12 +988,12 @@ impl SeriesData {
 }
 
 fn nameAt(names: &Names, idx: usize) -> Option<Str> {
-    names.borrow().get(idx)?.clone()
+    names.borrow().borrow().get(idx)?.clone()
 }
 
 fn setAt(names: &Names, idx: usize, name: Option<Str>) {
+    let names = names.borrow();
     let mut names = names.borrow_mut();
-    let names = Rc::make_mut(&mut names);
     if names.len() <= idx {
         names.resize(idx + 1, None);
     }

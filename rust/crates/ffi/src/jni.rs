@@ -12,7 +12,7 @@ use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 
 use crate::chart::{
-    ech_chart_contain_pixel, ech_chart_convert_from_pixel, ech_chart_convert_to_pixel, ech_chart_create,
+    ech_chart_append_data, ech_chart_append_numbers, ech_chart_contain_pixel, ech_chart_convert_from_pixel, ech_chart_convert_to_pixel, ech_chart_create,
     ech_chart_destroy, ech_chart_dispatch_action, ech_chart_frame, ech_chart_get_aria_label,
     ech_chart_get_option, ech_chart_hide_loading,
     ech_chart_mouse_down, ech_chart_mouse_exit, ech_chart_mouse_move, ech_chart_mouse_up, ech_chart_off,
@@ -346,6 +346,34 @@ pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_setVisible(
     _env: JNIEnv, _class: JClass, chart: jlong, visible: jboolean,
 ) {
     unsafe { ech_chart_set_visible(chart as *mut EchChart, visible != 0) }
+}
+
+/// `Native.appendData(chart: Long, seriesIndex: Int, dataJson: String)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_appendData(
+    mut env: JNIEnv, _class: JClass, chart: jlong, series_index: jint, data_json: JString,
+) {
+    guarded((), || {
+        let data = c_string(&mut env, &data_json);
+        unsafe { ech_chart_append_data(chart as *mut EchChart, series_index as u32, ptr_of(&data)) };
+    })
+}
+
+/// `Native.appendNumbers(chart: Long, seriesIndex: Int, numbers: DoubleArray)`
+#[no_mangle]
+pub extern "system" fn Java_io_github_andy_1sheng_echarts_Native_appendNumbers(
+    env: JNIEnv, _class: JClass, chart: jlong, series_index: jint, numbers: JDoubleArray,
+) {
+    guarded((), || {
+        let Ok(length) = env.get_array_length(&numbers) else { return };
+        let mut values = vec![0.0; length as usize];
+        if env.get_double_array_region(&numbers, 0, &mut values).is_err() {
+            return;
+        }
+        unsafe {
+            ech_chart_append_numbers(chart as *mut EchChart, series_index as u32, values.as_ptr(), values.len())
+        };
+    })
 }
 
 /// `Native.dispatchAction(chart: Long, json: String, silent: Boolean, flush: Boolean)`

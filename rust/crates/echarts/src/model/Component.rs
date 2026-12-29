@@ -113,6 +113,11 @@ pub trait ComponentHooks {
         None
     }
 
+    /// Append data to list
+    fn appendData(&self, this: &Rc<ComponentModel>, data: &Value) {
+        this.superAppendData(data);
+    }
+
     fn isAnimationEnabled(&self, this: &ComponentModel) -> bool {
         this.superIsAnimationEnabled()
     }

@@ -37,7 +37,8 @@ commands, and pass on input and time.
 for Android. The host installs a platform once per thread (text measuring, image sizes, timers, log, links, option
 callbacks) and gives each chart a host (a frame as one array of words, start and stop of the animation frames, cursor,
 events). Options cross as JSON; a function inside an option goes over as `{"$callback": id}` and is called back with its
-arguments as JSON. A panic in the core is caught at the border, logged, and does not kill the app.
+arguments as JSON. The typed array of a series goes over as `{"$typed": [1, 2, …]}`; many numbers are better given to an
+empty one with `appendData`, which takes them without JSON. A panic in the core is caught at the border, logged, and does not kill the app.
 
 The hosts, from bottom to top:
 

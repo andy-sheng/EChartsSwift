@@ -607,7 +607,8 @@ pub fn ownRoamViewUpdateDirectlyInAction(
     // Tricky: disable animation in `updateProps` of `graphic.ts`.
     let mut disabled = payload.as_object().cloned().unwrap_or_default();
     payloadDisableAnimation(&mut disabled);
-    ecModel.setUpdatePayload(disabled.into());
+    ecModel.setUpdatePayload(disabled.clone().into());
+    ecModel.changedPayload.replace(Some(disabled.into()));
 
     if let Some(componentOrSeriesView) = api.getViewOfModel(componentOrSeries) {
         componentOrSeriesView.hooks.__updateOnOwnRoam(&componentOrSeriesView, payload, componentOrSeries, api);

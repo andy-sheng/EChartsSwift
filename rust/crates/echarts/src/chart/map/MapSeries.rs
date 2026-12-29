@@ -18,7 +18,8 @@ use crate::data::helper::sourceHelper::makeSeriesEncodeForNameBased;
 use crate::data::SeriesData;
 use crate::model::mixin::TooltipFormatResult;
 use crate::model::{
-    registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, LayoutMode, Model, SeriesModel,
+    changeSharedSourceData, registerClass, ComponentClass, ComponentHooks, ComponentModel, GlobalModel, LayoutMode, Model,
+    SeriesModel,
 };
 use crate::util::model::QueryReferringOpt;
 use crate::util::symbol::createSymbol;
@@ -112,7 +113,7 @@ impl ComponentHooks for MapSeriesModel {
         // Complete data with missing regions. The consequent processes (like visual
         // map and render) can not be performed without a "full data". For example,
         // find `dataIndex` by name.
-        data.appendData(&toAppendItems.into());
+        changeSharedSourceData(this, &data, || data.appendData(&toAppendItems.into()));
 
         Some(data)
     }

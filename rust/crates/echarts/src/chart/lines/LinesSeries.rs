@@ -1,8 +1,6 @@
 // Ported from echarts/src/chart/lines/LinesSeries.ts — keep in sync with upstream
-//!
-//! TODO: `appendData`
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Str, Value};
@@ -47,11 +45,15 @@ fn takeFlatCoords(this: &ComponentModel, option: &mut Object) {
     let result = _processFlatCoordsArray(&members, option.at("data"));
     let (flatCoords, flatCoordsOffset) = result.unzip();
     if let Some(flatCoordsOffset) = &flatCoordsOffset {
-        // One item for each line. upstream: `new Float32Array(result.count)`
-        option.set("data", Value::Native(Rc::new(vec![0.0_f64; flatCoordsOffset.len()])));
+        option.set("data", placeholders(flatCoordsOffset.len()));
     }
     members._flatCoords.replace(flatCoords);
     members._flatCoordsOffset.replace(flatCoordsOffset);
+}
+
+/// One item for each line. upstream: `new Float32Array(result.count)`
+fn placeholders(count: usize) -> Value {
+    Value::Native(Rc::new(vec![0.0_f64; count]))
 }
 
 /// The coordinates, and the offset and the count of the points of each line
@@ -183,13 +185,26 @@ impl ComponentHooks for LinesSeriesModel {
         this.superMergeOption(&option, ecModel);
     }
 
+    fn appendData(&self, this: &Rc<ComponentModel>, data: &Value) {
+        let members = this.inner::<LinesSeriesMembers>();
+        let Some((flatCoords, flatCoordsOffset)) = _processFlatCoordsArray(&members, data) else {
+            this.superAppendData(data);
+            return;
+        };
+        let count = flatCoordsOffset.len();
+        // (Upstream concatenates them, if there are some already.)
+        members._flatCoords.borrow_mut().get_or_insert_default().extend(flatCoords);
+        members._flatCoordsOffset.borrow_mut().get_or_insert_default().extend(flatCoordsOffset);
+        this.superAppendData(&placeholders(count));
+    }
+
     fn getInitialData(&self, this: &Rc<ComponentModel>, _: &GlobalModel) -> Option<Rc<SeriesData>> {
         let value = SeriesDimensionDefine { name: Some("value".into()), ..SeriesDimensionDefine::default() };
-        let lineData = SeriesData::fromDimensions(vec![value], Rc::downgrade(this));
+        let lineData = Rc::new(SeriesData::fromDimensions(vec![value], Rc::downgrade(this)));
         lineData.hasItemOption.set(false);
 
-        let hasItemOption = Rc::new(Cell::new(false));
-        let found = hasItemOption.clone();
+        // (The data has the getter, which is called for appended items as well.)
+        let owner = Rc::downgrade(&lineData);
         let data = this.get("data");
         lineData.initData(
             &data,
@@ -199,17 +214,16 @@ impl ComponentHooks for LinesSeriesModel {
                 Some(if dataItem.is_array() {
                     f64::NAN.into()
                 } else {
-                    found.set(true);
+                    if let Some(lineData) = owner.upgrade() {
+                        lineData.hasItemOption.set(true);
+                    }
                     let value = dataItem.get("value");
                     if value.is_array() { value.at(dimIndex).clone() } else { value.clone() }
                 })
             })),
         );
-        if hasItemOption.get() {
-            lineData.hasItemOption.set(true);
-        }
 
-        Some(Rc::new(lineData))
+        Some(lineData)
     }
 
     fn formatTooltip(

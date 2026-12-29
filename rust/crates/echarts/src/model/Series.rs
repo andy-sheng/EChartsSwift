@@ -195,12 +195,17 @@ impl ComponentModel {
         self._initData(ecModel);
     }
 
+    pub fn appendData(self: &Rc<Self>, data: &Value) {
+        self.hooks.appendData(self, data);
+    }
+
     /// Append data to list
-    pub fn appendData(&self, data: &Value) {
+    pub fn superAppendData(self: &Rc<Self>, data: &Value) {
         // FIXME ???
         // (1) If data from dataset, forbidden append.
         // (2) support append data of dataset.
-        self.getRawData().appendData(data);
+        let rawData = self.getRawData();
+        changeSharedSourceData(self, &rawData, || rawData.appendData(data));
     }
 
     /// Consider some method like `filter`, `map` need make new data,
@@ -566,4 +571,44 @@ fn getCurrentTask(seriesModel: &SeriesModel) -> Option<Rc<Task>> {
     let pipeline = seriesModel.series.pipeline.borrow().upgrade()?;
     let task = pipeline.currentTask.borrow().clone();
     task
+}
+
+/// Runs `change`, which changes the data of the source of `rawData`. Upstream has one array for this source, the option
+/// it comes from (`data` of the series or `source` of a dataset) and other sources made from it, so all of them change.
+///
+/// Meanwhile the others do not have the array, otherwise the change would have to copy it.
+pub fn changeSharedSourceData(seriesModel: &Rc<SeriesModel>, rawData: &SeriesData, change: impl FnOnce()) {
+    let source = rawData.getStore().getSource().clone();
+    let shared = source.data.borrow().clone();
+
+    let mut options = Vec::new();
+    let mut sources = Vec::new();
+    let mut visit = |model: &Rc<ComponentModel>, key: &'static str| {
+        if model.getIgnoreParent(key).strict_eq(&shared) {
+            model.updateOption(|option| option.set(key, Value::Undefined));
+            options.push((model.clone(), key));
+        }
+        for other in model.sourceManager.get().map(|manager| manager.localSources()).unwrap_or_default() {
+            if !Rc::ptr_eq(&other, &source) && other.data.borrow().strict_eq(&shared) {
+                other.data.take();
+                sources.push(other);
+            }
+        }
+    };
+    let ecModel = seriesModel.ecModel();
+    // (While it is created, it is not a component of the global model yet.)
+    visit(seriesModel, "data");
+    ecModel.eachComponent("series", |series, _| visit(series, "data"));
+    ecModel.eachComponent("dataset", |dataset, _| visit(dataset, "source"));
+    drop(shared);
+
+    change();
+
+    let shared = source.data.borrow();
+    for (model, key) in options {
+        model.updateOption(|option| option.set(key, shared.clone()));
+    }
+    for other in sources {
+        other.data.replace(shared.clone());
+    }
 }

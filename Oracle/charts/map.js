@@ -131,6 +131,13 @@ module.exports = {
     mapNodeScaleRatio: still({series: [map({roam: true, nodeScaleRatio: 0.2, label: show})]}, ...mouse('mousewheel', 200, 200, {zrDelta: 1})),
 
     mapUpdate: animated({series: [map({label: show})]}, {series: [{itemStyle: {areaColor: 'red'}, label: {show: false}}]}, {series: [{center: [105, 25], zoom: 2}]}, {series: [{map: 'svg', data: [{name: 'seat', value: 3}]}]}, [{series: []}, {replaceMerge: 'series'}]),
+    /** The option has the regions of the first map from then on. */
+    mapOther: still({visualMap, legend: {}, series: [map({label: {show: true, formatter: ({name, dataIndex}) => name + dataIndex}})]}, registerMap('named', named),
+        ['setOption', {series: [{map: 'named', nameMap: {A: 'Ay', C: 'Sea'}}]}], ['frame', 16]),
+    mapOtherDataset: still({dataset: {source: [['region', 'people'], ['A', 10], ['C', 20]]}, series: [
+        map({data: undefined, label: {show: true, formatter: ({name, dataIndex}) => name + dataIndex}})]}, registerMap('named', named),
+        ['setOption', {series: [{map: 'named', nameMap: {A: 'Ay', C: 'Sea'}}]}], ['frame', 16],
+        ['setOption', {xAxis: {type: 'category'}, yAxis: {}, series: [{}, {type: 'bar', dimensions: ['region', 'people']}]}], ['frame', 16]),
     mapReplace: animated({series: [map()]}, [{series: [{type: 'bar', data: [1, 2]}], xAxis: {data: ['A', 'B']}, yAxis: {}}, {notMerge: true}], [{series: [map({id: 'again'})]}, {notMerge: true}]),
     mapResize: still({series: [map({label: show, left: '10%', width: '70%'})]}, ['resize', 400, 500], ['frame', 16]),
     mapRegisteredAgain: still({series: [map({label: show})]}, registerMap('toy', named), ['setOption', {series: [map({}, [{name: 'A', value: 4}])]}], ['frame', 16]),
