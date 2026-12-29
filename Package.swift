@@ -87,8 +87,6 @@ let package = Package(
             dependencies: ["EChartsApple", "EChartsKit", "EChartsDemoCore"],
             path: "Tools/GalleryThumbnails"
         ),
-        // Writes the sources of the examples and their maps, from which Oracle/dump-charts.js records what they draw.
-        .executableTarget(name: "ExampleSources", dependencies: ["EChartsDemoCore"], path: "Tools/ExampleSources"),
 
         .testTarget(
             name: "ZRenderKitTests",

@@ -7,13 +7,11 @@
  *     node Oracle/dump-charts.js                     the cases in Oracle/charts
  *     node Oracle/dump-charts.js line bar            only these files of Oracle/charts
  *     DEMOS='official-(line|bar)' OUT=/tmp/x.jsonl node Oracle/dump-charts.js
- *                                                    the examples of the gallery whose names match
- *     EXAMPLES=/tmp/examples.jsonl DEMOS=calendar OUT=/tmp/x.jsonl node Oracle/dump-charts.js
- *                                                    the same with the sources of this file, for the examples that have maps
- *                                                    or data which is computed in Swift. `swift run ExampleSources` writes it.
- *                                                    A line of it is {name, width, height, source, maps}, where `source` is
- *                                                    the `webOptionJS` of an `EChartsDemo`, and `maps` the maps that it needs
- *                                                    by their names: a GeoJSON, or `{svg: '…'}`.
+ *                                                    the examples of the gallery (assets/examples) whose names match
+ *     SWEEP=pointer DEMOS=. OUT=/tmp/x.jsonl node Oracle/dump-charts.js
+ *                                                    … and what they do when the pointer uses them, see `usePointer`
+ *     SWEEP=dark DEMOS=. OUT=/tmp/x.jsonl node Oracle/dump-charts.js
+ *                                                    … with the theme `dark`, decals and the Chinese locale
  *
  *     INTERVALS=3 DEMOS=transition OUT=/tmp/x.jsonl node Oracle/dump-charts.js
  *                                                    the same, and calls what an example has given to `setInterval` three times
@@ -816,50 +814,24 @@ function runCase({
     return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, frames};
 }
 
-/** The values a demo file splices into its sources: raw-string `let` literals and `Upstream.repoRoot` asset reads */
-function splices(text) {
-    const map = new Map();
-    for (const m of text.matchAll(/let (\w+)(?:: String)? = (#*)"""\n([\s\S]*?)\n\s*"""\2/g)) {
-        map.set(m[1], m[3]);
-    }
-    const urls = new Map(Array.from(text.matchAll(/let (\w+) = Upstream\.repoRoot\.appendingPathComponent\("([^"]+)"\)/g),
-        m => [m[1], m[2]]));
-    const read = /let (\w+): String =[\s{]*(?:let url = Upstream\.repoRoot\.appendingPathComponent\("([^"]+)"\)|\(try\? String\(contentsOf: (\w+)\b)/g;
-    for (const m of text.matchAll(read)) {
-        const asset = m[2] || urls.get(m[3]);
-        if (asset) {
-            map.set(m[1], fs.readFileSync(path.join(__dirname, '..', asset), 'utf8'));
-        }
-    }
-    return map;
+/** The examples of the gallery, `assets/examples`. A source names its data by a file of `assets`, see `ExampleSource.swift`. */
+function demos(filter) {
+    const assets = path.join(__dirname, '..', 'assets');
+    const read = (file, encoding) => fs.readFileSync(path.join(assets, file), encoding);
+    const forms = {
+        '': file => read(file, 'utf8').trim(),
+        'string:': file => JSON.stringify(read(file, 'utf8')),
+        'base64:': file => read(file, 'base64')
+    };
+    return JSON.parse(read('examples/index.json', 'utf8')).filter(({name}) => filter.test(name)).map(example => ({
+        ...example,
+        source: read(`examples/${example.name}.js`, 'utf8')
+            .replace(/{{(string:|base64:|)([\w./-]+)}}/g, (_, form, file) => forms[form](file))
+    }));
 }
 
-/** The examples of the gallery with their source in JavaScript */
-function demos(filter) {
-    if (process.env.EXAMPLES) {
-        const lines = fs.readFileSync(process.env.EXAMPLES, 'utf8').split('\n').filter(Boolean);
-        return lines.map(line => JSON.parse(line)).filter(({name, source}) => source && filter.test(name));
-    }
-    const folder = path.join(__dirname, '..', 'Sources', 'EChartsDemoCore', 'Demos');
-    const result = [];
-    for (const file of fs.readdirSync(folder).sort()) {
-        const text = fs.readFileSync(path.join(folder, file), 'utf8');
-        const spliced = splices(text);
-        for (const part of text.split(/EChartsDemo\(\s*name:/).slice(1)) {
-            const name = /^\s*"([^"]+)"/.exec(part);
-            const source = /webOptionJS: (#*)"""\n([\s\S]*?)\n\s*"""\1/.exec(part);
-            const size = /width: (\d+), height: (\d+)/.exec(part);
-            if (name && source && filter.test(name[1])) {
-                // `\#(name)` interpolations, resolved like the Swift compiler would; an unknown name stays
-                // and fails the recording like before.
-                const js = source[2].replace(new RegExp(`\\\\${source[1]}\\((\\w+)\\)`, 'g'),
-                    (whole, ref) => spliced.has(ref) ? spliced.get(ref) : whole);
-                result.push({name: name[1], width: size ? +size[1] : 600, height: size ? +size[2] : 400, source: js});
-            }
-        }
-    }
-    return result;
-}
+/** What is done with the examples besides drawing them */
+const {SWEEP} = process.env;
 
 /** `new Image()` and a `<canvas>` of an example. The option of a host has the URL of the image, or here only a name. */
 class ExampleImage {
@@ -893,9 +865,10 @@ function local(value) {
     return value;
 }
 
-function demoCase({name, width, height, source, maps}) {
+function demoCase({name, width, height, source}) {
+    const isDark = SWEEP === 'dark';
     return {
-        name, width, height,
+        name, width, height, ...(isDark && {theme: 'dark', locale: 'ZH'}),
         script(run, chart) {
             const echarts = {
                 graphic: {
@@ -909,7 +882,6 @@ function demoCase({name, width, height, source, maps}) {
                 }),
                 registerMap: run.registerMap, version: inside('version$1')
             };
-            Object.entries(maps || {}).forEach(([map, definition]) => run.registerMap(map, definition));
             // The time of an example does not matter, only that it is always the same.
             let seed = 1;
             const math = Object.create(Math, Object.getOwnPropertyDescriptors(Math));
@@ -921,7 +893,11 @@ function demoCase({name, width, height, source, maps}) {
                     if (key === 'setOption') {
                         return (opt, opts) => {
                             applied = true;
-                            run.setOption(local(opt), typeof opts === 'boolean' ? {notMerge: opts} : local(opts));
+                            opt = local(opt);
+                            if (isDark && opt) {
+                                opt.aria = {enabled: true, decal: {show: true}};
+                            }
+                            run.setOption(opt, typeof opts === 'boolean' ? {notMerge: opts} : local(opts));
                         };
                     }
                     if (key === 'dispatchAction' || key === 'appendData') {
@@ -962,8 +938,59 @@ function demoCase({name, width, height, source, maps}) {
                 intervals.forEach(callback => callback());
                 [16, 250, 5000].forEach(run.frame);
             }
+            if (SWEEP === 'pointer') {
+                usePointer(run, chart, width, height);
+            }
         }
     };
+}
+
+/**
+ * Uses the pointer in the same way on every example: over and on some of its elements and some places, the wheel, a drag,
+ * and at last another size.
+ */
+function usePointer(run, chart, width, height) {
+    const {handler, storage} = chart.getZr();
+    const list = storage.getDisplayList().filter(el => !el.silent && !el.ignore && !el.invisible);
+    if (list.length > 20000) {
+        return;
+    }
+    const places = [[0.5, 0.5], [0.3, 0.6], [0.5, 0.95]].map(([x, y]) => [Math.round(width * x), Math.round(height * y)]);
+    const targets = [];
+    // From the last one, because legends and buttons are above the series
+    for (let i = list.length - 1; i >= 0 && targets.length < 7; i -= Math.max(1, Math.floor(list.length / 40))) {
+        const rect = list[i].getBoundingRect().clone();
+        list[i].transform && rect.applyTransform(list[i].transform);
+        const place = [Math.round(rect.x + rect.width / 2), Math.round(rect.y + rect.height / 2)];
+        const {target} = handler.findHover(...place);
+        if (target && target.cursor === 'pointer' && !targets.some(one => one.target === target)) {
+            targets.push({target, place});
+        }
+    }
+    // Many elements make many bytes.
+    const clicked = [...targets.map(({place}) => place), ...places].slice(0, list.length > 1500 ? 3 : 10);
+    for (const place of clicked) {
+        run.mouse('mousemove', ...place);
+        run.frame(100);
+        run.mouse('mousedown', ...place);
+        run.mouse('mouseup', ...place);
+        run.mouse('click', ...place);
+        run.frame(400);
+    }
+    const [[x, y]] = places;
+    run.mouse('mousewheel', x, y, {zrDelta: 1});
+    run.frame(300);
+    run.mouse('mousewheel', x, y, {zrDelta: -1});
+    run.mouse('mousedown', x, y);
+    run.mouse('mousemove', x + 20, y + 10);
+    run.mouse('mousemove', x + 40, y + 20);
+    run.mouse('mouseup', x + 40, y + 20);
+    run.frame(300);
+    run.mouse('mouseout', -5, -5);
+    run.timers(1000);
+    run.frame(1000);
+    run.resize(Math.round(width * 0.8), Math.round(height * 1.1));
+    run.frame(2000);
 }
 
 /** @return The number of the cases that could not be recorded */
