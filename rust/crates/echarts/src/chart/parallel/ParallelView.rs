@@ -94,14 +94,22 @@ impl ViewHooks for ParallelView {
 
         // First create
         if !self._initialized.replace(true) {
-            let group = dataGroup.clone();
+            // (Weak, because the group owns the clip path, which owns this callback.)
+            let group = Rc::downgrade(dataGroup);
             let clipPath = createGridClipShape(
                 &coordSys,
                 seriesModel,
                 Rc::new(move || {
                     // Callback will be invoked immediately if there is no animation
                     let group = group.clone();
-                    platform::setTimeout(move || group.removeClipPath(), 0.0);
+                    platform::setTimeout(
+                        move || {
+                            if let Some(group) = group.upgrade() {
+                                group.removeClipPath();
+                            }
+                        },
+                        0.0,
+                    );
                 }),
             );
             dataGroup.setClipPath(&clipPath);
