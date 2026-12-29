@@ -388,7 +388,8 @@ fn rgba2hsla(rgba: Rgba) -> Rgba {
 pub fn lift(color: &str, level: f64) -> Option<String> {
     let mut colorArr = parse(color)?;
     for c in &mut colorArr[..3] {
-        *c = if level < 0.0 { *c * (1.0 - level) } else { (255.0 - *c) * level + *c }.trunc().clamp(0.0, 255.0);
+        // (`as` of a NaN is 0, like the `| 0` of upstream)
+        *c = f64::from(if level < 0.0 { *c * (1.0 - level) } else { (255.0 - *c) * level + *c }.clamp(0.0, 255.0) as u8);
     }
     Some(stringify(&colorArr, "rgba"))
 }

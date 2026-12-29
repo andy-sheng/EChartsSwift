@@ -10,12 +10,13 @@ use crate::core::{Api, StageHandler};
 use crate::data::SeriesData;
 use crate::model::{GlobalModel, SeriesModel};
 use crate::util::layout::{getLayoutRect, getRefContainer};
-use crate::util::model::createSimpleOverallStageHandler;
+use crate::util::model::{createSimpleOverallStageHandler, initExtentForUnion};
 use crate::util::number::{linearMap, parsePercent};
 
 fn getSortedIndices(data: &SeriesData, sort: &Value) -> Vec<usize> {
     let valueDim = data.mapDimension("value");
-    let mut valueArr = vec![f64::NAN; data.count()];
+    // (Without the dimension the callback of `mapArray` gets the index instead of the value.)
+    let mut valueArr: Vec<f64> = (0..data.count()).map(|i| i as f64).collect();
     if let Some(valueDim) = &valueDim {
         data.each(std::slice::from_ref(valueDim), |val, i| valueArr[i] = val[0]);
     }
@@ -238,7 +239,8 @@ fn funnelLayout(ecModel: &Rc<GlobalModel>, api: &Api) {
                 parsePercent(&seriesModel.get("maxSize"), viewWidth, 0.0),
             ]
         };
-        let dataExtent = valueDim.as_ref().map_or([f64::NAN; 2], |valueDim| data.getDataExtent(valueDim.clone()));
+        let dataExtent =
+            valueDim.as_ref().map_or_else(initExtentForUnion, |valueDim| data.getDataExtent(valueDim.clone()));
         let mut min = seriesModel.get("min").to_number();
         let mut max = seriesModel.get("max").to_number();
         if seriesModel.get("min").is_nullish() {

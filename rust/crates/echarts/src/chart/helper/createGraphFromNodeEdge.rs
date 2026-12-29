@@ -20,11 +20,19 @@ pub fn createGraphFromNodeEdge(
     // ??? TODO
     // support dataset?
     let graph = Graph::new(directed);
-    for (i, node) in nodes.as_array().unwrap_or_default().iter().enumerate() {
+    // `addNode` refuses a node whose id or name is already taken. (Upstream keeps it in the data, and throws in
+    // `graph.update`, because the data is longer than `graph.nodes`. Here it is left out.)
+    let mut validNodes = Vec::new();
+    let nodeList = nodes.as_array().unwrap_or_default();
+    for (i, node) in nodeList.iter().enumerate() {
         // Id, name, dataIndex
         let id = node.get("id").clone().or(node.get("name").clone()).or(i as f64);
-        graph.addNode(Some(id.to_js_string().into()), Some(i));
+        if graph.addNode(Some(id.to_js_string().into()), Some(validNodes.len())).is_some() {
+            validNodes.push(node.clone());
+        }
     }
+    let validNodes = (validNodes.len() < nodeList.len()).then(|| Value::from(validNodes));
+    let nodes = validNodes.as_ref().unwrap_or(nodes);
 
     let mut linkNameList: Vec<Option<Str>> = Vec::new();
     let mut validEdges = Vec::new();

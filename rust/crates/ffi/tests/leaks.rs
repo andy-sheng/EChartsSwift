@@ -1,15 +1,16 @@
-//! A chart that is gone leaves nothing behind.
+//! A chart that is gone leaves nothing behind, and neither does an option that is replaced.
 
 use std::rc::{Rc, Weak};
 
-use echarts::core::{init, EChartsInitOpts, SetOptionOpts};
+use echarts::core::{init, ECharts, EChartsInitOpts, SetOptionOpts};
+use echarts::data::SeriesData;
+use echarts::model::{ComponentModel, GlobalModel};
 use jsvalue::Value;
 use zrender::core::platform;
-use zrender::{Element, ZRender};
+use zrender::Element;
 
-type Leak = (Weak<ZRender>, Vec<Weak<Element>>, usize);
-
-fn run(option: Value) -> Leak {
+/// A chart with the option, set twice, after its animations
+fn show(option: &Value) -> Rc<ECharts> {
     let time = Rc::new(std::cell::Cell::new(0.0));
     let now = time.clone();
     platform::setPlatformAPI(move |p| {
@@ -20,35 +21,68 @@ fn run(option: Value) -> Leak {
     });
     let painter = drawlist::DrawListPainter::new(400.0, 300.0, 1.0, |_| {});
     let chart = init(Box::new(painter), &Value::Undefined, EChartsInitOpts::default());
-    let zr = chart.getZr().clone();
-    for _ in 0..2 {
-        chart.setOption(option.clone(), SetOptionOpts::default());
-        for _ in 0..100 {
-            zr.flush();
-        }
+    set(&chart, option, false);
+    set(&chart, option, false);
+    chart
+}
+
+fn set(chart: &ECharts, option: &Value, notMerge: bool) {
+    chart.setOption(option.clone(), SetOptionOpts { notMerge, ..Default::default() });
+    flush(chart);
+}
+
+fn flush(chart: &ECharts) {
+    for _ in 0..100 {
+        chart.getZr().flush();
     }
+}
+
+fn elements(chart: &ECharts) -> Vec<Weak<Element>> {
     let mut elements = Vec::new();
-    for root in zr.storage.getRoots().iter() {
+    for root in chart.getZr().storage.getRoots().iter() {
         elements.push(Rc::downgrade(root));
         root.traverse(&mut |el| {
             elements.push(Rc::downgrade(el));
             false
         });
     }
-    chart.dispose();
-    let count = elements.len();
-    (Rc::downgrade(&zr), elements, count)
+    elements
 }
 
-#[test]
-fn a_chart_that_is_gone_leaves_nothing_behind() {
+/// The models of an option, and the data of an update
+struct Models(Weak<GlobalModel>, Vec<(String, Weak<ComponentModel>)>, Vec<Weak<SeriesData>>);
+
+fn models(chart: &ECharts) -> Models {
+    let ecModel = chart.getModel().expect("an option is set");
+    let mut components = Vec::new();
+    ecModel.eachComponentOfAll(|type_, model, _| components.push((type_.to_string(), Rc::downgrade(model))));
+    let data = ecModel.getSeries().iter().map(|series| Rc::downgrade(&series.getData())).collect();
+    Models(Rc::downgrade(&ecModel), components, data)
+}
+
+fn left<T>(list: &[Weak<T>]) -> usize {
+    list.iter().filter(|weak| weak.strong_count() > 0).count()
+}
+
+/// Runs `check` with each option. It returns what is left, or an empty text.
+fn each(check: impl Fn(&Value) -> String) {
     echarts::installAll();
     let square = r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "s"},
         "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [9, 0], [9, 9], [0, 0]]]}}]}"#;
     echarts::core::registerMap("square", &jsvalue::parse(square).unwrap(), &Value::Undefined);
-    let axes = r#""xAxis": {"data": ["a", "b"]}, "yAxis": {}"#;
     let mut failed = Vec::new();
-    for (name, option) in [
+    for (name, option) in options() {
+        let left = check(&option);
+        if !left.is_empty() {
+            failed.push(format!("{name}: {left}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+fn options() -> Vec<(&'static str, Value)> {
+    let axes = r#""xAxis": {"data": ["a", "b"]}, "yAxis": {}"#;
+    let options = [
         ("empty", "{}".to_string()),
         ("title", r#"{"title": {"text": "a"}}"#.to_string()),
         ("axes", format!("{{{axes}}}")),
@@ -106,7 +140,8 @@ fn a_chart_that_is_gone_leaves_nothing_behind() {
         ("custom", format!(r#"{{{axes}, "series": {{"type": "custom", "data": [1, 2]}}}}"#)),
         ("legend", format!(r#"{{{axes}, "legend": {{}}, "series": {{"name": "s", "type": "bar", "data": [1, 2]}}}}"#)),
         ("tooltip", format!(r#"{{{axes}, "tooltip": {{}}, "series": {{"name": "s", "type": "bar", "data": [1, 2]}}}}"#)),
-    ] {
+    ];
+    let value = |(name, option): (_, String)| {
         let mut option = jsvalue::parse(&option).unwrap();
         if name == "custom" {
             let series = option.object_mut().unwrap().get_mut("series").unwrap();
@@ -114,11 +149,80 @@ fn a_chart_that_is_gone_leaves_nothing_behind() {
                 jsvalue::parse(r#"{"type": "rect", "shape": {"width": 10, "height": 10}}"#).unwrap()
             }));
         }
-        let (zr, elements, count) = run(option);
-        let left = elements.iter().filter(|el| el.strong_count() > 0).count();
-        if left > 0 || zr.strong_count() > 0 {
-            failed.push(format!("{name}: {left} of {count} elements, {} zr", zr.strong_count()));
+        (name, option)
+    };
+    options.into_iter().map(value).collect()
+}
+
+#[test]
+fn a_chart_that_is_gone_leaves_nothing_behind() {
+    each(|option| {
+        let chart = show(option);
+        let zr = Rc::downgrade(chart.getZr());
+        let elements = elements(&chart);
+        chart.dispose();
+        drop(chart);
+        let left = left(&elements);
+        if left == 0 && zr.strong_count() == 0 {
+            return String::new();
         }
-    }
-    assert!(failed.is_empty(), "{failed:#?}");
+        format!("{left} of {} elements, {} zr", elements.len(), zr.strong_count())
+    });
+}
+
+/// `change` replaces the option of the chart: the models and the elements of the old one are gone.
+fn replaced(change: impl Fn(&ECharts, &Value)) {
+    each(|option| {
+        let chart = show(option);
+        let Models(ecModel, components, data) = models(&chart);
+        let elements = elements(&chart);
+        assert!(ecModel.strong_count() > 0 && left(&data) == data.len() && left(&elements) == elements.len());
+        change(&chart, option);
+        let kept: Vec<_> = components.iter().filter(|(_, model)| model.strong_count() > 0).map(|(type_, _)| type_).collect();
+        let result = if kept.is_empty() && ecModel.strong_count() + left(&data) + left(&elements) == 0 {
+            String::new()
+        } else {
+            let [data, elements] = [left(&data), left(&elements)];
+            format!("{} global models, components {kept:?}, {data} data, {elements} elements", ecModel.strong_count())
+        };
+        chart.dispose();
+        result
+    });
+}
+
+#[test]
+fn a_cleared_chart_keeps_nothing_of_the_old_option() {
+    replaced(|chart, _| {
+        chart.clear();
+        flush(chart);
+    });
+}
+
+#[test]
+fn an_option_that_is_not_merged_replaces_the_old_one() {
+    replaced(|chart, option| {
+        for _ in 0..3 {
+            set(chart, &jsvalue::parse(r#"{"series": []}"#).unwrap(), true);
+        }
+        set(chart, option, true);
+    });
+}
+
+/// A chart that gets new data all the time does not grow.
+#[test]
+fn a_merge_releases_the_data_of_the_update_before() {
+    each(|option| {
+        let chart = show(option);
+        let Models(_, _, data) = models(&chart);
+        let count = elements(&chart).len();
+        for _ in 0..3 {
+            set(&chart, option, false);
+        }
+        let result = match (left(&data), elements(&chart).len()) {
+            (0, now) if now == count => String::new(),
+            (data, now) => format!("{data} data, {now} elements instead of {count}"),
+        };
+        chart.dispose();
+        result
+    });
 }

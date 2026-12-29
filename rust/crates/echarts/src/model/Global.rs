@@ -288,6 +288,9 @@ impl GlobalModel {
             let Some(class) = getClass(mainType, &subType) else {
                 // (Upstream throws an error if it is not a series.)
                 platform::log(&format!("Unknown component {mainType}.{subType}"));
+                // A "hole", as above: the components behind it are found by their `componentIndex`.
+                // (Upstream leaves it out, and throws if there are components behind it.)
+                cmptsByMainType.push(None);
                 continue;
             };
 

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use jsvalue::{obj, Value};
+use zrender::core::jsMath;
 
 use super::visual_map_model as visualMapModel;
 use super::visual_map_model::{inner, STATE_LIST};
@@ -77,8 +78,8 @@ fn _resetRange(this: &Rc<ComponentModel>) {
         if range[0] > range[1] {
             range.reverse();
         }
-        range[0] = range[0].max(dataExtent[0]);
-        range[1] = range[1].min(dataExtent[1]);
+        range[0] = jsMath::max(range[0], dataExtent[0]);
+        range[1] = jsMath::min(range[1], dataExtent[1]);
         this.updateOption(|option| option.set("range", vec![range[0], range[1]]));
     }
 }

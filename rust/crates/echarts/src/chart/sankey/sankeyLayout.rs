@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use jsvalue::{obj, Object, Value};
-use zrender::core::jsMath;
+use zrender::core::{jsMath, platform};
 
 use super::sankey_series::{getGraph, sankeySeriesState, SERIES_TYPE_SANKEY};
 use crate::core::{Api, StageHandler};
@@ -34,8 +34,6 @@ fn sankeyLayout(seriesModel: &Rc<SeriesModel>, api: &Api) {
     let refContainer = getRefContainer(seriesModel, api);
     let layoutInfo = getLayoutRect(&seriesModel.getBoxLayoutParams(), &refContainer, &Value::Undefined);
 
-    sankeySeriesState(seriesModel).layoutInfo.set(Some(layoutInfo));
-
     let width = layoutInfo.width;
     let height = layoutInfo.height;
 
@@ -57,7 +55,13 @@ fn sankeyLayout(seriesModel: &Rc<SeriesModel>, api: &Api) {
     let sort = seriesModel.get("sort");
 
     // (layoutSankey)
-    computeNodeBreadths(&nodes, &edges, nodeWidth, width, height, orient, &nodeAlign);
+    if !computeNodeBreadths(&nodes, &edges, nodeWidth, width, height, orient, &nodeAlign) {
+        // (Upstream throws: nothing of the chart is shown. Here the view leaves the series out.)
+        sankeySeriesState(seriesModel).layoutInfo.set(None);
+        platform::log("Sankey is a DAG, the original data has cycle!");
+        return;
+    }
+    sankeySeriesState(seriesModel).layoutInfo.set(Some(layoutInfo));
     computeNodeDepths(&nodes, &edges, height, width, nodeGap, iterations, orient, &sort);
     computeEdgeDepths(&nodes, orient);
 }
@@ -90,10 +94,12 @@ fn computeNodeValues(nodes: &Nodes) {
 ///
 /// Here we use Kahn algorithm to detect cycle when we traverse
 /// the node to computer the initial x position.
+///
+/// Returns false if there is a cycle.
 fn computeNodeBreadths(
     nodes: &Nodes, edges: &[Rc<GraphEdge>], nodeWidth: f64, width: f64, height: f64, orient: LayoutOrient,
     nodeAlign: &Value,
-) {
+) -> bool {
     let indexOfNode = |node: &Rc<GraphNode>| nodes.iter().position(|other| Rc::ptr_eq(other, node));
     // Used to mark whether the edge is deleted. (Upstream has an array of 0 and 1.)
     let mut deletedEdgeCount = 0;
@@ -133,7 +139,7 @@ fn computeNodeBreadths(
     }
 
     if deletedEdgeCount < edges.len() {
-        panic!("Sankey is a DAG, the original data has cycle!");
+        return false;
     }
 
     let maxDepth = if maxNodeDepth > x - 1.0 { maxNodeDepth } else { x - 1.0 };
@@ -143,6 +149,7 @@ fn computeNodeBreadths(
     let kx = if orient == LayoutOrient::Vertical { height - nodeWidth } else { width - nodeWidth } / maxDepth;
 
     scaleNodeBreadths(nodes, kx, orient);
+    true
 }
 
 /// `depth` of the data item if there is one
@@ -229,6 +236,8 @@ fn computeNodeDepths(
     initializeNodeDepth(&nodesByBreadth, edges, height, width, nodeGap, orient);
     resolveCollisions(&mut nodesByBreadth, nodeGap, height, width, orient, sort);
 
+    // (Not limited upstream. After so many iterations `alpha` is too small to move a node.)
+    iterations = iterations.min(1e3);
     let mut alpha = 1.0;
     while iterations > 0.0 {
         // 0.99 is a experience parameter, ensure that each iterations of

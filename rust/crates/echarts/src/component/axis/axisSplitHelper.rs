@@ -44,16 +44,13 @@ pub fn rectCoordAxisBuildSplitArea(
     // should be corresponding to previous one if possible.
     let areaColors: Vec<Value> = areaColors.as_array().map_or_else(|| vec![areaColors.clone()], <[Value]>::to_vec);
     let areaColorsLen = areaColors.len();
-    if areaColorsLen == 0 {
-        return;
-    }
     let inner = axisView.inner::<SplitAreaColors>();
     let mut newSplitAreaColors = Vec::new();
     let mut colorIndex = 0;
     if let Some(lastSplitAreaColors) = &*inner.0.borrow() {
         for (i, tick) in ticksCoords.iter().enumerate() {
             if let Some((_, cIndex)) = lastSplitAreaColors.iter().find(|(tickValue, _)| *tickValue == tick.tickValue) {
-                colorIndex = (cIndex + (areaColorsLen - 1) * i) % areaColorsLen;
+                colorIndex = (cIndex + areaColorsLen.saturating_sub(1) * i) % areaColorsLen.max(1);
                 break;
             }
         }
@@ -78,7 +75,7 @@ pub fn rectCoordAxisBuildSplitArea(
         let [x, y, width, height] = rect;
         let area = Path::new(RectShape { x, y, width, height, ..Default::default() });
         area.anid.replace(Some(format!("area_{}", num_to_string(tickValue)).into()));
-        let mut style = obj! { fill: areaColors[colorIndex].clone() };
+        let mut style = obj! { fill: areaColors.get(colorIndex).cloned().unwrap_or_default() };
         style.defaults(&areaStyle);
         area.setStyle(&style);
         if let Some(path) = area.asPath() {
@@ -87,7 +84,7 @@ pub fn rectCoordAxisBuildSplitArea(
         area.silent.set(true);
         axisGroup.add(&area);
 
-        colorIndex = (colorIndex + 1) % areaColorsLen;
+        colorIndex = (colorIndex + 1) % areaColorsLen.max(1);
     }
 
     inner.0.replace(Some(newSplitAreaColors));

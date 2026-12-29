@@ -576,8 +576,8 @@ fn createOrUpdateRepeatSymbols(bar: &El, opt: &CreateOpts, symbolMeta: &SymbolMe
     let bundle = bar.inner::<PictorialBarElement>().bundle();
     let &SymbolMeta { symbolSize, valueLineWidth, pathPosition, repeatTimes, .. } = symbolMeta;
     let valueDim = opt.valueDim;
-    // Upstream never returns if there are infinitely many.
-    let repeatTimes = if repeatTimes.is_finite() { repeatTimes } else { 0.0 };
+    // (Not limited upstream, which never returns if there are infinitely many. More than this cannot be told apart in a bar.)
+    let repeatTimes = if repeatTimes.is_finite() { repeatTimes.min(1e4) } else { 0.0 };
 
     let mut index = 0.0;
     let unit = symbolSize[valueDim] + valueLineWidth + symbolMeta.symbolMargin * 2.0;

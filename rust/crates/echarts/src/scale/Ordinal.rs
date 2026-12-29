@@ -3,6 +3,7 @@
 //! <http://en.wikipedia.org/wiki/Level_of_measurement>
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use jsvalue::{Str, Value};
@@ -76,7 +77,10 @@ struct SortInfo {
     /// The index is `OrdinalNumber`, which is from `0` to `ordinalMeta.categories.length - 1`.
     ///
     /// @see `getTickNumber`
-    _ticksByOrdinalNumber: Vec<f64>,
+    /// (A map, because the ordinal numbers of data beyond the categories may be large.)
+    _ticksByOrdinalNumber: HashMap<usize, f64>,
+    /// `_ticksByOrdinalNumber.length`
+    _ordinalLen: usize,
 }
 
 impl OrdinalScale {
@@ -123,34 +127,33 @@ impl OrdinalScale {
         // Unnecessary support negative tick in `realtimeSort`.
         let allCategoryLen = self._ordinalMeta.categories.borrow().len();
         let mut ordinalsByTick = Vec::with_capacity(allCategoryLen);
-        let mut ticksByOrdinal: Vec<Option<f64>> = vec![None; allCategoryLen];
+        let mut ticksByOrdinal = HashMap::new();
         for (tickNum, ordinalNumber) in infoOrdinalNumbers.iter().take(allCategoryLen).enumerate() {
             ordinalsByTick.push(*ordinalNumber);
-            if let Some(tick) = ticksByOrdinal.get_mut(*ordinalNumber as usize) {
-                *tick = Some(tickNum as f64);
+            if *ordinalNumber >= 0.0 && ordinalNumber.fract() == 0.0 {
+                ticksByOrdinal.insert(*ordinalNumber as usize, tickNum as f64);
             }
         }
         // Handle that `series.data` only covers part of the `axis.category.data`.
         let mut unusedOrdinal = 0;
         for tickNum in ordinalsByTick.len()..allCategoryLen {
-            while ticksByOrdinal.get(unusedOrdinal).is_some_and(Option::is_some) {
+            while ticksByOrdinal.contains_key(&unusedOrdinal) {
                 unusedOrdinal += 1;
             }
             ordinalsByTick.push(unusedOrdinal as f64);
-            if let Some(tick) = ticksByOrdinal.get_mut(unusedOrdinal) {
-                *tick = Some(tickNum as f64);
-            }
+            ticksByOrdinal.insert(unusedOrdinal, tickNum as f64);
         }
         self.sortInfo.replace(Some(SortInfo {
             _ordinalNumbersByTick: ordinalsByTick,
-            _ticksByOrdinalNumber: ticksByOrdinal.into_iter().map(|tick| tick.unwrap_or(f64::NAN)).collect(),
+            _ordinalLen: ticksByOrdinal.keys().max().map_or(0, |ordinal| ordinal + 1),
+            _ticksByOrdinalNumber: ticksByOrdinal,
         }));
     }
 
     pub(super) fn getTickNumber(&self, ordinal: f64) -> f64 {
         // also support ordinal out of range of `ordinalMeta.categories.length`,
         // where ordinal numbers are used as tick value directly.
-        self.lookUp(ordinal, |info| &info._ticksByOrdinalNumber)
+        self.lookUp(ordinal, |info| info._ordinalLen, |info, ordinal| info._ticksByOrdinalNumber.get(&ordinal))
     }
 
     /// ```js
@@ -166,17 +169,20 @@ impl OrdinalScale {
     /// value may be out of range, e.g., when axis max is larger than `ordinalMeta.categories.length`,
     /// where ordinal numbers are used as tick value directly.
     pub fn getRawOrdinalNumber(&self, tickValue: f64) -> f64 {
-        self.lookUp(tickValue, |info| &info._ordinalNumbersByTick)
+        self.lookUp(tickValue, |info| info._ordinalNumbersByTick.len(), |info, tick| info._ordinalNumbersByTick.get(tick))
     }
 
-    fn lookUp(&self, value: f64, list: impl Fn(&SortInfo) -> &Vec<f64>) -> f64 {
-        let sortInfo = self.sortInfo.borrow();
-        let Some(list) = sortInfo.as_ref().map(list) else { return value };
-        if !(value >= 0.0 && value < list.len() as f64) {
-            return value;
+    fn lookUp(
+        &self, value: f64, len: impl Fn(&SortInfo) -> usize, get: impl Fn(&SortInfo, usize) -> Option<&f64>,
+    ) -> f64 {
+        match &*self.sortInfo.borrow() {
+            Some(info) if value >= 0.0 && value < len(info) as f64 => {
+                // A fraction is not an index of an array.
+                let found = if value.fract() == 0.0 { get(info, value as usize) } else { None };
+                found.copied().unwrap_or(f64::NAN)
+            }
+            _ => value,
         }
-        // A fraction is not an index of an array.
-        if value.fract() == 0.0 { list[value as usize] } else { f64::NAN }
     }
 
     /// Get item on tick

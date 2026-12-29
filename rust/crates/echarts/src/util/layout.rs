@@ -129,11 +129,8 @@ fn getViewRectAndCenterForCircleLayout(seriesModel: &SeriesModel, api: &Api) -> 
         }
         BoxLayoutReference::Rect { refContainer, refPoint, boxCoordFrom } => {
             let centerOption = seriesModel.get("center");
-            let centerOptionArr = match centerOption.as_array() {
-                Some([x, y, ..]) => [x.clone(), y.clone()],
-                Some(_) => <_>::default(),
-                None => [centerOption.clone(), centerOption],
-            };
+            let centerOptionArr =
+                [0, 1].map(|i| if centerOption.is_array() { centerOption.at(i).clone() } else { centerOption.clone() });
             let viewRect = getLayoutRect(&boxLayoutParams, &refContainer, &Value::Undefined);
             let center = if boxCoordFrom == Some(BoxCoordinateSystemCoordFrom::PropCoord2) {
                 refPoint // option `series.center` has been used as coord.
@@ -166,11 +163,7 @@ pub fn getCircleLayout(seriesModel: &SeriesModel, api: &Api) -> CircleLayout {
     let (viewRect, center) = getViewRectAndCenterForCircleLayout(seriesModel, api);
 
     let radius = seriesModel.get("radius");
-    let radius = match radius.as_array() {
-        Some([r0, r, ..]) => [r0.clone(), r.clone()],
-        Some(_) => <_>::default(),
-        None => [0.0.into(), radius],
-    };
+    let radius = if radius.is_array() { [0, 1].map(|i| radius.at(i).clone()) } else { [0.0.into(), radius] };
     let size = viewRect.width.min(viewRect.height);
     let r0 = parsePercent(&radius[0], size / 2.0, 0.0);
     let r = parsePercent(&radius[1], size / 2.0, 0.0);

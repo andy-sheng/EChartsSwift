@@ -126,6 +126,10 @@ fn completeTreeValue(dataNode: &mut Value) -> f64 {
     // calculate it by suming up the value of all children.
     let mut sum = 0.0;
 
+    if dataNode.is_array() {
+        // (Upstream sets the property `value` of the array, which is read instead of its elements.)
+        *dataNode = Object::new().into();
+    }
     let Some(dataNode) = dataNode.object_mut() else { return f64::NAN };
     for child in dataNode.get_mut("children").and_then(Value::array_mut).into_iter().flatten() {
         // TODO First value of array must be a number

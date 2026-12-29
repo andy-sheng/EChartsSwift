@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use jsvalue::{obj, Object, Value};
+use jsvalue::{obj, Object, Str, Value};
 use zrender::core::jsMath::{max as mathMax, min as mathMin};
 use zrender::core::BoundingRect;
 use zrender::graphic::shape::RectShape;
@@ -215,7 +215,9 @@ impl HeatmapView {
                 let point = coordSys.dataToPoint(&[dataDimX.into(), dataDimY.into()], false);
                 BoundingRect { x: point[0] - width / 2.0, y: point[1] - height / 2.0, width, height }
             } else if isMatrix {
-                let value: Vec<Value> = vec![valueOf(0, idx).into(), valueOf(1, idx).into()];
+                // (With `null`, which is no category, where a number would be 0.)
+                let dims: Vec<Str> = dataDims[..2].iter().map(|dim| dim.clone().unwrap_or_default()).collect();
+                let value = data.getValues(&dims, idx);
                 let Some(layout) = coordSys.dataToLayout(&value.into()) else { continue };
                 if layout.rect.x.is_nan() {
                     continue;

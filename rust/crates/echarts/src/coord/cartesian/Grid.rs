@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 
 use jsvalue::{Object, Str, Value};
 use zrender::core::jsMath::max as mathMax;
-use zrender::core::BoundingRect;
+use zrender::core::{platform, BoundingRect};
 
 use super::cartesianAxisHelper::{
     createCartesianAxisViewCommonPartBuilder, findAxisModels, updateCartesianAxisViewCommonPartBuilder,
@@ -271,10 +271,11 @@ impl Grid {
                 axes.replace([&xAxisModel, &yAxisModel].into_iter().filter_map(|model| model.axis()).collect());
 
                 let gridModel = xAxisModel.getCoordSysModel()?;
-                debug_assert!(
-                    yAxisModel.getCoordSysModel().is_some_and(|yGridModel| Rc::ptr_eq(&yGridModel, &gridModel)),
-                    "xAxis and yAxis must use the same grid"
-                );
+                if !yAxisModel.getCoordSysModel().is_some_and(|yGridModel| Rc::ptr_eq(&yGridModel, &gridModel)) {
+                    // (Upstream throws in dev mode.)
+                    platform::log("xAxis and yAxis must use the same grid");
+                    return None;
+                }
 
                 let grid = gridOfModel(&gridModel)?;
                 Some(grid.getCartesian(Some(xAxisModel.componentIndex), Some(yAxisModel.componentIndex))?)

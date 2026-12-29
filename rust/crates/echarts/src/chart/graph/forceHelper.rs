@@ -95,7 +95,8 @@ impl ForceLayout {
         // let k = scale * Math.sqrt(width * height / nodes.length);
         // let k2 = k * k;
 
-        let initialFriction = opts.friction.or(0.6).to_number();
+        // (With a friction that is no finite number, the steps of upstream never finish.)
+        let initialFriction = Some(opts.friction.or(0.6).to_number()).filter(|friction| friction.is_finite()).unwrap_or(0.6);
         ForceLayout {
             nodes: RefCell::new(nodes),
             edges,

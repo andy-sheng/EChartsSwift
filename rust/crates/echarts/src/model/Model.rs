@@ -223,7 +223,9 @@ impl Model {
                 Value::Array(list) => {
                     segment.parse().ok().and_then(|index: usize| list.get(index)).unwrap_or(jsvalue::undefined())
                 }
-                _ => obj.get(segment),
+                Value::Object(_) => obj.get(segment),
+                // (`null`, which is 0 as a number, and not `undefined`)
+                _ => &Value::Null,
             };
             if obj.is_nullish() {
                 break;

@@ -337,6 +337,8 @@ impl SourceManager {
         let sourceHost = self.host();
         let datasetModels = if sourceHost.isSeries() {
             querySeriesUpstreamDatasetModel(&sourceHost).into_iter().collect()
+        } else if isUpstreamCyclic(&sourceHost) {
+            Vec::new()
         } else {
             queryDatasetUpstreamDatasetModels(&sourceHost)
         };
@@ -355,4 +357,19 @@ impl SourceManager {
             dimensions: sourceHost.getIgnoreParent("dimensions"),
         }
     }
+}
+
+/// Whether a dataset reads from itself. Upstream recurses then until it throws, which would end the app here. It takes only
+/// `dataset: {source: [...], transform: {...}}`: without `fromDatasetIndex` a transform reads the first dataset.
+fn isUpstreamCyclic(datasetModel: &Rc<ComponentModel>) -> bool {
+    let mut visited = vec![datasetModel.clone()];
+    // There is at most one upstream dataset.
+    while let Some(next) = queryDatasetUpstreamDatasetModels(&visited[visited.len() - 1]).into_iter().next() {
+        if visited.iter().any(|model| Rc::ptr_eq(model, &next)) {
+            log("A dataset reads from itself. Set `fromDatasetIndex` or `fromDatasetId` for its `transform`.");
+            return true;
+        }
+        visited.push(next);
+    }
+    false
 }

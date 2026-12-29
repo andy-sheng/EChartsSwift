@@ -97,7 +97,11 @@ impl ViewHooks for SankeyView {
     fn render(&self, this: &Rc<View>, seriesModel: &Rc<ComponentModel>, _: &Rc<GlobalModel>, api: &Api, _: &Value) {
         let graph = getGraph(seriesModel);
         let mainGroup = &self._mainGroup;
-        let layoutInfo = sankeySeriesState(seriesModel).layoutInfo.get().expect("the sankey layout has run");
+        let Some(layoutInfo) = sankeySeriesState(seriesModel).layoutInfo.get() else {
+            // The links form a cycle, see `sankeyLayout`.
+            mainGroup.removeAll();
+            return;
+        };
         // view width
         let width = layoutInfo.width;
         // view height

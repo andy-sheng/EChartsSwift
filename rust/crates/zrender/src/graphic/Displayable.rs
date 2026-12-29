@@ -76,7 +76,7 @@ impl Element {
             // Ignore scale 0 element, in some environment like node-canvas
             // Draw a scale 0 element can cause all following draw wrong
             // And setTransform with scale 0 will cause set back transform failed.
-            || m.is_some_and(|m| m[0] == 0.0 && m[3] == 0.0)
+            || m.is_some_and(|m| (m[0] == 0.0 || m[0].is_nan()) && (m[3] == 0.0 || m[3].is_nan()))
         {
             return false;
         }

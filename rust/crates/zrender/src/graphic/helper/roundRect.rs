@@ -19,7 +19,7 @@ pub fn buildPath(ctx: &mut PathProxy, mut x: f64, mut y: f64, mut width: f64, mu
 
     let (mut r1, mut r2, mut r3, mut r4);
     if let Some(r) = r.as_array() {
-        let at = |i: usize| r.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        let at = |i: usize| r.get(i).map_or(f64::NAN, Value::to_number);
         (r1, r2, r3, r4) = match r.len() {
             1 => (at(0), at(0), at(0), at(0)),
             2 => (at(0), at(1), at(0), at(1)),

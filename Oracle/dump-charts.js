@@ -41,6 +41,9 @@
  * is created. `charts` is a list of further charts, {width, height, left, top, theme, locale}, where `left` and `top` are the
  * place on the page, which the case also has for its own one. A step `chart` tells which one the next steps are for, and
  * `others` of a frame has the frames of the further ones.
+ *
+ * A case with `throws: true` is one where a step ends with an exception. Its record has the message as `throws`, and no
+ * frames: there is nothing to compare with, but the test takes the steps too.
  */
 
 process.env.TZ = 'America/New_York';
@@ -418,7 +421,9 @@ class RecordingPainter {
 
 /** Short, and without what JSON does not have */
 function number(value) {
-    return isFinite(value) ? Math.round(value * 1e6) / 1e6 : String(value);
+    const rounded = Math.round(value * 1e6) / 1e6;
+    // (The product may be infinite if the value is not.)
+    return isFinite(rounded) ? rounded : isFinite(value) ? value : String(value);
 }
 
 /** Callbacks of the option: what they have returned for which arguments, or for a `SESSION` the list of its calls. */
@@ -757,7 +762,7 @@ function recordFrame(own) {
 
 function runCase({
     name, width = 600, height = 400, left, top, theme, locale, locales = {}, queries = [], events = [], charts: others = [],
-    customSeries = {}, transforms = [], steps, script
+    customSeries = {}, transforms = [], steps, script, throws = false
 }) {
     inside('registerPainter')('canvas', RecordingPainter);
     Object.assign(clock, {now: 1000000, tick: 0, ahead: 0});
@@ -914,12 +919,22 @@ function runCase({
     if (script) {
         script(run, charts[0].chart);
     }
+    let thrown;
     for (const [step, ...args] of steps || []) {
         clock.ahead = 0;
-        run[step](...args);
+        try {
+            run[step](...args);
+        }
+        catch (e) {
+            if (!throws) {
+                throw e;
+            }
+            thrown = thrown || e;
+        }
     }
     charts.forEach(({chart, page}) => {
-        chart.isDisposed() || chart.dispose();
+        // (What is left of a chart after an exception can be too little for that.)
+        chart.isDisposed() || thrown || chart.dispose();
         page.uninstall();
     });
     Object.assign(global, {setTimeout, clearTimeout});
@@ -931,7 +946,11 @@ function runCase({
         ...(Object.keys(customSeries).length && {customSeries: customSeriesJson}),
         ...(Object.keys(transformCalls).length && {transforms: transformCalls})
     };
-    return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, frames};
+    if (throws && !thrown) {
+        throw new Error('does not throw');
+    }
+    const result = throws ? {throws: thrown.message.split('\n')[0] || 'an assertion'} : {frames};
+    return {name, width, height, theme: theme || null, ...more, steps: recorded, calls, ...result};
 }
 
 /** The examples of the gallery, `assets/examples`. A source names its data by a file of `assets`, see `ExampleSource.swift`. */

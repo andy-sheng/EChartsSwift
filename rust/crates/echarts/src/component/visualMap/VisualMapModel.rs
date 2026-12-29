@@ -172,7 +172,9 @@ pub fn formatValueText(this: &ComponentModel, value: &Value, isCategory: bool, e
         }
     };
 
-    let textValue: [String; 2] = if isCategory {
+    let textValue: [String; 2] = if isCategory && isMinMax {
+        [value.at(0).to_js_string(), value.at(1).to_js_string()]
+    } else if isCategory {
         [value.to_js_string(), String::new()]
     } else if isMinMax {
         [toFixed(value.at(0)), toFixed(value.at(1))]
@@ -200,6 +202,9 @@ pub fn formatValueText(this: &ComponentModel, value: &Value, isCategory: bool, e
         } else {
             format!("{} - {}", textValue[0], textValue[1]).into()
         }
+    } else if isCategory && value.is_nullish() {
+        // (Upstream returns the category itself: there is no text.)
+        Str::default()
     } else {
         // Format single value (includes category case).
         textValue[0].clone().into()

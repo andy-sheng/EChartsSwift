@@ -224,7 +224,9 @@ fn squarify(node: &Rc<TreeNode>, options: &LayoutOptions, mut hideChildren: bool
         let score = worst(&row, rowFixedLength, options.squareRatio);
 
         // continue with this orientation
-        if score <= best {
+        // (NaN, the result of an infinite size or an invalid `squareRatio`, gets no better in the other orientation:
+        // with `score <= best` upstream tries forever.)
+        if score <= best || score.is_nan() {
             i += 1;
             best = score;
         }

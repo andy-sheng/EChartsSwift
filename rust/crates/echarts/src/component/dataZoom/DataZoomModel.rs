@@ -377,7 +377,9 @@ pub fn eachTargetAxis(this: &ComponentModel, mut callback: impl FnMut(&Str, usiz
 
 /// @return If not found, return `None`.
 pub fn getAxisProxy(this: &ComponentModel, axisDim: &str, axisIndex: usize) -> Option<Rc<AxisProxy>> {
-    getAxisProxyFromModel(getAxisModel(this, axisDim, axisIndex).as_ref())
+    // An axis model has no axis if the grid lacks the other one. (Upstream throws then, here the axis is skipped.)
+    let axisModel = getAxisModel(this, axisDim, axisIndex).filter(|axisModel| axisModel.axis().is_some());
+    getAxisProxyFromModel(axisModel.as_ref())
 }
 
 /// @return If not found, return `None`.
