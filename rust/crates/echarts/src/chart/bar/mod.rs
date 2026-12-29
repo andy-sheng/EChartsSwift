@@ -6,6 +6,11 @@ mod bar_series;
 mod bar_view;
 #[path = "BaseBarSeries.rs"]
 pub mod base_bar_series;
+pub mod installPictorialBar;
+#[path = "PictorialBarSeries.rs"]
+mod pictorial_bar_series;
+#[path = "PictorialBarView.rs"]
+mod pictorial_bar_view;
 
 use jsvalue::Value;
 

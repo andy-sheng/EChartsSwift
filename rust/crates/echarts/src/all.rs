@@ -27,7 +27,7 @@ pub fn installAll() {
         chart::effectScatter::install,
         chart::lines::install,
         chart::heatmap::install,
-        // TODO: pictorialBar
+        chart::bar::installPictorialBar::install,
         // TODO: themeRiver
         chart::sunburst::install,
         // TODO: custom

@@ -208,7 +208,7 @@ function argument(value, depth = 0) {
             return null;
         }
         const keys = ['componentType', 'seriesType', 'seriesIndex', 'seriesName', 'name', 'dataIndex', 'data', 'value', 'color',
-            'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total'];
+            'dimensionNames', 'percent', 'axisValue', 'axisDim', 'axisIndex', 'level', 'current', 'total', 'index', 'count'];
         return Object.fromEntries(keys.filter(key => value[key] !== undefined && typeof value[key] !== 'function')
             .map(key => [key, argument(value[key], depth + 1)]));
     }
@@ -226,7 +226,8 @@ function option(value, seen = new Map()) {
             const key = JSON.stringify(argument(args));
             if (!known.has(key)) {
                 known.add(key);
-                table.push([argument(args), plain(result)]);
+                const isSpecial = typeof result === 'number' && !isFinite(result);
+                table.push([argument(args), isSpecial ? {$number: String(result)} : plain(result)]);
             }
             return result;
         };

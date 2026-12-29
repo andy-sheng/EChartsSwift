@@ -34,7 +34,6 @@ impl AnimatableModel for Model {
     }
 }
 
-// TODO: `getAnimationDelayParams` of pictorial bar
 impl AnimatableModel for ComponentModel {
     fn model(&self) -> &Model {
         self

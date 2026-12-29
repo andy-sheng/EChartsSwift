@@ -129,9 +129,10 @@ fn numbers(values: impl IntoIterator<Item = f64>) -> Value {
     values.into_iter().collect::<Vec<f64>>().into()
 }
 
-const ARGUMENT_KEYS: [&str; 17] = [
+const ARGUMENT_KEYS: [&str; 19] = [
     "componentType", "seriesType", "seriesIndex", "seriesName", "name", "dataIndex", "data", "value", "color",
-    "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total",
+    "dimensionNames", "percent", "axisValue", "axisDim", "axisIndex", "level", "current", "total", "index",
+    "count",
 ];
 
 /// What the fixture has of the parameters of an event in addition to `argument`, `EVENT_KEYS` in `dump-charts.js`
@@ -181,21 +182,21 @@ fn option(value: &Value, calls: &Value, errors: &Log) -> Value {
             }
             if let Some(id) = object.get("$callback") {
                 let table = calls.at(id.as_f64().unwrap() as usize).clone();
-                let errors = errors.clone();
+                let (calls, errors) = (calls.clone(), errors.clone());
                 return Value::func(move |args| {
                     let trimmed = |args: &[Value]| -> Vec<Value> {
                         let end = args.iter().rposition(|arg| !arg.is_nullish()).map_or(0, |last| last + 1);
                         args[..end].to_vec()
                     };
                     let args = trimmed(args.iter().map(|arg| argument(arg, 1)).collect::<Vec<_>>().as_slice());
-                    let calls = table.as_array().unwrap_or(&[]);
-                    let known = calls.iter().find(|call| {
+                    let table = table.as_array().unwrap_or(&[]);
+                    let known = table.iter().find(|call| {
                         same(&args.clone().into(), &trimmed(call.at(0).as_array().unwrap_or(&[])).into())
                     });
                     match known {
-                        Some(call) => call.at(1).clone(),
+                        Some(call) => option(call.at(1), &calls, &errors),
                         None => {
-                            let first = calls.first().map_or("".into(), |call| call.at(0).to_json());
+                            let first = table.first().map_or("".into(), |call| call.at(0).to_json());
                             let args = Value::from(args).to_json();
                             errors.borrow_mut().push(format!("callback called with {args}, but upstream e.g. {first}"));
                             Value::Undefined
