@@ -45,7 +45,7 @@ public let graphCategoryVisualStageHandler = model.createSimpleOverallStageHandl
 // upstream `paletteScope` is the object literal `{}` (`Dictionary<ColorString>`), used only
 //   as a WeakMap identity key by getColorFromPalette (see model/mixin/palette.swift). Modeled as an
 //   empty reference type so it can key the per-scope palette store (mirrors SunburstPaletteScope).
-private final class GraphCategoryPaletteScope {}
+private final class GraphCategoryPaletteScope: WeakMapKey { var __weakMapValues = WeakMapValues() }
 
 func categoryVisual(_ ecModel: GlobalModel) {
 

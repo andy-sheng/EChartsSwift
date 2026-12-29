@@ -14,7 +14,7 @@
 import UIKit
 import EChartsDemoCore
 import EChartsKit
-import NativeRenderer
+import EChartsApple
 
 // ---------------------------------------------------------------------------
 // FitBox — scale-to-fit container for a fixed-logical-size content view.

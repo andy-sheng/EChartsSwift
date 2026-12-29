@@ -97,7 +97,9 @@ private struct PreTicksCoordItem {
  *  which is based on this lifetime.
  */
 // upstream: class Axis { ... } — subclassed (Axis2D, SingleAxis, ...) → `open class` (CONVENTIONS §2).
-open class Axis {
+open class Axis: WeakMapKey {
+
+    public final var __weakMapValues = WeakMapValues()
 
     /**
      * Axis type

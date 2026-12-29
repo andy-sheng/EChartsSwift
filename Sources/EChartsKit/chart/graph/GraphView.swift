@@ -71,10 +71,8 @@ open class GraphView: ChartView, RoamHostView {
     // upstream: private _firstRender: boolean;
     private var _firstRender: Bool = true
     // upstream: private _layoutTimeout: number;  private _layouting: boolean;
-    //   `setTimeout(step, 16)` → a main-queue `DispatchWorkItem` (this port's established `setTimeout`
-    //   idiom — see util/throttle.swift and component/timeline/SliderTimelineView.swift), so
     //   `clearTimeout(this._layoutTimeout)` becomes `_layoutTimeout?.cancel()`.
-    private var _layoutTimeout: DispatchWorkItem?
+    private var _layoutTimeout: Timeout?
     private var _layouting: Bool = false
 
     // upstream: private _model: GraphSeriesModel;  private _api: ExtensionAPI;
@@ -413,9 +411,7 @@ extension GraphView {
                     if self._layouting {
                         if animated {
                             // this._layoutTimeout = setTimeout(step, 16)
-                            let work = DispatchWorkItem { box?.step?() }
-                            self._layoutTimeout = work
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: work)
+                            self._layoutTimeout = setTimeout({ box?.step?() }, 16)
                         }
                         else {
                             again = true

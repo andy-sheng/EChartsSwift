@@ -1,7 +1,7 @@
 import XCTest
 import ZRenderKit
 import EChartsKit
-import NativeRenderer
+import EChartsApple
 
 final class RendererExtensionTests: XCTestCase {
     private enum CountingRenderer: EChartsExtension {

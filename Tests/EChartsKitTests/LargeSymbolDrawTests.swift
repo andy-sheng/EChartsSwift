@@ -8,7 +8,7 @@
 import XCTest
 import ZRenderKit
 #if canImport(QuartzCore) && canImport(CoreGraphics)
-import NativePainter
+import EChartsApple
 #endif
 @testable import EChartsKit
 

@@ -5,7 +5,7 @@ import XCTest
 @testable import ZRenderKit
 
 #if canImport(QuartzCore) && canImport(CoreGraphics)
-import NativePainter
+import EChartsApple
 import CoreGraphics
 
 final class MalformedDataRenderTests: XCTestCase {

@@ -19,7 +19,6 @@
 */
 
 import Foundation
-import CoreGraphics
 import ZRenderKit
 
 // upstream imports:
@@ -1459,13 +1458,12 @@ private func zrPatternFromDict(_ dict: [String: Any]) -> ZRenderKit.Pattern? {
 }
 
 /// Resolve the upstream `image: ImageLike | string` union of a pattern option into an `ImageSource`: a
-///   non-empty String (URL, path or `data:` URI), a `CGImage`, or an `ImageSource`. nil for anything else.
+///   non-empty String (URL, path or `data:` URI), an image of the platform, or an `ImageSource`. nil for anything else.
 private func patternImageSource(_ value: Any) -> ImageSource? {
     if let src = value as? ImageSource { return src }
     if let s = value as? String { return s.isEmpty ? nil : .url(s) }
     if value is NSNull || value is NSNumber || value is [String: Any] || value is [Any] { return nil }
-    if CFGetTypeID(value as CFTypeRef) == CGImage.typeID { return .image(value) }
-    return nil
+    return platformApi.isImageLike(value) ? .image(value) : nil
 }
 
 // Bridge an EChartsKit `ImagePatternObject` (the typed arm of `ZRColor.pattern`) to a ZRenderKit

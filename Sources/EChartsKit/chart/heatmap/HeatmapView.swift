@@ -614,7 +614,7 @@ open class HeatmapView: ChartView {
             "outOfRange": colorMappingOut?.getColorMapper?() ?? noopMapper
         ]
 
-        let cgImage = hmLayer.update(
+        let canvas = hmLayer.update(
             points,
             Int(width.rounded()),
             Int(height.rounded()),
@@ -622,7 +622,7 @@ open class HeatmapView: ChartView {
             colorFunc,
             isInRange
         )
-        guard let cgImage = cgImage else {
+        guard let canvas = canvas else {
             // Empty viewport / no colorized output.
             return
         }
@@ -633,7 +633,7 @@ open class HeatmapView: ChartView {
         style.height = height
         style.x = x
         style.y = y
-        style.image = .image(cgImage)
+        style.image = .image(canvas)
         let img = ZRImage()
         img.useStyle(style)
         img.silent = true

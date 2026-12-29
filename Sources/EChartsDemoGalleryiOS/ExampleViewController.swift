@@ -3,7 +3,7 @@
 #if canImport(UIKit)
 import EChartsDemoCore
 import EChartsKit
-import NativePainter
+import EChartsApple
 import UIKit
 import WebKit
 import ZRenderKit

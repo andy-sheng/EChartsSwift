@@ -1,7 +1,6 @@
 // Ported from zrender/src/core/BoundingRect.ts — keep in sync with upstream
 
 import Foundation
-import simd
 
 // upstream: import * as matrix from './matrix';  (matrix namespace + MatrixArray = [Double])
 // upstream: import * as vector from './vector';  (vector namespace + VectorArray = SIMD2<Double>)

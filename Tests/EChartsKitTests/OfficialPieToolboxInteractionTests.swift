@@ -2,7 +2,7 @@ import XCTest
 import CoreGraphics
 import ImageIO
 import EChartsDemoCore
-import NativePainter
+import EChartsApple
 import ZRenderKit
 @testable import EChartsKit
 

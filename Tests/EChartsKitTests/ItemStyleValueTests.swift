@@ -6,6 +6,11 @@ import XCTest
 
 final class ItemStyleValueTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        installTestPlatform()
+    }
+
     private typealias Option = [String: Any]
 
     private func chart(_ series: Option, _ more: Option = [:]) throws -> Path {

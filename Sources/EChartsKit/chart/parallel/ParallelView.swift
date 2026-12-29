@@ -185,7 +185,7 @@ open class ParallelView: ChartView {
                     // Invoked when the reveal is complete. Without animation that is before `setClipPath`
                     //   below, hence the deferral.
                     //   Weak: the group owns the clip path that stores this callback.
-                    DispatchQueue.main.async { dataGroup?.removeClipPath() }
+                    setTimeout({ dataGroup?.removeClipPath() }, 0)
                 }
             )
             dataGroup.setClipPath(clipPath)

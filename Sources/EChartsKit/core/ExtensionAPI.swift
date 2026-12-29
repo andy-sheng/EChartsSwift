@@ -48,7 +48,9 @@ private let availableMethods: [String] = [
 // upstream: abstract class ExtensionAPI
 //   `abstract class` → an open (non-final) class whose abstract members `fatalError`
 //   (CONVENTIONS §2: TS class → Swift class; abstract base cannot be `final`).
-open class ExtensionAPI {
+open class ExtensionAPI: WeakMapKey {
+
+    public final var __weakMapValues = WeakMapValues()
 
     public init(ecInstance: EChartsType) {
         // zrUtil.each(availableMethods, function (methodName: string) {

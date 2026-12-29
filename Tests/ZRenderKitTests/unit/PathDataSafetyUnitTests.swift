@@ -3,7 +3,7 @@
 import XCTest
 import CoreGraphics
 @testable import ZRenderKit
-@testable import NativePainter
+@testable import EChartsApple
 
 final class PathDataSafetyUnitTests: XCTestCase {
 

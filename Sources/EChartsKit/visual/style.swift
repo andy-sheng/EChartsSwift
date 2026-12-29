@@ -22,14 +22,14 @@ private typealias StyleMapper = (Model, [String]?, [String]?) -> Dictionary<Any>
 // upstream inner store is the anonymous bag `{scope: object}`; modeled as a
 //   reference type so `makeInner`'s WeakMap can key/store it (CONVENTIONS §4).
 final class StyleInner {
-    var scope: AnyObject?   // upstream: scope: object (an identity object for palette scoping)
+    var scope: (any WeakMapKey)?   // upstream: scope: object (an identity object for palette scoping)
     init() {}
 }
 private let inner: (SeriesModel) -> StyleInner = model.makeInner { StyleInner() }
 
 // upstream palette `scope` is the object literal `{}`, used only as a WeakMap
 //   identity key by getColorFromPalette (see model/mixin/palette.swift). Modeled as an empty class.
-private final class PaletteScope {}
+private final class PaletteScope: WeakMapKey { var __weakMapValues = WeakMapValues() }
 
 private let defaultStyleMappers: [String: StyleMapper] = [
     "itemStyle": makeStyleMapper(ITEM_STYLE_KEY_MAP, true),

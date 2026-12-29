@@ -248,5 +248,5 @@ final class BarPolarRenderTests: XCTestCase {
 
 #if canImport(QuartzCore) && canImport(CoreGraphics)
 import CoreGraphics
-import NativePainter
+import EChartsApple
 #endif

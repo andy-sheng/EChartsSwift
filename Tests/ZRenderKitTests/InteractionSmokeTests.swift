@@ -18,7 +18,7 @@
 import XCTest
 import CoreGraphics
 import ZRenderKit
-import NativePainter
+import EChartsApple
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -84,13 +84,13 @@ final class InteractionSmokeTests: XCTestCase {
 
     private func makeZR() -> ZRender {
         let painter = CALayerPainter(size: CGSize(width: 200, height: 200))
-        let proxy = NativeHandlerProxy()
+        let proxy = HostHandlerProxy()
         return ZRenderKit.`init`(nil, nil, painter: painter, proxy: proxy)
     }
 
     func test_hover_updates_native_cursor_semantic() {
         let painter = CALayerPainter(size: CGSize(width: 200, height: 200))
-        let proxy = NativeHandlerProxy()
+        let proxy = HostHandlerProxy()
         let zr = ZRenderKit.`init`(nil, nil, painter: painter, proxy: proxy)
         defer { zr.dispose() }
 
@@ -109,7 +109,7 @@ final class InteractionSmokeTests: XCTestCase {
     func test_coarsePointerExpansionIsOptInForMouseAndRetainedForTouch() {
         func make(_ useCoarsePointer: Bool) -> (ZRender, Rect) {
             let painter = CALayerPainter(size: CGSize(width: 200, height: 200))
-            let proxy = NativeHandlerProxy()
+            let proxy = HostHandlerProxy()
             var opts = ZRenderInitOpt()
             opts.useCoarsePointer = useCoarsePointer
             let zr = ZRenderKit.`init`(nil, opts, painter: painter, proxy: proxy)
@@ -131,7 +131,7 @@ final class InteractionSmokeTests: XCTestCase {
 
     func test_defaultPointerCapabilityMatchesTheNativePlatform() {
         let painter = CALayerPainter(size: CGSize(width: 200, height: 200))
-        let proxy = NativeHandlerProxy()
+        let proxy = HostHandlerProxy()
         let zr = ZRenderKit.`init`(nil, nil, painter: painter, proxy: proxy)
         defer { zr.dispose() }
         let rect = makeRect(20, 20, 20, 20)

@@ -17,7 +17,7 @@ import XCTest
 import CoreGraphics
 @testable import EChartsKit
 import ZRenderKit
-import NativePainter
+import EChartsApple
 
 final class ZZNotMergeResidueTests: XCTestCase {
 

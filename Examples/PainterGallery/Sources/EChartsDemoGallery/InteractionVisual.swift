@@ -7,8 +7,7 @@ import ImageIO
 import WebKit
 import EChartsKit
 import EChartsDemoCore
-import NativePainter
-import NativeRenderer
+import EChartsApple
 import RasterizerRenderer
 import ZRenderKit
 

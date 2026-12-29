@@ -264,20 +264,20 @@ private enum SVGPaintServer {
 // Upstream's `patternParser` is a TODO (commented out in parseSVG.ts). This port implements it, but
 // a `<pattern>` defines a *tiled graphic* and the port's `ZRenderKit.Pattern` fill only carries an
 // *image* (the `string`/data-URI arm — see Graphic/Pattern.swift); the native renderer likewise
-// tiles a decoded `CGImage` (CGRenderer.tilePattern), it cannot tile an arbitrary element tree.
+// tiles an image, it cannot tile an arbitrary element tree.
 //
-// ZRenderKit has no pixel backend (the split keeps pixel-pushing in ApplePainterSupport), so rasterizing
-// the pattern's content group to an image tile is delegated across the renderer seam: a backend
-// installs `svgPatternRasterizer`, which rasterizes a `Group` of `width`×`height` points to a PNG
-// `data:` URI. When no backend is installed the `<pattern>` resolves to `nil` (the shape gets no
-// fill) — the same observable result as upstream's unimplemented TODO.
+// ZRenderKit has no pixel backend, so the content group is given to `platformApi.rasterize`. Where the platform
+// cannot do that the `<pattern>` resolves to `nil` (the shape gets no fill) — the same observable result as
+// upstream's unimplemented TODO.
 //
 // DEVIATION: this rasterizes the tile eagerly while parsing, so a `<pattern>` whose *content* itself
 // references another paint server via `fill="url(#id)"` (resolved later in `applyDefs`) will not pick
 // up that nested paint; direct color fills in pattern content work. `patternUnits`/`patternTransform`
 // (objectBoundingBox coordinates, tile transforms) are not applied — width/height are read as user
 // (pixel) units.
-public var svgPatternRasterizer: ((Group, Double, Double) -> String?)?
+//
+// The size of the surface is not known here, so the tiles have the pixels of a common screen.
+private let svgPatternTileDpr: Double = 2
 
 // =====================================================================================================
 // SVGParser
@@ -674,8 +674,8 @@ private final class SVGParser {
             return .gradient(gradient)
         },
         // A `<pattern>` defines a tiled graphic referenced via `fill="url(#id)"`. Upstream leaves this
-        // as a TODO; the port rasterizes the pattern content group to an image tile through the
-        // `svgPatternRasterizer` renderer seam (see the seam declaration above for the deviations).
+        // as a TODO; the port rasterizes the pattern content group to an image tile with
+        // `platformApi.rasterize` (see above for the deviations).
         "pattern": { this, xmlNode in
             return this._parsePattern(xmlNode)
         }
@@ -707,12 +707,13 @@ private final class SVGParser {
             child = c.nextSibling
         }
 
-        guard let rasterize = svgPatternRasterizer,
-              let dataURI = rasterize(contentGroup, width, height) else {
+        guard let tile = platformApi.rasterize(contentGroup, width, height, svgPatternTileDpr) else {
             return nil
         }
 
-        let pattern = Pattern(.url(dataURI), .repeat)
+        let pattern = Pattern(.image(tile), .repeat)
+        pattern.scaleX = 1 / svgPatternTileDpr
+        pattern.scaleY = 1 / svgPatternTileDpr
         // <pattern x/y> offset (DEVIATION: patternTransform is ignored). The seam rasterizes at
         // exactly width×height points, so the tile is tiled at native size (repeat).
         pattern.x = svgParseFloat(xmlNode.getAttribute("x") ?? "0")

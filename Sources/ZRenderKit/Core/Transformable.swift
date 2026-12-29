@@ -1,7 +1,6 @@
 // Ported from zrender/src/core/Transformable.ts — keep in sync with upstream
 
 import Foundation
-import simd
 
 // upstream: import * as matrix from './matrix';
 // upstream: import { assignProps } from './util';

@@ -1116,7 +1116,7 @@ public enum model {
     //       which a chart can have many, a slot of its own (`Element.__ecInner`), which is several times faster,
     //     - the empty `{}` default becomes a caller-supplied `create` factory (matches innerStore.swift).
     //   `innerUniqueIndex` is still incremented for fidelity but no longer namespaces a hidden key.
-    public static func makeInner<T: AnyObject, Host: AnyObject>(_ create: @escaping () -> T) -> (Host) -> T {
+    public static func makeInner<T: AnyObject, Host: WeakMapKey>(_ create: @escaping () -> T) -> (Host) -> T {
         // const key = '__ec_inner_' + innerUniqueIndex++;
         innerUniqueIndex += 1
         if Host.self is Element.Type {
@@ -1146,6 +1146,20 @@ public enum model {
             }
             let created = create()
             store.set(hostObj, created)
+            return created
+        }
+    }
+    /// For hosts of several classes.
+    public static func makeInner<T: AnyObject>(_ create: @escaping () -> T) -> (any WeakMapKey) -> T {
+        innerUniqueIndex += 1
+        // One map for all classes: the host only has to have the place for the value.
+        let store = WeakMap<AnyWeakMapKey, T>()
+        return { hostObj in
+            if let existing = store.get(anyKey: hostObj) {
+                return existing
+            }
+            let created = create()
+            store.set(anyKey: hostObj, created)
             return created
         }
     }
@@ -1597,13 +1611,13 @@ public enum model {
     // upstream stamps a hidden key (`'__ec_once_' + onceUniqueIndex++`) on the host via
     //   `hasOwn`. Swift cannot add a dynamic property, so a per-`makeCallOnlyOnce` `WeakMap<Host, Bool>`
     //   (object-identity keyed) records whether the callback already ran for a given host.
-    public static func makeCallOnlyOnce<Host: AnyObject>() -> (Host, () -> Void) -> Void {
+    public static func makeCallOnlyOnce<Host: WeakMapKey>() -> (Host, () -> Void) -> Void {
         // const hiddenKey = '__ec_once_' + onceUniqueIndex++;
         onceUniqueIndex += 1
         let called = WeakMap<Host, Bool>()
         return { hostObj, cb in
             if __DEV__ {
-                // assert(hostObj) — Host: AnyObject guarantees a non-nil object.
+                // assert(hostObj) — Host: WeakMapKey guarantees a non-nil object.
             }
             if !called.has(hostObj) {   // !hasOwn(hostObj, hiddenKey)
                 called.set(hostObj, true)

@@ -25,8 +25,14 @@ import ZRenderKit
 
 // ============================================================================
 // '../util/cycleCache' — ported here. ECharts.swift calls the reset functions.
-public final class GlobalModelCachePerECFullUpdate { public init() {} }
-public final class GlobalModelCachePerECPrepare { public init() {} }
+public final class GlobalModelCachePerECFullUpdate: WeakMapKey {
+    public var __weakMapValues = WeakMapValues()
+    public init() {}
+}
+public final class GlobalModelCachePerECPrepare: WeakMapKey {
+    public var __weakMapValues = WeakMapValues()
+    public init() {}
+}
 private final class CycleCacheHolderStub {
     var fullUpdate = GlobalModelCachePerECFullUpdate()
     var prepare = GlobalModelCachePerECPrepare()
@@ -59,7 +65,8 @@ public struct AxisStatProcessorRegistration {                              // mi
 }
 public struct ECPriorityProcessorStub { public let AXIS_STATISTICS: Double = ECharts.PRIORITY_PROCESSOR_AXIS_STATISTICS }
 public struct ECPriorityStub { public let PROCESSOR = ECPriorityProcessorStub() }
-open class EChartsExtensionInstallRegisters {
+open class EChartsExtensionInstallRegisters: WeakMapKey {
+    public final var __weakMapValues = WeakMapValues()
     open var PRIORITY: ECPriorityStub { ECPriorityStub() }
     open func registerProcessor(_ priority: Double, _ processor: AxisStatProcessorRegistration) {
         // PORT-STUB: the base registrar drops processors on the floor. The real path uses the

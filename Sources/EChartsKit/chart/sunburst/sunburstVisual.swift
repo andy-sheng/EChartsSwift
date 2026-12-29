@@ -49,7 +49,7 @@ public let sunburstVisualStageHandler = model.createSimpleOverallStageHandler(
 // upstream palette `scope` is the object literal `{}` (`Dictionary<ColorString>`), used only
 //   as a WeakMap identity key by getColorFromPalette (see model/mixin/palette.swift). Modeled as an
 //   empty reference type so it can key the per-scope palette store.
-private final class SunburstPaletteScope {}
+private final class SunburstPaletteScope: WeakMapKey { var __weakMapValues = WeakMapValues() }
 
 public func sunburstVisual(_ ecModel: GlobalModel) {
 

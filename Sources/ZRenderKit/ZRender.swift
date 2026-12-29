@@ -97,7 +97,8 @@ fileprivate func isDarkMode(_ backgroundColor: Any?) -> Bool {
 // NOTE (CONVENTIONS §2): upstream `class ZRender`. ZRender is not subclassed, so it is a
 //   `final class`. `interface ZRenderType extends ZRender` → `typealias ZRenderType = ZRender`
 //   (declared at the bottom of this file); `Element.__zr` is the real `ZRender`.
-public final class ZRender {
+public final class ZRender: WeakMapKey {
+    public var __weakMapValues = WeakMapValues()
     /// Not necessary if using SSR painter like svg-ssr
     // upstream: dom?: HTMLElement → no DOM natively (note: input/host seam).
     public var dom: Any?

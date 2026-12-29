@@ -1086,7 +1086,7 @@ public enum number {
     /// `NSNumber(0)`/`NSNumber(1)` cast to `Bool` as well. Only the Core Foundation type tells them apart.
     static func isJSBoolean(_ val: Any?) -> Bool {
         guard let val = val, val is Bool, let n = val as? NSNumber else { return false }
-        return CFGetTypeID(n) == CFBooleanGetTypeID()
+        return util.isBooleanNumber(n)
     }
 
     /// JS `isNumber(val) ? val : undefined`: the value of any Swift or Foundation number type

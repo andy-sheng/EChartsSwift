@@ -7,7 +7,7 @@
 import XCTest
 @testable import EChartsKit
 @testable import ZRenderKit
-import NativePainter
+import EChartsApple
 
 final class ZZNativeTextMeasureTests: XCTestCase {
 

@@ -42,6 +42,8 @@ public typealias LineLikeCtor = (SeriesData, Int, LineDrawSeriesScope?) -> LineL
 //   inherited `markerGroupMap: HashMap<MarkerDraw>` (it only needs `var group: Group`).
 public final class LineDraw: MarkerDraw {
 
+    public var __weakMapValues = WeakMapValues()
+
     // group = new graphic.Group();
     public let group = Group()
 

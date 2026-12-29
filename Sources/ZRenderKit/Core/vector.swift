@@ -1,10 +1,11 @@
 // Ported from zrender/src/core/vector.ts — keep in sync with upstream
+import Foundation
+
 /**
  * @deprecated
  * Use zrender.Point class instead
  */
 // upstream: import { MatrixArray } from './matrix';  (MatrixArray = [Double], owned by matrix.swift)
-import simd
 
 /* global Float32Array */
 

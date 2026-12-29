@@ -15,7 +15,12 @@ import ZRenderKit
 
 final class DecalBreadthTests: XCTestCase {
 
-    // A rect-symbol itemStyle.decal (any decal produces a Pattern with a non-empty tile on Darwin).
+    override func setUp() {
+        super.setUp()
+        installTestPlatform()
+    }
+
+    // A rect-symbol itemStyle.decal (any decal produces a Pattern with a tile).
     private func itemDecal() -> [String: Any] {
         return [
             "symbol": "rect",
@@ -50,7 +55,7 @@ final class DecalBreadthTests: XCTestCase {
         guard let pattern = decaled.pathStyle.decal else {
             return XCTFail("pie sector with itemStyle.decal should carry pathStyle.decal (via barStyleFromDict)")
         }
-        XCTAssertFalse(decalImageURI(pattern)?.isEmpty ?? true, "the decal Pattern must carry a tile image")
+        XCTAssertTrue(hasTile(pattern), "the decal Pattern must carry a tile image")
 
         decaled.update()
         guard let decalEl = decaled.getDecalElement() else {
@@ -91,7 +96,7 @@ final class DecalBreadthTests: XCTestCase {
         guard let pattern = decaled.pathStyle.decal else {
             return XCTFail("funnel piece with itemStyle.decal should carry pathStyle.decal (via barStyleFromDict)")
         }
-        XCTAssertFalse(decalImageURI(pattern)?.isEmpty ?? true)
+        XCTAssertTrue(hasTile(pattern))
 
         decaled.update()
         guard let decalEl = decaled.getDecalElement() else {
@@ -180,7 +185,7 @@ final class DecalBreadthTests: XCTestCase {
         guard let region = decaledRegion else {
             return XCTFail("the West region should carry a decal Pattern on its CompoundPath")
         }
-        XCTAssertFalse(decalImageURI(region.pathStyle.decal!)?.isEmpty ?? true)
+        XCTAssertTrue(hasTile(region.pathStyle.decal!))
 
         region.update()
         guard let decalEl = region.getDecalElement() else {
@@ -276,9 +281,8 @@ final class DecalBreadthTests: XCTestCase {
 }
 
 
-// `Pattern.image` is an `ImageSource` enum (`.url(String)` / `.image(ImageLike)`) since the
-//   Pattern retype; decal tiles are always produced as `.url(dataURI)`.
-private func decalImageURI(_ pattern: ZRenderKit.Pattern) -> String? {
-    if case let .url(uri) = pattern.image { return uri }
-    return nil
+// The tile is an image that the platform has drawn, not a data URI as upstream's.
+private func hasTile(_ pattern: ZRenderKit.Pattern) -> Bool {
+    if case .image = pattern.image { return true }
+    return false
 }

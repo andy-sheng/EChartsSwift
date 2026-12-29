@@ -6,7 +6,7 @@ import XCTest
 @testable import ZRenderKit
 #if canImport(QuartzCore) && canImport(CoreGraphics)
 import CoreGraphics
-import NativePainter
+import EChartsApple
 #endif
 
 final class MorphPathTests: XCTestCase {

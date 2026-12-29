@@ -18,7 +18,7 @@ import XCTest
 import CoreGraphics
 @testable import EChartsKit
 @testable import ZRenderKit
-import NativePainter
+import EChartsApple
 
 final class ZZGraphStructLegendFilterTests: XCTestCase {
 

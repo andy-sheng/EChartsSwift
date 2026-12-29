@@ -20,12 +20,6 @@
 
 import Foundation
 import ZRenderKit
-#if canImport(CoreGraphics)
-import CoreGraphics
-#endif
-#if canImport(ImageIO)
-import ImageIO
-#endif
 
 // upstream imports:
 //   import WeakMap from 'zrender/src/core/WeakMap';
@@ -44,16 +38,12 @@ import ImageIO
 //   globalDefault.swift and `itemStyle.decal` are both plain dicts). So `createOrUpdatePatternFromDecal`
 //   takes `Any?` (a `[String: Any]` decal, the sentinel String `"none"`, or nil) rather than the typed
 //   `DecalObject` struct (util/types.swift).
-// * `PatternObject` maps to the ZRenderKit `Pattern` (the ImagePatternObject arm). The generated tile is
-//   rasterized to a PNG `data:` URI carried in `Pattern.image` as `.url(...)` (the `string` arm of the
-//   upstream `ImageLike | string`, modeled by the `ImageSource` enum);
-//   the renderer (`CGRenderer.fillPatternClipped`/`tilePattern`) decodes + tiles it. There is no svg
-//   painter, so the SVG arm has no counterpart.
+// * `PatternObject` maps to the ZRenderKit `Pattern` (the ImagePatternObject arm). `Pattern.image` is the image
+//   that `platformApi.rasterize` made of the tile. There is no svg painter, so the SVG arm has no counterpart.
 // * `decalMap` (the WeakMap keyed by the decal object's IDENTITY) is dropped — our decal objects are value
 //   dicts with no stable identity. `decalCache` gives identical decal options the same tile.
-// * `brushSingle(ctx, symbol)` (zrender canvas backend) is reproduced by rasterizing each `createSymbol`
-//   Path into a CoreGraphics bitmap (see `brushDecal`), matching the canvas render exactly enough for the
-//   image-pattern tile.
+// * upstream draws on `platformApi.createCanvas()` with `brushSingle(ctx, symbol)`. Here `brushDecal` collects the
+//   same symbols in a `Group`, and the platform draws it.
 
 // upstream: const decalKeys = ['symbol','symbolSize','symbolKeepAspect','color','backgroundColor',
 //   'dashArrayX','dashArrayY','maxTileWidth','maxTileHeight'];
@@ -106,9 +96,8 @@ public func createOrUpdatePatternFromDecal(
     //   setPatternnSource(pattern);
     //   pattern.rotation = decalOpt.rotation;
     //   pattern.scaleX = pattern.scaleY = isSVG ? 1 : 1 / dpr;
-    // DEVIATION: upstream has no failure arm (it assigns the live canvas element unconditionally);
-    //   our rasterization goes through ImageIO and can fail, so a nil tile propagates as "no decal"
-    //   rather than being cached as an empty-string image URI.
+    // DEVIATION: upstream has no failure arm (it assigns the live canvas element unconditionally). A platform
+    //   without `rasterize` has no tile, so there is no decal.
     guard let pattern = setPatternSource(decalOpt, dpr: dpr, isSVG: isSVG) else { return nil }
     pattern.rotation = decalOpt.rotation
     pattern.scaleX = isSVG ? 1 : 1 / dpr
@@ -152,18 +141,13 @@ private func setPatternSource(_ decalOpt: DecalOpt, dpr: Double, isSVG: Bool) ->
     )
 
     // upstream: rasterize the tile onto a canvas (brushDecal), then set pattern.image = canvas.
-    let dataURI = brushDecal(
+    guard let tile = brushDecal(
         decalOpt: decalOpt, dpr: dpr, pSize: pSize,
         dashArrayX: dashArrayX, dashArrayY: dashArrayY,
         symbolArray: symbolArray, lineBlockLengthY: lineBlockLengthY
-    )
+    ) else { return nil }
 
-    // DEVIATION (see createOrUpdatePatternFromDecal): upstream cannot fail here. Bail WITHOUT
-    //   caching on a failed rasterization — caching an empty image URI would poison every
-    //   subsequent hit on this cacheKey with a permanently blank tile.
-    guard let dataURI = dataURI else { return nil }
-
-    let image = ImageSource.url(dataURI)
+    let image = ImageSource.image(tile)
     _ = decalCache.put(.string(cacheKey), image)
     return Pattern(image, .repeat)
 }
@@ -211,10 +195,7 @@ func getPatternSize(
     )
 }
 
-// ================================================================================================
-// Tile rasterization — upstream `brushDecal()` (nested), reproduced with CoreGraphics.
-// Returns a PNG `data:` URI for the tile, or nil if CG/ImageIO is unavailable.
-// ================================================================================================
+// upstream: function brushDecal() (nested). Returns nil if the platform cannot draw the tile.
 private func brushDecal(
     decalOpt: DecalOpt,
     dpr: Double,
@@ -223,27 +204,20 @@ private func brushDecal(
     dashArrayY: [Double],
     symbolArray: [[String]],
     lineBlockLengthY: Double
-) -> String? {
-    #if canImport(CoreGraphics) && canImport(ImageIO)
-    let pxW = max(1, Int((pSize.width * dpr).rounded()))
-    let pxH = max(1, Int((pSize.height * dpr).rounded()))
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    guard let ctx = CGContext(
-        data: nil, width: pxW, height: pxH, bitsPerComponent: 8, bytesPerRow: 0,
-        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) else { return nil }
-
-    // Flip to canvas space (origin top-left, +y DOWN) so the DecalCGPathBuilder's arc convention +
-    // the symbol coordinates (canvas space) map 1:1 (see ApplePainterSupport/CGPathRebuilder.swift).
-    ctx.translateBy(x: 0, y: CGFloat(pxH))
-    ctx.scaleBy(x: 1, y: -1)
+) -> ImageLike? {
+    // upstream: canvas.width = pSize.width * dpr; canvas.height = pSize.height * dpr;
+    let canvasWidth = max(1, (pSize.width * dpr).rounded())
+    let canvasHeight = max(1, (pSize.height * dpr).rounded())
+    let ctx = Group()
 
     // upstream:
     //   ctx.clearRect(0, 0, canvas.width, canvas.height);
     //   if (decalOpt.backgroundColor) { ctx.fillStyle = ...; ctx.fillRect(0,0,w,h); }
-    if let bg = decalOpt.backgroundColor, let bgColor = cgColor(fromString: bg) {
-        ctx.setFillColor(bgColor)
-        ctx.fill(CGRect(x: 0, y: 0, width: Double(pxW), height: Double(pxH)))
+    if let bg = decalOpt.backgroundColor, !bg.isEmpty {
+        let rect = Rect(["shape": ["x": 0.0, "y": 0.0, "width": canvasWidth, "height": canvasHeight]])
+        rect.useStyle(PathStyleProps())
+        rect.pathStyle.fill = .string(bg)
+        ctx.add(rect)
     }
 
     // upstream: let ySum = sum(dashArrayY); if (ySum <= 0) return; (dashArrayY is 0, draw nothing)
@@ -256,7 +230,6 @@ private func brushDecal(
         var yId = 0
         var yIdTotal = 0
         var xId0 = 0
-        let symbolFill = cgColor(fromString: decalOpt.color)
         while y < pSize.height {
             if yId % 2 == 0 {
                 let symbolYId = Int((Double(yIdTotal) / 2).truncatingRemainder(dividingBy: Double(symbolArray.count)))
@@ -283,8 +256,7 @@ private func brushDecal(
                         brushSymbol(
                             ctx: ctx, symbolType: symbolType,
                             x: left * scale, y: top * scale, w: w * scale, h: h * scale,
-                            color: decalOpt.color, keepAspect: decalOpt.symbolKeepAspect,
-                            fill: symbolFill
+                            color: decalOpt.color, keepAspect: decalOpt.symbolKeepAspect
                         )
                     }
 
@@ -304,80 +276,37 @@ private func brushDecal(
         }
     }
 
-    guard let img = ctx.makeImage() else { return nil }
-    return cgImageToPNGDataURI(img)
-    #else
-    // No CoreGraphics/ImageIO — the value-level normalization + geometry above still run; the tile
-    // image cannot be rasterized. Returns nil (Pattern gets an empty image; renderer skips the fill).
-    _ = (decalOpt, dpr, pSize, dashArrayX, dashArrayY, symbolArray, lineBlockLengthY)
-    return nil
-    #endif
+    // The scene is in pixels already.
+    return platformApi.rasterize(ctx, canvasWidth, canvasHeight, 1)
 }
 
-#if canImport(CoreGraphics)
 // upstream: function brushSymbol(x, y, width, height, symbolType) — createSymbol + brushSingle(ctx, symbol).
 private func brushSymbol(
-    ctx: CGContext, symbolType: String,
+    ctx: Group, symbolType: String,
     x: Double, y: Double, w: Double, h: Double,
-    color: String, keepAspect: Bool, fill: CGColor?
+    color: String, keepAspect: Bool
 ) {
     // upstream: const symbol = createSymbol(symbolType, x, y, width, height, color, symbolKeepAspect);
     let sym = symbol.createSymbol(symbolType, x, y, w, h, .string(color), keepAspect)
     guard let symPath = sym as? Path else { return }
 
-    let proxy = symPath.getUpdatedPathProxy()
-    let builder = DecalCGPathBuilder()
-    builder.beginPath()
-    proxy.rebuildPath(builder, 1.0)
-    let cgPath = builder.path
-
-    // Non-empty symbols (the decal default 'rect'/'circle'/'triangle') are filled with the symbol's
-    // fill color; empty (`emptyCircle`, …) symbols are stroked (mirrors brushSingle honoring style).
+    // TODO: an empty symbol (`emptyCircle`, …) is only stroked. Upstream also fills it with white.
+    var style = PathStyleProps()
     if sym.__isEmptyBrush {
-        if let stroke = cgColorFromZR(symPath.pathStyle.stroke) ?? fill {
-            ctx.addPath(cgPath)
-            ctx.setStrokeColor(stroke)
-            ctx.setLineWidth(CGFloat(symPath.pathStyle.lineWidth ?? 1))
-            ctx.strokePath()
-        }
+        style.stroke = solidColor(symPath.pathStyle.stroke) ?? .string(color)
+        style.lineWidth = symPath.pathStyle.lineWidth ?? 1
     }
-    else if let fillColor = cgColorFromZR(symPath.pathStyle.fill) ?? fill {
-        ctx.addPath(cgPath)
-        ctx.setFillColor(fillColor)
-        ctx.fillPath()
+    else {
+        style.fill = solidColor(symPath.pathStyle.fill) ?? .string(color)
     }
+    symPath.useStyle(style)
+    ctx.add(symPath)
 }
 
-// Parse a ZRenderKit ZRColor to a CGColor (solid `.string` arm only).
-private func cgColorFromZR(_ c: ZRenderKit.ZRColor?) -> CGColor? {
-    if case let .some(.string(s)) = c { return cgColor(fromString: s) }
-    return nil
+private func solidColor(_ c: ZRenderKit.ZRColor?) -> ZRenderKit.ZRColor? {
+    guard case let .some(.string(s)) = c, !s.isEmpty, s != "none", s != "transparent" else { return nil }
+    return c
 }
-
-// Parse a CSS color string to a CGColor via ZRenderKit's `color.parse` ([r,g,b,a], 0..255 rgb, 0..1 a).
-private func cgColor(fromString s: String) -> CGColor? {
-    if s.isEmpty || s == "none" || s == "transparent" { return nil }
-    guard let rgba = color.parse(s), rgba.count >= 3 else { return nil }
-    let a = rgba.count > 3 ? rgba[3] : 1
-    // `init(red:green:blue:alpha:)` is the Generic RGB space, which shifts the colors.
-    return CGColor(
-        srgbRed: CGFloat(rgba[0] / 255), green: CGFloat(rgba[1] / 255),
-        blue: CGFloat(rgba[2] / 255), alpha: CGFloat(a)
-    )
-}
-#endif
-
-#if canImport(CoreGraphics) && canImport(ImageIO)
-// Encode a CGImage to a base64 PNG `data:` URI (the renderer's `loadCGImage` decodes it).
-private func cgImageToPNGDataURI(_ img: CGImage) -> String? {
-    let data = NSMutableData()
-    guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, "public.png" as CFString, 1, nil)
-    else { return nil }
-    CGImageDestinationAddImage(dest, img, nil)
-    guard CGImageDestinationFinalize(dest) else { return nil }
-    return "data:image/png;base64," + data.base64EncodedString()
-}
-#endif
 
 // ================================================================================================
 // Normalization helpers — faithful ports of the module-level functions in util/decal.ts.

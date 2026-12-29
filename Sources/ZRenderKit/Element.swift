@@ -109,7 +109,8 @@ public struct ElementTextGuideLineConfig {
 //   event bubbling: a listener that sets `e.cancelBubble = true` must mutate the SAME packet the
 //   dispatch loop (`Handler.dispatchToElement`) re-reads after each `el.trigger`, so stopPropagation
 //   works. (A struct would hand each listener a copy, leaving the loop's packet untouched.)
-public final class ElementEvent {
+public final class ElementEvent: WeakMapKey {
+    public var __weakMapValues = WeakMapValues()
     public var type: ElementEventName?
     public var target: Element?
     public var topTarget: Element?
@@ -309,7 +310,9 @@ public enum ElementDraggable: Equatable {
 //   to expose the keyed get/set the animate machinery needs. The base covers Element / Transformable
 //   primary props (TRANSFORMABLE_PROPS + `ignore`). Subclasses (Displayable/Path) override
 //   `animationGet`/`animationSet` to expose the value-type `style`/`shape` bags via keyed accessors.
-open class Element: Transformable, AnimationTarget {
+open class Element: Transformable, AnimationTarget, WeakMapKey {
+
+    public final var __weakMapValues = WeakMapValues()
 
     public var id: Double = util.guid()
     /// Element type

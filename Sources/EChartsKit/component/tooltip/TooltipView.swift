@@ -118,15 +118,14 @@ public final class TooltipView: ComponentView {
     // Is nil in a chart without a live zr, and after `dispose`.
     private var _tooltipContent: TooltipRichContent?
 
-    // a `setTimeout` is a cancellable `DispatchWorkItem` on the main queue, as in util/throttle.swift.
-    private var _refreshUpdateTimeout: DispatchWorkItem?
+    private var _refreshUpdateTimeout: Timeout?
 
     private var _lastX: Double?
     private var _lastY: Double?
 
     private var _ticket: String = ""
 
-    private var _showTimout: DispatchWorkItem?
+    private var _showTimout: Timeout?
 
     private var _lastDataByCoordSys: [DataByCoordSys]?
     private var _cbParamsList: [TooltipCallbackDataParams]?
@@ -220,7 +219,7 @@ public final class TooltipView: ComponentView {
             && triggerOn != "none"
             && triggerOn != "click" {
             self._refreshUpdateTimeout?.cancel()
-            let work = DispatchWorkItem { [weak self, weak tooltipModel, weak ecModel, weak api] in
+            self._refreshUpdateTimeout = setTimeout({ [weak self, weak tooltipModel, weak ecModel, weak api] in
                 guard let self = self else { return }
                 self._refreshUpdateTimeout = nil
                 // Show tip next tick after other charts are rendered
@@ -233,9 +232,7 @@ public final class TooltipView: ComponentView {
                 payload.other["y"] = self._lastY
                 payload.other["dataByCoordSys"] = self._lastDataByCoordSys
                 self.manuallyShowTip(tooltipModel, ecModel, api, payload)
-            }
-            self._refreshUpdateTimeout = work
-            DispatchQueue.main.async(execute: work)
+            }, 0)
         }
     }
 
@@ -498,13 +495,10 @@ public final class TooltipView: ComponentView {
         self._showTimout?.cancel()
         self._showTimout = nil
         if delay > 0 {
-            let work = DispatchWorkItem { [weak self] in
-                // Release the slot first: unlike a timer id, the work item keeps the captured models alive.
+            self._showTimout = setTimeout({ [weak self] in
                 self?._showTimout = nil
                 cb()
-            }
-            self._showTimout = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay / 1000.0, execute: work)
+            }, delay)
         }
         else {
             cb()
@@ -1355,7 +1349,7 @@ private func asIntOrNil(_ v: Double) -> Int? {
 // ----------------------------------------------------------------------------
 private func jsBoolOrNil(_ v: Any?) -> Bool? {
     if let n = v as? NSNumber {
-        return CFGetTypeID(n) == CFBooleanGetTypeID() ? n.boolValue : nil
+        return util.isBooleanNumber(n) ? n.boolValue : nil
     }
     return v as? Bool
 }

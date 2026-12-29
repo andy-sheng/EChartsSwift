@@ -26,6 +26,7 @@ final class InteractionGoldenTests: XCTestCase {
         //   installed those of the system.
         platform = platformApi
         setPlatformAPI(DefaultPlatformAPI())
+        installStubRasterizer()
         // iOS looks for elements around the finger. The recordings are those of a mouse.
         env.touchEventsSupported = false
     }

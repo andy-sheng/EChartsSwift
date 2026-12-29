@@ -7,7 +7,7 @@
 //       dataZoom window; the `back` icon pops the history to restore it.
 import XCTest
 import ZRenderKit
-import NativePainter
+import EChartsApple
 import CoreGraphics
 import ImageIO
 @testable import EChartsKit

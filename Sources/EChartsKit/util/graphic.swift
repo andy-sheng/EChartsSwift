@@ -498,7 +498,7 @@ func commonTooltipOptionFromOptionBag(_ bag: [String: Any]) -> CommonTooltipOpti
 // honored so that an absent key stays `nil` (upstream `undefined`) rather than becoming `false`.
 private func tooltipBagBool(_ v: Any?) -> Bool? {
     if let b = v as? Bool { return b }
-    if let n = v as? NSNumber, (n === kCFBooleanTrue || n === kCFBooleanFalse) { return n.boolValue }
+    if let n = v as? NSNumber, util.isBooleanNumber(n) { return n.boolValue }
     return nil
 }
 

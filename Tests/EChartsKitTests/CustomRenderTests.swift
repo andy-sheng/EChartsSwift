@@ -5,6 +5,9 @@
 import XCTest
 import ZRenderKit
 @testable import EChartsKit
+#if canImport(QuartzCore)
+import EChartsApple
+#endif
 
 final class CustomRenderTests: XCTestCase {
 
@@ -538,9 +541,10 @@ final class CustomRenderTests: XCTestCase {
                      "omitting a reused text state must clear the previous typed style")
     }
 
-    #if canImport(CoreGraphics) && canImport(ImageIO)
+    #if canImport(QuartzCore)
     // `style.decal` on a custom path resolves through createOrUpdatePatternFromDecal into a real Pattern.
     func testCustomStyleDecalResolvesToPattern() {
+        installNativePlatformAPI()
         let ec = ECharts(width: 400, height: 300)
         let renderItem = makeRectRenderItem(extraStyle: [
             "decal": ["symbol": "rect", "color": "#000", "dashArrayX": [5, 5], "dashArrayY": [5, 5]]

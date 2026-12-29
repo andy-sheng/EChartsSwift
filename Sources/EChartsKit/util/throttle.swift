@@ -1,6 +1,7 @@
 // Ported from echarts/src/util/throttle.ts — keep in sync with upstream
 
 import Foundation
+import ZRenderKit
 
 // upstream stores three per-function markers via reserved string symbols on the returned function:
 //   const ORIGIN_METHOD = '\0__throttleOriginMethod';
@@ -35,7 +36,7 @@ public final class ThrottledFunction {
     private var currCall: Double = 0
     private var lastCall: Double = 0
     private var lastExec: Double = 0
-    private var timer: DispatchWorkItem?
+    private var timer: Timeout?
     private var diff: Double = 0
     private var debounceNextCallValue: Double?
 
@@ -101,13 +102,10 @@ public final class ThrottledFunction {
     }
 
     // upstream: timer = setTimeout(exec, ms);
-    //   browser `setTimeout` → main-queue `asyncAfter` (the browser timer fires on the main
-    //   thread). The FIRST fixRate call always runs synchronously (lastExec starts at 0, so
+    //   The FIRST fixRate call always runs synchronously (lastExec starts at 0, so
     //   diff >> 0 → exec()); only rapid subsequent calls are deferred to the queue.
     private func scheduleExec(afterMs ms: Double) {
-        let work = DispatchWorkItem { [weak self] in self?.exec() }
-        timer = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, ms) / 1000.0, execute: work)
+        timer = setTimeout({ [weak self] in self?.exec() }, ms)
     }
 
     // upstream: cb.clear = function () { if (timer) { clearTimeout(timer); timer = null; } };

@@ -9,8 +9,8 @@ import XCTest
 import ZRenderKit
 @testable import EChartsKit
 
-#if canImport(QuartzCore) && canImport(CoreGraphics)
-import NativePainter
+#if canImport(QuartzCore)
+import EChartsApple
 import CoreGraphics
 #endif
 
@@ -28,6 +28,11 @@ private final class DecalTestAPI: ExtensionAPI {
 }
 
 final class DecalPatternTests: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        installTestPlatform()
+    }
 
     // ---- normalization (module-level ports of util/decal.ts) ----------------------------------
 
@@ -96,7 +101,7 @@ final class DecalPatternTests: XCTestCase {
         XCTAssertNil(createOrUpdatePatternFromDecal(nil, api))
     }
 
-    #if canImport(CoreGraphics) && canImport(ImageIO)
+    #if canImport(QuartzCore)
     func testCreatePatternForDotsDecal() {
         let api = DecalTestAPI()
         let decal: [String: Any] = [
@@ -109,14 +114,10 @@ final class DecalPatternTests: XCTestCase {
         guard let pattern = createOrUpdatePatternFromDecal(decal, api) else {
             return XCTFail("dots decal should produce a Pattern")
         }
-        guard case let .url(tileURI) = pattern.image else {
-            return XCTFail("expected a .url(dataURI) image source, got \(pattern.image)")
-        }
-        XCTAssertTrue(tileURI.hasPrefix("data:image/png;base64,"), "tile should be a PNG data URI")
         XCTAssertEqual(pattern.repeat, .repeat)
         XCTAssertEqual(pattern.scaleX, 1, accuracy: 1e-9)   // 1 / dpr(1)
-        // The tile image decodes to the computed pattern size (16 × 12 at dpr 1).
-        guard let img = decodeDataURI(tileURI) else { return XCTFail("tile PNG should decode") }
+        // The tile has the computed pattern size (16 × 12 at dpr 1).
+        guard let img = resolveCGImage(pattern.image) else { return XCTFail("no tile") }
         XCTAssertEqual(img.width, 16)
         XCTAssertEqual(img.height, 12)
     }
@@ -127,7 +128,7 @@ final class DecalPatternTests: XCTestCase {
                 as [String: Any],
             DecalTestAPI()
         ))
-        guard case let .url(uri) = pattern.image, let img = decodeDataURI(uri) else { return XCTFail("no tile") }
+        guard let img = resolveCGImage(pattern.image) else { return XCTFail("no tile") }
         var pixel = [UInt8](repeating: 0, count: 4)
         let ctx = try XCTUnwrap(CGContext(
             data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -143,7 +144,7 @@ final class DecalPatternTests: XCTestCase {
     func testTheTileHasThePixelsOfTheScreen() throws {
         let decal: [String: Any] = ["symbol": "circle", "dashArrayX": [[8, 8], [0, 8, 8, 0]], "dashArrayY": [6, 0]]
         let pattern = try XCTUnwrap(createOrUpdatePatternFromDecal(decal, DecalTestAPI(dpr: 2)))
-        guard case let .url(uri) = pattern.image, let img = decodeDataURI(uri) else { return XCTFail("no tile") }
+        guard let img = resolveCGImage(pattern.image) else { return XCTFail("no tile") }
         XCTAssertEqual(img.width, 32)
         XCTAssertEqual(img.height, 24)
         XCTAssertEqual(pattern.scaleX, 0.5)
@@ -170,20 +171,9 @@ final class DecalPatternTests: XCTestCase {
             return XCTFail("lines decal should produce a Pattern")
         }
         XCTAssertEqual(pattern.rotation, Double.pi / 6, accuracy: 1e-9)
-        guard case let .url(linesURI) = pattern.image else {
-            return XCTFail("expected a .url(dataURI) image source, got \(pattern.image)")
-        }
-        guard let img = decodeDataURI(linesURI) else { return XCTFail("tile PNG should decode") }
+        guard let img = resolveCGImage(pattern.image) else { return XCTFail("no tile") }
         XCTAssertEqual(img.width, 1)
         XCTAssertEqual(img.height, 7)
-    }
-
-    private func decodeDataURI(_ src: String) -> CGImage? {
-        guard let comma = src.firstIndex(of: ","),
-              let data = Data(base64Encoded: String(src[src.index(after: comma)...])),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let img = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        return img
     }
     #endif
 
@@ -282,10 +272,9 @@ final class DecalPatternTests: XCTestCase {
         guard let decalPattern = bar.pathStyle.decal else {
             return XCTFail("bar.pathStyle.decal should carry the generated tiling Pattern")
         }
-        guard case let .url(decalURI) = decalPattern.image else {
-            return XCTFail("expected a .url(dataURI) image source, got \(decalPattern.image)")
+        guard case .image = decalPattern.image else {
+            return XCTFail("expected the tile that the platform has drawn, got \(decalPattern.image)")
         }
-        XCTAssertFalse(decalURI.isEmpty, "the decal Pattern must carry a tile image")
 
         // Path.update() synthesizes the hidden decal element (mirrors host geometry, filled with the
         // pattern). Storage/renderScene add it to the display list right after the bar.
@@ -302,7 +291,7 @@ final class DecalPatternTests: XCTestCase {
         }
     }
 
-    #if canImport(QuartzCore) && canImport(CoreGraphics)
+    #if canImport(QuartzCore)
     // PNG-verify the texture appears over the fill: the decal render differs from the no-decal render.
     func testBarDecalChangesRenderedPixels() {
         func render(withDecal: Bool) -> CGImage? {

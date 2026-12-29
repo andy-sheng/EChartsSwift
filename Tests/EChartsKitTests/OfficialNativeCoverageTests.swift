@@ -7,6 +7,11 @@ import EChartsDemoCore
 /// remained disabled: official-pictorialBar-spirit and official-matrix-mbti.
 final class OfficialNativeCoverageTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        installTestPlatform()
+    }
+
     func testCirclePackingRecomputesPerRenderAndCreatesOfficialShapeUpdateTween() throws {
         let demo = try XCTUnwrap(EChartsDemoRegistry.byName("official-circle-packing-with-d3"))
         let view = EChartsView(width: demo.width, height: demo.height)

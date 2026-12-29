@@ -1,6 +1,6 @@
 import XCTest
 import ZRenderKit
-import NativePainter
+import EChartsApple
 import EChartsDemoCore
 @testable import EChartsKit
 
@@ -71,7 +71,7 @@ final class OfficialGraphicStrokeAnimationTests: XCTestCase {
             XCTFail("Expected the animated ZRText to produce a TSpan", file: file, line: line)
             return
         }
-        let paint = TextStyle.from(style)
+        let paint = TextStyle(style)
         XCTAssertEqual(paint.lineDash, expectedDash, file: file, line: line)
         XCTAssertEqual(paint.lineDashOffset, expectedOffset, accuracy: 1e-9, file: file, line: line)
     }

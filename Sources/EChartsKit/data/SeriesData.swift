@@ -138,7 +138,9 @@ public struct DataCalculationInfo {   // upstream generic <SERIES_MODEL>
 //   Here they are ported as `private static func`s on `SeriesData` (static methods may access
 //   private instance members of the same type) — see the `internalField` section at the end.
 
-public final class SeriesData: DataStackSeriesData {
+public final class SeriesData: DataStackSeriesData, WeakMapKey {
+
+    public var __weakMapValues = WeakMapValues()
 
     public let type = "list"
 

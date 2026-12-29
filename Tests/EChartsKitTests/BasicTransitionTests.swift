@@ -6,7 +6,7 @@ import XCTest
 import CoreGraphics
 @testable import EChartsKit
 @testable import ZRenderKit
-import NativePainter
+import EChartsApple
 
 final class BasicTransitionTests: XCTestCase {
 
@@ -84,7 +84,7 @@ final class BasicTransitionTests: XCTestCase {
         let m = seriesModel([:])   // default animation on, animationDuration 1000ms
 
         let painter = CALayerPainter(size: CGSize(width: 200, height: 200))
-        let proxy = NativeHandlerProxy()
+        let proxy = HostHandlerProxy()
         let zr = ZRenderKit.`init`(nil, nil, painter: painter, proxy: proxy)
         defer { zr.dispose() }
 

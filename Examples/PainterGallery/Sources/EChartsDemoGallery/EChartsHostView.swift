@@ -3,16 +3,15 @@
 #if canImport(AppKit)
 import AppKit
 import ZRenderKit
-import NativePainter
+import EChartsApple
 import EChartsKit
 import EChartsDemoCore
-import NativeRenderer
 
 final class EChartsHostView: NSView, ZRenderHost {
 
     private(set) var echartsView: EChartsView!
     private var painter: LayerHostedPainter!
-    private let proxy = NativeHandlerProxy()
+    private let proxy = HostHandlerProxy()
     private var animationLoop: AnimationLoop!
     /// Timers a demo's `drive` hook scheduled (the native side of the example's setInterval /
     /// setTimeout). Owned here so they die with the view: a leaked timer would keep setOption-ing a

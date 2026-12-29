@@ -2,7 +2,7 @@
 import Foundation
 
 // upstream uses DOM `HTMLCanvasElement` / `HTMLImageElement`, here they are opaque types. ZRenderKit has no
-// pixel backend: `installNativePlatformAPI` (ApplePainterSupport) sets loadImage and measureText.
+// pixel backend: each platform sets its own `PlatformAPI`, see `setPlatformAPI`.
 public typealias CanvasLike = Any
 public typealias ImageLike = Any
 
@@ -38,6 +38,18 @@ public protocol PlatformAPI: AnyObject {
     ) -> ImageLike?
     // Testing friendly to control frames
     func getTime() -> Double
+
+    // ---- Not upstream, see platformNative.swift. They have defaults. ----
+
+    /// Call `timeout.fire()` after `ms` on the thread of the chart, after the present call has returned.
+    func schedule(_ timeout: Timeout, _ ms: Double)
+
+    /// Draw `scene` on a transparent canvas of `width` × `height` units with `dpr` pixels each. Upstream does
+    /// that with `createCanvas()` and `brushSingle`. The image may be drawn later: do not change the scene.
+    func rasterize(_ scene: Group, _ width: Double, _ height: Double, _ dpr: Double) -> ImageLike?
+
+    /// Whether `value` is an image of this platform, or a `RasterImage`.
+    func isImageLike(_ value: Any) -> Bool
 }
 
 // Text width map used for environment there is no canvas
@@ -195,16 +207,25 @@ public struct PartialPlatformAPI {
     public var measureText: ((String, String?) -> TextMetrics)?
     public var loadImage: ((String, @escaping () -> Void, @escaping () -> Void) -> ImageLike?)?
     public var getTime: (() -> Double)?
+    public var schedule: ((Timeout, Double) -> Void)?
+    public var rasterize: ((Group, Double, Double, Double) -> ImageLike?)?
+    public var isImageLike: ((Any) -> Bool)?
     public init(
         createCanvas: (() -> CanvasLike?)? = nil,
         measureText: ((String, String?) -> TextMetrics)? = nil,
         loadImage: ((String, @escaping () -> Void, @escaping () -> Void) -> ImageLike?)? = nil,
-        getTime: (() -> Double)? = nil
+        getTime: (() -> Double)? = nil,
+        schedule: ((Timeout, Double) -> Void)? = nil,
+        rasterize: ((Group, Double, Double, Double) -> ImageLike?)? = nil,
+        isImageLike: ((Any) -> Bool)? = nil
     ) {
         self.createCanvas = createCanvas
         self.measureText = measureText
         self.loadImage = loadImage
         self.getTime = getTime
+        self.schedule = schedule
+        self.rasterize = rasterize
+        self.isImageLike = isImageLike
     }
 }
 
@@ -239,6 +260,18 @@ private final class MergedPlatformAPI: PlatformAPI {
     func getTime() -> Double {
         if let f = overrides.getTime { return f() }
         return base.getTime()
+    }
+    func schedule(_ timeout: Timeout, _ ms: Double) {
+        if let f = overrides.schedule { return f(timeout, ms) }
+        base.schedule(timeout, ms)
+    }
+    func rasterize(_ scene: Group, _ width: Double, _ height: Double, _ dpr: Double) -> ImageLike? {
+        if let f = overrides.rasterize { return f(scene, width, height, dpr) }
+        return base.rasterize(scene, width, height, dpr)
+    }
+    func isImageLike(_ value: Any) -> Bool {
+        if let f = overrides.isImageLike, f(value) { return true }
+        return base.isImageLike(value)
     }
 }
 

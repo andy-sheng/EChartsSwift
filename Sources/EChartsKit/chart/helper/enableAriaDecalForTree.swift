@@ -29,7 +29,7 @@ import ZRenderKit
 // The palette scope is an anonymous `{}` used purely as the palette WeakMap identity key
 //   (upstream `const decalPaletteScope: Dictionary<DecalObject> = {}`). Swift needs a reference type
 //   for the identity key — a fresh empty class instance per invocation (see ariaVisual's AriaDecalScope).
-private final class AriaDecalTreeScope {}
+private final class AriaDecalTreeScope: WeakMapKey { var __weakMapValues = WeakMapValues() }
 
 /// upstream: export default function enableAriaDecalForTree(seriesModel: SeriesModel)
 ///

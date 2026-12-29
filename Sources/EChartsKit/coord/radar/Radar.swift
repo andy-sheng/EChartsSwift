@@ -264,7 +264,7 @@ public final class Radar: CoordinateSystemMaster {
 private func radarIsNumber(_ v: Any?) -> Bool {
     switch v {
     case is Double, is Int: return true
-    case let n as NSNumber: return !(n === kCFBooleanTrue || n === kCFBooleanFalse)
+    case let n as NSNumber: return !util.isBooleanNumber(n)
     default: return false
     }
 }

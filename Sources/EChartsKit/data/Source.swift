@@ -97,7 +97,9 @@ public struct SourceMetaRawOption {
 public typealias Source = SourceImpl
 
 // @inner
-public final class SourceImpl {
+public final class SourceImpl: WeakMapKey {
+
+    public var __weakMapValues = WeakMapValues()
 
     /**
      * Not null/undefined.

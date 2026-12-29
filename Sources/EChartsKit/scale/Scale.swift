@@ -68,7 +68,9 @@ public struct ScaleGetTicksOpt {
 //
 // `abstract class` → an open (non-final) class whose abstract members `fatalError`
 // (CONVENTIONS §2: TS class → Swift class; abstract base cannot be `final`).
-open class Scale: ScaleMapper {
+open class Scale: ScaleMapper, WeakMapKey {
+
+    public final var __weakMapValues = WeakMapValues()
 
     // upstream: type: AxisScaleType;
     // Set by each concrete subclass (no base default) → implicitly-unwrapped.

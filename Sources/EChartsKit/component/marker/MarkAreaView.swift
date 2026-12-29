@@ -63,6 +63,7 @@ import ZRenderKit
 //   The per-series draw group. Conforms to `MarkerDraw` (MarkerView.swift) so it can be stored in the
 //   inherited `markerGroupMap: HashMap<MarkerDraw>` and hosted by `markKeep`/`makeInner`.
 final class MarkAreaDrawGroup: MarkerDraw {
+    var __weakMapValues = WeakMapValues()
     let group: Group
     init(group: Group) { self.group = group }
 }
@@ -74,7 +75,7 @@ final class MarkAreaInnerData {
     var data: SeriesData?
     init() {}
 }
-private let inner: (AnyObject) -> MarkAreaInnerData = model.makeInner { MarkAreaInnerData() }
+private let inner: (any WeakMapKey) -> MarkAreaInnerData = model.makeInner { MarkAreaInnerData() }
 
 // Merge two ends option into one.
 // type MarkAreaMergedItemOption = Omit<MarkArea2DDataItemOption[number], 'coord'> & {

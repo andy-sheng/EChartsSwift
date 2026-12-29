@@ -761,7 +761,7 @@ open class SeriesModel: ComponentModel, PaletteMixin, DataHost, DataFormatMixin 
     //   `colorScope`) resolves to the EXTENSION — bypassing this override's ecModel fallback and
     //   returning nil for any series whose own `color` option is unset (→ pie slices lose their fill).
     //   With identical signatures, this class method wins for a statically-`SeriesModel` receiver.
-    open func getColorFromPalette(_ name: String, _ scope: AnyObject? = nil, _ requestColorNum: Double? = nil) -> ZRColor? {
+    open func getColorFromPalette(_ name: String, _ scope: (any WeakMapKey)? = nil, _ requestColorNum: Double? = nil) -> ZRColor? {
         let ecModel = self.ecModel
         // PENDING
         // let color = PaletteMixin.prototype.getColorFromPalette.call(this, name, scope, requestColorNum);

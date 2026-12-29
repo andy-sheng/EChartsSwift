@@ -47,9 +47,8 @@ public final class TooltipRichContent {
     // upstream: [left, top, ratioX, ratioY]
     private var _styleCoord: [Double] = [0, 0, 0, 0]
 
-    // upstream: private _hideTimeout: number (setTimeout id). Modeled as a DispatchWorkItem so
-    //   `clearTimeout` becomes `cancel()`.
-    private var _hideTimeout: DispatchWorkItem?
+    // upstream: private _hideTimeout: number (setTimeout id).
+    private var _hideTimeout: Timeout?
 
     private var _alwaysShowContent = false
 
@@ -330,18 +329,13 @@ public final class TooltipRichContent {
                 self._hideDelay = time
                 // Set show false to avoid invoke hideLater multiple times
                 self._show = false
-                let work = DispatchWorkItem { [weak self] in
+                self._hideTimeout = setTimeout({ [weak self] in
                     guard let self = self else { return }
-                    // Release the slot before hiding: unlike upstream's numeric `setTimeout` id, a fired
-                    //   `DispatchWorkItem` would otherwise be retained until the next `hideLater`.
                     //   `hide()` -> `el.hide()` -> `markRedraw()` already calls `zr.refresh()`, so the
                     //   deferred hide is painted on the next frame exactly like upstream zrender.
                     self._hideTimeout = nil
                     self.hide()
-                }
-                self._hideTimeout = work
-                // setTimeout(fn, ms) -> main-queue asyncAfter (ms -> seconds).
-                DispatchQueue.main.asyncAfter(deadline: .now() + time / 1000.0, execute: work)
+                }, time)
             }
             else {
                 self.hide()

@@ -9,7 +9,7 @@ import XCTest
 import CoreGraphics
 @testable import EChartsKit
 @testable import ZRenderKit
-import NativePainter
+import EChartsApple
 
 /// Every series type and coordinate system in a small option, plus the components that keep references to
 /// models, elements or the chart.

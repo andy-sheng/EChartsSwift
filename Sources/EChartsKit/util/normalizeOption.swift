@@ -18,6 +18,7 @@
 // `number.numberCoerce`, `number.jsString` and `number.isJSBoolean`.
 
 import Foundation
+import ZRenderKit
 
 /// Converts an option bag (`setOption`, a theme, an element returned by `renderItem`, ...).
 /// Containers in which nothing changes are returned as they are, without a copy.
@@ -111,7 +112,7 @@ private func normalizedValue(_ value: Any, _ context: OptionContext) -> Any? {
     }
     if type is AnyObject.Type {
         if let number = value as? NSNumber {
-            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
+            if util.isBooleanNumber(number) { return number.boolValue }
             return context != .data ? number.doubleValue : nil
         }
         if value is NSArray {

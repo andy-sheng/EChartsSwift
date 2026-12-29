@@ -86,7 +86,7 @@ final class SymbolDrawTests: XCTestCase {
 // which is the branch every other headless test takes.
 #if canImport(QuartzCore) && canImport(CoreGraphics)
 import CoreGraphics
-import NativePainter
+import EChartsApple
 @testable import ZRenderKit
 
 final class SymbolFadeOutLeaveTests: XCTestCase {
@@ -111,7 +111,7 @@ final class SymbolFadeOutLeaveTests: XCTestCase {
         ])
 
         let painter = CALayerPainter(size: CGSize(width: 400, height: 300))
-        let proxy = NativeHandlerProxy()
+        let proxy = HostHandlerProxy()
         let zr = ZRenderKit.`init`(nil, nil, painter: painter, proxy: proxy)
         defer { zr.dispose() }
         zr.add(ec.getRoot())   // every element gets a non-nil __zr → the leave really animates

@@ -11,7 +11,6 @@
 // } from './vector';
 // (vector.swift exposes `vector.create`, `vector.distSquare`, and `VectorArray = SIMD2<Double>`.)
 import Foundation
-import simd
 
 public enum curve {   // upstream is a free-function module (no namespace alias)
 

@@ -11,7 +11,7 @@ import ZRenderKit
 //   The host (`scope`) is only used as a `makeInner`/WeakMap identity key (an arbitrary
 //   object), so it is typed `AnyObject` here rather than `PaletteMixin`. The returned
 //   per-host store is the reference-type `PaletteInner<T>` (see below).
-typealias Inner<T> = (AnyObject) -> PaletteInner<T>
+typealias Inner<T> = (any WeakMapKey) -> PaletteInner<T>
 
 // upstream: the `{ paletteIdx: number; paletteNameMap: Dictionary<T> }` object stored per host.
 //   `makeInner` requires a reference type (CONVENTIONS §2 / util/model.makeInner), so the
@@ -46,7 +46,7 @@ private let innerDecal: Inner<[String: Any]> = model.makeInner { PaletteInner<[S
 // GlobalModel and SeriesModel declare conformance (`: PaletteMixin`) where they are ported,
 // mirroring upstream's two `mixin(...)` call sites. The `T extends PaletteOptionMixin`
 // generic only narrows `get`'s option type and has no Swift analogue, so it is dropped.
-public protocol PaletteMixin: AnyObject {
+public protocol PaletteMixin: WeakMapKey {
     // upstream: Pick<Model<T>, 'get'>  (path can be `string | readonly string[]`, hence `Any?`)
     func get(_ path: Any?, _ ignoreParent: Bool) -> Any?
 }
@@ -55,7 +55,7 @@ extension PaletteMixin {
 
     public func getColorFromPalette(
         _ name: String,
-        _ scope: AnyObject? = nil,
+        _ scope: (any WeakMapKey)? = nil,
         _ requestNum: Double? = nil
     ) -> ZRColor? {
         // The dynamic option tree stores `color`/`colorLayer` as raw `Any` (e.g. the default theme
@@ -78,7 +78,7 @@ extension PaletteMixin {
 public func getDecalFromPalette(
     _ ecModel: GlobalModel,
     _ name: String,
-    _ scope: AnyObject,
+    _ scope: any WeakMapKey,
     _ requestNum: Double? = nil
 ) -> [String: Any]? {
     // upstream: const defaultDecals = normalizeToArray((ecModel as Model<AriaOptionMixin>).get(['aria', 'decal', 'decals']));
@@ -177,7 +177,7 @@ private func getFromPalette<T>(
     _ defaultPalette: [T],
     _ layeredPalette: [[T]]?,
     _ name: String,
-    _ scope: AnyObject?,
+    _ scope: (any WeakMapKey)?,
     _ requestNum: Double?
 ) -> T? {
     let scope = scope ?? that   // scope = scope || that

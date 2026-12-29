@@ -378,7 +378,7 @@ final class GoldenTests: XCTestCase {
 
 #if canImport(QuartzCore) && canImport(CoreGraphics)
 import CoreGraphics
-import NativePainter
+import EChartsApple
 
 final class CALayerPainterSmokeTests: XCTestCase {
 

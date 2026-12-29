@@ -43,7 +43,7 @@ In Xcode, choose **File → Add Package Dependencies** and enter the repository 
 https://github.com/andy-sheng/EChartsSwift.git
 ```
 
-Then add the `EChartsKit` and `NativeRenderer` products. Add `ZRenderKit` if you use ZRender types directly.
+Then add the `EChartsKit` and `EChartsApple` products. Add `ZRenderKit` if you use ZRender types directly.
 
 To declare the dependency in `Package.swift`:
 
@@ -53,7 +53,7 @@ To declare the dependency in `Package.swift`:
 
 // target.dependencies
 .product(name: "EChartsKit", package: "EChartsSwift"),
-.product(name: "NativeRenderer", package: "EChartsSwift"),
+.product(name: "EChartsApple", package: "EChartsSwift"),
 .product(name: "ZRenderKit", package: "EChartsSwift")
 ```
 
@@ -72,10 +72,9 @@ For example, EChartsSwift 6.1.1 is the first revision based on ECharts 6.1.0. Th
 | Module | Contents |
 |---|---|
 | `EChartsKit` | The `echarts` entry point, options, charts, components, events and actions |
-| `NativeRenderer` | The native `CanvasRenderer`. Also exports `NativePainter` |
-| `NativePainter` | The `NativeChartHost` container, Core Graphics / Core Animation drawing, touch and mouse input |
+| `EChartsApple` | The native `CanvasRenderer`, the `NativeChartHost` container, Core Graphics / Core Animation drawing, touch and mouse input. Also exports `RenderCore` |
+| `RenderCore` | The part of a renderer that does not depend on a platform: draw list, input, frames |
 | `ZRenderKit` | Shapes, animation, event dispatch, and low-level types such as `ZRenderResizeOpt` |
-| `ApplePainterSupport` | Path, text and image drawing shared by the Apple platform backends |
 
 For Metal rendering, use the separate [RasterizerPainter](https://github.com/andy-sheng/RasterizerPainter) repository. The Rasterizer engine it depends on has its own license, and commercial use requires contacting the author of that engine.
 
@@ -101,7 +100,7 @@ chart.setOption({
 ```swift
 import Foundation
 import EChartsKit
-import NativeRenderer
+import EChartsApple
 
 let barOption: [String: Any] = [
     "xAxis": [

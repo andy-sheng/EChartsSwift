@@ -1,13 +1,13 @@
 // Ported from zrender/src/core/matrix.ts — keep in sync with upstream
 
+import Foundation
+
 /**
  * 3x2矩阵操作类
  * @exports zrender/tool/matrix
  */
 
 /* global Float32Array */
-
-import simd
 
 // upstream: import {VectorArray} from './vector'  (VectorArray = SIMD2<Double>)
 

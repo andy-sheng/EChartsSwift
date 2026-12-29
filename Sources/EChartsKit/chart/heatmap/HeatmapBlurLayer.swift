@@ -22,10 +22,9 @@
 //
 // upstream imports:
 //   import { platformApi } from 'zrender/src/core/platform';  -> the offscreen `HTMLCanvasElement`
-//     (`platformApi.createCanvas`) is replaced by an explicit RGBA pixel buffer + a CoreGraphics
-//     `CGImage` wrapper (the "canvas"): the whole file is canvas pixel-manipulation (getImageData /
-//     putImageData), so a plain byte buffer is BOTH more faithful to that inner loop AND testable
-//     headless (no live graphics context needed). See the CG note on `makeImage()`.
+//     (`platformApi.createCanvas`) is replaced by an explicit RGBA pixel buffer, a `RasterImage`: the whole
+//     file is canvas pixel-manipulation (getImageData / putImageData), so a plain byte buffer is BOTH more
+//     faithful to that inner loop AND independent of the platform.
 //   import tokens from '../../visual/tokens';                  -> `neutral99` shadow color inlined; the
 //     brush blob is reproduced analytically (see `_getBrush`) rather than via canvas `shadowBlur`.
 //
@@ -41,7 +40,6 @@
 //   visualMap gradient; only the blob's radial FALLOFF SHAPE is an approximation of the Gaussian.
 
 import Foundation
-import CoreGraphics
 import ZRenderKit
 
 // upstream: const GRADIENT_LEVELS = 256;
@@ -63,8 +61,7 @@ public final class HeatmapLayer {
     public var minOpacity: Double = 0
 
     // upstream: canvas: HTMLCanvasElement;  -> the produced RGBA output buffer + its size (the "canvas").
-    //   `pixels` is STRAIGHT (non-premultiplied) RGBA, matching canvas `getImageData` semantics, so
-    //   `makeImage()` wraps it as a `CGImageAlphaInfo.last` (straight-alpha) `CGImage`.
+    //   `pixels` is STRAIGHT (non-premultiplied) RGBA, matching canvas `getImageData` semantics.
     public private(set) var width: Int = 0
     public private(set) var height: Int = 0
     public private(set) var pixels: [UInt8] = []
@@ -80,7 +77,7 @@ public final class HeatmapLayer {
 
     /**
      * upstream: update(data, width, height, normalize, colorFunc, isInRange?)
-     * Renders the heatmap into `pixels` (the "canvas") and returns a `CGImage` of it.
+     * Renders the heatmap into `pixels` (the "canvas") and returns an image of it.
      * @param data array of points, each `[x, y, value]`.
      */
     @discardableResult
@@ -91,7 +88,7 @@ public final class HeatmapLayer {
         _ normalize: (Double) -> Double,
         _ colorFunc: [String: ColorMapper],
         _ isInRange: (Double) -> Bool
-    ) -> CGImage? {
+    ) -> RasterImage? {
         // const gradientInRange = this._getGradient(colorFunc, 'inRange');
         let gradientInRange = self._getGradient(colorFunc, "inRange")
         // const gradientOutOfRange = this._getGradient(colorFunc, 'outOfRange');
@@ -200,9 +197,9 @@ public final class HeatmapLayer {
             // else: leave the pixel transparent (0,0,0,0) — matches the untouched imageData bytes.
         }
 
-        // ctx.putImageData(imageData, 0, 0);  ->  store the buffer; makeImage() wraps it as a CGImage.
+        // ctx.putImageData(imageData, 0, 0);
         self.pixels = out
-        return self.makeImage()
+        return RasterImage(pixelWidth: w, pixelHeight: h, pixels: out)
     }
 
     /**
@@ -275,29 +272,6 @@ public final class HeatmapLayer {
         }
         self._gradientPixels[state] = pixels
         return pixels
-    }
-
-    /// Wrap the STRAIGHT-alpha RGBA `pixels` buffer as a `CGImage` (the produced offscreen "canvas").
-    /// Uses `CGImageAlphaInfo.last` (non-premultiplied) to match canvas `putImageData` byte semantics;
-    /// the painter blits it via `ZRImage` → `drawImage`.
-    public func makeImage() -> CGImage? {
-        if width <= 0 || height <= 0 || pixels.count < width * height * 4 { return nil }
-        let cs = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: cs,
-            bitmapInfo: bitmapInfo,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
     }
 }
 

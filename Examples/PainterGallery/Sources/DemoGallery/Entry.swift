@@ -16,7 +16,7 @@
 import AppKit
 import WebKit
 import ZRenderKit
-import NativePainter
+import EChartsApple
 import RasterizerPainter
 
 let DEMO_SIZE = CGSize(width: 680, height: 220)

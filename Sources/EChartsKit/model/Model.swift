@@ -55,7 +55,9 @@ import ZRenderKit
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 // interface Model<Opt = ModelOption>
 //     extends LineStyleMixin, ItemStyleMixin, TextStyleMixin, AreaStyleMixin {}
-open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin {    // TODO: TYPE use unknown instead of any?
+open class Model: ItemStyleMixin, TextStyleMixin, AreaStyleMixin, WeakMapKey {    // TODO: TYPE use unknown instead of any?
+
+    public final var __weakMapValues = WeakMapValues()
 
     // [Caution]: Because this class or desecendants can be used as `XXX.extend(subProto)`,
     // the class members must not be initialized in constructor or declaration place.

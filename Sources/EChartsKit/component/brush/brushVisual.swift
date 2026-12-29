@@ -63,8 +63,8 @@ private let STATE_LIST: [String] = ["inBrush", "outOfBrush"]
 //         render pass and so must be purged explicitly: see `clearBrushDispatch(_:)` below, called from
 //         `ECharts.dispose()` — the port's stand-in for upstream's `throttle.clear(obj, fnAttr)` on
 //         remove/dispose (throttle.ts).
-//   All access is main-thread-only (the visual stage and `ThrottledFunction.scheduleExec`'s
-//   `DispatchQueue.main.asyncAfter` both run there); the store is intentionally unsynchronised.
+//   All access is main-thread-only (the visual stage and the `setTimeout` of
+//   `ThrottledFunction.scheduleExec` both run there); the store is intentionally unsynchronised.
 //
 // upstream calls the throttled method as `fn(api, brushSelected)` — the throttle captures the LATEST
 //   args (`args = cbArgs`) and replays them from `exec()`. This port's `ThrottledFunction` is nullary

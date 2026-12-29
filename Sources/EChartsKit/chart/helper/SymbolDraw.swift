@@ -133,6 +133,8 @@ func createEl(
 
 // upstream: class SymbolDraw implements ISymbolDraw
 public final class SymbolDraw {
+
+    public var __weakMapValues = WeakMapValues()
     public let group = Group()
 
     private var _data: SeriesData?

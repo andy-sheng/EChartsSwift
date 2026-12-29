@@ -4,7 +4,7 @@
 import AppKit
 import EChartsDemoCore
 import EChartsKit
-import NativePainter
+import EChartsApple
 import WebKit
 import ZRenderKit
 

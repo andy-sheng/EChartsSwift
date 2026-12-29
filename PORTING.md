@@ -89,7 +89,7 @@ override func buildPath(_ ctx: PathProxy, _ shape: PathShape, _ inBatch: Bool) {
 }
 ```
 
-Do **not** invent `CGContext`/`CGPath` calls inside `ZRenderKit`. Leave `// TODO: backend wiring` at the paint seam; the native backend (`NativePainter`) is hand-written, not ported.
+Do **not** invent `CGContext`/`CGPath` calls inside `ZRenderKit`. Leave `// TODO: backend wiring` at the paint seam; the native backend (`EChartsApple`) is hand-written, not ported.
 
 ---
 

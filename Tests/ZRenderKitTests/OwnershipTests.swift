@@ -188,7 +188,7 @@ final class OwnershipTests: XCTestCase {
     }
 
     func testWeakMapReleasesTheValueWithItsKey() {
-        final class Key {}
+        final class Key: WeakMapKey { var __weakMapValues = WeakMapValues() }
         let map = WeakMap<Key, NSObject>()
         let other = WeakMap<Key, String>()
         weak var weakValue: NSObject?

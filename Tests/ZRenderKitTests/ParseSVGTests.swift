@@ -5,7 +5,7 @@
 
 import XCTest
 @testable import ZRenderKit
-import NativePainter
+import EChartsApple
 
 final class ParseSVGTests: XCTestCase {
 

@@ -7,6 +7,9 @@
 //       Runs the example source of each official demo (`ExampleScript`) and compares the picture with the one of
 //       the ported Swift option, or with that of echarts.js in WebKit. Prints one line per demo: name, share of
 //       different pixels, notes.
+//   GalleryThumbnails --draw-lists <dir> [name …]
+//       <dir>/<name>.swift.png as `--check --images` writes them, but each frame is recorded as a draw list and
+//       replayed: the way of a platform whose pixels are not made in Swift.
 //   GalleryThumbnails --list
 //   GalleryThumbnails --time [name …]
 //       Milliseconds for each demo: make its source, run it, draw the first frame, run it again after an edit.
@@ -20,8 +23,7 @@
   import EChartsDemoCore
   import EChartsKit
   import ImageIO
-  import NativePainter
-  import NativeRenderer
+  import EChartsApple
   import WebKit
   import ZRenderKit
 
@@ -47,11 +49,9 @@
     if let group = element as? Group { group.children().forEach(advanceAnimations) }
   }
 
+  /// The chart with its last frame painted.
   @MainActor
-  func render(_ demo: EChartsDemo, notes: inout [String], _ body: (EChartsView) throws -> Void) rethrows -> CGImage? {
-    let painter = CALayerPainter(
-      size: CGSize(width: demo.width, height: demo.height), dpr: dpr,
-      backgroundColor: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  func show(_ demo: EChartsDemo, _ painter: PainterBase, _ body: (EChartsView) throws -> Void) rethrows -> EChartsView {
     let view = EChartsView(
       ec: ECharts(width: demo.width, height: demo.height, locale: "ZH"), width: demo.width, height: demo.height,
       painter: painter)
@@ -60,6 +60,15 @@
     view.getZr().storage.getRoots().forEach(advanceAnimations)
     view.getZr().refresh()
     view.getZr().flush()
+    return view
+  }
+
+  @MainActor
+  func render(_ demo: EChartsDemo, notes: inout [String], _ body: (EChartsView) throws -> Void) rethrows -> CGImage? {
+    let painter = CALayerPainter(
+      size: CGSize(width: demo.width, height: demo.height), dpr: dpr,
+      backgroundColor: CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    let view = try show(demo, painter, body)
     defer { view.dispose() }
     if let image = painter.rootLayer.contents { return (image as! CGImage) }
     // A demo with moving symbols has a layer for each `zlevel`.
@@ -92,6 +101,32 @@
     return try render(demo, notes: &notes) { view in
       try script.run(source.text, folds: source.folds, chart: view, maps: demo.mapRegistrations, isStatic: true)
     }
+  }
+
+  /// The ported option, through `DrawListPainter` and `DrawListReader`.
+  @MainActor
+  func renderDrawList(_ demo: EChartsDemo) throws -> (image: CGImage?, words: Int) {
+    let reader = DrawListReader<CGRenderer> { CGRenderer(width: $0, height: $1, dpr: $2) }
+    var failure: Error?
+    var words = 0
+    let painter = DrawListPainter(width: demo.width, height: demo.height, dpr: dpr) { frame in
+      words = frame.count
+      do { try reader.load(frame) } catch { failure = error }
+    }
+    painter.setBackgroundColor("#fff")
+    var option = demo.option
+    option["animation"] = false
+    let view = show(demo, painter) { $0.setOption(option) }
+    defer { view.dispose() }
+    if let failure { throw failure }
+    let size = CGSize(width: reader.width, height: reader.height)
+    let canvas = CGRenderer(size: size, dpr: reader.dpr) { context, bounds in
+      context.setFillColor(reader.background?.cgColor ?? CGColor(gray: 1, alpha: 0))
+      context.fill(bounds)
+    }
+    guard let canvas else { return (nil, words) }
+    try reader.draw(into: canvas)
+    return (canvas.ctx.makeImage(), words)
   }
 
   @MainActor
@@ -274,6 +309,34 @@
         try? Data(source.text.utf8).write(to: out.appendingPathComponent(demo.name + ".js"))
       }
       return 0
+    }
+    if arguments.count >= 2, arguments[0] == "--draw-lists" {
+      installNativePlatformAPI()
+      // As on such a platform. The sizes of the images come from the host.
+      setPlatformAPI(PartialPlatformAPI(
+        loadImage: { src, onload, _ in
+          guard let image = loadCGImage(src) else { return nil }
+          onload()
+          return HostImage(src: src, width: Double(image.width), height: Double(image.height))
+        },
+        rasterize: { SceneImage($0, $1, $2, $3) }))
+      let out = directory(arguments[1])
+      let names = Set(arguments.dropFirst(2))
+      var failures: Int32 = 0
+      for demo in EChartsDemoRegistry.everything where names.isEmpty || names.contains(demo.name) {
+        autoreleasepool {
+          do {
+            let (image, words) = try renderDrawList(demo)
+            if let image { try write(image, to: out.appendingPathComponent(demo.name + ".swift.png")) }
+            print(demo.name, words, separator: "\t")
+          }
+          catch {
+            failures += 1
+            print(demo.name, "\(error)", separator: "\t")
+          }
+        }
+      }
+      return failures
     }
     if arguments.count > 2, arguments[0] == "--fuzz", let seed = UInt64(arguments[1]), let count = Int(arguments[2]) {
       guard let script = ExampleScript() else { return 1 }

@@ -43,7 +43,7 @@ EChartsSwift 是 [Apache ECharts](https://echarts.apache.org/zh/index.html) 的�
 https://github.com/andy-sheng/EChartsSwift.git
 ```
 
-然后添加 `EChartsKit` 和 `NativeRenderer` 两个 product。需要直接使用 ZRender 类型时，再添加 `ZRenderKit`。
+然后添加 `EChartsKit` 和 `EChartsApple` 两个 product。需要直接使用 ZRender 类型时，再添加 `ZRenderKit`。
 
 在 `Package.swift` 中这样声明：
 
@@ -53,7 +53,7 @@ https://github.com/andy-sheng/EChartsSwift.git
 
 // target.dependencies
 .product(name: "EChartsKit", package: "EChartsSwift"),
-.product(name: "NativeRenderer", package: "EChartsSwift"),
+.product(name: "EChartsApple", package: "EChartsSwift"),
 .product(name: "ZRenderKit", package: "EChartsSwift")
 ```
 
@@ -72,10 +72,9 @@ https://github.com/andy-sheng/EChartsSwift.git
 | 模块 | 内容 |
 |---|---|
 | `EChartsKit` | `echarts` 入口、option、图表、组件、事件与行为 |
-| `NativeRenderer` | 原生渲染器 `CanvasRenderer`，并导出 `NativePainter` |
-| `NativePainter` | 图表容器 `NativeChartHost`、Core Graphics / Core Animation 绘制、触摸与鼠标输入 |
+| `EChartsApple` | 原生渲染器 `CanvasRenderer`、图表容器 `NativeChartHost`、Core Graphics / Core Animation 绘制、触摸与鼠标输入，并导出 `RenderCore` |
+| `RenderCore` | 渲染器中与平台无关的部分：绘制列表、输入、帧调度 |
 | `ZRenderKit` | 图形、动画、事件分发，以及 `ZRenderResizeOpt` 等底层类型 |
-| `ApplePainterSupport` | 各 Apple 平台后端共用的路径、文字和图像绘制 |
 
 需要 Metal 渲染时，可以使用独立仓库 [RasterizerPainter](https://github.com/andy-sheng/RasterizerPainter)。它依赖的 Rasterizer 引擎有单独的许可证，商业使用需要联系该引擎的作者。
 
@@ -101,7 +100,7 @@ chart.setOption({
 ```swift
 import Foundation
 import EChartsKit
-import NativeRenderer
+import EChartsApple
 
 let barOption: [String: Any] = [
     "xAxis": [

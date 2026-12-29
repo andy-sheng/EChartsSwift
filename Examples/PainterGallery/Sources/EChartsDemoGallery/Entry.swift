@@ -16,7 +16,7 @@ import WebKit
 import CoreGraphics
 import ZRenderKit
 import EChartsKit
-import NativePainter
+import EChartsApple
 import EChartsDemoCore
 import RasterizerPainter
 

@@ -26,7 +26,7 @@ import ZRenderKit
 //           const innerGlobal = makeInner<{scope: object}, GlobalModel>();
 //   The anonymous `{scope: object}` bag is a reference box (makeInner needs a reference type); `scope`
 //   is an identity object used only as the palette WeakMap key (see model/mixin/palette.getFromPalette).
-private final class AriaDecalScope {}
+private final class AriaDecalScope: WeakMapKey { var __weakMapValues = WeakMapValues() }
 private final class AriaDecalScopeBox { var scope: AriaDecalScope? }
 private let innerAriaSeries: (SeriesModel) -> AriaDecalScopeBox = model.makeInner { AriaDecalScopeBox() }
 private let innerAriaGlobal: (GlobalModel) -> AriaDecalScopeBox = model.makeInner { AriaDecalScopeBox() }

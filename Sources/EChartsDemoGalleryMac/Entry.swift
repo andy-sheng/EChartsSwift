@@ -12,7 +12,7 @@
 import AppKit
 import EChartsDemoCore
 import EChartsKit
-import NativeRenderer
+import EChartsApple
 
 @main
 enum EChartsDemoGalleryMac {

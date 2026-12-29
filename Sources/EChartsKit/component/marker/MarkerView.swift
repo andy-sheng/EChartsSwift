@@ -39,13 +39,13 @@ final class MarkerDrawKeep {
     var keep: Bool = false
     init() {}
 }
-private let inner: (AnyObject) -> MarkerDrawKeep = model.makeInner { MarkerDrawKeep() }
+private let inner: (any WeakMapKey) -> MarkerDrawKeep = model.makeInner { MarkerDrawKeep() }
 
 // interface MarkerDraw { group: Group }
 // The concrete `MarkerDraw` class lives in the dependent stage (component/marker/MarkerDraw.ts); the
 // abstract view only needs the `group` slot, modeled here as a reference protocol so it can host the
 // `makeInner` keep-flag and be used as `HashMap<MarkerDraw>` values.
-public protocol MarkerDraw: AnyObject {
+public protocol MarkerDraw: WeakMapKey {
     var group: Group { get }
 }
 

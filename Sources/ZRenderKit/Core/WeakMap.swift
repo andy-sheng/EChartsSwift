@@ -2,29 +2,45 @@
 //
 // Upstream is a browser shim for the native ES `WeakMap`: it stores the value as a
 // hidden, non-enumerable property (keyed by a per-instance unique `_id`) directly on the
-// key object. That mechanism (`Object.defineProperty` / dynamic property bag on the key)
-// is matched by an Objective-C associated object, which is a hidden property of the key too.
-// do not use an NSMapTable with weak keys here. It keeps the value of a dead key until
-//            the table grows or is written to again, so what a disposed chart stored stays alive.
+// key object. A Swift object has no dynamic properties, so a class that can be a key declares the
+// place for them: `WeakMapKey.__weakMapValues`. The values die with the key, on every platform.
+// do not use a table beside the keys here (NSMapTable, a dictionary by ObjectIdentifier). It keeps the
+//            value of a dead key until somebody cleans it up, so what a disposed chart stored stays alive.
 
 import Foundation
 
+/// An object that can be a key of a `WeakMap`.
+public protocol WeakMapKey: AnyObject {
+    /// Only for `WeakMap`. Declare it as `public var __weakMapValues = WeakMapValues()`.
+    var __weakMapValues: WeakMapValues { get set }
+}
+
+/// The `K` of a map whose keys have different classes, see `WeakMap.get(anyKey:)`.
+public final class AnyWeakMapKey: WeakMapKey {
+    public var __weakMapValues = WeakMapValues()
+}
+
+/// The hidden properties of a key. A key is in a handful of maps, so a search from the start is the fastest.
+public struct WeakMapValues {
+    fileprivate var entries: [(id: Int, box: AnyObject)] = []
+    public init() {}
+}
+
 // upstream: let wmUniqueIndex = Math.round(Math.random() * 9);
 //           const supportDefineProperty = typeof Object.defineProperty === 'function';
-// The key of an associated object is an address, so neither is needed.
+private var wmUniqueIndex = 0
 
 // upstream: export default class WeakMap<K extends object, V>
-// K extends object → Swift requires the key to be a reference type (`AnyObject`) so it can
-// be held weakly, matching the native WeakMap's weak-key / object-key semantics.
-public final class WeakMap<K: AnyObject, V> {
+// K extends object → a class that has a place for the values.
+public final class WeakMap<K: WeakMapKey, V> {
 
     // upstream: protected _id: string
-    // The address is the id. It is never freed: a later map with the same address would find the values
-    // of this one on keys that are still alive.
-    private let _id = UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))
+    private let _id: Int
 
     public init() {
         // upstream: this._id = '__ec_inner_' + wmUniqueIndex++;
+        _id = wmUniqueIndex
+        wmUniqueIndex += 1
     }
 
     public func get(_ key: K) -> V? {
@@ -33,11 +49,15 @@ public final class WeakMap<K: AnyObject, V> {
     }
 
     private func _box(_ key: K) -> _WeakMapBox<V>? {
-        guard let box = objc_getAssociatedObject(_guard(key), _id) else {
-            return nil
+        return _box(anyKey: _guard(key))
+    }
+
+    private func _box(anyKey key: any WeakMapKey) -> _WeakMapBox<V>? {
+        for entry in key.__weakMapValues.entries where entry.id == _id {
+            // Only `set` writes under this id.
+            return unsafeDowncast(entry.box, to: _WeakMapBox<V>.self)
         }
-        // Only `set` writes under this id.
-        return unsafeDowncast(box as AnyObject, to: _WeakMapBox<V>.self)
+        return nil
     }
 
     @discardableResult
@@ -45,8 +65,26 @@ public final class WeakMap<K: AnyObject, V> {
         // upstream: const target = this._guard(key) as any;
         //           Object.defineProperty(target, this._id, { value, enumerable: false, configurable: true });
         // (the `supportDefineProperty` fallback `target[this._id] = value` is moot here)
-        objc_setAssociatedObject(_guard(key), _id, _WeakMapBox(value), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        set(anyKey: _guard(key), value)
         return self
+    }
+
+    /// `get` and `set` for keys of any class.
+    public func get(anyKey key: any WeakMapKey) -> V? {
+        return _box(anyKey: key)?.value
+    }
+
+    public func set(anyKey key: any WeakMapKey, _ value: V) {
+        let box = _WeakMapBox(value)
+        if let i = key.__weakMapValues.entries.firstIndex(where: { $0.id == _id }) {
+            // The old value is released after the access to the key has ended: its `deinit` may read the map.
+            let old = key.__weakMapValues.entries[i].box
+            key.__weakMapValues.entries[i].box = box
+            withExtendedLifetime(old) {}
+        }
+        else {
+            key.__weakMapValues.entries.append((_id, box))
+        }
     }
 
     @discardableResult
@@ -57,8 +95,9 @@ public final class WeakMap<K: AnyObject, V> {
         //     return true;
         // }
         // return false;
-        if has(key) {
-            objc_setAssociatedObject(_guard(key), _id, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        if has(key), let i = _guard(key).__weakMapValues.entries.firstIndex(where: { $0.id == _id }) {
+            let old = key.__weakMapValues.entries.remove(at: i)
+            withExtendedLifetime(old) {}
             return true
         }
         return false
@@ -121,19 +160,20 @@ public final class WeakMap<K: AnyObject, V> {
 
     // upstream: protected _guard(key: K): K
     // upstream: protected; Swift has no `protected`.  // upstream: protected
+    @discardableResult
     private func _guard(_ key: K) -> K {
         // upstream:
         // if (key !== Object(key)) {
         //     throw TypeError('Value of WeakMap is not a non-null object.');
         // }
         // return key;
-        // In Swift `K: AnyObject` already guarantees a non-null object reference, so the
+        // In Swift `K: WeakMapKey` already guarantees a non-null object reference, so the
         // runtime type/null check is statically enforced; nothing to throw.
         return key
     }
 }
 
-// Box so that arbitrary `V` (including value types) can be stored as an associated object.
+// Box so that arbitrary `V` (including value types) has one stored type.
 // Not present upstream; an artifact of the storage-mechanism deviation.
 private final class _WeakMapBox<V> {
     let value: V

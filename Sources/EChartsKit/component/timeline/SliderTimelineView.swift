@@ -102,9 +102,11 @@ public final class SliderTimelineView: TimelineView {
     //   current index without threading them through every call.
     public private(set) var api: ExtensionAPI?
     private var _timelineModel: SliderTimelineModel?
-    // upstream: `private _timer: number` (setTimeout id). Ported as a `DispatchWorkItem` scheduled by
-    //   `_doPlayStop` (the auto-advance play loop) and cancelled by `_clearTimer`.
-    private var _timer: DispatchWorkItem?
+    // upstream: `private _timer: number` (setTimeout id). Set by `_doPlayStop` (the auto-advance play loop) and
+    //   cancelled by `_clearTimer`, or with a chart that is released without `dispose()`.
+    private var _timer: Timeout?
+
+    deinit { _timer?.cancel() }
 
     // init(ecModel, api) { this.api = api; }
     public override func `init`(_ ecModel: GlobalModel, _ api: ExtensionAPI) {
@@ -733,7 +735,7 @@ public final class SliderTimelineView: TimelineView {
 
     // ────────────────────────────── _doPlayStop ──────────────────────────────
     //   Auto-advance play loop. Upstream schedules a `setTimeout` that dispatches the next
-    //   `timelineChange` after `playInterval`; ported as a `DispatchWorkItem` on the main queue.
+    //   `timelineChange` after `playInterval`.
     private func _doPlayStop() {
         self._clearTimer()
 
@@ -741,16 +743,12 @@ public final class SliderTimelineView: TimelineView {
 
         // this._timer = setTimeout(() => { this._changeTimeline(getCurrentIndex() + (rewind ? -1 : 1)) },
         //   this.model.get('playInterval'))
-        let item = DispatchWorkItem { [weak self] in
+        self._timer = setTimeout({ [weak self] in
             guard let self = self, let timelineModel = self._timelineModel else { return }
             self._changeTimeline(
                 timelineModel.getCurrentIndex() + (number.jsTruthy(timelineModel.get("rewind", true)) ? -1 : 1)
             )
-        }
-        self._timer = item
-        // playInterval is in ms; asyncAfter takes seconds.
-        let intervalMs = number.optionNumber(model.get("playInterval")) ?? 2000
-        DispatchQueue.main.asyncAfter(deadline: .now() + intervalMs / 1000.0, execute: item)
+        }, number.optionNumber(model.get("playInterval")) ?? 2000)
     }
 
     // ────────────────────────────── _toAxisCoord ──────────────────────────────

@@ -32,7 +32,7 @@
   import EChartsKit
   import EChartsDemoCore
   import ZRenderKit
-  import NativePainter
+  import EChartsApple
   import ImageIO
 
   func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }

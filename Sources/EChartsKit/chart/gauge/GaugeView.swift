@@ -1006,7 +1006,7 @@ private func isString(_ v: Any?) -> Bool { return v is String }
 private func isFunction(_ v: Any?) -> Bool { return util.isFunction(v) }
 private func isNumber(_ v: Any?) -> Bool {
     if v is Double || v is Int { return true }
-    if let n = v as? NSNumber, !(n === kCFBooleanTrue || n === kCFBooleanFalse) { _ = n; return true }
+    if let n = v as? NSNumber, !util.isBooleanNumber(n) { return true }
     return false
 }
 

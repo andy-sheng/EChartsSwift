@@ -2,7 +2,7 @@
 
 @testable import EChartsDemoCore
 import EChartsKit
-import NativePainter
+import EChartsApple
 import XCTest
 import ZRenderKit
 

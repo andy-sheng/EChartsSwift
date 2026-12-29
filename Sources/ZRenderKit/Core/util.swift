@@ -381,6 +381,17 @@ public enum util {
         return numberValue(value) != nil
     }
 
+    /// Whether a boxed number is a JSON `true` or `false`. A cast cannot tell: `NSNumber(0)` and `NSNumber(1)`
+    /// convert to `Bool` as well.
+    public static func isBooleanNumber(_ number: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+        #else
+        // Foundation without Core Foundation has the type of the C value only: `bool` is a signed char.
+        return number.objCType.pointee == 0x63 /* "c" */
+        #endif
+    }
+
     /**
      * The value as a JS `number`, or nil if `typeof value !== 'number'`.
      *
@@ -407,7 +418,7 @@ public enum util {
         }
         // All the other numeric types bridge to NSNumber (except the two rare cases below).
         if let number = value as? NSNumber {
-            return CFGetTypeID(number) == CFBooleanGetTypeID() ? nil : number.doubleValue
+            return isBooleanNumber(number) ? nil : number.doubleValue
         }
         if type is AnyClass {
             return nil
