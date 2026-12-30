@@ -77,7 +77,7 @@ say "4/4  Building the app ($CONFIG)"
 "$ROOT/scripts/build-android-core.sh"
 VARIANT="$(tr '[:lower:]' '[:upper:]' <<< "${CONFIG:0:1}")${CONFIG:1}"
 GRADLE_ARGS=(-p "$ROOT/android" ":gallery:assemble$VARIANT")
-if [ -n "${ABI:-}" ]; then GRADLE_ARGS+=("-Pandroid.injected.build.abi=$ABI"); fi
+if [ -n "${ABI:-}" ]; then GRADLE_ARGS+=("-Pandroid.injected.build.abi=$ABI" "-Pandroid.injected.testOnly=false"); fi
 "$ROOT/android/gradlew" "${GRADLE_ARGS[@]}"
 # With a chosen ABI, Gradle leaves the package among the intermediates, as it does for Android Studio.
 APK="$ROOT/android/gallery/build/outputs/apk/$CONFIG/gallery-$CONFIG.apk"

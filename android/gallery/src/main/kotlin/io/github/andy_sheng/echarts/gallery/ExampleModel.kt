@@ -163,6 +163,7 @@ class ExampleModel(private val activity: Activity, val example: GalleryExample) 
                 }
             } else if (level == ExampleScript.LogLevel.ALERT) show(message, isError = false)
         }
+        script.onFirstOption = null
         val hasOption = try {
             script.run(
                 editor.source, source.folds, new.chart,
@@ -179,7 +180,10 @@ class ExampleModel(private val activity: Activity, val example: GalleryExample) 
         background = new.chart.reader.background.takeIf { it != 0 } ?: Color.WHITE
         lastDuration = (SystemClock.elapsedRealtimeNanos() - start) / 1e9
         if (callbackError != null) return
-        if (!hasOption) return show("已运行，图表还没有内容", isError = false)
+        if (!hasOption) {
+            script.onFirstOption = { if (callbackError == null) showDone("Rust 核心", lastDuration) }
+            return show("已运行，图表还没有内容", isError = false)
+        }
         showDone("Rust 核心", lastDuration)
     }
 

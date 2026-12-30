@@ -28,6 +28,9 @@ public final class ExampleScript {
     /// `console.log`, the errors of callbacks and timers, which happen after `run` has returned, and what the chart says.
     public var onLog: ((LogLevel, _ message: String, _ line: Int?) -> Void)?
 
+    /// The source has set its first option. Some do it in a callback, after `run` has returned.
+    public var onFirstOption: (() -> Void)?
+
     private let context: JSContext
     let bridge: ScriptBridge
     private var run: Run?
@@ -235,15 +238,17 @@ public final class ExampleScript {
             ("getWidth", method { _, run, _ in run.chart.width }),
             ("getHeight", method { _, run, _ in run.chart.height }),
             ("getDevicePixelRatio", method { _, run, _ in run.chart.devicePixelRatio }),
-            ("setOption", method { _, run, a in
+            ("setOption", method { script, run, a in
                 guard let option = bridge.dictionary(a[0]) else { throw ScriptError("setOption 的参数不是对象") }
                 let opts = bridge.dictionary(a[1]) ?? [:]
                 func flag(_ name: String) -> Bool { opts[name] as? Bool ?? false }
                 let types = opts["replaceMerge"]
+                let isFirst = !run.isApplied
                 run.isApplied = true
                 run.chart.setOption(
                     option, notMerge: flag("notMerge"), lazyUpdate: flag("lazyUpdate"), silent: flag("silent"),
                     replaceMerge: (types as? String).map { [$0] } ?? (types as? [Any])?.compactMap { $0 as? String } ?? [])
+                if isFirst { script.onFirstOption?() }
                 return nil
             }),
             ("getOption", method { _, run, _ in run.chart.option }),

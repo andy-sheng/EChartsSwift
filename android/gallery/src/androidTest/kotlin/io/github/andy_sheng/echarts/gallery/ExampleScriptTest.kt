@@ -49,9 +49,11 @@ class ExampleScriptTest {
 
     private fun chart() = EChartsChart(instrumentation.targetContext, 400.0, 300.0).also { charts.add(it) }
 
-    private fun run(source: String, folds: List<ExampleSource.Fold> = emptyList()): EChartsChart = onMain {
+    private fun run(
+        source: String, folds: List<ExampleSource.Fold> = emptyList(), isStatic: Boolean = true,
+    ): EChartsChart = onMain {
         chart().also {
-            script.run(source, folds, it, isStatic = true)
+            script.run(source, folds, it, isStatic = isStatic)
             it.frame()
         }
     }
@@ -67,10 +69,10 @@ class ExampleScriptTest {
     private fun title(chart: EChartsChart) = first(chart, "title")["text"]
 
     /** What the source has written with `console.log` */
-    private fun logged(source: String): List<String> {
+    private fun logged(source: String, isStatic: Boolean = true): List<String> {
         val lines = ArrayList<String>()
         script.onLog = { _, message, _ -> lines.add(message) }
-        run(source)
+        run(source, isStatic = isStatic)
         return lines
     }
 
@@ -124,6 +126,35 @@ class ExampleScriptTest {
             };
         """)
         assertEquals(listOf("7 2 string"), lines)
+    }
+
+    @Test
+    fun duringChainsTheCallsOfItsApi() {
+        val lines = logged("""
+            option = {
+              xAxis: {}, yAxis: {},
+              series: [{ type: 'custom', data: [1], renderItem: function () {
+                return { type: 'rect', x: 100, shape: { width: 20, height: 20 }, enterFrom: { x: 0 }, during: function (api) {
+                  api.setTransform('y', 5).setShape('width', 30).setStyle('opacity', 0.5).setExtra('seen', 7);
+                  console.log(api.getTransform('y'), api.getShape('width'), api.getStyle('opacity'), api.getExtra('seen'));
+                } };
+              } }]
+            };
+        """, isStatic = false)
+        assertEquals(setOf("5 30 0.5 7"), lines.toSet())
+    }
+
+    @Test
+    fun anOptionThatComesLater() {
+        var count = 0
+        script.onFirstOption = { count++ }
+        val source = "function set() { myChart.setOption({ title: { text: 'later' } }); }"
+        assertEquals(false, onMain { script.run(source + "setTimeout(set, 10); setTimeout(set, 20);", chart = chart()) })
+        assertEquals(0, count)
+        SystemClock.sleep(300)
+        assertEquals(1, onMain { count })
+        assertEquals(true, onMain { script.run(source + "set();", chart = chart()) })
+        assertEquals(2, count)
     }
 
     @Test

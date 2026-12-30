@@ -84,6 +84,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
+        window.backgroundColor = GalleryStyle.background
         // A launch-only test hook lets device smoke tests open an exact example without relying on
         // off-screen scrolling through the experimental physical-device UI channel.
         let gallery = GalleryViewController()

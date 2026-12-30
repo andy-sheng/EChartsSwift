@@ -36,6 +36,8 @@ final class GalleryViewController: UIViewController {
     private var heights: [NSLayoutConstraint] = []
     /// The category that was tapped stays selected while the page scrolls to it.
     private var target: String?
+    private var query = ""
+    private let nothing = UILabel()
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -61,7 +63,12 @@ final class GalleryViewController: UIViewController {
         grid.keyboardDismissMode = .onDrag
         divider.backgroundColor = .separator
         categories.onSelect = { [weak self] in self?.scroll(to: $0) }
-        for child in [grid, categories, divider] as [UIView] {
+        nothing.text = "没有找到相关示例"
+        nothing.textColor = .secondaryLabel
+        // In the middle of what the keyboard leaves
+        let free = UILayoutGuide()
+        view.addLayoutGuide(free)
+        for child in [grid, categories, divider, nothing] as [UIView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -93,6 +100,10 @@ final class GalleryViewController: UIViewController {
             divider.bottomAnchor.constraint(equalTo: view.bottomAnchor).withPriority(.defaultLow),
             grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             grid.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            free.topAnchor.constraint(equalTo: guide.topAnchor),
+            free.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            nothing.centerXAnchor.constraint(equalTo: grid.centerXAnchor),
+            nothing.centerYAnchor.constraint(equalTo: free.centerYAnchor),
         ])
 
         let card = UICollectionView.CellRegistration<ExampleCell, Item> { [weak self] cell, _, item in
@@ -111,7 +122,7 @@ final class GalleryViewController: UIViewController {
         source.supplementaryViewProvider = { grid, _, indexPath in
             grid.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
         }
-        reload("")
+        reload()
     }
 
     override func viewWillLayoutSubviews() {
@@ -124,7 +135,7 @@ final class GalleryViewController: UIViewController {
         }
     }
 
-    private func reload(_ query: String) {
+    private func reload() {
         sections = GallerySection.matching(query)
         var snapshot = NSDiffableDataSourceSnapshot<String, Item>()
         for section in sections {
@@ -133,11 +144,7 @@ final class GalleryViewController: UIViewController {
         }
         source.apply(snapshot, animatingDifferences: false)
         categories.sections = sections
-        let nothing = UILabel()
-        nothing.text = "没有找到相关示例"
-        nothing.textColor = .secondaryLabel
-        nothing.textAlignment = .center
-        grid.backgroundView = sections.isEmpty ? nothing : nil
+        nothing.isHidden = !sections.isEmpty
         // The headers show the number of examples.
         for case let header as SectionHeader in grid.visibleSupplementaryViews(
             ofKind: UICollectionView.elementKindSectionHeader) {
@@ -216,7 +223,15 @@ extension GalleryViewController: UICollectionViewDelegate, UISearchResultsUpdati
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { target = nil }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { target = nil }
 
-    func updateSearchResults(for search: UISearchController) { reload(search.searchBar.text ?? "") }
+    func updateSearchResults(for search: UISearchController) {
+        // It is also called when the search starts and ends.
+        guard let text = search.searchBar.text, text != query else { return }
+        query = text
+        target = nil
+        reload()
+        grid.layoutIfNeeded()
+        grid.setContentOffset(CGPoint(x: 0, y: -grid.adjustedContentInset.top), animated: false)
+    }
 }
 
 private extension NSLayoutConstraint {
@@ -301,12 +316,15 @@ private final class CategoryList: UIView, UICollectionViewDataSource, UICollecti
     private final class Cell: UICollectionViewCell {
         private let icon = UIImageView()
         private let label = UILabel()
+        /// The cell keeps its size when it is marked.
+        private lazy var width = label.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        private static let markedFont = UIFont.systemFont(ofSize: 14, weight: .semibold)
         var isMarked = false {
             didSet {
                 let color = isMarked ? GalleryStyle.accent : UIColor.secondaryLabel
                 icon.tintColor = color
                 label.textColor = isMarked ? color : .label
-                label.font = .systemFont(ofSize: 14, weight: isMarked ? .semibold : .regular)
+                label.font = isMarked ? Cell.markedFont : .systemFont(ofSize: 14)
                 contentView.backgroundColor = isMarked ? GalleryStyle.accent.withAlphaComponent(0.1) : .clear
                 accessibilityTraits = isMarked ? [.button, .selected] : .button
             }
@@ -324,6 +342,7 @@ private final class CategoryList: UIView, UICollectionViewDataSource, UICollecti
             contentView.addSubview(stack)
             NSLayoutConstraint.activate([
                 icon.widthAnchor.constraint(equalToConstant: 20),
+                width,
                 stack.heightAnchor.constraint(equalToConstant: 36),
                 stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
                 stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -10),
@@ -339,6 +358,7 @@ private final class CategoryList: UIView, UICollectionViewDataSource, UICollecti
         func show(_ section: GallerySection) {
             icon.image = UIImage(systemName: section.symbol) ?? UIImage(systemName: "chart.bar")
             label.text = section.title
+            width.constant = (section.title as NSString).size(withAttributes: [.font: Cell.markedFont]).width.rounded(.up)
             accessibilityLabel = section.title
         }
     }

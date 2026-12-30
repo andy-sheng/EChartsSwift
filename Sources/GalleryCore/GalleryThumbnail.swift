@@ -44,10 +44,10 @@ public final class GalleryThumbnail {
         var pixel: [UInt8] = [255, 255, 255, 255]
         if let corner = image.cropping(to: CGRect(x: 1, y: 1, width: 1, height: 1)), let context = CGContext(
             data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
             context.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         }
         return CGColor(
-            red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
+            srgbRed: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
     }
 }

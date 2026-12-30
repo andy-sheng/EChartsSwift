@@ -34,6 +34,9 @@ class ExampleScript {
     /** `console.log`, the errors of callbacks and timers, which happen after [run] has returned, and what the chart says */
     var onLog: ((level: LogLevel, message: String, line: Int?) -> Unit)? = null
 
+    /** The source has set its first option. Some do it in a callback, after [run] has returned. */
+    var onFirstOption: (() -> Unit)? = null
+
     private val engine = ScriptEngine()
     private val main: ScriptFunction
     private var run: Run? = null
@@ -195,6 +198,7 @@ class ExampleScript {
         method("setOption") { (option, opts) ->
             val members = members(option) ?: throw ScriptError("setOption 的参数不是对象")
             val how = members(opts) ?: emptyMap()
+            val isFirst = !isApplied
             isApplied = true
             chart.setOption(
                 members, notMerge = how["notMerge"] == true, lazyUpdate = how["lazyUpdate"] == true,
@@ -205,6 +209,7 @@ class ExampleScript {
                     else -> null
                 },
             )
+            if (isFirst) onFirstOption?.invoke()
         }
         method("getOption") { chart.option }
         method("clear") { chart.clear() }

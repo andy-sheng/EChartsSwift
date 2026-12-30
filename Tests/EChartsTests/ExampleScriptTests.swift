@@ -26,9 +26,9 @@ final class ExampleScriptTests: CoreTestCase {
     }
 
     @discardableResult
-    private func run(_ source: String) throws -> EChartsChart {
+    private func run(_ source: String, isStatic: Bool = true) throws -> EChartsChart {
         let chart = try chart()
-        try script.run(source, chart: chart, isStatic: true)
+        try script.run(source, chart: chart, isStatic: isStatic)
         chart.frame()
         return chart
     }
@@ -46,10 +46,10 @@ final class ExampleScriptTests: CoreTestCase {
     }
 
     /// What the source has written with `console.log`
-    private func logged(_ source: String) throws -> [String] {
+    private func logged(_ source: String, isStatic: Bool = true) throws -> [String] {
         var lines: [String] = []
         script.onLog = { _, message, _ in lines.append(message) }
-        try run(source)
+        try run(source, isStatic: isStatic)
         return lines
     }
 
@@ -102,6 +102,33 @@ final class ExampleScriptTests: CoreTestCase {
         };
         """)
         XCTAssertEqual(lines, ["7 2 string"])
+    }
+
+    func testDuringChainsTheCallsOfItsApi() throws {
+        let lines = try logged("""
+        option = {
+          xAxis: {}, yAxis: {},
+          series: [{ type: 'custom', data: [1], renderItem: function () {
+            return { type: 'rect', x: 100, shape: { width: 20, height: 20 }, enterFrom: { x: 0 }, during: function (api) {
+              api.setTransform('y', 5).setShape('width', 30).setStyle('opacity', 0.5).setExtra('seen', 7);
+              console.log(api.getTransform('y'), api.getShape('width'), api.getStyle('opacity'), api.getExtra('seen'));
+            } };
+          } }]
+        };
+        """, isStatic: false)
+        XCTAssertEqual(Set(lines), ["5 30 0.5 7"])
+    }
+
+    func testAnOptionThatComesLater() throws {
+        var count = 0
+        script.onFirstOption = { count += 1 }
+        let source = "function set() { myChart.setOption({ title: { text: 'later' } }); }"
+        XCTAssertFalse(try script.run(source + "setTimeout(set, 10); setTimeout(set, 20);", chart: chart()))
+        XCTAssertEqual(count, 0)
+        wait(0.2)
+        XCTAssertEqual(count, 1)
+        XCTAssertTrue(try script.run(source + "set();", chart: chart()))
+        XCTAssertEqual(count, 2)
     }
 
     func testMyChartAndTimers() throws {

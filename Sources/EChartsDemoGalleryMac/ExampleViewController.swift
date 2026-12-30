@@ -243,6 +243,7 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
             else if level == .alert { self?.stage.show(message, isError: false) }
             else if level != .error { print("[\(level)]", message) }
         }
+        script.onFirstOption = nil
         let hasOption: Bool
         do {
             hasOption = try script.run(
@@ -260,7 +261,13 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
         stage.showNative(new)
         lastDuration = CACurrentMediaTime() - start
         guard !callbackError else { return }
-        if !hasOption { return stage.show("已运行，图表还没有内容", isError: false) }
+        if !hasOption {
+            script.onFirstOption = { [weak self] in
+                guard let self, !callbackError else { return }
+                self.showDone("Rust 核心", self.lastDuration)
+            }
+            return stage.show("已运行，图表还没有内容", isError: false)
+        }
         showDone("Rust 核心", lastDuration)
     }
 

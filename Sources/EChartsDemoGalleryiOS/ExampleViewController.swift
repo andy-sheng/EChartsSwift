@@ -251,6 +251,7 @@ final class ExampleViewController: UIViewController {
             else if level == .alert { self?.show(message, isError: false) }
             else if level != .error { print("[\(level)]", message) }
         }
+        script.onFirstOption = nil
         let hasOption: Bool
         do {
             hasOption = try script.run(
@@ -272,7 +273,13 @@ final class ExampleViewController: UIViewController {
         place(FitBox(content: new, logicalSize: size), picture.map(GalleryThumbnail.corner))
         lastDuration = CACurrentMediaTime() - start
         guard callbackError == nil else { return }
-        if !hasOption { return show("已运行，图表还没有内容", isError: false) }
+        if !hasOption {
+            script.onFirstOption = { [weak self] in
+                guard let self, callbackError == nil else { return }
+                self.showDone("Rust 核心", self.lastDuration)
+            }
+            return show("已运行，图表还没有内容", isError: false)
+        }
         showDone("Rust 核心", lastDuration)
     }
 
