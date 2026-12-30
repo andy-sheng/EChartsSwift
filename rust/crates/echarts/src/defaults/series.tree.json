@@ -1,0 +1,36 @@
+{
+ "z": 2,
+ "coordinateSystemUsage": "box",
+ "left": "12%",
+ "top": "12%",
+ "right": "12%",
+ "bottom": "12%",
+ "layout": "orthogonal",
+ "edgeShape": "curve",
+ "edgeForkPosition": "50%",
+ "roam": false,
+ "roamTrigger": "global",
+ "nodeScaleRatio": 0.4,
+ "center": null,
+ "zoom": 1,
+ "orient": "LR",
+ "symbol": "emptyCircle",
+ "symbolSize": 7,
+ "expandAndCollapse": true,
+ "initialTreeDepth": 2,
+ "lineStyle": {
+  "color": "#cfd2d7",
+  "width": 1.5,
+  "curveness": 0.5
+ },
+ "itemStyle": {
+  "color": "lightsteelblue",
+  "borderWidth": 1.5
+ },
+ "label": {
+  "show": true
+ },
+ "animationEasing": "linear",
+ "animationDuration": 700,
+ "animationDurationUpdate": 500
+}

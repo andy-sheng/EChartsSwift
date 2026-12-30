@@ -1,0 +1,28 @@
+{
+ "show": true,
+ "z": 6,
+ "orient": "horizontal",
+ "left": "right",
+ "top": "top",
+ "backgroundColor": "transparent",
+ "borderColor": "#b7b9be",
+ "borderRadius": 0,
+ "borderWidth": 0,
+ "padding": 15,
+ "itemSize": 15,
+ "itemGap": 10,
+ "showTitle": true,
+ "iconStyle": {
+  "borderColor": "#6578ba",
+  "color": "none"
+ },
+ "emphasis": {
+  "iconStyle": {
+   "borderColor": "#404c76"
+  }
+ },
+ "tooltip": {
+  "show": false,
+  "position": "bottom"
+ }
+}

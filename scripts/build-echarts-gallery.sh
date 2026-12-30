@@ -5,8 +5,8 @@
 #
 # The staged .app has all files it needs, so it runs on another Mac too.
 #
-# The command-line tool that renders and compares the demos is another program: EChartsDemoGallery in
-# Examples/PainterGallery, which the capture, scene and validate scripts build themselves.
+# The charts are drawn by the Rust core, which is built too when it has changed (always optimized; needs Rust).
+# The command line tool that renders and compares the examples is another program: Tools/GalleryTool.
 #
 # Usage:
 #   scripts/build-echarts-gallery.sh              fast development build (debug)
@@ -62,7 +62,8 @@ source "$ROOT/scripts/build-prerequisites.sh"
 say "1/4  Syncing pinned upstream checkouts"
 prepare_upstream
 
-say "2/4  Building $PRODUCT ($CONFIG)"
+say "2/4  Building the Rust core and $PRODUCT ($CONFIG)"
+build_rust_core
 swift build "${SWIFT_ARGS[@]}"
 BIN="$(swift build "${SWIFT_ARGS[@]}" --show-bin-path | tail -1)/$PRODUCT"
 [ -x "$BIN" ] || { echo "ERROR: built binary not found at $BIN" >&2; exit 1; }
@@ -70,12 +71,15 @@ BIN="$(swift build "${SWIFT_ARGS[@]}" --show-bin-path | tail -1)/$PRODUCT"
 say "3/4  Staging the app into ${OUT#$ROOT/}"
 APP="$OUT/ECharts Gallery.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/$PRODUCT"
+cp "$RUST_CORE/libecharts_ffi.dylib" "$APP/Contents/Frameworks/"
 # Local symbols, which are most of the file. Crash reports keep the names of the functions.
 if [ "$CONFIG" = "release" ]; then strip -x "$APP/Contents/MacOS/$PRODUCT"; fi
 # The path of this checkout, which is only for an app without the files below, names the user of this Mac.
-ROOT="$ROOT" LC_ALL=C perl -0777 -pi -e 's/\Q$ENV{ROOT}\E/"-" x length($&)/ge' "$APP/Contents/MacOS/$PRODUCT"
+ROOT="$ROOT" LC_ALL=C perl -0777 -pi -e 's/\Q$ENV{ROOT}\E/"-" x length($&)/ge' \
+  "$APP/Contents/MacOS/$PRODUCT" "$APP/Contents/Frameworks/libecharts_ffi.dylib"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/$PRODUCT" 2>/dev/null
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -104,6 +108,7 @@ say "4/4  Pictures of the first page"
 copy_thumbnails "$APP/Contents/Resources/Thumbnails" "$THUMBS"
 
 # Ad-hoc: there is no Developer ID, so another Mac asks before it opens the app for the first time.
+codesign --force --sign - "$APP/Contents/Frameworks/libecharts_ffi.dylib"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 ignore_staging_dir

@@ -1,0 +1,22 @@
+{
+ "z": 2,
+ "colorBy": "data",
+ "coordinateSystem": "singleAxis",
+ "boundaryGap": [
+  "10%",
+  "10%"
+ ],
+ "singleAxisIndex": 0,
+ "animationEasing": "linear",
+ "label": {
+  "margin": 4,
+  "show": true,
+  "position": "left",
+  "fontSize": 11
+ },
+ "emphasis": {
+  "label": {
+   "show": true
+  }
+ }
+}

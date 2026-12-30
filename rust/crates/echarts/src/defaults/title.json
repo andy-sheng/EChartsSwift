@@ -1,0 +1,24 @@
+{
+ "z": 6,
+ "show": true,
+ "text": "",
+ "target": "blank",
+ "subtext": "",
+ "subtarget": "blank",
+ "left": "center",
+ "top": 15,
+ "backgroundColor": "rgba(0,0,0,0)",
+ "borderColor": "#3c3c41",
+ "borderWidth": 0,
+ "padding": 5,
+ "itemGap": 10,
+ "textStyle": {
+  "fontSize": 18,
+  "fontWeight": "bold",
+  "color": "#3c3c41"
+ },
+ "subtextStyle": {
+  "fontSize": 12,
+  "color": "#86878c"
+ }
+}

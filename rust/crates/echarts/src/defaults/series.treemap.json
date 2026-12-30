@@ -1,0 +1,90 @@
+{
+ "progressive": 0,
+ "coordinateSystemUsage": "box",
+ "left": 20,
+ "top": 50,
+ "right": 20,
+ "bottom": 50,
+ "sort": true,
+ "clipWindow": "origin",
+ "squareRatio": 1.618033988749895,
+ "leafDepth": null,
+ "drillDownIcon": "▶",
+ "zoomToNodeRatio": 0.1024,
+ "scaleLimit": {
+  "max": 5,
+  "min": 0.2
+ },
+ "roam": true,
+ "roamTrigger": "global",
+ "nodeClick": "zoomToNode",
+ "animation": true,
+ "animationDurationUpdate": 900,
+ "animationEasing": "quinticInOut",
+ "breadcrumb": {
+  "show": true,
+  "height": 22,
+  "left": "center",
+  "bottom": 15,
+  "emptyItemWidth": 25,
+  "itemStyle": {
+   "color": "#e8ebf0",
+   "textStyle": {
+    "color": "#54555a"
+   }
+  },
+  "emphasis": {
+   "itemStyle": {
+    "color": "#f4f7fd"
+   }
+  }
+ },
+ "label": {
+  "show": true,
+  "distance": 0,
+  "padding": 5,
+  "position": "inside",
+  "color": "#fff",
+  "overflow": "truncate"
+ },
+ "upperLabel": {
+  "show": false,
+  "position": [
+   0,
+   "50%"
+  ],
+  "height": 20,
+  "overflow": "truncate",
+  "verticalAlign": "middle"
+ },
+ "itemStyle": {
+  "color": null,
+  "colorAlpha": null,
+  "colorSaturation": null,
+  "borderWidth": 0,
+  "gapWidth": 0,
+  "borderColor": "#fff",
+  "borderColorSaturation": null
+ },
+ "emphasis": {
+  "upperLabel": {
+   "show": true,
+   "position": [
+    0,
+    "50%"
+   ],
+   "overflow": "truncate",
+   "verticalAlign": "middle"
+  }
+ },
+ "visualDimension": 0,
+ "visualMin": null,
+ "visualMax": null,
+ "color": [],
+ "colorAlpha": null,
+ "colorSaturation": null,
+ "colorMappingBy": "index",
+ "visibleMin": 10,
+ "childrenVisibleMin": null,
+ "levels": []
+}

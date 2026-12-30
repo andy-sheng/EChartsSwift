@@ -1,0 +1,40 @@
+{
+ "z": 0,
+ "show": true,
+ "left": "center",
+ "top": "center",
+ "aspectScale": null,
+ "silent": false,
+ "map": "",
+ "boundingCoords": null,
+ "center": null,
+ "zoom": 1,
+ "scaleLimit": null,
+ "label": {
+  "show": false,
+  "color": "#6d6e73"
+ },
+ "itemStyle": {
+  "borderWidth": 0.5,
+  "borderColor": "#b7b9be"
+ },
+ "emphasis": {
+  "label": {
+   "show": true,
+   "color": "#3c3c41"
+  },
+  "itemStyle": {
+   "color": "rgba(255,231,130,0.8)"
+  }
+ },
+ "select": {
+  "label": {
+   "show": true,
+   "color": "#3c3c41"
+  },
+  "itemStyle": {
+   "color": "rgba(255,231,130,0.8)"
+  }
+ },
+ "regions": []
+}

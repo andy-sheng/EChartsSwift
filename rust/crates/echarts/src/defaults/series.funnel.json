@@ -1,0 +1,41 @@
+{
+ "coordinateSystemUsage": "box",
+ "z": 2,
+ "legendHoverLink": true,
+ "colorBy": "data",
+ "left": 80,
+ "top": 60,
+ "right": 80,
+ "bottom": 65,
+ "minSize": "0%",
+ "maxSize": "100%",
+ "sort": "descending",
+ "orient": "vertical",
+ "gap": 0,
+ "funnelAlign": "center",
+ "label": {
+  "show": true,
+  "position": "outer"
+ },
+ "labelLine": {
+  "show": true,
+  "length": 20,
+  "lineStyle": {
+   "width": 1
+  }
+ },
+ "itemStyle": {
+  "borderColor": "#fff",
+  "borderWidth": 1
+ },
+ "emphasis": {
+  "label": {
+   "show": true
+  }
+ },
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ }
+}

@@ -1,7 +1,7 @@
 // MainWindowController.swift — the window: it shows the gallery or one example. And the menus.
 #if canImport(AppKit) && !canImport(UIKit)
 import AppKit
-import EChartsDemoCore
+import GalleryCore
 
 /// What fills the window.
 @MainActor
@@ -39,11 +39,11 @@ final class MainWindowController: NSWindowController, NSMenuItemValidation {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func open(_ demo: EChartsDemo) {
-        let example = ExampleViewController(demo)
-        example.onBack = { [weak self] in self?.back(nil) }
-        self.example = example
-        show(example)
+    func open(_ example: GalleryExample) {
+        let page = ExampleViewController(example)
+        page.onBack = { [weak self] in self?.back(nil) }
+        self.example = page
+        show(page)
     }
 
     private func show(_ page: GalleryPage) {

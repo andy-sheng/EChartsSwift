@@ -1,0 +1,5338 @@
+{
+ "xml": [
+  [
+   "<svg/>",
+   [
+    "svg",
+    [],
+    []
+   ]
+  ],
+  [
+   "<svg></svg>",
+   [
+    "svg",
+    [],
+    []
+   ]
+  ],
+  [
+   "<SVG a=\"1\"><b/></SVG>",
+   [
+    "SVG",
+    [
+     [
+      "a",
+      "1"
+     ]
+    ],
+    [
+     [
+      "b",
+      [],
+      []
+     ]
+    ]
+   ]
+  ],
+  [
+   "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- a > < comment -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg xmlns=\"http://www.w3.org/2000/svg\"\n\t a = 'x \"y\" z' >\n</svg>\n",
+   [
+    "svg",
+    [
+     [
+      "xmlns",
+      "http://www.w3.org/2000/svg"
+     ],
+     [
+      "a",
+      "x \"y\" z"
+     ]
+    ],
+    [
+     "\n"
+    ]
+   ]
+  ],
+  [
+   "<!DOCTYPE svg [\n<!-- not \" a > quote -->\n<!ENTITY ns_svg \"http://www.w3.org/2000/svg\">\n\t<!ENTITY  two\n'&ns_svg;#2&#x21;'>\n<!ENTITY two \"again\">\n<!ENTITY far SYSTEM \"far.xml\">\n<!ELEMENT svg (#PCDATA)>\n]>\n<svg xmlns=\"&ns_svg;\" a=\"&two;\">&two; &ns_svg;</svg>",
+   [
+    "svg",
+    [
+     [
+      "xmlns",
+      "http://www.w3.org/2000/svg"
+     ],
+     [
+      "a",
+      "http://www.w3.org/2000/svg#2!"
+     ]
+    ],
+    [
+     "http://www.w3.org/2000/svg#2! http://www.w3.org/2000/svg"
+    ]
+   ]
+  ],
+  [
+   "<svg a=\"&lt;&gt;&amp;&quot;&apos; &#65;&#x4e2D;&#128512;\">&lt;b&gt; &amp;amp; 中文 &#x1F600;</svg>",
+   [
+    "svg",
+    [
+     [
+      "a",
+      "<>&\"' A中😀"
+     ]
+    ],
+    [
+     "<b> &amp; 中文 😀"
+    ]
+   ]
+  ],
+  [
+   "<svg a=\"1\t2\n3\r\n4\r5&#10;6\">1\t2\n3\r\n4\r5&#13;6</svg>",
+   [
+    "svg",
+    [
+     [
+      "a",
+      "1 2 3 4 5\n6"
+     ]
+    ],
+    [
+     "1\t2\n3\n4\n5\r6"
+    ]
+   ]
+  ],
+  [
+   "<svg>one<!-- c -->two<![CDATA[<three> & ]]>four<?pi some \"data\" > ?>five<g>six</g>seven</svg>",
+   [
+    "svg",
+    [],
+    [
+     "one",
+     "two",
+     "four",
+     "five",
+     [
+      "g",
+      [],
+      [
+       "six"
+      ]
+     ],
+     "seven"
+    ]
+   ]
+  ],
+  [
+   "<svg><a:b x:y=\"1\" xlink:href=\"#c\" data-1.2=\"d\"/><c   /><d e=\"\"></d ></svg>",
+   [
+    "svg",
+    [],
+    [
+     [
+      "a:b",
+      [
+       [
+        "x:y",
+        "1"
+       ],
+       [
+        "xlink:href",
+        "#c"
+       ],
+       [
+        "data-1.2",
+        "d"
+       ]
+      ],
+      []
+     ],
+     [
+      "c",
+      [],
+      []
+     ],
+     [
+      "d",
+      [
+       [
+        "e",
+        ""
+       ]
+      ],
+      []
+     ]
+    ]
+   ]
+  ],
+  [
+   "<svg><g><g><g/></g>\n<g>  </g></g></svg>",
+   [
+    "svg",
+    [],
+    [
+     [
+      "g",
+      [],
+      [
+       [
+        "g",
+        [],
+        [
+         [
+          "g",
+          [],
+          []
+         ]
+        ]
+       ],
+       "\n",
+       [
+        "g",
+        [],
+        [
+         "  "
+        ]
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ ],
+ "parsed": [
+  {
+   "text": "<svg width=\"200\" height=\"100\"/>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": [
+     0,
+     0,
+     200,
+     100
+    ],
+    "children": []
+   },
+   "width": 200,
+   "height": 100,
+   "named": []
+  },
+  {
+   "text": "<svg viewBox=\"0 0 10 20\"/>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": []
+   },
+   "width": null,
+   "height": null,
+   "viewBoxRect": [
+    0,
+    0,
+    10,
+    20
+   ],
+   "named": []
+  },
+  {
+   "text": "<svg width=\"50%\" height=\"\" viewBox=\"none\"/>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": []
+   },
+   "width": 50,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg width=\"200\" height=\"100\" viewBox=\"10 20 50 50\"><rect width=\"5\" height=\"5\"/></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": [
+     0,
+     0,
+     200,
+     100
+    ],
+    "children": [
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       2,
+       0,
+       0,
+       2,
+       30,
+       -40
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         5,
+         5
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "width": 200,
+   "height": 100,
+   "viewBoxRect": [
+    10,
+    20,
+    50,
+    50
+   ],
+   "viewBoxTransform": {
+    "scale": 2,
+    "x": 30,
+    "y": -40
+   },
+   "named": []
+  },
+  {
+   "text": "<svg width=\"200\" height=\"100\" viewBox=\"10,20,50,50\"><rect width=\"5\"/></svg>",
+   "opt": {
+    "ignoreViewBox": true
+   },
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": [
+     0,
+     0,
+     200,
+     100
+    ],
+    "children": [
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       5,
+       0
+      ]
+     }
+    ]
+   },
+   "width": 200,
+   "height": 100,
+   "viewBoxRect": [
+    10,
+    20,
+    50,
+    50
+   ],
+   "viewBoxTransform": {
+    "scale": 2,
+    "x": 30,
+    "y": -40
+   },
+   "named": []
+  },
+  {
+   "text": "<svg viewBox=\"-10-20 50 50\"><rect width=\"5\"/></svg>",
+   "opt": {
+    "width": 300,
+    "height": 400,
+    "ignoreRootClip": true
+   },
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       6,
+       0,
+       0,
+       6,
+       60,
+       170
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         5,
+         0
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "width": 300,
+   "height": 400,
+   "viewBoxRect": [
+    -10,
+    -20,
+    50,
+    50
+   ],
+   "viewBoxTransform": {
+    "scale": 6,
+    "x": 60,
+    "y": 170
+   },
+   "named": []
+  },
+  {
+   "text": "<svg height=\"100\"><rect width=\"5\"/></svg>",
+   "opt": {
+    "width": 300
+   },
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": [
+     0,
+     0,
+     300,
+     100
+    ],
+    "children": [
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       5,
+       0
+      ]
+     }
+    ]
+   },
+   "width": 300,
+   "height": 100,
+   "named": []
+  },
+  {
+   "text": "<svg>\n        <rect x=\"1\" y=\"2\" width=\"30\" height=\"40.5\" rx=\"4\"/><rect width=\"1e1\" height=\"20px\"/><circle cx=\"10\" cy=\"-5\" r=\"3\"/>\n        <ellipse cx=\"1\" cy=\"2\" rx=\"3\" ry=\"4\"/><line x1=\"1\" y1=\"2\" x2=\"3\" y2=\"4\"/><line x2=\"3\" stroke=\"red\" fill=\"none\"/>\n        <polygon points=\"0,0 10,0 10-10.5,5\"/><polygon/><polyline points=\" 1 2,3 4 .5.5 \"/>\n        <path d=\"M10 10h5v5l-5 5z\"/><path d=\"M1.1,1.1 A 3 4 10 0 1 7.7 8.8 C 1 2 3 4 5 6 S 7 8 9 10\"/><path/>\n        <image x=\"1\" y=\"2\" width=\"30\" height=\"40\" xlink:href=\"a.png\" href=\"b.png\"/><image href=\"b.png\" width=\"3px\"/><image/>\n        <Rect x=\"5\"/><foo><rect/></foo><a><rect/></a></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       1,
+       2,
+       30,
+       40.5
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       10,
+       20
+      ]
+     },
+     {
+      "type": "circle",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       13,
+       -5,
+       5,
+       10,
+       -5,
+       3,
+       3,
+       0,
+       6.283185307179586,
+       0,
+       1
+      ]
+     },
+     {
+      "type": "ellipse",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       -2,
+       2,
+       3,
+       -2,
+       -0.20913920000000008,
+       -0.6568544000000001,
+       -2,
+       1,
+       -2,
+       3,
+       2.6568544000000003,
+       -2,
+       4,
+       -0.20913920000000008,
+       4,
+       2,
+       3,
+       4,
+       4.2091392,
+       2.6568544000000003,
+       6,
+       1,
+       6,
+       3,
+       -0.6568544000000001,
+       6,
+       -2,
+       4.2091392,
+       -2,
+       2,
+       6
+      ]
+     },
+     {
+      "type": "line",
+      "style": {
+       "fill": null,
+       "stroke": "#000",
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       1,
+       2,
+       2,
+       3,
+       4
+      ]
+     },
+     {
+      "type": "line",
+      "style": {
+       "fill": null,
+       "stroke": "red",
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       0,
+       0,
+       2,
+       3,
+       0
+      ]
+     },
+     {
+      "type": "polygon",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       0,
+       0,
+       2,
+       10,
+       0,
+       2,
+       10,
+       -10.5,
+       2,
+       5,
+       "NaN",
+       6
+      ]
+     },
+     {
+      "type": "polygon",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": []
+     },
+     {
+      "type": "polyline",
+      "style": {
+       "fill": null,
+       "stroke": "#000",
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       1,
+       2,
+       2,
+       3,
+       4,
+       2,
+       0.5,
+       0.5
+      ]
+     },
+     {
+      "type": "path",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       10,
+       10,
+       2,
+       15,
+       10,
+       2,
+       15,
+       15,
+       2,
+       10,
+       20,
+       6
+      ]
+     },
+     {
+      "type": "path",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       1.100000023841858,
+       1.100000023841858,
+       5,
+       4.400000095367432,
+       4.950000286102295,
+       4.6022419929504395,
+       6.136322975158691,
+       -2.589470624923706,
+       3.1415927410125732,
+       0.1745329201221466,
+       1,
+       3,
+       1,
+       2,
+       3,
+       4,
+       5,
+       6,
+       3,
+       7,
+       8,
+       7,
+       8,
+       9,
+       10
+      ]
+     },
+     {
+      "type": "path",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": []
+     },
+     {
+      "type": "image",
+      "style": {
+       "opacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "x": 1,
+       "y": 2,
+       "image": "a.png",
+       "width": 30,
+       "height": 40
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null
+     },
+     {
+      "type": "image",
+      "style": {
+       "opacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "x": 0,
+       "y": 0,
+       "image": "b.png",
+       "width": "NaN",
+       "height": 0
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null
+     },
+     {
+      "type": "image",
+      "style": {
+       "opacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "x": 0,
+       "y": 0,
+       "image": null,
+       "width": 0,
+       "height": 0
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       5,
+       0,
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg style=\"fill:blue;stroke : red ;opacity:0.5\" fill=\"green\" stroke-width=\"7\">\n            <rect/><rect fill=\"none\" stroke=\"none\"/><rect style=\"fill: ; stroke:;stroke-width:3px;foo:bar\" stroke=\"lime\"/>\n            <g fill=\"yellow\" opacity=\".25\" stroke-dasharray=\"3,4 5\"><circle/><g style=\"fill:#123;visibility:hidden\"><circle/>\n                <circle visibility=\"visible\" stroke-dasharray=\"\"/></g><path d=\"M0 0\" display=\"none\"/></g>\n            <g visibility=\"collapse\" display=\"none\"><rect display=\"inline\" visibility=\"visible\"/></g>\n            <line stroke-linecap=\"round\" stroke-linejoin=\"bevel\" stroke-miterlimit=\"5\" stroke-dashoffset=\"2\"\n                fill-opacity=\"0.1\" stroke-opacity=\"20%\" opacity=\"x\"/>\n            <rect style=\"fill\" /><rect style=\"a b:c fill:red:blue;;stroke::x\"/></svg>",
+   "root": {
+    "type": "group",
+    "style": {
+     "fill": "blue",
+     "stroke": "red ",
+     "opacity": 0.5
+    },
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "rect",
+      "style": {
+       "fill": "blue",
+       "stroke": "red ",
+       "lineWidth": 1,
+       "opacity": 0.5,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": null,
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 0.5,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": " ",
+       "stroke": "lime",
+       "lineWidth": 3,
+       "opacity": 0.5,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "fill": "yellow",
+       "stroke": "red ",
+       "opacity": 0.25,
+       "lineDash": [
+        3,
+        4,
+        5
+       ]
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "circle",
+        "style": {
+         "fill": "yellow",
+         "stroke": "red ",
+         "lineWidth": 1,
+         "opacity": 0.25,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDash": [
+          3,
+          4,
+          5
+         ],
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         1,
+         0,
+         0,
+         5,
+         0,
+         0,
+         0,
+         0,
+         0,
+         6.283185307179586,
+         0,
+         1
+        ]
+       },
+       {
+        "type": "group",
+        "style": {
+         "fill": "#123",
+         "stroke": "red ",
+         "opacity": 0.25,
+         "lineDash": [
+          3,
+          4,
+          5
+         ]
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": true,
+        "clip": null,
+        "children": [
+         {
+          "type": "circle",
+          "style": {
+           "fill": "#123",
+           "stroke": "red ",
+           "lineWidth": 1,
+           "opacity": 0.25,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDash": [
+            3,
+            4,
+            5
+           ],
+           "lineDashOffset": 0,
+           "strokeFirst": false,
+           "lineCap": "butt",
+           "miterLimit": 10
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": true,
+          "clip": null,
+          "path": [
+           1,
+           0,
+           0,
+           5,
+           0,
+           0,
+           0,
+           0,
+           0,
+           6.283185307179586,
+           0,
+           1
+          ]
+         },
+         {
+          "type": "circle",
+          "style": {
+           "fill": "#123",
+           "stroke": "red ",
+           "lineWidth": 1,
+           "opacity": 0.25,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": false,
+           "lineCap": "butt",
+           "miterLimit": 10
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null,
+          "path": [
+           1,
+           0,
+           0,
+           5,
+           0,
+           0,
+           0,
+           0,
+           0,
+           6.283185307179586,
+           0,
+           1
+          ]
+         }
+        ]
+       },
+       {
+        "type": "path",
+        "style": {
+         "fill": "yellow",
+         "stroke": "red ",
+         "lineWidth": 1,
+         "opacity": 0.25,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDash": [
+          3,
+          4,
+          5
+         ],
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": true,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         1,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "fill": "blue",
+       "stroke": "red ",
+       "opacity": 0.5
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": true,
+      "invisible": true,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "blue",
+         "stroke": "red ",
+         "lineWidth": 1,
+         "opacity": 0.5,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     {
+      "type": "line",
+      "style": {
+       "fill": "blue",
+       "stroke": "red ",
+       "lineWidth": 1,
+       "opacity": "NaN",
+       "fillOpacity": 0.1,
+       "strokeOpacity": 20,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": "2",
+       "strokeFirst": false,
+       "lineCap": "round",
+       "lineJoin": "bevel",
+       "miterLimit": 5
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       0,
+       0,
+       2,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": "blue",
+       "stroke": "red ",
+       "lineWidth": 1,
+       "opacity": 0.5,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": "blue",
+       "stroke": "red ",
+       "lineWidth": 1,
+       "opacity": 0.5,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg>\n            <g transform=\"translate(10,20)\"><rect transform=\"translate(10,20)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"translate(10)\"><rect transform=\"translate(10)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"scale(2)\"><rect transform=\"scale(2)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"scale(2 -3)\"><rect transform=\"scale(2 -3)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"rotate(30)\"><rect transform=\"rotate(30)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"rotate(30 10,20)\"><rect transform=\"rotate(30 10,20)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"skewX(20)\"><rect transform=\"skewX(20)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"skewY(-10)\"><rect transform=\"skewY(-10)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"matrix(1 .5 -0.5 1 10 20)\"><rect transform=\"matrix(1 .5 -0.5 1 10 20)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"translate(1e1-5) rotate(45),scale(.5)\"><rect transform=\"translate(1e1-5) rotate(45),scale(.5)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"scale(2)translate(10 5)skewX(5)\"><rect transform=\"scale(2)translate(10 5)skewX(5)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"none\"><rect transform=\"none\" width=\"1\" height=\"2\"/></g>\n<g transform=\"\"><rect transform=\"\" width=\"1\" height=\"2\"/></g>\n<g transform=\"translate (3)\"><rect transform=\"translate (3)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"translate(3\"><rect transform=\"translate(3\" width=\"1\" height=\"2\"/></g>\n<g transform=\"scale()\"><rect transform=\"scale()\" width=\"1\" height=\"2\"/></g>\n<g transform=\"matrix(1,2,3)\"><rect transform=\"matrix(1,2,3)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"foo(1) translate(1,\n2)\"><rect transform=\"foo(1) translate(1,\n2)\" width=\"1\" height=\"2\"/></g>\n<g transform=\"translate(1px)\"><rect transform=\"translate(1px)\" width=\"1\" height=\"2\"/></g></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       10,
+       20
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         10,
+         20
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       10,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         10,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       2,
+       0,
+       0,
+       2,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         2,
+         0,
+         0,
+         2,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       2,
+       0,
+       3.6739403974420594e-16,
+       -3,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         2,
+         0,
+         3.6739403974420594e-16,
+         -3,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       0.8660254037844387,
+       0.49999999999999983,
+       -0.5000000000000002,
+       0.8660254037844385,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         0.8660254037844387,
+         0.49999999999999983,
+         -0.5000000000000002,
+         0.8660254037844385,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       0.8660254037844387,
+       0.49999999999999983,
+       -0.5000000000000002,
+       0.8660254037844385,
+       11.339745962155611,
+       -2.3205080756887746
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         0.8660254037844387,
+         0.49999999999999983,
+         -0.5000000000000002,
+         0.8660254037844385,
+         11.339745962155611,
+         -2.3205080756887746
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0.36397023426620234,
+       0.9999999999999999,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0.36397023426620234,
+         0.9999999999999999,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       0.9999999999999999,
+       -0.17632698070846495,
+       -2.7755575615628914e-17,
+       0.9999999999999999,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         0.9999999999999999,
+         -0.17632698070846495,
+         -2.7755575615628914e-17,
+         0.9999999999999999,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0.5,
+       -0.5,
+       1,
+       10,
+       20
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0.5,
+         -0.5,
+         1,
+         10,
+         20
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       0.3535533905932738,
+       0.35355339059327373,
+       -0.35355339059327373,
+       0.3535533905932738,
+       10,
+       -5
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         0.3535533905932738,
+         0.35355339059327373,
+         -0.35355339059327373,
+         0.3535533905932738,
+         10,
+         -5
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       2,
+       0,
+       0.1749773270518478,
+       2,
+       20,
+       10
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         2,
+         0,
+         0.1749773270518478,
+         2,
+         20,
+         10
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       "NaN",
+       "NaN",
+       "NaN",
+       "NaN",
+       "NaN",
+       "NaN"
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         "NaN",
+         "NaN",
+         "NaN",
+         "NaN",
+         "NaN",
+         "NaN"
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1.0000000000000002,
+       2,
+       "NaN",
+       "NaN",
+       "NaN",
+       "NaN"
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1.0000000000000002,
+         2,
+         "NaN",
+         "NaN",
+         "NaN",
+         "NaN"
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       1,
+       2
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         1,
+         2
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         1,
+         2
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg><text x=\"10\" y=\"20\">Hello</text><text x=\"1\" y=\"2\" dx=\"3\" dy=\"4\" font-size=\"20\" font-family=\"Arial\" text-anchor=\"middle\">\n                a <tspan>b</tspan> c<tspan x=\"50\" dy=\"5\" font-weight=\"bold\">d &amp; e</tspan><tspan y=\"7\" style=\"font-style:italic;font-size:6px\"\n                >small</tspan></text>\n            <text alignment-baseline=\"central\">1<tspan alignment-baseline=\"hanging\" text-anchor=\"end\">2</tspan></text>\n            <text style=\"alignment-baseline:auto\">auto</text><text style=\"alignment-baseline:baseline\">baseline</text><text style=\"alignment-baseline:before-edge\">before-edge</text><text style=\"alignment-baseline:text-before-edge\">text-before-edge</text><text style=\"alignment-baseline:after-edge\">after-edge</text><text style=\"alignment-baseline:text-after-edge\">text-after-edge</text><text style=\"alignment-baseline:mathematical\">mathematical</text><text style=\"alignment-baseline:middle\">middle</text>\n            <tspan x=\"3\">outside</tspan><g>no text</g><text><g fill=\"red\">in a group</g><rect/></text>\n            <text font-family=\"serif\"/><text font-weight=\"700\">1<!-- 2 -->3<![CDATA[4]]></text><text font-size=\"0\">0</text></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "Hello",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         10,
+         20
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "textAlign": "middle",
+       "fontSize": 20,
+       "fontFamily": "Arial"
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "\n                a ",
+         "x": 0,
+         "y": 0,
+         "font": "  20px Arial",
+         "textAlign": "center",
+         "textBaseline": "alphabetic",
+         "fontSize": 20,
+         "fontFamily": "Arial",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         4,
+         6
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       },
+       {
+        "type": "group",
+        "style": {
+         "textAlign": "middle",
+         "fontSize": 20,
+         "fontFamily": "Arial"
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "b",
+           "x": 0,
+           "y": 0,
+           "font": "  20px Arial",
+           "textAlign": "center",
+           "textBaseline": "alphabetic",
+           "fontSize": 20,
+           "fontFamily": "Arial",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           130.39999999999998,
+           6
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       },
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": " c",
+         "x": 0,
+         "y": 0,
+         "font": "  20px Arial",
+         "textAlign": "center",
+         "textBaseline": "alphabetic",
+         "fontSize": 20,
+         "fontFamily": "Arial",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         141.59999999999997,
+         6
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       },
+       {
+        "type": "group",
+        "style": {
+         "textAlign": "middle",
+         "fontSize": 20,
+         "fontFamily": "Arial",
+         "fontWeight": "bold"
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "d & e",
+           "x": 0,
+           "y": 0,
+           "font": " bold 20px Arial",
+           "textAlign": "center",
+           "textBaseline": "alphabetic",
+           "fontSize": 20,
+           "fontFamily": "Arial",
+           "fontWeight": "bold",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           50,
+           11
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       },
+       {
+        "type": "group",
+        "style": {
+         "textAlign": "middle",
+         "fontSize": 6,
+         "fontFamily": "Arial",
+         "fontStyle": "italic"
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "small",
+           "x": 0,
+           "y": 0,
+           "font": "italic  9px Arial",
+           "textAlign": "center",
+           "textBaseline": "alphabetic",
+           "fontSize": 9,
+           "fontFamily": "Arial",
+           "fontStyle": "italic",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           0.6666666666666666,
+           0,
+           0,
+           0.6666666666666666,
+           97,
+           7
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "1",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "middle",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       },
+       {
+        "type": "group",
+        "style": {
+         "textAlign": "end"
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "2",
+           "x": 0,
+           "y": 0,
+           "textAlign": "end",
+           "textBaseline": "hanging",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           6.720000000000001,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "auto",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "baseline",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "before-edge",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "top",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "text-before-edge",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "top",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "after-edge",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "bottom",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "text-after-edge",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "bottom",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "mathematical",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "middle",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "middle",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "middle",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": []
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": []
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "group",
+        "style": {
+         "fill": "red"
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "red",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "in a group",
+           "x": 0,
+           "y": 0,
+           "textAlign": "left",
+           "textBaseline": "top",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       },
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         0,
+         0
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "fontFamily": "serif"
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": []
+     },
+     {
+      "type": "group",
+      "style": {
+       "fontWeight": "700"
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "1",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "fontWeight": "700",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       },
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "3",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "fontWeight": "700",
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         6.720000000000001,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "fontSize": 0
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "tspan",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": true,
+         "text": "0",
+         "x": 0,
+         "y": 0,
+         "textAlign": "left",
+         "textBaseline": "alphabetic",
+         "fontSize": 0,
+         "lineCap": "butt",
+         "miterLimit": 2
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null
+       }
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg><rect fill=\"url(#a)\" stroke=\"url( #b )\"/><rect style=\"fill:url(#missing);stroke:url(#c) red\"/>\n            <defs><linearGradient id=\"a\" x1=\"0%\" y1=\"1.9\" x2=\"100%\" y2=\"0\">\n                <stop offset=\"5%\" stop-color=\"gold\"/><stop offset=\"95%\" style=\"stop-color:red\" stop-color=\"blue\" stop-opacity=\"0.5\"/>\n                <stop stop-opacity=\".25\"/><stop offset=\".5\" stop-color=\"rgba(1,2,3,0)\" stop-opacity=\"1\"/><stop offset=\"1\" stop-color=\"foo\" stop-opacity=\"1\"/>\n                <a:midPointStop offset=\"0\"/></linearGradient>\n                <radialGradient id=\"b\" cx=\"50\" cy=\"-60\" r=\"7.5\" gradientUnits=\"userSpaceOnUse\"/><rect id=\"r\"/><g><rect/></g></defs>\n            <linearGradient id=\"c\"/><linearGradient/><radialGradient id=\"a2\" fx=\"1\"/>\n            <pattern id=\"p\"><rect/></pattern><circle fill=\"url(#p)\" stroke=\"url(#a2)\"/><g stroke=\"url(#a)\"><circle/><line/></g></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "rect",
+      "style": {
+       "fill": {
+        "colorStops": [
+         {
+          "offset": 0.05,
+          "color": "gold"
+         },
+         {
+          "offset": 0.95,
+          "color": "rgba(255,0,0,0.5)"
+         },
+         {
+          "offset": 0,
+          "color": "rgba(0,0,0,0.25)"
+         },
+         {
+          "offset": 0.5,
+          "color": "rgba(1,2,3,0)"
+         },
+         {
+          "offset": 1,
+          "color": "foo"
+         }
+        ],
+        "x": 0,
+        "y": 1,
+        "x2": 100,
+        "y2": 0,
+        "type": "linear",
+        "global": false
+       },
+       "stroke": {
+        "colorStops": [],
+        "x": 50,
+        "y": -60,
+        "r": 7,
+        "type": "radial",
+        "global": true
+       },
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "stroke": {
+        "colorStops": [],
+        "x": 0,
+        "y": 0,
+        "x2": 10,
+        "y2": 0,
+        "type": "linear",
+        "global": false
+       },
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     {
+      "type": "circle",
+      "style": {
+       "stroke": {
+        "colorStops": [],
+        "x": 0,
+        "y": 0,
+        "r": 0,
+        "type": "radial",
+        "global": false
+       },
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       1,
+       0,
+       0,
+       5,
+       0,
+       0,
+       0,
+       0,
+       0,
+       6.283185307179586,
+       0,
+       1
+      ]
+     },
+     {
+      "type": "group",
+      "style": {
+       "stroke": {
+        "colorStops": [
+         {
+          "offset": 0.05,
+          "color": "gold"
+         },
+         {
+          "offset": 0.95,
+          "color": "rgba(255,0,0,0.5)"
+         },
+         {
+          "offset": 0,
+          "color": "rgba(0,0,0,0.25)"
+         },
+         {
+          "offset": 0.5,
+          "color": "rgba(1,2,3,0)"
+         },
+         {
+          "offset": 1,
+          "color": "foo"
+         }
+        ],
+        "x": 0,
+        "y": 1,
+        "x2": 100,
+        "y2": 0,
+        "type": "linear",
+        "global": false
+       }
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "circle",
+        "style": {
+         "fill": "#000",
+         "stroke": {
+          "colorStops": [
+           {
+            "offset": 0.05,
+            "color": "gold"
+           },
+           {
+            "offset": 0.95,
+            "color": "rgba(255,0,0,0.5)"
+           },
+           {
+            "offset": 0,
+            "color": "rgba(0,0,0,0.25)"
+           },
+           {
+            "offset": 0.5,
+            "color": "rgba(1,2,3,0)"
+           },
+           {
+            "offset": 1,
+            "color": "foo"
+           }
+          ],
+          "x": 0,
+          "y": 1,
+          "x2": 100,
+          "y2": 0,
+          "type": "linear",
+          "global": false
+         },
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         1,
+         0,
+         0,
+         5,
+         0,
+         0,
+         0,
+         0,
+         0,
+         6.283185307179586,
+         0,
+         1
+        ]
+       },
+       {
+        "type": "line",
+        "style": {
+         "fill": null,
+         "stroke": {
+          "colorStops": [
+           {
+            "offset": 0.05,
+            "color": "gold"
+           },
+           {
+            "offset": 0.95,
+            "color": "rgba(255,0,0,0.5)"
+           },
+           {
+            "offset": 0,
+            "color": "rgba(0,0,0,0.25)"
+           },
+           {
+            "offset": 0.5,
+            "color": "rgba(1,2,3,0)"
+           },
+           {
+            "offset": 1,
+            "color": "foo"
+           }
+          ],
+          "x": 0,
+          "y": 1,
+          "x2": 100,
+          "y2": 0,
+          "type": "linear",
+          "global": false
+         },
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         1,
+         0,
+         0,
+         2,
+         0,
+         0
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": []
+  },
+  {
+   "text": "<svg><g name=\"one\"><rect/><rect name=\"two\"/><g><path name=\"\"/><g name=\"three\"><circle/></g></g><text>t<tspan name=\"four\">u</tspan>v</text></g>\n            <switch><foreignObject/><g name=\"five\"><g/></g></switch><defs name=\"six\"><rect name=\"seven\"/></defs><rect name=\"八\"/></svg>",
+   "root": {
+    "type": "group",
+    "style": {},
+    "transform": [
+     1,
+     0,
+     0,
+     1,
+     0,
+     0
+    ],
+    "silent": false,
+    "ignore": false,
+    "invisible": false,
+    "clip": null,
+    "children": [
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         0,
+         0
+        ]
+       },
+       {
+        "type": "rect",
+        "style": {
+         "fill": "#000",
+         "stroke": null,
+         "lineWidth": 1,
+         "opacity": 1,
+         "fillOpacity": 1,
+         "strokeOpacity": 1,
+         "shadowBlur": 0,
+         "shadowColor": "#000",
+         "shadowOffsetX": 0,
+         "shadowOffsetY": 0,
+         "lineDashOffset": 0,
+         "strokeFirst": false,
+         "lineCap": "butt",
+         "miterLimit": 10
+        },
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": true,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "path": [
+         7,
+         0,
+         0,
+         0,
+         0
+        ]
+       },
+       {
+        "type": "group",
+        "style": {},
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "path",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": false,
+           "lineCap": "butt",
+           "miterLimit": 10
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null,
+          "path": []
+         },
+         {
+          "type": "group",
+          "style": {},
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": false,
+          "ignore": false,
+          "invisible": false,
+          "clip": null,
+          "children": [
+           {
+            "type": "circle",
+            "style": {
+             "fill": "#000",
+             "stroke": null,
+             "lineWidth": 1,
+             "opacity": 1,
+             "fillOpacity": 1,
+             "strokeOpacity": 1,
+             "shadowBlur": 0,
+             "shadowColor": "#000",
+             "shadowOffsetX": 0,
+             "shadowOffsetY": 0,
+             "lineDashOffset": 0,
+             "strokeFirst": false,
+             "lineCap": "butt",
+             "miterLimit": 10
+            },
+            "transform": [
+             1,
+             0,
+             0,
+             1,
+             0,
+             0
+            ],
+            "silent": true,
+            "ignore": false,
+            "invisible": false,
+            "clip": null,
+            "path": [
+             1,
+             0,
+             0,
+             5,
+             0,
+             0,
+             0,
+             0,
+             0,
+             6.283185307179586,
+             0,
+             1
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "group",
+        "style": {},
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": [
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "t",
+           "x": 0,
+           "y": 0,
+           "textAlign": "left",
+           "textBaseline": "alphabetic",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         },
+         {
+          "type": "group",
+          "style": {},
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           0,
+           0
+          ],
+          "silent": false,
+          "ignore": false,
+          "invisible": false,
+          "clip": null,
+          "children": [
+           {
+            "type": "tspan",
+            "style": {
+             "fill": "#000",
+             "stroke": null,
+             "lineWidth": 1,
+             "opacity": 1,
+             "fillOpacity": 1,
+             "strokeOpacity": 1,
+             "shadowBlur": 0,
+             "shadowColor": "#000",
+             "shadowOffsetX": 0,
+             "shadowOffsetY": 0,
+             "lineDashOffset": 0,
+             "strokeFirst": true,
+             "text": "u",
+             "x": 0,
+             "y": 0,
+             "textAlign": "left",
+             "textBaseline": "alphabetic",
+             "lineCap": "butt",
+             "miterLimit": 2
+            },
+            "transform": [
+             1,
+             0,
+             0,
+             1,
+             3.3600000000000003,
+             0
+            ],
+            "silent": true,
+            "ignore": false,
+            "invisible": false,
+            "clip": null
+           }
+          ]
+         },
+         {
+          "type": "tspan",
+          "style": {
+           "fill": "#000",
+           "stroke": null,
+           "lineWidth": 1,
+           "opacity": 1,
+           "fillOpacity": 1,
+           "strokeOpacity": 1,
+           "shadowBlur": 0,
+           "shadowColor": "#000",
+           "shadowOffsetX": 0,
+           "shadowOffsetY": 0,
+           "lineDashOffset": 0,
+           "strokeFirst": true,
+           "text": "v",
+           "x": 0,
+           "y": 0,
+           "textAlign": "left",
+           "textBaseline": "alphabetic",
+           "lineCap": "butt",
+           "miterLimit": 2
+          },
+          "transform": [
+           1,
+           0,
+           0,
+           1,
+           10.080000000000002,
+           0
+          ],
+          "silent": true,
+          "ignore": false,
+          "invisible": false,
+          "clip": null
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "group",
+      "style": {},
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": false,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "children": [
+       {
+        "type": "group",
+        "style": {},
+        "transform": [
+         1,
+         0,
+         0,
+         1,
+         0,
+         0
+        ],
+        "silent": false,
+        "ignore": false,
+        "invisible": false,
+        "clip": null,
+        "children": []
+       }
+      ]
+     },
+     {
+      "type": "rect",
+      "style": {
+       "fill": "#000",
+       "stroke": null,
+       "lineWidth": 1,
+       "opacity": 1,
+       "fillOpacity": 1,
+       "strokeOpacity": 1,
+       "shadowBlur": 0,
+       "shadowColor": "#000",
+       "shadowOffsetX": 0,
+       "shadowOffsetY": 0,
+       "lineDashOffset": 0,
+       "strokeFirst": false,
+       "lineCap": "butt",
+       "miterLimit": 10
+      },
+      "transform": [
+       1,
+       0,
+       0,
+       1,
+       0,
+       0
+      ],
+      "silent": true,
+      "ignore": false,
+      "invisible": false,
+      "clip": null,
+      "path": [
+       7,
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    ]
+   },
+   "width": null,
+   "height": null,
+   "named": [
+    [
+     "one",
+     "g",
+     "group",
+     -1
+    ],
+    [
+     "one",
+     "rect",
+     "rect",
+     0
+    ],
+    [
+     "two",
+     "rect",
+     "rect",
+     -1
+    ],
+    [
+     "one",
+     "g",
+     "group",
+     0
+    ],
+    [
+     "one",
+     "path",
+     "path",
+     0
+    ],
+    [
+     "three",
+     "g",
+     "group",
+     -1
+    ],
+    [
+     "three",
+     "circle",
+     "circle",
+     5
+    ],
+    [
+     "one",
+     "text",
+     "group",
+     0
+    ],
+    [
+     "four",
+     "tspan",
+     "group",
+     -1
+    ],
+    [
+     "five",
+     "g",
+     "group",
+     -1
+    ],
+    [
+     "five",
+     "g",
+     "group",
+     9
+    ],
+    [
+     "八",
+     "rect",
+     "rect",
+     -1
+    ]
+   ]
+  }
+ ],
+ "clones": [
+  [
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "red",
+      "stroke": null,
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      2,
+      0,
+      0,
+      3,
+      0,
+      0
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      1,
+      2,
+      2,
+      3,
+      4
+     ]
+    },
+    3,
+    4,
+    5
+   ],
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "#000",
+      "stroke": "blue",
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      0,
+      0,
+      2,
+      9,
+      0
+     ]
+    },
+    3,
+    4,
+    5
+   ],
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "#000",
+      "stroke": null,
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      1,
+      1,
+      2,
+      1,
+      9
+     ]
+    },
+    3,
+    4,
+    5
+   ]
+  ],
+  [
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "red",
+      "stroke": null,
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      1.9696155060244156,
+      0.34729635533386055,
+      -0.5209445330007908,
+      2.9544232590366235,
+      5,
+      6
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      1,
+      2,
+      2,
+      3,
+      4
+     ]
+    },
+    3,
+    4,
+    5
+   ],
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "#000",
+      "stroke": "blue",
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      0.9848077530122078,
+      0.17364817766693028,
+      -0.17364817766693028,
+      0.9848077530122078,
+      5,
+      6
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      0,
+      0,
+      2,
+      9,
+      0
+     ]
+    },
+    3,
+    4,
+    5
+   ],
+   [
+    {
+     "type": "path",
+     "style": {
+      "fill": "#000",
+      "stroke": null,
+      "lineWidth": 1,
+      "opacity": 1,
+      "fillOpacity": 1,
+      "strokeOpacity": 1,
+      "shadowBlur": 0,
+      "shadowColor": "#000",
+      "shadowOffsetX": 0,
+      "shadowOffsetY": 0,
+      "lineDashOffset": 0,
+      "strokeFirst": false,
+      "lineCap": "butt",
+      "miterLimit": 10
+     },
+     "transform": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0
+     ],
+     "silent": false,
+     "ignore": false,
+     "invisible": false,
+     "clip": null,
+     "path": [
+      1,
+      1,
+      1,
+      2,
+      1,
+      9
+     ]
+    },
+    3,
+    4,
+    5
+   ]
+  ]
+ ]
+}

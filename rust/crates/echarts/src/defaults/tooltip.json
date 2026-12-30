@@ -1,0 +1,42 @@
+{
+ "z": 60,
+ "show": true,
+ "showContent": true,
+ "trigger": "item",
+ "triggerOn": "mousemove|click|mousewheel",
+ "alwaysShowContent": false,
+ "renderMode": "auto",
+ "confine": null,
+ "showDelay": 0,
+ "hideDelay": 100,
+ "transitionDuration": 0.4,
+ "displayTransition": true,
+ "enterable": false,
+ "backgroundColor": "#fff",
+ "shadowBlur": 10,
+ "shadowColor": "rgba(0, 0, 0, .2)",
+ "shadowOffsetX": 1,
+ "shadowOffsetY": 2,
+ "borderRadius": 4,
+ "borderWidth": 1,
+ "defaultBorderColor": "#b7b9be",
+ "padding": null,
+ "extraCssText": "",
+ "axisPointer": {
+  "type": "line",
+  "axis": "auto",
+  "animation": "auto",
+  "animationDurationUpdate": 200,
+  "animationEasingUpdate": "exponentialOut",
+  "crossStyle": {
+   "color": "#9ea0a5",
+   "width": 1,
+   "type": "dashed",
+   "textStyle": {}
+  }
+ },
+ "textStyle": {
+  "color": "#6d6e73",
+  "fontSize": 14
+ }
+}

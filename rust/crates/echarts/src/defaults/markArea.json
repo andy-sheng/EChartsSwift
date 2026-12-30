@@ -1,0 +1,20 @@
+{
+ "z": 1,
+ "tooltip": {
+  "trigger": "item"
+ },
+ "animation": false,
+ "label": {
+  "show": true,
+  "position": "top"
+ },
+ "itemStyle": {
+  "borderWidth": 0
+ },
+ "emphasis": {
+  "label": {
+   "show": true,
+   "position": "top"
+  }
+ }
+}

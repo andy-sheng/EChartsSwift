@@ -1,0 +1,22 @@
+{
+ "show": false,
+ "z": 0,
+ "left": "15%",
+ "top": 65,
+ "right": "10%",
+ "bottom": 80,
+ "containLabel": false,
+ "outerBoundsMode": "auto",
+ "outerBounds": {
+  "left": 0,
+  "right": 0,
+  "top": 0,
+  "bottom": 0
+ },
+ "outerBoundsContain": "all",
+ "outerBoundsClampWidth": "25%",
+ "outerBoundsClampHeight": "25%",
+ "backgroundColor": "rgba(0,0,0,0)",
+ "borderWidth": 1,
+ "borderColor": "#b7b9be"
+}

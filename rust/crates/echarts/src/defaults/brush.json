@@ -1,0 +1,16 @@
+{
+ "seriesIndex": "all",
+ "brushType": "rect",
+ "brushMode": "single",
+ "transformable": true,
+ "brushStyle": {
+  "borderWidth": 1,
+  "color": "rgba(234,237,245,0.5)",
+  "borderColor": "#cfd2d7"
+ },
+ "throttleType": "fixRate",
+ "throttleDelay": 0,
+ "removeOnClick": true,
+ "z": 10000,
+ "defaultOutOfBrushColor": "#cfd2d7"
+}

@@ -1,0 +1,52 @@
+{
+ "z": 2,
+ "center": [
+  "50%",
+  "50%"
+ ],
+ "radius": [
+  0,
+  "75%"
+ ],
+ "clockwise": true,
+ "startAngle": 90,
+ "minAngle": 0,
+ "stillShowZeroSum": true,
+ "nodeClick": "rootToNode",
+ "renderLabelForZeroData": false,
+ "label": {
+  "rotate": "radial",
+  "show": true,
+  "opacity": 1,
+  "align": "center",
+  "position": "inside",
+  "distance": 5,
+  "silent": true
+ },
+ "itemStyle": {
+  "borderWidth": 1,
+  "borderColor": "white",
+  "borderType": "solid",
+  "shadowBlur": 0,
+  "shadowColor": "rgba(0, 0, 0, 0.2)",
+  "shadowOffsetX": 0,
+  "shadowOffsetY": 0,
+  "opacity": 1
+ },
+ "emphasis": {
+  "focus": "descendant"
+ },
+ "blur": {
+  "itemStyle": {
+   "opacity": 0.2
+  },
+  "label": {
+   "opacity": 0.1
+  }
+ },
+ "animationType": "expansion",
+ "animationDuration": 1000,
+ "animationDurationUpdate": 500,
+ "data": [],
+ "sort": "desc"
+}

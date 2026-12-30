@@ -2,17 +2,14 @@
 //
 // A small copy of the examples page of the ECharts website: all charts on one page (GalleryViewController), and for
 // each its source, which can be edited, next to the chart (ExampleViewController). The logic is that of the iOS app
-// and is in EChartsDemoCore; only the views are written for each system.
+// and is in GalleryCore; only the views are written for each system.
 //
-// Built by scripts/build-echarts-gallery.sh. EChartsDemoGallery in Examples/PainterGallery is the command-line tool
-// that renders and compares the same demos.
+// Built by scripts/build-echarts-gallery.sh. Tools/GalleryTool renders and compares the same examples without a window.
 
 #if canImport(AppKit) && !canImport(UIKit)
 
 import AppKit
-import EChartsDemoCore
-import EChartsKit
-import NativeRenderer
+import GalleryCore
 
 @main
 enum EChartsDemoGalleryMac {
@@ -30,13 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var main: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        echarts.use([CanvasRenderer.self])
         let main = MainWindowController()
         self.main = main
         NSApp.mainMenu = makeMainMenu(main)
         // Opens one example, as in the iOS app.
-        if let demo = ProcessInfo.processInfo.environment["ECHARTS_DEMO"].flatMap(EChartsDemoRegistry.byName) {
-            main.open(demo)
+        if let example = ProcessInfo.processInfo.environment["ECHARTS_DEMO"].flatMap(GalleryExample.named) {
+            main.open(example)
         }
         main.showWindow(nil)
         // The Finder does this for an app, but nobody does it for `swift run`.

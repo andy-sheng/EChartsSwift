@@ -1,0 +1,83 @@
+{
+ "z": 0,
+ "center": [
+  "50%",
+  "50%"
+ ],
+ "radius": "50%",
+ "startAngle": 90,
+ "clockwise": false,
+ "axisName": {
+  "show": true,
+  "color": "#54555a"
+ },
+ "boundaryGap": [
+  0,
+  0
+ ],
+ "splitNumber": 5,
+ "axisNameGap": 15,
+ "scale": false,
+ "shape": "polygon",
+ "axisLine": {
+  "lineStyle": {
+   "color": "#cfd2d7",
+   "width": 1,
+   "type": "solid"
+  },
+  "show": "auto",
+  "onZero": "auto",
+  "onZeroAxisIndex": null,
+  "symbol": [
+   "none",
+   "none"
+  ],
+  "symbolSize": [
+   10,
+   15
+  ],
+  "breakLine": true
+ },
+ "axisLabel": {
+  "show": false,
+  "inside": false,
+  "rotate": 0,
+  "showMinLabel": null,
+  "showMaxLabel": null,
+  "margin": 8,
+  "fontSize": 12,
+  "color": "#54555a",
+  "textMargin": [
+   0,
+   3
+  ]
+ },
+ "axisTick": {
+  "show": false,
+  "inside": false,
+  "length": 5,
+  "lineStyle": {
+   "width": 1
+  }
+ },
+ "splitLine": {
+  "show": true,
+  "showMinLine": true,
+  "showMaxLine": true,
+  "lineStyle": {
+   "color": "#dbdee4",
+   "width": 1,
+   "type": "solid"
+  }
+ },
+ "splitArea": {
+  "show": true,
+  "areaStyle": {
+   "color": [
+    "rgba(234,237,245,0.5)",
+    "rgba(255,255,255,0)"
+   ]
+  }
+ },
+ "indicator": []
+}

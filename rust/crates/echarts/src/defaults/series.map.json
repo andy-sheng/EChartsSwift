@@ -1,0 +1,42 @@
+{
+ "z": 2,
+ "coordinateSystem": "geo",
+ "map": "",
+ "left": "center",
+ "top": "center",
+ "aspectScale": null,
+ "showLegendSymbol": true,
+ "boundingCoords": null,
+ "center": null,
+ "zoom": 1,
+ "scaleLimit": null,
+ "selectedMode": true,
+ "label": {
+  "show": false,
+  "color": "#6d6e73"
+ },
+ "itemStyle": {
+  "borderWidth": 0.5,
+  "borderColor": "#b7b9be",
+  "areaColor": "#f4f7fd"
+ },
+ "emphasis": {
+  "label": {
+   "show": true,
+   "color": "#3c3c41"
+  },
+  "itemStyle": {
+   "areaColor": "rgba(255,231,130,0.8)"
+  }
+ },
+ "select": {
+  "label": {
+   "show": true,
+   "color": "#3c3c41"
+  },
+  "itemStyle": {
+   "color": "rgba(255,231,130,0.8)"
+  }
+ },
+ "nameProperty": "name"
+}

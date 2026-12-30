@@ -1,0 +1,39 @@
+{
+ "z": 3,
+ "coordinateSystem": "cartesian2d",
+ "legendHoverLink": true,
+ "clip": true,
+ "label": {
+  "position": "top"
+ },
+ "endLabel": {
+  "show": false,
+  "valueAnimation": true,
+  "distance": 8
+ },
+ "lineStyle": {
+  "width": 2,
+  "type": "solid"
+ },
+ "emphasis": {
+  "scale": true
+ },
+ "step": false,
+ "smooth": false,
+ "smoothMonotone": null,
+ "symbol": "emptyCircle",
+ "symbolSize": 6,
+ "symbolRotate": null,
+ "showSymbol": true,
+ "showAllSymbol": "auto",
+ "connectNulls": false,
+ "sampling": "none",
+ "animationEasing": "linear",
+ "progressive": 0,
+ "hoverLayerThreshold": 1e999,
+ "universalTransition": {
+  "divideShape": "clone"
+ },
+ "triggerLineEvent": false,
+ "triggerEvent": false
+}

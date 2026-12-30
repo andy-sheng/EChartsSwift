@@ -1,0 +1,123 @@
+{
+ "z": 2,
+ "colorBy": "data",
+ "center": [
+  "50%",
+  "50%"
+ ],
+ "legendHoverLink": true,
+ "radius": "75%",
+ "startAngle": 225,
+ "endAngle": -45,
+ "clockwise": true,
+ "min": 0,
+ "max": 100,
+ "splitNumber": 10,
+ "axisLine": {
+  "show": true,
+  "roundCap": false,
+  "lineStyle": {
+   "color": [
+    [
+     1,
+     "#e8ebf0"
+    ]
+   ],
+   "width": 10
+  }
+ },
+ "progress": {
+  "show": false,
+  "overlap": true,
+  "width": 10,
+  "roundCap": false,
+  "clip": true
+ },
+ "splitLine": {
+  "show": true,
+  "length": 10,
+  "distance": 10,
+  "lineStyle": {
+   "color": "#54555a",
+   "width": 3,
+   "type": "solid"
+  }
+ },
+ "axisTick": {
+  "show": true,
+  "splitNumber": 5,
+  "length": 6,
+  "distance": 10,
+  "lineStyle": {
+   "color": "#6d6e73",
+   "width": 1,
+   "type": "solid"
+  }
+ },
+ "axisLabel": {
+  "show": true,
+  "distance": 15,
+  "color": "#54555a",
+  "fontSize": 12,
+  "rotate": 0
+ },
+ "pointer": {
+  "icon": null,
+  "offsetCenter": [
+   0,
+   0
+  ],
+  "show": true,
+  "showAbove": true,
+  "length": "60%",
+  "width": 6,
+  "keepAspect": false
+ },
+ "anchor": {
+  "show": false,
+  "showAbove": false,
+  "size": 6,
+  "icon": "circle",
+  "offsetCenter": [
+   0,
+   0
+  ],
+  "keepAspect": false,
+  "itemStyle": {
+   "color": "#fff",
+   "borderWidth": 0,
+   "borderColor": "#5070dd"
+  }
+ },
+ "title": {
+  "show": true,
+  "offsetCenter": [
+   0,
+   "20%"
+  ],
+  "color": "#54555a",
+  "fontSize": 16,
+  "valueAnimation": false
+ },
+ "detail": {
+  "show": true,
+  "backgroundColor": "rgba(0,0,0,0)",
+  "borderWidth": 0,
+  "borderColor": "#9ea0a5",
+  "width": 100,
+  "height": null,
+  "padding": [
+   5,
+   10
+  ],
+  "offsetCenter": [
+   0,
+   "40%"
+  ],
+  "color": "#3c3c41",
+  "fontSize": 30,
+  "fontWeight": "bold",
+  "lineHeight": 30,
+  "valueAnimation": false
+ }
+}

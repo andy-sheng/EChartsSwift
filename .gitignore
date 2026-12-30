@@ -14,20 +14,24 @@ upstream/upstream/
 /.build/
 .swiftpm/
 
-# Independently versioned painter plugin (its own Git repository).
-/RasterizerPainter/
-/Examples/PainterGallery/.build/
-
 # macOS / Xcode
 .DS_Store
 *.xcodeproj
 *.xcworkspace
 
-# DemoGallery staged .app (local dev/test artifact, built by scripts/build-demo-gallery.sh)
+# What scripts/build-*.sh produce: the gallery apps, the framework, caches
 /build/
 
 # Native-vs-web snapshot diff output (transient verification artifacts)
 /out/
+
+# Android: Gradle state, build output, the machine's SDK path, and the Rust core
+# .so files that scripts/build-android-core.sh produces.
+/android/.gradle/
+/android/**/build/
+/android/**/.cxx/
+/android/local.properties
+/android/echarts-android/src/main/jniLibs/
 
 # Local editor / tool state + secrets (never commit)
 .vscode/

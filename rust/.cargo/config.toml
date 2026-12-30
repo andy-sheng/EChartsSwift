@@ -1,0 +1,17 @@
+# The tests compare with what ECharts does in this time zone, see Oracle/dump-echarts.js.
+[env]
+TZ = { value = "America/New_York", force = true }
+
+# Google Play requires 16 KB page support. The relocations are packed, which the linker of Android reads since API 28, the oldest
+# version that the library runs on. See docs/ARCHITECTURE.md "Size" for both.
+[target.aarch64-linux-android]
+rustflags = [
+    "-C", "link-arg=-Wl,-z,max-page-size=16384",
+    "-C", "link-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags",
+]
+
+[target.x86_64-linux-android]
+rustflags = [
+    "-C", "link-arg=-Wl,-z,max-page-size=16384",
+    "-C", "link-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags",
+]

@@ -1,0 +1,23 @@
+{
+ "z": 2,
+ "coordinateSystem": "parallel",
+ "parallelIndex": 0,
+ "label": {
+  "show": false
+ },
+ "inactiveOpacity": 0.05,
+ "activeOpacity": 1,
+ "lineStyle": {
+  "width": 1,
+  "opacity": 0.45,
+  "type": "solid"
+ },
+ "emphasis": {
+  "label": {
+   "show": false
+  }
+ },
+ "progressive": 300,
+ "smooth": false,
+ "animationEasing": "linear"
+}

@@ -13,9 +13,9 @@
  *        - pathData      : the raw PathProxy command stream (CMD codes + coords),
  *        - pathCommands  : that stream replayed through PathProxy.rebuildPath() into a
  *                          recorder — i.e. the exact moveTo/lineTo/bezierCurveTo/arc/...
- *                          sequence the Swift `PathRebuilder` protocol must reproduce,
+ *                          sequence the `PathRebuilder` of the port must reproduce,
  *        - rebuiltD      : a canonical, deterministic string form of pathCommands
- *                          (the thing the Swift GoldenTests assert byte-for-byte),
+ *                          (what rust/crates/zrender/tests/golden.rs compares),
  *   6. And the real SVG `<path d=...>` strings emitted by ZRender's SVG renderer
  *      (top-level `svgPaths`), as an independent cross-check of the geometry.
  *
@@ -94,8 +94,8 @@ function round(n) {
   return r;
 }
 
-// Canonical string form of a single number, shared (by contract) with the Swift
-// side. Round to PRECISION, then String() which drops trailing zeros.
+// Canonical string form of a single number, the same as in golden.rs.
+// Round to PRECISION, then String() which drops trailing zeros.
 function fmt(n) {
   return String(round(n));
 }
@@ -119,7 +119,7 @@ function roundDeep(v) {
 const CMD_NAME = { 1: 'M', 2: 'L', 3: 'C', 4: 'Q', 5: 'A', 6: 'Z', 7: 'R' };
 
 // ---------------------------------------------------------------------------
-// Recorder: implements the same surface as the Swift `PathRebuilder` protocol.
+// Recorder: implements the same surface as the `PathRebuilder` of the port.
 // PathProxy.rebuildPath(recorder, 1) feeds it the canonical command stream.
 // ---------------------------------------------------------------------------
 
@@ -147,7 +147,7 @@ function makeRecorder() {
 }
 
 // Canonical, deterministic stringification of a recorded command list.
-// This is the byte-for-byte golden string the Swift test reproduces from its
+// This is the byte-for-byte golden string that golden.rs reproduces from its
 // own PathRebuilder. Tokens are intentionally NOT the SVG `d` grammar (arcs are
 // kept as arcs, not converted to cubics) so the math stays 1:1 with PathProxy.
 const TOKEN = {
@@ -224,7 +224,7 @@ function dumpElement(el) {
       // Decode the leading CMD codes into a readable opcode list (debugging aid).
       entry.pathDataOps = decodeOps(proxy.data);
 
-      // Replay through the PathRebuilder surface (the Swift contract).
+      // Replay through the PathRebuilder surface (like the port).
       const rec = makeRecorder();
       proxy.rebuildPath(rec, 1);
       entry.pathCommands = roundCommands(rec.cmds);

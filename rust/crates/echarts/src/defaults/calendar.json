@@ -1,0 +1,45 @@
+{
+ "z": 2,
+ "left": 80,
+ "top": 60,
+ "cellSize": 20,
+ "orient": "horizontal",
+ "splitLine": {
+  "show": true,
+  "lineStyle": {
+   "color": "#54555a",
+   "width": 1,
+   "type": "solid"
+  }
+ },
+ "itemStyle": {
+  "color": "#fff",
+  "borderWidth": 1,
+  "borderColor": "#e8ebf0"
+ },
+ "dayLabel": {
+  "show": true,
+  "firstDay": 0,
+  "position": "start",
+  "margin": 10,
+  "color": "#54555a"
+ },
+ "monthLabel": {
+  "show": true,
+  "position": "start",
+  "margin": 10,
+  "align": "center",
+  "formatter": null,
+  "color": "#54555a"
+ },
+ "yearLabel": {
+  "show": true,
+  "position": null,
+  "margin": 30,
+  "formatter": null,
+  "color": "#86878c",
+  "fontFamily": "sans-serif",
+  "fontWeight": "bolder",
+  "fontSize": 20
+ }
+}

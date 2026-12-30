@@ -1,0 +1,23 @@
+{
+ "coordinateSystem": "cartesian2d",
+ "z": 2,
+ "legendHoverLink": true,
+ "symbolSize": 10,
+ "large": false,
+ "largeThreshold": 2000,
+ "itemStyle": {
+  "opacity": 0.8
+ },
+ "emphasis": {
+  "scale": true
+ },
+ "clip": true,
+ "select": {
+  "itemStyle": {
+   "borderColor": "#3c3c41"
+  }
+ },
+ "universalTransition": {
+  "divideShape": "clone"
+ }
+}

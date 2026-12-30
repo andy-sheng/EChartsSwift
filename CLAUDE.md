@@ -1,31 +1,34 @@
-# iOS-Chart Development Guide
+# EChartsSwift Development Guide
 
 ## Project purpose
 
-iOS-Chart is a SwiftPM port of Apache ECharts and ZRender for iOS 15+ and macOS 12+.
-Most code under `Sources/EChartsKit` and `Sources/ZRenderKit` intentionally mirrors the
-upstream TypeScript structure so changes can be compared and synchronized. Structural
-fidelity takes priority over idiomatic Swift refactoring in translated code.
+Apache ECharts and ZRender for native apps on iOS 15+, macOS 12+ and Android 9+. The core is a port to Rust that is the same on
+all platforms. A platform has a small player of its drawing commands and an API in its own language. `docs/ARCHITECTURE.md` has
+the design.
 
-Before changing translated code, read `PORTING.md`. It contains the binding translation
-rules for this repository and takes precedence over this summary.
+Most code under `rust/crates/echarts` and `rust/crates/zrender` intentionally mirrors the upstream TypeScript structure so changes
+can be compared and synchronized. Structural fidelity takes priority over idiomatic refactoring in translated code.
+
+Before changing translated code, read `rust/PORTING.md`. It contains the binding translation rules for this repository and takes
+precedence over this summary.
 
 ## Repository map
 
-- `Sources/ZRenderKit`: faithful port of `upstream/zrender/src`.
-- `Sources/EChartsKit`: faithful port of `upstream/echarts/src`.
-- `Sources/NativePainter`: hand-written Core Graphics/Core Animation renderer.
-- `Sources/ApplePainterSupport`: shared Apple geometry, text, images and CG drawing.
-- `Sources/NativeRenderer`: ECharts CanvasRenderer extension for NativePainter.
-- `RasterizerPainter/`: independent Git repository and Swift package for the Metal painter.
-- `Sources/EChartsDemoCore`: shared ECharts demo definitions.
-- `Examples/PainterGallery/Sources/DemoGallery`: macOS ZRender demo gallery.
-- `Examples/PainterGallery/Sources/EChartsDemoGallery`: command-line tool that renders and compares the ECharts demos;
-  the capture, scene and validate scripts run it.
-- `Sources/EChartsDemoGalleryiOS`: iOS Simulator ECharts gallery: all examples on one page, with editable sources.
-- `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit. Shared logic is in `Sources/EChartsDemoCore`.
-- `Tests/ZRenderKitTests`, `Tests/EChartsKitTests` and `Tests/NativePainterTests`: unit, parity, and rendering tests.
-- `Oracle`: ECharts/ZRender golden-fixture generator and committed fixtures.
+- `rust/crates`: the core: `jsvalue`, `zrender`, `echarts`, `drawlist` and `ffi`, the interface to the hosts.
+- `Sources/ECharts`: the Swift API of the core, with the view for iOS and macOS. `Painter/` there replays the draw list with
+  Core Graphics.
+- `android/`: the Kotlin API with the player for `android.graphics` (`echarts-android`), the Compose wrapper, a small demo app
+  and `gallery`, the same gallery as on iOS. It runs the examples with QuickJS, which the build script fetches.
+- `assets/examples`: the JavaScript sources of the ECharts examples, which the galleries and `scripts/compare-examples.sh` run.
+- `assets/gallery`: what the galleries of all platforms share: the categories, the prelude of the examples and the page for
+  echarts.js.
+- `Sources/GalleryCore`: what the galleries in Swift share: the examples, and the JavaScript engine that runs them on the core.
+  `android/gallery` has the same in Kotlin, file by file. Change both together.
+- `Sources/EChartsDemoGalleryiOS`: iOS Simulator gallery: all examples on one page, with editable sources.
+- `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit.
+- `Tools/GalleryTool`: the same examples without a window: pictures, comparison with echarts.js, times, random edits.
+- `Tests/EChartsTests`: the tests of the Swift API, the views and the painter. The tests of the core are in `rust/crates/*/tests`.
+- `Oracle`: the scripts that record what the real ECharts and ZRender do.
 - `upstream`: pinned, read-only ECharts and ZRender reference checkouts.
 - `scripts`: synchronization, build, and parity-check helpers.
 
@@ -34,18 +37,18 @@ rules for this repository and takes precedence over this summary.
 - Preserve upstream file names, identifier spelling, declaration order, and meaningful
   comments, including Chinese comments. Do not rename or reorganize translated code just
   to make it more idiomatic.
-- Every translated Swift file starts with
+- Every translated file starts with
   `// Ported from <upstream path> — keep in sync with upstream`.
 - Mark omitted, uncertain, stubbed, or deferred behavior with a precise `// TODO:`.
   Never silently discard upstream behavior. Keep implementation notes as ordinary comments;
   remove resolved TODOs and obsolete migration-stage bookkeeping.
+- Behavior that differs from upstream on purpose is listed in `docs/DIFFERENCES.md`.
 - Search before adding shared symbols. Reuse an existing port rather than introducing a
   duplicate helper, namespace, or type.
-- Keep renderer-specific Core Graphics, Core Animation, and Metal code outside
-  `ZRenderKit` and `EChartsKit`; translated code communicates through renderer seams.
-- Follow the type and mutation mappings in `PORTING.md`, especially
-  `number` to `Double`, typed arrays to `ContiguousArray`, and value-returning math APIs
-  instead of aliased `inout` output buffers.
+- Keep code for a platform outside `zrender` and `echarts`; they reach a platform through
+  `zrender::core::platform` and the draw list.
+- The players in Swift and Kotlin do the same. Change `DrawListReader.swift` and `DrawListReader.kt`
+  together, and both with `rust/crates/drawlist/src/format.rs`.
 - Keep changes focused. Do not mix upstream-parity work with unrelated cleanup or
   refactoring.
 
@@ -53,61 +56,65 @@ rules for this repository and takes precedence over this summary.
 
 - Never edit `upstream/echarts` or `upstream/zrender`. Update `upstream/upstream.lock`, run
   `scripts/sync-upstream.sh`, inspect the upstream diff, and then port the change.
-- Do not hand-edit `RasterizerPainter/third_party/Rasterizer`. Update its lock or patch and reconstruct it
-  with `scripts/sync-rasterizer.sh`.
 - Treat `.build`, `.swiftpm`, `build`, and `out` as local/generated artifacts.
-- Golden fixtures in `Oracle/fixtures` are generated artifacts but are intentionally
-  committed. Regenerate them through `Oracle/dump-displaylist.js`; do not fabricate them.
+- The recordings in `Oracle/fixtures` and in `rust/crates/*/tests/fixtures` are generated artifacts but are
+  intentionally committed. Regenerate them through the scripts of `Oracle`; do not fabricate them.
 
 ## Setup
 
-The core has no Rasterizer dependency. Prepare upstream references for oracle tests;
-only the separate macOS gallery package needs the optional painter repository:
+[rustup](https://rustup.rs) builds the core, and Node.js runs the scripts of `Oracle`. Prepare the upstream references,
+which the recordings and the galleries need:
 
 ```bash
 scripts/sync-upstream.sh
-scripts/sync-rasterizer.sh # optional; requires the independent RasterizerPainter checkout
-```
-
-To verify existing checkouts without changing them:
-
-```bash
-scripts/sync-upstream.sh --check
-scripts/sync-rasterizer.sh --check
+scripts/sync-upstream.sh --check    # verifies existing checkouts without changing them
 ```
 
 ## Build and test
 
-Run commands from the repository root.
+Run commands from the repository root. The tests of the core, and the comparison of all examples with the real ECharts,
+element by element:
 
 ```bash
-swift build
-swift test
+(cd rust && cargo test --workspace && cargo clippy --workspace --all-targets)
+scripts/compare-examples.sh [--sweep pointer|dark|intervals] [<regular expression of the names>]
 ```
 
-During development, run the narrowest relevant test first, then the complete suite before
-finishing. SwiftPM test filters use XCTest case or method names:
+The Swift API:
 
 ```bash
-swift test --filter <TestCaseOrMethod>
+scripts/build-rust-core.sh    # again after each change in rust/
+swift test [--filter <TestCaseOrMethod>]
+scripts/test-ios.sh           # the tests of the UIKit view, in a simulator
 ```
 
-Useful demo commands:
+`swift build` works without Rust. The tests are skipped with a message until the core is built. A filter that matches
+nothing also ends with exit code 0, so read how many tests were executed.
+
+Android:
 
 ```bash
-swift run --package-path Examples/PainterGallery DemoGallery --list
-swift run --package-path Examples/PainterGallery EChartsDemoGallery --list
-scripts/build-demo-gallery.sh
-scripts/build-echarts-gallery.sh
+scripts/build-android-core.sh
+(cd android && ./gradlew test :echarts-android:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest)    # test needs no device
+```
+
+During development, run the narrowest relevant test first, then the complete suite before finishing.
+
+The galleries and the tool, which also build the core, always optimized:
+
+```bash
+scripts/build-echarts-gallery.sh        # --zip makes a package for other Macs
 scripts/build-echarts-gallery-ios.sh
+scripts/build-echarts-gallery-android.sh    # --run installs it on the connected device
+swift run GalleryTool --list            # what else it does is at the top of Tools/GalleryTool/main.swift
 ```
 
-The demo build scripts default to Debug so incremental development builds only recompile
-affected files. Pass `--release` for an optimized (`-O`) build that retains file-level incremental
+These scripts default to Debug so incremental development builds only recompile
+affected files. For Apple platforms, pass `--release` for an optimized (`-O`) build that retains file-level incremental
 compilation, or `--release-wmo` when maximum whole-module optimization is specifically needed.
 Incremental and WMO Release builds use separate caches so switching modes does not trigger an
 avoidable rebuild. The iOS gallery also uses an isolated `build/swiftpm-ios` scratch directory so
-cross-compilation does not invalidate the macOS galleries' build cache.
+cross-compilation does not invalidate the build cache of the macOS gallery.
 
 ## Versions and releases
 
@@ -121,21 +128,20 @@ encoded in the last number:
 - After porting a new ECharts version: start at revision 0 (ECharts 6.1.1 -> `6.1.100`, 6.2.0 -> `6.2.0`).
 - Put the ECharts version in the tag message, and update the version badge in both READMEs. The
   `from:` version there needs a change only when the ECharts version changes.
-- `version` in `Sources/ZRenderKit/ZRender.swift` is the upstream ZRender version, not ours.
+- `EChartsChart.version` is the version of ECharts, not ours.
 
 ## Recommended change workflow
 
-1. Locate the Swift symbol and its exact TypeScript source named by the file header.
+1. Locate the Rust symbol and its exact TypeScript source named by the file header.
 2. Read both files and search the repository for existing related symbols and tests.
-3. Add or update a focused regression/parity test when behavior changes.
+3. Add or update a focused regression/parity test when behavior changes, if possible a recording of the real ECharts.
 4. Port the smallest faithful upstream unit, preserving names and control-flow order.
-5. Run the focused test, `swift test`, and any relevant golden or scene comparison.
+5. Run the focused test, `cargo test --workspace`, `scripts/compare-examples.sh`, and the tests of the hosts if it reaches them.
 6. Review the diff for accidental generated files, broad formatting changes, duplicated
    symbols, missing provenance headers, and unmarked gaps.
 
-For rendering or parity changes, prefer the existing oracle and comparison tools over
-visual guesswork. See `Oracle/README.md` and the scripts named `scene-*` for the available
-workflows.
+For rendering or parity changes, prefer the recordings and comparison tools over visual guesswork. For a change of a
+player, draw all examples before and after with `GalleryTool --render`, and compare them with `--difference`.
 
 ## Review checklist
 

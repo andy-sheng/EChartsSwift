@@ -1,0 +1,6 @@
+// The C interface of the Rust core. The header lives with the crate that implements it. The library itself is named in
+// Package.swift for tests on this machine, and by ECharts.xcframework for apps.
+module CECharts {
+    header "../../rust/crates/ffi/include/echarts.h"
+    export *
+}

@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# The translated crates keep the names of the TypeScript sources, so that both can be compared line by line.
+[workspace.lints.rust]
+non_snake_case = "allow"
+non_upper_case_globals = "allow"
+non_camel_case_types = "allow"
+[workspace.lints.clippy]
+# Comments are laid out as in upstream.
+doc_lazy_continuation = "allow"
+doc_overindented_list_items = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+new_ret_no_self = "allow"
+upper_case_acronyms = "allow"
+module_inception = "allow"
+should_implement_trait = "allow"
+wrong_self_convention = "allow"
+manual_clamp = "allow"
+manual_range_contains = "allow"
+
+# What an app ships. The size of the library matters more than the last bit of speed; `docs/ARCHITECTURE.md`
+# has the numbers. Panics unwind so that the C interface can catch them instead of killing the app.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

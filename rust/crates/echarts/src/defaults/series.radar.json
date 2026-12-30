@@ -1,0 +1,16 @@
+{
+ "z": 2,
+ "colorBy": "data",
+ "coordinateSystem": "radar",
+ "legendHoverLink": true,
+ "radarIndex": 0,
+ "lineStyle": {
+  "width": 2,
+  "type": "solid",
+  "join": "round"
+ },
+ "label": {
+  "position": "top"
+ },
+ "symbolSize": 8
+}

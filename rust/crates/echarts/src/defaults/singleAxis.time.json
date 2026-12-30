@@ -1,0 +1,137 @@
+{
+ "splitNumber": 6,
+ "axisLabel": {
+  "rich": {
+   "primary": {
+    "fontWeight": "bold"
+   }
+  },
+  "show": true,
+  "inside": false,
+  "rotate": 0,
+  "showMinLabel": null,
+  "showMaxLabel": null,
+  "margin": 8,
+  "fontSize": 12,
+  "color": "#54555a",
+  "textMargin": [
+   0,
+   3
+  ],
+  "interval": "auto"
+ },
+ "splitLine": {
+  "show": true,
+  "showMinLine": true,
+  "showMaxLine": true,
+  "lineStyle": {
+   "color": "#dbdee4",
+   "width": 1,
+   "type": "dashed",
+   "opacity": 0.2
+  }
+ },
+ "boundaryGap": [
+  0,
+  0
+ ],
+ "axisLine": {
+  "show": true,
+  "onZero": "auto",
+  "onZeroAxisIndex": null,
+  "lineStyle": {
+   "color": "#54555a",
+   "width": 1,
+   "type": "solid"
+  },
+  "symbol": [
+   "none",
+   "none"
+  ],
+  "symbolSize": [
+   10,
+   15
+  ],
+  "breakLine": true
+ },
+ "axisTick": {
+  "show": true,
+  "inside": false,
+  "length": 6,
+  "lineStyle": {
+   "width": 1
+  }
+ },
+ "minorTick": {
+  "show": false,
+  "splitNumber": 5,
+  "length": 3,
+  "lineStyle": {}
+ },
+ "minorSplitLine": {
+  "show": false,
+  "lineStyle": {
+   "color": "#f4f7fd",
+   "width": 1
+  }
+ },
+ "show": true,
+ "z": 0,
+ "inverse": false,
+ "name": "",
+ "nameLocation": "end",
+ "nameRotate": null,
+ "nameTruncate": {
+  "maxWidth": null,
+  "ellipsis": "...",
+  "placeholder": "."
+ },
+ "nameTextStyle": {},
+ "nameGap": 15,
+ "silent": false,
+ "triggerEvent": false,
+ "tooltip": {
+  "show": true
+ },
+ "axisPointer": {},
+ "splitArea": {
+  "show": false,
+  "areaStyle": {
+   "color": [
+    "rgba(234,237,245,0.5)",
+    "rgba(255,255,255,0)"
+   ]
+  }
+ },
+ "breakArea": {
+  "show": true,
+  "itemStyle": {
+   "color": "#fff",
+   "borderColor": "#b7b9be",
+   "borderWidth": 1,
+   "borderType": [
+    3,
+    3
+   ],
+   "opacity": 0.6
+  },
+  "zigzagAmplitude": 4,
+  "zigzagMinSpan": 4,
+  "zigzagMaxSpan": 20,
+  "zigzagZ": 100,
+  "expandOnClick": true
+ },
+ "breakLabelLayout": {
+  "moveOverlap": "auto"
+ },
+ "left": "5%",
+ "top": "5%",
+ "right": "5%",
+ "bottom": "5%",
+ "type": "value",
+ "position": "bottom",
+ "orient": "horizontal",
+ "jitter": 0,
+ "jitterOverlap": true,
+ "jitterMargin": 2
+}

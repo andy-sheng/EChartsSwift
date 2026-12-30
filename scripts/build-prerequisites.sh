@@ -11,44 +11,55 @@ prepare_upstream() {
   fi
 }
 
-# RasterizerPainter, the independent repository of the Metal painter, which Examples/PainterGallery depends on.
-require_rasterizer_painter() {
-  if [ ! -f "$ROOT/RasterizerPainter/Package.swift" ]; then
-    echo "ERROR: the RasterizerPainter repository is missing in $ROOT/RasterizerPainter." >&2
-    echo "       Examples/PainterGallery needs it, see its README.md." >&2
-    echo "       The core package and the ECharts galleries for iOS and macOS build without it." >&2
+# The Rust core: for this Mac, or for the target $1 of rustc. Cargo only builds what has changed. Sets RUST_CORE to the
+# directory with the library.
+build_rust_core() {
+  if ! command -v cargo >/dev/null; then
+    echo "ERROR: cargo is missing. The galleries draw with the Rust core: install Rust, see https://rustup.rs." >&2
     exit 1
   fi
+  if [ -z "${1:-}" ]; then
+    "$ROOT/scripts/build-rust-core.sh"
+    RUST_CORE="$ROOT/rust/target/release"
+    return
+  fi
+  if ! rustup target list --installed | grep -qx "$1"; then rustup target add "$1"; fi
+  (cd "$ROOT/rust" && cargo build --release -p ffi --target "$1")
+  RUST_CORE="$ROOT/rust/target/$1/release"
 }
 
 # The files that the one-page galleries read at run time, for an app that cannot see the source checkout: the demo
-# assets and the JavaScript files of upstream, at their paths in the repository (see Upstream.repoRoot).
+# assets and echarts.js, at their paths in the repository (see GalleryFiles).
 copy_repository() {
-  local to="$1" file
+  local to="$1" file=upstream/echarts/dist/echarts.js
   /usr/bin/ditto "$ROOT/assets" "$to/assets"
-  for file in dist/echarts.js test/lib/ecStat.min.js test/lib/ecSimpleTransform.js; do
-    mkdir -p "$(dirname "$to/upstream/echarts/$file")"
-    cp "$ROOT/upstream/echarts/$file" "$to/upstream/echarts/$file"
-  done
+  mkdir -p "$(dirname "$to/$file")"
+  cp "$ROOT/$file" "$to/$file"
 }
 
-# The pictures of the first page of the galleries, copied to $1. Draws them with Tools/GalleryThumbnails, a macOS
-# tool, if build/gallery-thumbs does not have one for each demo, or if $2 is 1.
-copy_thumbnails() {
-  local thumbs="$ROOT/build/gallery-thumbs" tool
-  local args=(--package-path "$ROOT" --scratch-path "$ROOT/build/swiftpm-tool" -c release --product GalleryThumbnails)
-  if [ "${2:-0}" = 1 ] || [ ! -f "$thumbs/.complete" ]; then
+# The pictures of the first page of the galleries, in build/gallery-pictures. Draws them with Tools/GalleryTool, a macOS
+# tool, if there is not one for each example, or if $1 is 1.
+draw_thumbnails() {
+  local thumbs="$ROOT/build/gallery-pictures" tool
+  local args=(--package-path "$ROOT" --scratch-path "$ROOT/build/swiftpm-tool" -c release --product GalleryTool)
+  if [ "${1:-0}" = 1 ] || [ ! -f "$thumbs/.complete" ]; then
+    build_rust_core
     swift build "${args[@]}"
-    tool="$(swift build "${args[@]}" --show-bin-path | tail -1)/GalleryThumbnails"
+    tool="$(swift build "${args[@]}" --show-bin-path | tail -1)/GalleryTool"
     rm -rf "$thumbs"
     mkdir -p "$thumbs"
-    # A few processes, because each holds the data of its demos.
-    "$tool" --list | xargs -n 12 -P 6 "$tool" "$thumbs" --width 480
+    # A few processes, because each holds the data of its examples.
+    "$tool" --list | xargs -n 12 -P 6 "$tool" --render "$thumbs" --width 480
     touch "$thumbs/.complete"
   fi
-  /usr/bin/ditto "$thumbs" "$1"
+  echo "ok      $(ls "$thumbs" | wc -l | tr -d ' ') pictures"
+}
+
+# The same, copied to $1. $2 is the argument of draw_thumbnails.
+copy_thumbnails() {
+  draw_thumbnails "${2:-0}"
+  /usr/bin/ditto "$ROOT/build/gallery-pictures" "$1"
   rm -f "$1/.complete"
-  echo "ok      $(ls "$1" | wc -l | tr -d ' ') pictures"
 }
 
 # Keeps a staging directory inside the repository out of git.

@@ -1,27 +1,25 @@
 // Entry.swift — EChartsDemoGalleryiOS entry point.
 //
-// The demo registry (EChartsDemoCore) as a small copy of the examples page of the ECharts website: all charts on one
+// The examples of assets/examples (GalleryCore) as a small copy of the examples page of the ECharts website: all charts on one
 // page (GalleryViewController), and for each its source, which can be edited, next to the chart
 // (ExampleViewController). The source is JavaScript. `ExampleScript` runs it in JavaScriptCore and hands the option
-// to EChartsKit; the same source can be run with echarts.js in a WKWebView to compare.
+// to the Rust core; the same source can be run with echarts.js in a WKWebView to compare.
 //
-// No CLI: the headless --render/--compare/--web-snapshot paths stay macOS-only (Entry.swift there).
+// No command line: Tools/GalleryTool draws and compares the examples on macOS.
 // Built for the iOS SIMULATOR by scripts/build-echarts-gallery-ios.sh. The app carries what it reads from the
-// repository (echarts.js, the assets of the examples, the thumbnails), see `Upstream.repoRoot`.
+// repository (echarts.js, the assets of the examples, the thumbnails), see `GalleryFiles`.
 
 #if canImport(UIKit)
 
 import UIKit
-import EChartsDemoCore
-import EChartsKit
-import NativeRenderer
+import GalleryCore
 
 // ---------------------------------------------------------------------------
 // FitBox — scale-to-fit container for a fixed-logical-size content view.
 //
-// The native chart keeps the demo's logical size, like the web pane it is compared with, so the
-// host view keeps bounds = demo.width × demo.height and is transform-scaled to fit — the exact
-// visual analog of the web pane's `<meta viewport width=demo.width>` scaling. UIKit routes touches
+// The native chart keeps the size of the example, like the web pane it is compared with, so the
+// host view keeps bounds = example.width × example.height and is transform-scaled to fit — the exact
+// visual analog of the web pane's `<meta viewport width=…>` scaling. UIKit routes touches
 // through the transform, so interaction coordinates stay logical for free. A web view scales its page itself, so it
 // only gets the frame.
 // ---------------------------------------------------------------------------
@@ -64,7 +62,6 @@ final class FitBox: UIView {
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        echarts.use([CanvasRenderer.self])
         return true
     }
 
@@ -87,12 +84,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
-        // A launch-only test hook lets device smoke tests open an exact demo without relying on
+        window.backgroundColor = GalleryStyle.background
+        // A launch-only test hook lets device smoke tests open an exact example without relying on
         // off-screen scrolling through the experimental physical-device UI channel.
         let gallery = GalleryViewController()
         window.rootViewController = UINavigationController(rootViewController: gallery)
-        if let demo = ProcessInfo.processInfo.environment["ECHARTS_DEMO"].flatMap(EChartsDemoRegistry.byName) {
-            gallery.show(demo, animated: false)
+        if let example = ProcessInfo.processInfo.environment["ECHARTS_DEMO"].flatMap(GalleryExample.named) {
+            gallery.show(example, animated: false)
         }
         window.makeKeyAndVisible()
         self.window = window

@@ -2,7 +2,7 @@
 // categories in the sidebar, a card for each example.
 #if canImport(AppKit) && !canImport(UIKit)
 import AppKit
-import EChartsDemoCore
+import GalleryCore
 
 enum GalleryStyle {
     static let background = color(0xF3F4FA, 0x1B1B1E)
@@ -51,7 +51,7 @@ class ColorView: NSView {
 }
 
 final class GalleryViewController: NSSplitViewController, GalleryPage {
-    var onOpen: ((EChartsDemo) -> Void)? {
+    var onOpen: ((GalleryExample) -> Void)? {
         get { grid.onOpen }
         set { grid.onOpen = newValue }
     }
@@ -59,7 +59,7 @@ final class GalleryViewController: NSSplitViewController, GalleryPage {
     private(set) lazy var toolbar: NSToolbar = PageToolbar(
         "gallery", [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, search.itemIdentifier], [search])
 
-    private let count = EChartsDemoRegistry.everything.count
+    private let count = GalleryExample.all.count
     private let search = NSSearchToolbarItem(itemIdentifier: .init("search"))
     private let categories = CategoryList()
     private let grid = GridViewController()
@@ -187,15 +187,15 @@ private final class GridViewController: NSViewController {
     /// An example of the website may be in two categories.
     private struct Item: Hashable {
         let section: String
-        let demo: String
+        let example: String
     }
 
-    var onOpen: ((EChartsDemo) -> Void)?
+    var onOpen: ((GalleryExample) -> Void)?
     /// The category at the top of the page.
     var onCategory: ((String?) -> Void)?
 
     private var sections: [GallerySection] = []
-    private let demos = Dictionary(uniqueKeysWithValues: EChartsDemoRegistry.everything.map { ($0.name, $0) })
+    private let examples = Dictionary(uniqueKeysWithValues: GalleryExample.all.map { ($0.name, $0) })
     private let grid = NSCollectionView()
     private let scroll = NSScrollView()
     private let nothing = NSTextField(labelWithString: "没有找到相关示例")
@@ -216,9 +216,9 @@ private final class GridViewController: NSViewController {
             withIdentifier: SectionHeader.id)
         source = NSCollectionViewDiffableDataSource(collectionView: grid) { [weak self] grid, indexPath, item in
             let cell = grid.makeItem(withIdentifier: ExampleItem.id, for: indexPath)
-            if let self, let card = cell.view as? ExampleCard, let demo = self.demos[item.demo] {
-                card.show(demo, symbol: self.sections.first { $0.id == item.section }?.symbol ?? "chart.bar")
-                card.onOpen = { [weak self] in self?.onOpen?(demo) }
+            if let self, let card = cell.view as? ExampleCard, let example = self.examples[item.example] {
+                card.show(example, symbol: self.sections.first { $0.id == item.section }?.symbol ?? "chart.bar")
+                card.onOpen = { [weak self] in self?.onOpen?(example) }
             }
             return cell
         }
@@ -258,7 +258,7 @@ private final class GridViewController: NSViewController {
         var snapshot = NSDiffableDataSourceSnapshot<String, Item>()
         for section in sections {
             snapshot.appendSections([section.id])
-            snapshot.appendItems(section.demos.map { Item(section: section.id, demo: $0.name) })
+            snapshot.appendItems(section.examples.map { Item(section: section.id, example: $0.name) })
         }
         source.apply(snapshot, animatingDifferences: false)
         nothing.isHidden = !sections.isEmpty
@@ -367,7 +367,7 @@ private final class SectionHeader: NSView, NSCollectionViewElement {
 
     func show(_ section: GallerySection) {
         title.stringValue = section.title
-        detail.stringValue = "\(section.id) · \(section.demos.count)"
+        detail.stringValue = "\(section.id) · \(section.examples.count)"
     }
 }
 
@@ -443,14 +443,14 @@ private final class ExampleCard: NSView {
         self.shadow = shadow
     }
 
-    func show(_ demo: EChartsDemo, symbol: String) {
-        name = demo.name
-        let titles = demo.titles
+    func show(_ example: GalleryExample, symbol: String) {
+        name = example.name
+        let titles = example.titles
         title.stringValue = titles.title
         subtitle.stringValue = titles.subtitle
         toolTip = titles.subtitle
         setAccessibilityLabel(titles.title)
-        setAccessibilityIdentifier(demo.name)
+        setAccessibilityIdentifier(example.name)
         isHovered = false
         if let known = GalleryThumbnail.cached(name) { return show(known) }
         self.symbol.image = GalleryStyle.symbol(symbol)

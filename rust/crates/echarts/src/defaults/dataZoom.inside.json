@@ -1,0 +1,12 @@
+{
+ "z": 4,
+ "filterMode": "filter",
+ "start": 0,
+ "end": 100,
+ "disabled": false,
+ "zoomLock": false,
+ "zoomOnMouseWheel": true,
+ "moveOnMouseMove": true,
+ "moveOnMouseWheel": false,
+ "preventDefaultMouseMove": true
+}

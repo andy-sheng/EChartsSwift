@@ -1,0 +1,36 @@
+{
+ "coordinateSystem": "geo",
+ "z": 2,
+ "legendHoverLink": true,
+ "xAxisIndex": 0,
+ "yAxisIndex": 0,
+ "symbol": [
+  "none",
+  "none"
+ ],
+ "symbolSize": [
+  10,
+  10
+ ],
+ "geoIndex": 0,
+ "effect": {
+  "show": false,
+  "period": 4,
+  "constantSpeed": 0,
+  "symbol": "circle",
+  "symbolSize": 3,
+  "loop": true,
+  "trailLength": 0.2
+ },
+ "large": false,
+ "largeThreshold": 2000,
+ "polyline": false,
+ "clip": true,
+ "label": {
+  "show": false,
+  "position": "end"
+ },
+ "lineStyle": {
+  "opacity": 0.5
+ }
+}

@@ -1,12 +1,10 @@
 // ExampleViewController.swift — one example: its source at the left, its chart at the right, after the editor of the
-// ECharts website. The source runs on the native engine, or on echarts.js in a web view.
+// ECharts website. The source runs on the Rust core, or on echarts.js in a web view.
 #if canImport(AppKit) && !canImport(UIKit)
 import AppKit
-import EChartsDemoCore
-import EChartsKit
-import NativePainter
+import ECharts
+import GalleryCore
 import WebKit
-import ZRenderKit
 
 final class ExampleViewController: NSSplitViewController, GalleryPage {
     var onBack: (() -> Void)?
@@ -15,10 +13,10 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
     var isWeb = false { didSet { engine.selectedSegment = isWeb ? 1 : 0; run() } }
     private(set) var isEdited = false { didSet { resetButton.isEnabled = isEdited } }
 
-    var subtitle: String { demo.titles.subtitle }
+    var subtitle: String { example.titles.subtitle }
     private(set) lazy var toolbar = makeToolbar()
 
-    private let demo: EChartsDemo
+    private let example: GalleryExample
     private var source: ExampleSource?
     private lazy var script = ExampleViewController.takeScript()
 
@@ -51,11 +49,11 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
         return spare ?? ExampleScript()
     }
 
-    init(_ demo: EChartsDemo) {
-        self.demo = demo
-        stage = ChartStage(CGSize(width: demo.width, height: demo.height))
+    init(_ example: GalleryExample) {
+        self.example = example
+        stage = ChartStage(CGSize(width: example.width, height: example.height))
         super.init(nibName: nil, bundle: nil)
-        title = demo.titles.title
+        title = example.titles.title
     }
 
     @available(*, unavailable)
@@ -174,15 +172,16 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
 
     // MARK: Source
 
-    /// Big examples build their data and their source for a while, up to 30 MB.
+    /// A big example takes a while, up to 30 MB.
     private func load() {
-        struct Work: @unchecked Sendable { let demo: EChartsDemo }
-        let work = Work(demo: demo)
+        let example = example
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let source = ExampleSource(work.demo)
-            _ = work.demo.mapRegistrations
+            let result = Result { ExampleSource(try example.readSource()) }
             DispatchQueue.main.async {
                 guard let self else { return }
+                guard case .success(let source) = result else {
+                    return self.stage.show("读不到 assets/examples/\(example.name).js", isError: true)
+                }
                 self.source = source
                 self.editor.text = source.text
                 self.editor.focus()
@@ -227,11 +226,13 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
         }
         view.window?.layoutIfNeeded()
         let start = CACurrentMediaTime()
-        let host = NativeChartHost(frame: CGRect(x: 0, y: 0, width: demo.width, height: demo.height))
-        var options = EChartsInitOpts()
-        options.locale = "ZH"
-        options.devicePixelRatio = density
-        guard let new = try? echarts.`init`(host, isDark ? "dark" : nil, options) else { return }
+        let new = EChartsView(
+            frame: CGRect(x: 0, y: 0, width: example.width, height: example.height), theme: isDark ? "dark" : nil,
+            locale: "ZH")
+        guard let chart = new.chart else {
+            return stage.show("没有 Rust 核心，请先运行 scripts/build-rust-core.sh", isError: true)
+        }
+        new.devicePixelRatio = density
         editor.errorLine = nil
         var callbackError = false
         script.onLog = { [weak self] level, message, line in
@@ -239,11 +240,14 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
                 callbackError = true
                 self?.show(message, line)
             }
+            else if level == .alert { self?.stage.show(message, isError: false) }
             else if level != .error { print("[\(level)]", message) }
         }
+        script.onFirstOption = nil
+        let hasOption: Bool
         do {
-            try script.run(
-                editor.text, folds: source.folds, chart: new, maps: demo.mapRegistrations,
+            hasOption = try script.run(
+                editor.text, folds: source.folds, chart: chart,
                 overrides: hasDecal ? ["aria": ["enabled": true, "decal": ["show": true]] as [String: Any]] : [:])
         }
         catch {
@@ -253,33 +257,32 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
         }
         removeChart()
         native = new
-        stage.showNative(host)
-        new.zr.flush()
+        chart.frame()
+        stage.showNative(new)
         lastDuration = CACurrentMediaTime() - start
         guard !callbackError else { return }
-        if new.zr.storage.getDisplayList().isEmpty { return stage.show("已运行，图表还没有内容", isError: false) }
-        showDone("原生 EChartsKit", lastDuration)
+        if !hasOption {
+            script.onFirstOption = { [weak self] in
+                guard let self, !callbackError else { return }
+                self.showDone("Rust 核心", self.lastDuration)
+            }
+            return stage.show("已运行，图表还没有内容", isError: false)
+        }
+        showDone("Rust 核心", lastDuration)
     }
 
     /// The window has got another size or is on another screen.
     private func updateDensity() {
-        guard let zr = native?.zr, !zr.isDisposed, let painter = zr.painter as? LayerHostedPainter,
-              abs(Double(painter.rootLayer.contentsScale) - density) > 0.01 else { return }
-        var options = ZRenderResizeOpt()
-        options.width = painter.getWidth()
-        options.height = painter.getHeight()
-        options.devicePixelRatio = density
-        zr.resize(options)
-        zr.refresh()
+        guard let native, abs((native.devicePixelRatio ?? 0) - density) > 0.01 else { return }
+        native.devicePixelRatio = density
     }
 
     private func runWeb() {
         guard let source else { return }
         webStart = CACurrentMediaTime()
         script?.stop()
-        guard let page = echartsHTMLPage(
-            demo.withWebOptionJS(source.standalone(editor.text)), theme: isDark ? "dark" : nil, locale: "ZH",
-            decal: hasDecal) else { return stage.show("读不到 echarts.js", isError: true) }
+        guard let page = example.webPage(
+            source.standalone(editor.text), theme: isDark ? "dark" : nil, locale: "ZH", decal: hasDecal) else { return stage.show("读不到 echarts.js", isError: true) }
         editor.errorLine = nil
         removeChart()
         let web = WKWebView()
@@ -312,7 +315,7 @@ final class ExampleViewController: NSSplitViewController, GalleryPage {
 extension ExampleViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === web else { return }
-        webView.evaluateJavaScript("window.__entranceError") { [weak self, weak webView] result, _ in
+        webView.evaluateJavaScript("window.__error") { [weak self, weak webView] result, _ in
             guard let self, webView === self.web else { return }
             let message = (result as? String ?? "").components(separatedBy: "\n")[0]
             if message.isEmpty { self.showDone("echarts.js", CACurrentMediaTime() - self.webStart) }
@@ -384,7 +387,7 @@ private final class ChartStage: NSView {
     }
 
     /// A scroll view scales its content, and the points of the mouse with it, by its magnification.
-    func showNative(_ host: NativeChartHost) {
+    func showNative(_ chart: EChartsView) {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
@@ -392,7 +395,7 @@ private final class ChartStage: NSView {
         scroll.verticalScrollElasticity = .none
         scroll.horizontalScrollElasticity = .none
         scroll.automaticallyAdjustsContentInsets = false
-        scroll.documentView = host
+        scroll.documentView = chart
         show(scroll, .white)
     }
 

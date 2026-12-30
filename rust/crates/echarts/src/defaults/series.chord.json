@@ -1,0 +1,49 @@
+{
+ "z": 2,
+ "coordinateSystem": "none",
+ "legendHoverLink": true,
+ "colorBy": "data",
+ "left": 0,
+ "top": 0,
+ "right": 0,
+ "bottom": 0,
+ "width": null,
+ "height": null,
+ "center": [
+  "50%",
+  "50%"
+ ],
+ "radius": [
+  "70%",
+  "80%"
+ ],
+ "clockwise": true,
+ "startAngle": 90,
+ "endAngle": "auto",
+ "minAngle": 0,
+ "padAngle": 3,
+ "itemStyle": {
+  "borderRadius": [
+   0,
+   0,
+   5,
+   5
+  ]
+ },
+ "lineStyle": {
+  "width": 0,
+  "color": "source",
+  "opacity": 0.2
+ },
+ "label": {
+  "show": true,
+  "position": "outside",
+  "distance": 5
+ },
+ "emphasis": {
+  "focus": "adjacency",
+  "lineStyle": {
+   "opacity": 0.5
+  }
+ }
+}
