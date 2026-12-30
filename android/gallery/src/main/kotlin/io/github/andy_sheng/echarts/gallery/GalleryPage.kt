@@ -149,6 +149,8 @@ fun GalleryPage(query: String, onQuery: (String) -> Unit, grid: LazyGridState, o
         SearchField(
             query, onQuery,
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()
+                // Below the examples, not below the categories
+                .windowInsetsPadding(sides.only(WindowInsetsSides.Horizontal)).padding(start = if (isWide) COLUMN else 0.dp)
                 .padding(horizontal = 28.dp, vertical = 12.dp).widthIn(max = 480.dp).fillMaxWidth()
         )
     }
@@ -197,13 +199,15 @@ private fun CategoryRow(sections: List<GallerySection>, current: String?, open: 
     }
 }
 
+private val COLUMN = 176.dp
+
 @Composable
 private fun CategoryColumn(sections: List<GallerySection>, current: String?, open: (GallerySection) -> Unit) {
     val list = rememberLazyListState()
     KeepInTheMiddle(list, sections, current)
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        Modifier.width(176.dp).fillMaxHeight(), list,
+        Modifier.width(COLUMN).fillMaxHeight(), list,
         PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp + bottom),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -248,7 +252,8 @@ private fun Category(section: GallerySection, isMarked: Boolean, modifier: Modif
 private fun ExampleGrid(sections: List<GallerySection>, grid: LazyGridState, onOpen: (GalleryExample) -> Unit) {
     val style = GalleryStyle.current
     if (sections.isEmpty()) {
-        return Box(Modifier.fillMaxSize(), Alignment.Center) { Text("没有找到相关示例", color = style.secondaryLabel) }
+        // (In the middle of what the keyboard and the search field leave)
+        return Box(Modifier.fillMaxSize().imePadding().padding(bottom = 72.dp), Alignment.Center) { Text("没有找到相关示例", color = style.secondaryLabel) }
     }
     BoxWithConstraints {
         val spacing = if (maxWidth >= 600.dp) 20.dp else 12.dp

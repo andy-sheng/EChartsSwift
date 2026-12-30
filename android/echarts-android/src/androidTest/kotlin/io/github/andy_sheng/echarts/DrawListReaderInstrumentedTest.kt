@@ -6,7 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -52,6 +55,49 @@ class DrawListReaderInstrumentedTest {
         assertEquals(Color.RED, bitmap.getPixel(50, 50))
         assertEquals(Color.BLUE, bitmap.getPixel(4, 4))
         assertEquals(Color.WHITE, bitmap.getPixel(95, 95))
+    }
+
+    /** The shadow does not depend on the transform: a symbol is a small shape that is scaled. */
+    @Test
+    fun theShadowOfAScaledShape() {
+        val size = 40f
+        /** A square of [units] in the middle, scaled to 40 × 40 */
+        fun square(units: Float, paint: IntArray, stroking: Boolean): Bitmap {
+            val u = f(units)
+            val resources = intArrayOf(
+                DrawListFormat.DEFINE_PATH, 14, 1,
+                DrawListFormat.MOVE, f(0f), f(0f), DrawListFormat.LINE, u, f(0f), DrawListFormat.LINE, u, u,
+                DrawListFormat.LINE, f(0f), u, DrawListFormat.CLOSE,
+            )
+            val scale = f(size / units)
+            return draw(resources, intArrayOf(
+                DrawListFormat.TRANSFORM or (6 shl 8), scale, f(0f), f(0f), scale, f(30f), f(30f),
+                DrawListFormat.SHADOW or (4 shl 8), f(8f), f(4f), f(4f), Color.BLACK,
+            ) + paint + intArrayOf((if (stroking) DrawListFormat.STROKE_PATH else DrawListFormat.FILL_PATH) or (1 shl 8), 1))
+        }
+        fun assertSame(what: String, stroking: Boolean = false, paint: (units: Float) -> IntArray) {
+            val expected = square(size, paint(size), stroking)
+            assertNotEquals("$what has a shadow", Color.WHITE, expected.getPixel(73, 73))
+            for (units in listOf(1f, 400f)) {
+                val scaled = square(units, paint(units), stroking)
+                for (y in 0 until 100) for (x in 0 until 100) {
+                    val (a, b) = expected.getPixel(x, y) to scaled.getPixel(x, y)
+                    val difference = maxOf(
+                        abs(Color.red(a) - Color.red(b)), abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
+                    assertTrue("$what of $units units at $x, $y: ${Integer.toHexString(a)} ${Integer.toHexString(b)}", difference <= 6)
+                }
+            }
+        }
+        assertSame("a color") { intArrayOf(DrawListFormat.PAINT_COLOR or (1 shl 8), Color.RED) }
+        assertSame("a gradient") {
+            intArrayOf(
+                DrawListFormat.PAINT_LINEAR_GRADIENT or (8 shl 8), f(0f), f(0f), f(it), f(0f), f(0f), Color.RED, f(1f), Color.BLUE)
+        }
+        assertSame("a dashed line", stroking = true) {
+            intArrayOf(
+                DrawListFormat.PAINT_COLOR or (1 shl 8), Color.BLUE,
+                DrawListFormat.STROKE_STYLE or (6 shl 8), f(it / 10), 0, f(10f), f(it / 20), f(it / 5), f(it / 10))
+        }
     }
 
     /** As on a canvas of a page: one path covers a pixel once, however thin its lines are and however often they cross it. */

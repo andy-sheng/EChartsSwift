@@ -214,6 +214,9 @@ class CodeEditorView(context: Context) : EditText(context) {
         val top = scrollY - totalPaddingTop
         val starts = highlighter.lineStarts
         val x = scrollX.toFloat()
+        // The numbers end where the text does.
+        canvas.save()
+        canvas.clipRect(scrollX, scrollY + if (scrollY == 0) 0 else extendedPaddingTop, scrollX + width, scrollY + height)
         for (index in layout.getLineForVertical(top)..layout.getLineForVertical(top + height)) {
             // A long line goes on without a number.
             val start = layout.getLineStart(index)
@@ -232,6 +235,7 @@ class CodeEditorView(context: Context) : EditText(context) {
             canvas.drawText(
                 line.toString(), x + gutter - 8 * density, layout.getLineBaseline(index) + totalPaddingTop.toFloat(), numbers)
         }
+        canvas.restore()
     }
 
     private companion object {

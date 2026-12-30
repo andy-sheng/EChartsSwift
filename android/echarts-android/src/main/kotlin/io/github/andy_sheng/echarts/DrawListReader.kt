@@ -250,7 +250,20 @@ class DrawListReader {
         var cap = Paint.Cap.BUTT
         var join = Paint.Join.MITER
         var miterLimit = 10f
-        var dash: DashPathEffect? = null
+        /** Lengths of lines and gaps, or null */
+        var dash: FloatArray? = null
+        var dashOffset = 0f
+
+        /** For a paint. The path is drawn [scale] times as large. */
+        fun applyTo(p: Paint, scale: Float = 1f) {
+            p.strokeWidth = lineWidth * scale
+            p.strokeCap = cap
+            p.strokeJoin = join
+            p.strokeMiter = miterLimit
+            p.pathEffect = dash?.let { lengths ->
+                DashPathEffect(FloatArray(lengths.size) { lengths[it] * scale }, dashOffset * scale)
+            }
+        }
     }
 
     /** The transform from the units of the chart to the pixels of the frame, tracked for the shadow, which Android maps by
@@ -292,16 +305,11 @@ class DrawListReader {
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        /** The paint for the next fill or stroke: source, opacity, blend and shadow applied. */
-        fun prepared(stroking: Boolean): Paint {
+        /** The paint for a fill or stroke: source, opacity, blend and shadow applied. The shape is drawn [scale] times as
+         *  large, and [matrix] takes it to pixels. */
+        fun prepared(stroking: Boolean, scale: Float, matrix: Matrix): Paint {
             val p = if (stroking) strokePaint else fillPaint
-            if (stroking) {
-                p.strokeWidth = stroke.lineWidth
-                p.strokeCap = stroke.cap
-                p.strokeJoin = stroke.join
-                p.strokeMiter = stroke.miterLimit
-                p.pathEffect = stroke.dash
-            }
+            if (stroking) stroke.applyTo(p, scale)
             val alpha = (if (paint.shader != null) paint.alpha else Color.alpha(paint.color) / 255f) * opacity
             var coverage = 1f
             if (stroking && (alpha < 1f || blend != null)) {
@@ -311,7 +319,7 @@ class DrawListReader {
                 val width = stroke.lineWidth * scaleOf(state.matrix)
                 if (width > 0f && width <= 1f) {
                     coverage = width
-                    p.strokeWidth = stroke.lineWidth / width * 1.001f
+                    p.strokeWidth *= 1.001f / width
                 }
             }
             if (paint.shader != null) {
@@ -324,8 +332,36 @@ class DrawListReader {
                 p.alpha = (Color.alpha(paint.color) * opacity * coverage).toInt().coerceIn(0, 255)
             }
             applyBlend(p, blend)
-            applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, alpha, state.matrix)
+            applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, alpha, matrix)
             return p
+        }
+
+        fun drawShape(path: Path, stroking: Boolean) = withPatternClip(canvas, paint) {
+            val toPixels = Matrix(state.matrix)
+            val inverse = Matrix()
+            var scale = 1f
+            if (stroking) {
+                scale = scaleOf(state.matrix)
+                toPixels.setScale(scale, scale)
+            }
+            if (Color.alpha(shadowColor) == 0 || !toPixels.invert(inverse)) {
+                canvas.drawPath(path, prepared(stroking, 1f, state.matrix))
+                return@withPatternClip
+            }
+            // A symbol is a shape of one unit under a large transform. Android blurs a shadow in units, and by half of one at
+            // least, so that of a symbol would be much too wide. So not the canvas is scaled, but the shape: a fill gets the
+            // whole transform, and a line only its scale, because its width follows the transform in each direction.
+            val shape = Path()
+            path.transform(toPixels, shape)
+            val shader = paint.shader
+            val local = Matrix()
+            shader?.getLocalMatrix(local)
+            shader?.setLocalMatrix(Matrix(local).apply { postConcat(toPixels) })
+            canvas.save()
+            canvas.concat(inverse)
+            canvas.drawPath(shape, prepared(stroking, scale, Matrix(state.matrix).apply { preConcat(inverse) }))
+            canvas.restore()
+            shader?.setLocalMatrix(local)
         }
 
         while (i.value < to) {
@@ -474,23 +510,23 @@ class DrawListReader {
                     stroke.miterLimit = f(2)
                     val lengths = FloatArray(count - 4) { f(4 + it) }
                     stroke.dash = if (lengths.isEmpty() || lengths.all { it == 0f }) null
-                        else DashPathEffect(if (lengths.size % 2 == 0) lengths else lengths + lengths, f(3))
+                        else if (lengths.size % 2 == 0) lengths else lengths + lengths
+                    stroke.dashOffset = f(3)
                 }
 
                 DrawListFormat.FILL_PATH -> {
                     need(1)
                     val path = paths[a[s]] ?: fail(at)
-                    withPatternClip(canvas, paint) { canvas.drawPath(path, prepared(stroking = false)) }
+                    drawShape(path, stroking = false)
                 }
                 DrawListFormat.STROKE_PATH -> {
                     need(1)
                     val path = paths[a[s]] ?: fail(at)
-                    withPatternClip(canvas, paint) { canvas.drawPath(path, prepared(stroking = true)) }
+                    drawShape(path, stroking = true)
                 }
                 DrawListFormat.FILL_RECTS -> {
                     need(2)
                     val packed = rects[a[s]] ?: fail(at)
-                    val p = prepared(stroking = false)
                     if (a[s + 1] == 1) {
                         // One path: where they overlap, a translucent paint does not add up.
                         val union = Path()
@@ -503,8 +539,9 @@ class DrawListReader {
                                 union.addRect(x, y, x + w, y + h, Path.Direction.CW)
                             }
                         }
-                        withPatternClip(canvas, paint) { canvas.drawPath(union, p) }
+                        drawShape(union, stroking = false)
                     } else {
+                        val p = prepared(stroking = false, 1f, state.matrix)
                         var k = 0
                         while (k + 3 < packed.size) {
                             canvas.drawRect(
@@ -522,11 +559,7 @@ class DrawListReader {
                     textPaint.textSize = font.size
                     if (a[s + 5] == 1) {
                         textPaint.style = Paint.Style.STROKE
-                        textPaint.strokeWidth = stroke.lineWidth
-                        textPaint.strokeCap = stroke.cap
-                        textPaint.strokeJoin = stroke.join
-                        textPaint.strokeMiter = stroke.miterLimit
-                        textPaint.pathEffect = stroke.dash
+                        stroke.applyTo(textPaint)
                     } else {
                         textPaint.style = Paint.Style.FILL
                         textPaint.pathEffect = null
@@ -569,8 +602,20 @@ class DrawListReader {
                         p.alpha = (opacity.coerceIn(0f, 1f) * 255).toInt()
                         p.isFilterBitmap = true
                         applyBlend(p, blend)
-                        applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, opacity, state.matrix)
-                        canvas.drawBitmap(bitmap, source, dest, p)
+                        // (In pixels, as in drawShape: an image can be a symbol.)
+                        val scale = scaleOf(state.matrix)
+                        if (Color.alpha(shadowColor) == 0 || scale <= 0f || !scale.isFinite()) {
+                            p.clearShadowLayer()
+                            canvas.drawBitmap(bitmap, source, dest, p)
+                        } else {
+                            canvas.save()
+                            canvas.scale(1 / scale, 1 / scale)
+                            val matrix = Matrix(state.matrix).apply { preScale(1 / scale, 1 / scale) }
+                            applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, opacity, matrix)
+                            dest.set(dest.left * scale, dest.top * scale, dest.right * scale, dest.bottom * scale)
+                            canvas.drawBitmap(bitmap, source, dest, p)
+                            canvas.restore()
+                        }
                     }
                 }
 
@@ -692,11 +737,12 @@ class DrawListReader {
             p.clearShadowLayer()
             return
         }
-        // Wanted in device pixels: offset * dpr, and the canvas blur as a Skia radius.
+        // Wanted in device pixels: offset * dpr, and the canvas blur as the radius of Android, which blurs by
+        // 0.57735 * radius + 0.5 units.
         val offset = floatArrayOf(dx * dpr.toFloat(), dy * dpr.toFloat())
         inverse.mapVectors(offset)
         val sigma = blur * dpr.toFloat() / 2
-        val radius = ((sigma - 0.5f).coerceAtLeast(0.01f) / 0.57735f) / scale
+        val radius = (sigma / scale - 0.5f).coerceAtLeast(0.01f) / 0.57735f
         p.setShadowLayer(radius, offset[0], offset[1], (color and 0xFFFFFF) or (alpha shl 24))
     }
 }
