@@ -1,6 +1,6 @@
-// The chart as an android.view.View. Units of the chart are dp (pixels / display density), so options
-// mean the same thing as on the other platforms. Detaching from the window only pauses the chart; call
-// [dispose] when the chart is over.
+// The chart as an android.view.View. Units of the chart are dp (pixels / display density) unless the app sets
+// [EChartsView.pixelsPerUnit], so options mean the same thing as on the other platforms. Detaching from the window only
+// pauses the chart; call [dispose] when the chart is over.
 //
 // In a list, a drag scrolls the list unless the chart uses it: for a map that roams, a dataZoom, a brush or another
 // element that can be dragged. With `isEnabled = false` the chart does not react and the views behind it get all touches.
@@ -30,11 +30,21 @@ class EChartsView @JvmOverloads constructor(
     locale: Any? = null,
 ) : View(context, attrs, defStyleAttr) {
 
-    private val density = resources.displayMetrics.density.toDouble()
+    private var density = resources.displayMetrics.density.toDouble()
 
     val chart = EChartsChart(context, 0.0, 0.0, density, theme, locale)
 
-    /** The pixels per dp of the picture. null is the one of the screen. A view that is shown scaled can take more, to be
+    /** The pixels of the view for a unit of the chart. null is the density of the screen, so that a unit is a dp. A chart that
+     * is made for a width of 700 units fits into a view of any width with `view.width / 700.0`; its texts and lines get
+     * smaller or larger with it. */
+    var pixelsPerUnit: Double? = null
+        set(value) {
+            field = value
+            density = value ?: resources.displayMetrics.density.toDouble()
+            sizeChart(width, height)
+        }
+
+    /** The pixels per unit of the picture. null is [pixelsPerUnit]. A view that is shown scaled can take more, to be
      * sharp, or less, to need less memory. */
     var devicePixelRatio: Double? = null
         set(value) {

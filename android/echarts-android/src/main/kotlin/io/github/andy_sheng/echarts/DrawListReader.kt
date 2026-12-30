@@ -302,15 +302,26 @@ class DrawListReader {
                 p.strokeMiter = stroke.miterLimit
                 p.pathEffect = stroke.dash
             }
-            val alpha = paint.alpha * opacity
+            val alpha = (if (paint.shader != null) paint.alpha else Color.alpha(paint.color) / 255f) * opacity
+            var coverage = 1f
+            if (stroking && (alpha < 1f || blend != null)) {
+                // Skia draws a line that is not wider than a pixel segment by segment, a wider one as one shape. So the
+                // thousands of thin lines of one path would add up where they cross, which they do not on a canvas of a
+                // page. Such a line gets a bit more than a pixel, and is as faint as Skia would have made it.
+                val width = stroke.lineWidth * scaleOf(state.matrix)
+                if (width > 0f && width <= 1f) {
+                    coverage = width
+                    p.strokeWidth = stroke.lineWidth / width * 1.001f
+                }
+            }
             if (paint.shader != null) {
                 p.shader = paint.shader
                 p.color = Color.BLACK
-                p.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+                p.alpha = (alpha.coerceIn(0f, 1f) * coverage * 255).toInt()
             } else {
                 p.shader = null
                 p.color = paint.color
-                p.alpha = (Color.alpha(paint.color) * opacity).toInt().coerceIn(0, 255)
+                p.alpha = (Color.alpha(paint.color) * opacity * coverage).toInt().coerceIn(0, 255)
             }
             applyBlend(p, blend)
             applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, alpha, state.matrix)
@@ -524,7 +535,8 @@ class DrawListReader {
                     textPaint.color = paint.color
                     textPaint.alpha = (Color.alpha(paint.color) * opacity).toInt().coerceIn(0, 255)
                     applyBlend(textPaint, blend)
-                    applyShadow(textPaint, shadowBlur, shadowX, shadowY, shadowColor, opacity, state.matrix)
+                    val alpha = Color.alpha(paint.color) / 255f * opacity
+                    applyShadow(textPaint, shadowBlur, shadowX, shadowY, shadowColor, alpha, state.matrix)
                     // One positioned run; alignment and baseline as `ctx.fillText` with textAlign/Baseline.
                     val width = textPaint.measureText(text)
                     val dx = when (a[s + 4] and 0xFF) {
@@ -610,6 +622,15 @@ class DrawListReader {
         canvas.restore()
     }
 
+    private val matrixValues = FloatArray(9)
+
+    /** How many units of its target are one of [matrix], as the mean of the directions */
+    private fun scaleOf(matrix: Matrix): Float {
+        matrix.getValues(matrixValues)
+        val determinant = matrixValues[0] * matrixValues[4] - matrixValues[1] * matrixValues[3]
+        return kotlin.math.sqrt(kotlin.math.abs(determinant))
+    }
+
     private fun applyBlend(p: Paint, blend: Any?) {
         when {
             blend == null -> {
@@ -651,18 +672,17 @@ class DrawListReader {
 
     /** The shadow is in the units of the frame, whatever the transform is — but `setShadowLayer`
      *  follows the current matrix, so the offset goes through the inverse and the radius is divided by
-     *  the scale. `sourceAlpha` is the paint's: the shadow's alpha is the color's times the paint's. */
+     *  the scale. `sourceAlpha` is the paint's: the shadow's alpha is the color's times the paint's, so what is
+     *  transparent has no shadow. */
     private fun applyShadow(
         p: Paint, blur: Float, dx: Float, dy: Float, color: Int, sourceAlpha: Float, matrix: Matrix
     ) {
-        if (color == 0) {
+        val alpha = (Color.alpha(color) * sourceAlpha.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
+        if (alpha == 0) {
             p.clearShadowLayer()
             return
         }
-        val values = FloatArray(9)
-        matrix.getValues(values)
-        val determinant = values[0] * values[4] - values[1] * values[3]
-        val scale = kotlin.math.sqrt(kotlin.math.abs(determinant))
+        val scale = scaleOf(matrix)
         if (scale <= 0f || !scale.isFinite()) {
             p.clearShadowLayer()
             return
@@ -677,7 +697,6 @@ class DrawListReader {
         inverse.mapVectors(offset)
         val sigma = blur * dpr.toFloat() / 2
         val radius = ((sigma - 0.5f).coerceAtLeast(0.01f) / 0.57735f) / scale
-        val alpha = (Color.alpha(color) * sourceAlpha.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
         p.setShadowLayer(radius, offset[0], offset[1], (color and 0xFFFFFF) or (alpha shl 24))
     }
 }

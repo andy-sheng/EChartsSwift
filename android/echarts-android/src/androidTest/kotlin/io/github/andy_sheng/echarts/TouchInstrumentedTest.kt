@@ -68,6 +68,29 @@ class TouchInstrumentedTest : ChartTest() {
     )
 
     @Test
+    fun aChartWithUnitsOfItsOwn() = onMain {
+        val view = EChartsView(context)
+        view.pixelsPerUnit = 0.5
+        view.layout(0, 0, 350, 200)
+        assertEquals(700.0, view.chart.width, 0.0)
+        assertEquals(400.0, view.chart.height, 0.0)
+        assertEquals("sharp in the view", 0.5, view.chart.devicePixelRatio, 0.0)
+        view.chart.setOption(bars())
+
+        val places = ArrayList<Any?>()
+        view.chart.zr.on("mousedown") { places += it["offsetX"]; places += it["offsetY"] }
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 100f, 50f, 0)
+        view.dispatchTouchEvent(event)
+        event.recycle()
+        assertEquals(listOf(200.0, 100.0), places.map { (it as Number).toDouble() })
+
+        view.pixelsPerUnit = null
+        assertEquals(350.0 / density, view.chart.width, 0.01)
+        view.dispose()
+    }
+
+    @Test
     fun aDragScrollsTheListUnlessTheChartUsesIt() {
         ActivityScenario.launch(TestActivity::class.java).use { scenario ->
             lateinit var scroller: ScrollView
