@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.io.File
 
 /** The [Platform] of Android. [EChartsChart] installs one; give it a [Context] so links open. */
 open class EChartsPlatform(internal val context: Context? = null) : Platform {
@@ -91,6 +92,15 @@ internal object CssFont {
 
     private val cache = HashMap<String, Parsed>()
 
+    /** On some phones the font that the user has chosen takes the place of `Typeface.MONOSPACE` too, and it has letters of any
+     *  width. A browser is not affected. */
+    val monospace: Typeface by lazy {
+        val paint = Paint().apply { typeface = Typeface.MONOSPACE }
+        val file = File("/system/fonts/DroidSansMono.ttf")
+        if (paint.measureText("i") == paint.measureText("M") || !file.canRead()) Typeface.MONOSPACE
+        else Typeface.createFromFile(file)
+    }
+
     fun apply(font: String, paint: Paint) {
         val parsed = cache.getOrPut(font) { parse(font) }
         paint.textSize = parsed.size
@@ -125,7 +135,7 @@ internal object CssFont {
         val base = when (family) {
             "", "sans-serif" -> Typeface.SANS_SERIF
             "serif" -> Typeface.SERIF
-            "monospace" -> Typeface.MONOSPACE
+            "monospace" -> monospace
             else -> Typeface.create(family, Typeface.NORMAL)
         }
         val style = when {

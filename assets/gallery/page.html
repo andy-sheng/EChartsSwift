@@ -1,7 +1,8 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width={{width}}">
 <!-- An example in a page with the real echarts.js, to compare with: the editor of the website puts `myChart` and `app` in
 scope and runs the code, which either only assigns `option`, or drives `myChart` itself. The gallery apps replace what is in
-braces. (The viewport: a phone would lay the page out for 980 points and show it tiny.) -->
+braces. (The viewport: a phone would lay the page out for 980 points and show it tiny. The overflow: a tooltip beyond the
+chart would make the page wider, and Android would show it smaller from then on.) -->
 <script>
 var __snapshot = {{isStatic}};
 if (__snapshot) {
@@ -13,7 +14,7 @@ if (__snapshot) {
 </script>
 <script>{{echarts}}</script>
 </head><body style="margin:0;background:#fff">
-<div id="main" style="width:{{width}}px;height:{{height}}px"></div>
+<div id="main" style="width:{{width}}px;height:{{height}}px;overflow:hidden"></div>
 <script>
 window.__error = '';
 window.addEventListener('error', function (event) { window.__error = String(event.error || event.message); });

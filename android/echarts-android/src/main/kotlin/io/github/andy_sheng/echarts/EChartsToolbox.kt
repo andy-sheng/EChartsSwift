@@ -131,6 +131,8 @@ private class DataDialog(private val data: EChartsDataView, context: Context) : 
         window?.apply {
             setBackgroundDrawable(ColorDrawable(data.color("backgroundColor") ?: Color.WHITE))
             setLayout(MATCH_PARENT, context.resources.displayMetrics.heightPixels * 7 / 10)
+            // What is behind it is dark already, and the shadow of such a wide window ends in a line.
+            setElevation(0f)
             @Suppress("DEPRECATION") // (The other way is for the insets of a window with edges of its own.)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
@@ -147,6 +149,8 @@ private class DataDialog(private val data: EChartsDataView, context: Context) : 
         shape.cornerRadius = 6 * density
         shape.setColor(data.color("buttonColor") ?: Color.DKGRAY)
         button.background = shape
+        // Flat, as in the page
+        button.stateListAnimator = null
         button.minHeight = dp(40)
         button.minimumHeight = dp(40)
         button.setPadding(dp(16), 0, dp(16), 0)
@@ -163,7 +167,7 @@ private class DataDialog(private val data: EChartsDataView, context: Context) : 
             text.setSpan(TabStopSpan.Standard(dp(80) * column), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         }
         edit.setText(text)
-        edit.typeface = Typeface.MONOSPACE
+        edit.typeface = CssFont.monospace
         edit.textSize = 14f
         edit.gravity = Gravity.TOP or Gravity.START
         edit.setTextColor(textColor)

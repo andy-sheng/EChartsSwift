@@ -4,7 +4,8 @@
 // Android notes, mirrored from the Core Graphics player where the APIs differ:
 //   * `setShadowLayer` follows the current matrix, so the frame-unit shadow is mapped through the
 //     inverse; the radius is `(blur / 2 - 0.5) / 0.57735` (sigma to radius), and the shadow's alpha is
-//     the color's times the paint's.
+//     the color's times the paint's. The shadow of a shader or a bitmap would have their colors, so it is
+//     drawn before them, by a paint of its own.
 //   * Patterns are `BitmapShader`s; a direction that does not repeat is cut by clipping (`DECAL` would
 //     need API 31).
 //   * Dashes are `DashPathEffect`, blend modes are PorterDuff where possible and `BlendMode` on 29+.
@@ -15,6 +16,7 @@ package io.github.andy_sheng.echarts
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.BlendMode
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -23,6 +25,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
@@ -119,7 +122,7 @@ class DrawListReader {
                 val family = when (a[from + 2]) {
                     0 -> Typeface.SANS_SERIF
                     1 -> Typeface.SERIF
-                    2 -> Typeface.MONOSPACE
+                    2 -> CssFont.monospace
                     else -> Typeface.create(readString(a, from + 3, to), Typeface.NORMAL)
                 }
                 fonts[id] = FontResource(size, Typeface.create(family, style))
@@ -304,6 +307,7 @@ class DrawListReader {
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        var ownShadow: OwnShadow? = null
 
         /** The paint for a fill or stroke: source, opacity, blend and shadow applied. The shape is drawn [scale] times as
          *  large, and [matrix] takes it to pixels. */
@@ -332,8 +336,19 @@ class DrawListReader {
                 p.alpha = (Color.alpha(paint.color) * opacity * coverage).toInt().coerceIn(0, 255)
             }
             applyBlend(p, blend)
-            applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, alpha, matrix)
+            ownShadow = applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, alpha, matrix, paint.shader != null)
             return p
+        }
+
+        /** Draws with [p], and before that the shadow that [applyShadow] could not give to it. */
+        fun drawWith(p: Paint, draw: (Paint) -> Unit) {
+            ownShadow?.let {
+                canvas.save()
+                canvas.translate(it.dx, it.dy)
+                draw(it.paint)
+                canvas.restore()
+            }
+            draw(p)
         }
 
         fun drawShape(path: Path, stroking: Boolean) = withPatternClip(canvas, paint) {
@@ -359,7 +374,7 @@ class DrawListReader {
             shader?.setLocalMatrix(Matrix(local).apply { postConcat(toPixels) })
             canvas.save()
             canvas.concat(inverse)
-            canvas.drawPath(shape, prepared(stroking, scale, Matrix(state.matrix).apply { preConcat(inverse) }))
+            drawWith(prepared(stroking, scale, Matrix(state.matrix).apply { preConcat(inverse) })) { canvas.drawPath(shape, it) }
             canvas.restore()
             shader?.setLocalMatrix(local)
         }
@@ -544,10 +559,10 @@ class DrawListReader {
                         val p = prepared(stroking = false, 1f, state.matrix)
                         var k = 0
                         while (k + 3 < packed.size) {
-                            canvas.drawRect(
-                                packed[k], packed[k + 1], packed[k] + packed[k + 2], packed[k + 1] + packed[k + 3], p
-                            )
+                            val x = packed[k]; val y = packed[k + 1]; val w = packed[k + 2]; val h = packed[k + 3]
                             k += 4
+                            if (ownShadow == null) canvas.drawRect(x, y, x + w, y + h, p)
+                            else drawWith(p) { canvas.drawRect(x, y, x + w, y + h, it) }
                         }
                     }
                 }
@@ -611,9 +626,9 @@ class DrawListReader {
                             canvas.save()
                             canvas.scale(1 / scale, 1 / scale)
                             val matrix = Matrix(state.matrix).apply { preScale(1 / scale, 1 / scale) }
-                            applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, opacity, matrix)
+                            ownShadow = applyShadow(p, shadowBlur, shadowX, shadowY, shadowColor, opacity, matrix, true)
                             dest.set(dest.left * scale, dest.top * scale, dest.right * scale, dest.bottom * scale)
-                            canvas.drawBitmap(bitmap, source, dest, p)
+                            drawWith(p) { canvas.drawBitmap(bitmap, source, dest, it) }
                             canvas.restore()
                         }
                     }
@@ -715,34 +730,35 @@ class DrawListReader {
     /** These modes exist only from API 29; below, the draw falls back to source-over. */
     private fun on29(mode: BlendMode): Any? = if (Build.VERSION.SDK_INT >= 29) mode else null
 
+    /** A shadow of a shape or a bitmap with colors of its own: the same drawn with [paint], and moved */
+    private class OwnShadow(val paint: Paint, val dx: Float, val dy: Float)
+
     /** The shadow is in the units of the frame, whatever the transform is — but `setShadowLayer`
      *  follows the current matrix, so the offset goes through the inverse and the radius is divided by
      *  the scale. `sourceAlpha` is the paint's: the shadow's alpha is the color's times the paint's, so what is
-     *  transparent has no shadow. */
+     *  transparent has no shadow. With [hasColors], the paint gets no shadow, but it is returned. */
     private fun applyShadow(
-        p: Paint, blur: Float, dx: Float, dy: Float, color: Int, sourceAlpha: Float, matrix: Matrix
-    ) {
+        p: Paint, blur: Float, dx: Float, dy: Float, color: Int, sourceAlpha: Float, matrix: Matrix, hasColors: Boolean = false
+    ): OwnShadow? {
+        p.clearShadowLayer()
         val alpha = (Color.alpha(color) * sourceAlpha.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
-        if (alpha == 0) {
-            p.clearShadowLayer()
-            return
-        }
         val scale = scaleOf(matrix)
-        if (scale <= 0f || !scale.isFinite()) {
-            p.clearShadowLayer()
-            return
-        }
         val inverse = Matrix()
-        if (!matrix.invert(inverse)) {
-            p.clearShadowLayer()
-            return
-        }
+        if (alpha == 0 || scale <= 0f || !scale.isFinite() || !matrix.invert(inverse)) return null
         // Wanted in device pixels: offset * dpr, and the canvas blur as the radius of Android, which blurs by
         // 0.57735 * radius + 0.5 units.
         val offset = floatArrayOf(dx * dpr.toFloat(), dy * dpr.toFloat())
         inverse.mapVectors(offset)
         val sigma = blur * dpr.toFloat() / 2
         val radius = (sigma / scale - 0.5f).coerceAtLeast(0.01f) / 0.57735f
-        p.setShadowLayer(radius, offset[0], offset[1], (color and 0xFFFFFF) or (alpha shl 24))
+        if (!hasColors) {
+            p.setShadowLayer(radius, offset[0], offset[1], (color and 0xFFFFFF) or (alpha shl 24))
+            return null
+        }
+        val shadow = Paint(p)
+        // The color, as opaque as the source with the alpha of the paint
+        shadow.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        shadow.maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        return OwnShadow(shadow, offset[0], offset[1])
     }
 }

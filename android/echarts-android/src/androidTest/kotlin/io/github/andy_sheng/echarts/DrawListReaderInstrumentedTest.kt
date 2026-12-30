@@ -153,4 +153,42 @@ class DrawListReaderInstrumentedTest {
         assertEquals("nothing is there", Color.WHITE to Color.WHITE, shadowOf(Color.TRANSPARENT))
         assertEquals("half of it", 127.0, Color.red(shadowOf(Color.argb(128, 255, 0, 0)).first).toDouble(), 4.0)
     }
+
+    /** As on a canvas of a page: the color of a shadow is its own, whatever paints the shape. */
+    @Test
+    fun theShadowOfAGradient() {
+        /** The pixels below a rect with a blue shadow, on the left and on the right */
+        fun shadowOf(from: Int, to: Int): Pair<Int, Int> {
+            val resources = intArrayOf(DrawListFormat.DEFINE_RECTS, 5, 1, f(0f), f(10f), f(100f), f(40f))
+            val bitmap = draw(resources, intArrayOf(
+                DrawListFormat.SHADOW or (4 shl 8), f(0f), f(0f), f(40f), Color.BLUE,
+                DrawListFormat.PAINT_LINEAR_GRADIENT or (8 shl 8), f(0f), f(0f), f(100f), f(0f), f(0f), from, f(1f), to,
+                DrawListFormat.FILL_RECTS or (2 shl 8), 1, 0,
+            ))
+            return bitmap.getPixel(1, 75) to bitmap.getPixel(98, 75)
+        }
+        assertEquals(Color.BLUE to Color.BLUE, shadowOf(Color.RED, Color.GREEN))
+        val (left, right) = shadowOf(Color.RED, Color.argb(0, 255, 0, 0))
+        assertTrue("it is as faint as the gradient: ${Integer.toHexString(left)} ${Integer.toHexString(right)}",
+            Color.red(left) < 10 && Color.red(right) > 245)
+    }
+
+    @Test
+    fun theShadowOfAnImage() {
+        val resources = intArrayOf(DrawListFormat.DEFINE_IMAGE_PIXELS, 5, 1, 2, 1, Color.RED, Color.TRANSPARENT)
+        val bitmap = draw(resources, intArrayOf(
+            DrawListFormat.SHADOW or (4 shl 8), f(4f), f(0f), f(40f), Color.BLUE,
+            DrawListFormat.DRAW_IMAGE or (9 shl 8), 1, f(0f), f(0f), f(0f), f(0f), f(0f), f(10f), f(100f), f(40f),
+        ))
+        assertEquals(Color.RED to Color.BLUE, bitmap.getPixel(10, 25) to bitmap.getPixel(10, 75))
+        assertEquals("beside it", Color.WHITE to Color.WHITE, bitmap.getPixel(95, 25) to bitmap.getPixel(95, 75))
+    }
+
+    /** Also on a phone whose user has chosen a font for everything */
+    @Test
+    fun theLettersOfAMonospacedFontAreEquallyWide() {
+        for (font in listOf("40px monospace", "bold 40px monospace")) {
+            assertEquals(font, EChartsPlatform.measureText("iiii", font), EChartsPlatform.measureText("MMMM", font), 0.01)
+        }
+    }
 }

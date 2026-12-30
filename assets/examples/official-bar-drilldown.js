@@ -29,9 +29,6 @@ option = {
   }
 };
 
-// The children each top-level bar drills down into. Upstream a `myChart.on('click', ...)` handler
-// looks the clicked bar's `groupId` up here and re-setOptions; the gallery's single static frame has
-// no click, so the handler is omitted (see the header) and this stays as reference data.
 const drilldownData = [
   {
     dataGroupId: 'animals',
@@ -59,3 +56,47 @@ const drilldownData = [
     ]
   }
 ];
+
+myChart.on('click', function (event) {
+  if (event.data) {
+    const subData = drilldownData.find(function (data) {
+      return data.dataGroupId === event.data.groupId;
+    });
+    if (!subData) {
+      return;
+    }
+    myChart.setOption({
+      xAxis: {
+        data: subData.data.map(function (item) {
+          return item[0];
+        })
+      },
+      series: {
+        type: 'bar',
+        id: 'sales',
+        dataGroupId: subData.dataGroupId,
+        data: subData.data.map(function (item) {
+          return item[1];
+        }),
+        universalTransition: {
+          enabled: true,
+          divideShape: 'clone'
+        }
+      },
+      graphic: [
+        {
+          type: 'text',
+          left: 50,
+          top: 20,
+          style: {
+            text: 'Back',
+            fontSize: 18
+          },
+          onclick: function () {
+            myChart.setOption(option);
+          }
+        }
+      ]
+    });
+  }
+});
