@@ -471,10 +471,10 @@ final class PainterTests: CoreTestCase {
             ["type": "text", "style": ["text": "abc", "x": 25, "y": 20, "fill": "#000"]],
             ["type": "image", "style": ["image": "tile", "x": 40, "y": 0, "width": 8, "height": 8]]
         ]]], width: 50, height: 40)
-        let frame = ContiguousArray(try XCTUnwrap(chart.drawList(.init(), connected: false)))
+        let frame = Array(try XCTUnwrap(chart.drawList(.init(), connected: false)))
         XCTAssertNotNil(try show(frame))
         XCTAssertThrowsError(try show([]))
-        XCTAssertThrowsError(try show(ContiguousArray(frame.dropLast())))
+        XCTAssertThrowsError(try show(frame.dropLast()))
         var errors = 0
         for i in frame.indices {
             for value in [0, 1, 0x7FFF_FFFF, UInt32.max] {
@@ -486,8 +486,8 @@ final class PainterTests: CoreTestCase {
         XCTAssertGreaterThan(errors, 0)
     }
 
-    private func show(_ frame: ContiguousArray<UInt32>) throws -> CGImage? {
-        let reader = makeReader()
+    private func show(_ frame: [UInt32]) throws -> CGImage? {
+        let reader = DrawListReader()
         try reader.load(frame)
         return try reader.picture()
     }

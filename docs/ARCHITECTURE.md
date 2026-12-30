@@ -54,8 +54,9 @@ The hosts, from bottom to top:
 - **Swift**: the `ECharts` package target (with `Sources/CECharts` over the header). On a Mac it is linked weakly against
   the list of functions `Sources/CECharts/libecharts_ffi.tbd` and loads what `scripts/build-rust-core.sh` has built when a
   test starts. So the package builds without Rust, and `EChartsTests` are skipped with a message until the core is there.
-  `EChartsChart` is a chart, `EChartsView` the UIKit/AppKit view over it; frames are replayed by the existing
-  `DrawListReader` with Core Graphics. An app takes the package product `ECharts` for the Swift side, and
+  `EChartsChart` is a chart, `EChartsView` the UIKit/AppKit view over it. `Painter` replays the frames with Core Graphics:
+  `DrawListReader` reads the words, `CGRenderer` draws, `PaintPath` compiles the paths and paints dense curves in strips, and
+  `Fonts` resolves and measures. An app takes the package product `ECharts` for the Swift side, and
   `build/ECharts.xcframework` of `scripts/build-echarts-xcframework.sh` for the functions. The linker flags of the first
   paragraph belong to the tests and executables of this repository only: SwiftPM does not let an app depend on a version of a
   package when a product has unsafe flags.
@@ -63,8 +64,7 @@ The hosts, from bottom to top:
   on `android.graphics.Canvas`, `EChartsChart.kt`, `EChartsView.kt` in dp. `scripts/build-android-core.sh` builds the
   `jniLibs`. `android/echarts-compose` wraps the view as `EChart(option = …)`; `android/demo` is a Compose demo app.
   The core calls Kotlin by the names of the methods, so the library has rules for R8 (`consumer-rules.pro`).
-- The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`, and
-  `Tests/EChartsTests` compares pictures of the gallery examples between the Swift core and the Rust core.
+- The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`.
 
 What the hosts decide, the same way on all platforms:
 
@@ -120,7 +120,7 @@ With the C interface, JNI and all charts and components of ECharts 6.1 (December
 | … if it had only line, bar, pie and scatter, with all components | 4.49 MB | 2.08 MB |
 | … these four with grid, title, legend, tooltip and dataset | 3.47 MB | 1.60 MB |
 | … these four with dataZoom, visualMap and markers as well | 3.81 MB | 1.76 MB |
-| The Swift core on Android, for comparison: runtime with Foundation | | 23.4 MB |
+| A core in Swift on Android, for comparison: runtime with Foundation | | 23.4 MB |
 | … and the core itself on top | | ≈ 4 MB |
 
 What the library spends it on:
@@ -142,89 +142,33 @@ line 31 KB, dataZoom 29 KB, sankey 27 KB, tree 24 KB, custom 22 KB, legend 21 KB
 each. `rust/crates/echarts/src/all.rs` is the list of parts, so features of Cargo could choose from it. But there would have to be
 one library for each choice, and an app would have to build its own.
 
-An iOS app links the parts of the static library that it needs, about 4.2 MB with all charts. The product `ECharts` also links the
-Swift core today, another 8 MB, because `EChartsApple` depends on it; step 1 below ends that.
+An iOS app links the parts of the static library that it needs, about 4.2 MB with all charts.
 
-## State of the change to Rust
+## Tests
 
-The Rust core has all charts and components of ECharts. The galleries for iOS and macOS (`Sources/EChartsDemoGalleryiOS`,
-`Sources/EChartsDemoGalleryMac`), `Tools/GalleryTool` and the Android demo app run on it. The Swift core (`Sources/ZRenderKit`
-and `Sources/EChartsKit`) is what the products `EChartsKit` and `EChartsApple` still give to apps and what the README
-describes. Nothing is added to it any more.
-
-The 433 examples of the gallery were compared in both ways:
-
-- **Element by element with ECharts** (`scripts/compare-examples.sh`): all are identical, also in the dark theme and after
-  hovering, clicking, scrolling, dragging and resizing. With the timers of the examples (`--sweep intervals`) two differ
-  while they morph, `official-scatter-symbol-morph` and `official-scatter-aggregate-bar`: a circle looks the same in each
-  rotation, and the last digit of a sum decides which one the morph takes.
-- **As pictures** with the Swift core and with echarts.js in WebKit (`GalleryTool --compare`). What differs is random data, the
-  phase of an endless animation, the fonts and edges of WebKit, or an error of the Swift core: `heatmap-map`,
-  `candlestick-large`, `bar-large`, `bar-brush` and `bar-animation-delay` look like in echarts.js only with the Rust core.
-
-### Steps to remove the Swift core
-
-Nothing in `rust/`, `android/`, `Sources/GalleryCore`, the galleries and `Tools/GalleryTool` uses it. `Sources/ECharts` does in
-one place: it draws with the painter of `RenderCore` and `EChartsApple`, whose types come from `ZRenderKit`.
-
-1. **Free the painter.** These files stay. They compile without the rest of `RenderCore`, `EChartsApple`, `EChartsKit` and
-   `ZRenderKit` when the pieces of step 2 are there (checked with the type checker):
-   - `RenderCore`: `Canvas/{FontDescription, Paint, PathCache, SceneCanvas}`, `DrawList/{DrawListFormat, DrawListReader}`.
-     The initializers of `PaintStyle`, `TextStyle`, `RGBAColor` and `FontDescription` that take a style of ZRenderKit go.
-   - `EChartsApple`: `CoreGraphics/{CGGeometryCache, CGImages, CGPathRebuilder, CGRenderer, CGValues, CTFonts}`,
-     `Host/DisplayClock` without its extension of `AnimationLoop`, and `defaultDPR` of `Host/ApplePlatformAPI`.
-   - `platformApi` goes: `EChartsPlatform` calls `nativeMeasureTextWidth`, `resolveCGImage` calls `loadCGImage`, and `CTFonts`
-     only forgets its fonts.
-2. **Move the pieces of `ZRenderKit` that the painter needs** next to it: `Core/{BoundingRect, Point, PathProxy, PathRebuilder,
-   bbox, curve, matrix, vector}`, `Graphic/{Gradient, LinearGradient, RadialGradient, Pattern}`, and of other files `ImageLike`,
-   `ImageSource`, `RasterImage`, `DEFAULT_FONT_SIZE` and `color.parse`. That is about 3500 lines. Less is possible: the reader has
-   the colors as numbers and makes CSS of them only for `GradientColorStop`, and the painter needs little of `PathProxy` besides
-   its commands and `rebuildPath`. The painter can then be a part of the target `ECharts`.
-3. **Move the tests of the painter that do not draw elements** from `EChartsAppleTests` to `EChartsTests`: `CGRectBatchTests`,
-   the first two of `CGGeometryCacheTests`, of `LargeGeometryTests` `testCurvesThatAreNotDense`, `testStripsOfADenseCurve` and
-   `testCacheHoldsAllPathsOfAFrame`, and of `TextMetricsTests` the four about the fonts (resolved once, bounded, thread-safe,
-   forgotten when a font is registered). They need no more than the types of step 2. `RustSwiftGalleryComparisonTests` goes,
-   and with it the dependency of `EChartsTests` on `EChartsKit` and `EChartsDemoCore`.
-4. **Remove the targets and products** in `Package.swift`: `ZRenderKit`, `EChartsKit`, `RenderCore`, `EChartsApple`,
-   `EChartsDemoCore`, `ChartPerformanceProbe`, `ZRenderKitTests`, `EChartsKitTests`, `RenderCoreTests`, `EChartsAppleTests`. Apps that
-   use the products `EChartsKit` and `EChartsApple` have to change their code, see step 9.
-5. **Remove what shows or measures the Swift core**: `Examples/PainterGallery` (the ZRender gallery and `EChartsDemoGallery`) and
-   the support of `RasterizerPainter`, which paints the elements of ZRenderKit and would need a player of the draw list;
-   `Tests/VisualInteractionScenarios`, `VISUAL_INTERACTION_TESTING.md`, `.agents/skills/testing-native-web-chart-interactions`,
-   `.claude/workflows/echarts-swift-port-phase*.js`.
-6. **Remove the scripts for it**: `build-demo-gallery.sh`, `capture-category-interaction-visuals.sh`, `capture-demo-screenshots.sh`,
-   `capture-interaction-visuals.sh`, `entrance-visual-report.py`, `interaction-visual-report.py`, `gallery-regression.py`,
-   `port-stubs.sh`, `scene-diff.py`, `scene-sweep.sh`, `scene-sweep-report.py`, `validate-all-animations.sh`,
-   `validate-entrance-animations.sh`, `validate-race-animation.sh`, `benchmark-native-web.py`, `sync-rasterizer.sh`, and
-   `require_rasterizer_painter` in `build-prerequisites.sh`. In their place: `scripts/compare-examples.sh` for elements,
-   interactions and animations, `GalleryTool --compare`, `--difference` and `--time` for pictures and speed.
-7. **Oracle**: `dump-geometry.js`, `dump-interactions.js`, `interactions.json`, `fixtures/geometry.json` and
-   `fixtures/interactions.json` are only read by the Swift tests. `dump-displaylist.js`, `options/` and the other files of `fixtures/`
-   stay, `rust/crates/zrender/tests/golden.rs` reads them. The first half of `Oracle/README.md` is about the Swift tests.
-8. **Documents**: `PORTING.md`, `docs/upgrade-notes.md` and `docs/native-web-performance-*.md` go. `README.md` and `README.zh-CN.md`
-   describe the API of the Swift core up to "The Rust core": the API reference, the options with functions, the chart types
-   (their links to `Sources/EChartsDemoCore/Demos/<name>.swift` become `assets/examples/<name>.js`) and the known limitations
-   have to be written for `ECharts`. `CLAUDE.md` loses the rules for Swift. `NOTICE` and the header of `Package.swift` name the
-   targets.
-9. **A release for apps**: the package has no binary of the Rust core yet, an app builds `build/ECharts.xcframework` with
-   `scripts/build-echarts-xcframework.sh`. Before the Swift core goes, a release needs a `binaryTarget` with that file, and the
-   notes on how an app changes from `EChartsKit` to `ECharts`.
-
-### What the tests of the Swift core covered
-
-| Tests | Covered for the Rust core by |
+| What | Where |
 | --- | --- |
-| `ZRenderKitTests`: math, paths, hit tests, text, colors, SVG, animation, states, morphing | `rust/crates/zrender/tests`, recorded from ZRender |
-| `EChartsKitTests`, the unit tests of upstream (`*UnitTests`): numbers, time, scales, option merging, layout, `sliderMove`, order of the components, timeline and media, visualMap, converting pixels | `rust/crates/echarts/tests/{util, scale, model, data}.rs` for functions, the cases of `Oracle/charts` (`getOption`, `timeline`, `visualMap`, `instance`, `geo`, `graph`, …) for the rest |
-| … charts and components: rendering, labels, transitions, morphs, hover, roam, tooltip, dataZoom, brush, toolbox, markers | the cases of `Oracle/charts`, each element of each frame |
-| … `Official*Tests`, `GalleryCore` examples with their interactions | `scripts/compare-examples.sh` with its sweeps |
-| … missing, malformed and unknown data (`ComponentTrap`, `ZZMalformedOption`, `ChartMissingData`, `MissingCoordSys`, `RawData`, …) | `Oracle/charts/incomplete.js`, `endlessLayouts.rs`, `leftOut.rs`, `rust/crates/drawlist/tests/malformed_options.rs`, `GalleryTool --fuzz` |
-| … ownership and disposal (`ChartOwnership`, `DriverLifecycle`, `DisposeWhileDragging`) | `rust/crates/ffi/tests/{leaks, api}.rs`, `EChartsViewTests` |
-| … types of Swift numbers and dictionaries (`OptionNumberTypes`, `NormalizeOption`, `SharedItemOption`) | `ValueCodingTests`; the core has one type of number |
-| `RenderCoreTests`: input | `rust/crates/ffi/tests/host.rs`, test by test |
-| … draw lists | `rust/crates/drawlist/tests/{frames, progressive}.rs`; damaged frames in `PainterTests` |
-| `EChartsAppleTests`: `AppKitInput`, `UIKitInput`, `NativeChartHost`, `ZRenderView` | `EChartsViewTests`, `EChartsViewUIKitTests` (`scripts/test-ios.sh`) |
-| … `Paint` | `PainterTests`, the same tests with elements of the component graphic |
-| … `CGRectBatch`, `CGGeometryCache`, `TextMetrics`, dense curves of `LargeGeometry` | they stay, see step 3, and `PainterTests` |
-| … the outline of large bars in `LargeGeometry` | goes, only the Swift core makes one; the Rust core sends the rects |
-| … `Clip`, `FrameReuse`, `PainterSurface` | clips and incremental elements in `frames.rs` and `progressive.rs`; the rest tests `CALayerPainter`, which goes |
+| Math, paths, hit tests, text, colors, SVG, animation, states, morphing | `rust/crates/zrender/tests`, recorded from ZRender |
+| Numbers, time, scales, merging of options, data | `rust/crates/echarts/tests/{util, scale, model, data}.rs`, recorded from ECharts |
+| Charts, components, actions, events and animations | the cases of `Oracle/charts`: each element of each frame |
+| The 433 examples of the gallery with their interactions | `scripts/compare-examples.sh` with its sweeps |
+| Missing, malformed and unknown data | `Oracle/charts/incomplete.js`, `endlessLayouts.rs`, `leftOut.rs`, `rust/crates/drawlist/tests/malformed_options.rs`, `GalleryTool --fuzz` |
+| Draw lists | `rust/crates/drawlist/tests/{frames, progressive}.rs` |
+| The C interface, input, ownership and disposal | `rust/crates/ffi/tests/{api, host, leaks}.rs` |
+| The Swift API, the painter, the fonts and the views | `Tests/EChartsTests`, with `scripts/test-ios.sh` for UIKit |
+| The Kotlin API, the painter and the view | `test` (on the JVM) and `androidTest` (on a device) of `android/echarts-android` |
+
+All 433 examples give the same elements as ECharts, also in the dark theme and after hovering, clicking, scrolling, dragging and
+resizing. With the timers of the examples (`--sweep intervals`) two differ while they morph, `official-scatter-symbol-morph` and
+`official-scatter-aggregate-bar`: a circle looks the same in each rotation, and the last digit of a sum decides which one the
+morph takes.
+
+`Tools/GalleryTool` draws the examples as pictures: `--compare` with echarts.js in WebKit, `--difference` between two folders, for
+example before and after a change of a painter. What differs from WebKit is random data, the phase of an endless animation, and
+the fonts and edges.
+
+## What is open
+
+- **A release for apps.** An app has to build `build/ECharts.xcframework` with `scripts/build-echarts-xcframework.sh`, or the AAR
+  with Gradle. A release needs a `binaryTarget` with the framework, and the AAR in a Maven repository.
+- The releases up to 6.1.0 have the engine in Swift that was here before. README.md tells how an app changes to `ECharts`.

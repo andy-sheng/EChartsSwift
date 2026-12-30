@@ -1,13 +1,11 @@
 // ECharts — the view of a chart of the Rust core, for UIKit and AppKit. Hand-written, not a translation.
 //
 // The view owns one `EChartsChart`, shows its images as the contents of its layer, drives frames with a
-// display link only while the chart animates, and reads the input of its platform for the core
-// (the reading mirrors `NativeInputAdapter` of EChartsApple, which does the same for the Swift core).
+// display link only while the chart animates, and reads the input of its platform for the core.
 
 import Foundation
 
 #if canImport(QuartzCore)
-import EChartsApple
 import QuartzCore
 
 #if canImport(UIKit)
@@ -17,6 +15,15 @@ public typealias EChartsViewBase = UIView
 import AppKit
 public typealias EChartsViewBase = NSView
 #endif
+
+/// The device pixel ratio of the main screen
+private func defaultDPR() -> Double {
+    #if canImport(UIKit)
+    return Double(UIScreen.main.scale)
+    #else
+    return Double(NSScreen.main?.backingScaleFactor ?? 2)
+    #endif
+}
 
 /// A chart in a view. Set an option and the chart draws, animates while something changes, and sleeps
 /// when nothing does; the chart follows the size of the view. `dispose()` ends it explicitly, else
@@ -199,7 +206,7 @@ public final class EChartsView: EChartsViewBase {
         if window != nil { sizeChart() }
     }
 
-    // MARK: UIKit input — the reading of NativeInputAdapter, pointed at the core
+    // MARK: UIKit input
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(.began, touches, event) }
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { forward(.moved, touches, event) }
@@ -304,7 +311,7 @@ public final class EChartsView: EChartsViewBase {
         sizeChart()
     }
 
-    // MARK: AppKit input — the reading of NativeInputAdapter, pointed at the core
+    // MARK: AppKit input
 
     public override func mouseMoved(with event: NSEvent) { chart?.mouseMoved(point(event), which: 0, event) }
     public override func mouseExited(with event: NSEvent) {

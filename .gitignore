@@ -14,16 +14,12 @@ upstream/upstream/
 /.build/
 .swiftpm/
 
-# Independently versioned painter plugin (its own Git repository).
-/RasterizerPainter/
-/Examples/PainterGallery/.build/
-
 # macOS / Xcode
 .DS_Store
 *.xcodeproj
 *.xcworkspace
 
-# DemoGallery staged .app (local dev/test artifact, built by scripts/build-demo-gallery.sh)
+# What scripts/build-*.sh produce: the gallery apps, the framework, caches
 /build/
 
 # Native-vs-web snapshot diff output (transient verification artifacts)

@@ -1,4 +1,4 @@
-// Ported from Sources/RenderCore/Host/HostHandlerProxy.swift — keep in sync
+// Hand-written, not a translation of upstream.
 //
 // `dom/HandlerProxy.ts` is the browser event source that drives zrender's `Handler`: it listens on the
 // canvas DOM node, normalizes each DOM event into a `ZRRawEvent` and triggers the `mousedown` /

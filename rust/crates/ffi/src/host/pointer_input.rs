@@ -1,4 +1,4 @@
-// Ported from Sources/RenderCore/Host/PointerInput.swift — keep in sync
+// Hand-written, not a translation of upstream.
 //
 // zrender and ECharts are written against DOM semantics: a press is always followed by a release, also
 // when the pointer left the canvas; `globalout` fires once when it is gone; a double click is `click`,

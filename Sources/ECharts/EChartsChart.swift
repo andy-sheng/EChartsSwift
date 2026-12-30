@@ -10,8 +10,6 @@ import Foundation
 #if canImport(QuartzCore)
 import CECharts
 import CoreGraphics
-import EChartsApple
-import RenderCore
 
 /// A chart of the Rust core. Options are ordinary dictionaries; functions inside them are
 /// `EChartsFunction` closures. See `EChartsView` for the view that shows one.
@@ -19,7 +17,7 @@ public final class EChartsChart {
 
     private(set) var chart: OpaquePointer?
 
-    private let reader = makeReader()
+    private let reader = DrawListReader()
 
     /// The picture of the chart after each painted frame.
     public var onImage: ((CGImage) -> Void)?
@@ -74,7 +72,7 @@ public final class EChartsChart {
             present: { ctx, words, count in
                 guard let ctx, let words else { return }
                 let this = Unmanaged<EChartsChart>.fromOpaque(ctx).takeUnretainedValue()
-                this.present(ContiguousArray(UnsafeBufferPointer(start: words, count: count)))
+                this.present(Array(UnsafeBufferPointer(start: words, count: count)))
             },
             wants_frames: { ctx, wanted in
                 guard let ctx else { return }
@@ -235,7 +233,7 @@ public final class EChartsChart {
         ech_chart_set_visible(chart, visible)
     }
 
-    private func present(_ frame: ContiguousArray<UInt32>) {
+    private func present(_ frame: [UInt32]) {
         do {
             try reader.load(frame)
             if let image = try reader.picture() {

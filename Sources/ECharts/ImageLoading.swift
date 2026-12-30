@@ -9,7 +9,7 @@ import Foundation
 #if canImport(QuartzCore)
 import CECharts
 import CoreGraphics
-import EChartsApple
+import ImageIO
 
 #if canImport(UIKit)
 import UIKit
@@ -168,6 +168,41 @@ public enum EChartsImages {
     private static func onMain(_ work: @escaping () -> Void) {
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
+}
+
+// MARK: Decoding
+
+/// The bytes in a `data:` URL
+func imageData(ofDataURL src: String) -> Data? {
+    // data:[<mime>][;base64],<payload>
+    guard let comma = src.firstIndex(of: ",") else { return nil }
+    let payload = String(src[src.index(after: comma)...])
+    if src[..<comma].contains(";base64") {
+        // RFC 2397 payloads embedded by SVG exporters are commonly line-wrapped. Browsers
+        // ignore ASCII whitespace while decoding data URLs, so mirror that behavior instead
+        // of rejecting an otherwise valid image (the official Sicily SVG is one such asset).
+        return Data(base64Encoded: payload, options: .ignoreUnknownCharacters)
+    }
+    // Non-base64 (percent-encoded) data URI, e.g. `data:image/svg+xml,<svg .../>`.
+    // The payload is URL-encoded text; decode it, falling back to its raw UTF-8 bytes.
+    return (payload.removingPercentEncoding ?? payload).data(using: .utf8)
+}
+
+/// The size of an encoded image, from its header
+func imageSize(of data: Data) -> CGSize? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Double,
+          let height = properties[kCGImagePropertyPixelHeight] as? Double else { return nil }
+    return CGSize(width: width, height: height)
+}
+
+/// Decodes the pixels on this thread, and not when the image is drawn for the first time.
+///
+/// TODO: the orientation of a photo (EXIF) is not applied, which browsers do.
+func decodeCGImage(_ data: Data) -> CGImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
 }
 
 #endif

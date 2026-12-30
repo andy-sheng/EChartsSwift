@@ -1,5 +1,4 @@
-//! The input and the animation loop behave like `Sources/RenderCore/Host` — same cases as
-//! `Tests/RenderCoreTests/PointerInputTests.swift`.
+//! The input and the animation loop: what a host passes on, and the events that a browser would send for it.
 
 use echarts_ffi::host::{AnimationLoop, Button, FrameClock, HostHandlerProxy, PointerInput, Sample, TouchPhase, TouchSample};
 use jsvalue::{obj, Value};

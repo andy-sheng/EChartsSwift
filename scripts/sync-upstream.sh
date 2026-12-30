@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Sync the pinned upstream reference checkouts for the Swift port.
+# Sync the pinned upstream reference checkouts.
 #
 # Reads upstream/upstream.lock and checks out each repo at its EXACT commit,
 # then fetches the matching prebuilt echarts dist (needed by
@@ -13,8 +13,7 @@
 #   scripts/sync-upstream.sh --force-dist re-download the echarts dist even if present
 #
 # To bump a version: edit upstream/upstream.lock (new SHA + version), re-run this
-# script, regenerate fixtures (cd Oracle && ECHARTS_DIST=../upstream/echarts/dist/echarts.js
-# node dump-displaylist.js), update the Swift mirrors for whatever changed, and `swift test`.
+# script, port what has changed to rust/crates, and record again, see upstream/README.md.
 
 set -euo pipefail
 

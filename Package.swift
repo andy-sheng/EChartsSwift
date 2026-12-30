@@ -1,13 +1,7 @@
 // swift-tools-version:5.9
 import PackageDescription
 
-// Apache ECharts + ZRender in Swift for iOS and macOS. See docs/ARCHITECTURE.md, also for the Rust core that replaces it.
-//
-//   ZRenderKit, EChartsKit   the translated library. Foundation only, structurally identical to upstream.
-//   RenderCore               the hand-written half of a painter that is the same everywhere.
-//   EChartsApple             Core Graphics / Core Animation, UIKit and AppKit.
-//   ECharts                  the Rust core behind the same kind of view.
-let apple: TargetDependencyCondition? = .when(platforms: [.iOS, .macOS])
+// Apache ECharts for iOS and macOS: the Swift API of the core in rust/. See docs/ARCHITECTURE.md.
 
 /// On this machine, what uses the target `ECharts` loads the library that `scripts/build-rust-core.sh` builds, when it
 /// starts. It is linked weakly against a list of its functions, so `swift build` and `swift test` work without Rust, and
@@ -33,29 +27,16 @@ let package = Package(
         .macOS(.v12)
     ],
     products: [
-        .library(name: "ZRenderKit", targets: ["ZRenderKit"]),
-        .library(name: "EChartsKit", targets: ["EChartsKit"]),
-        .library(name: "RenderCore", targets: ["RenderCore"]),
-        .library(name: "EChartsApple", targets: ["EChartsApple"]),
-        .library(name: "EChartsDemoCore", targets: ["EChartsDemoCore"]),
         .library(name: "ECharts", targets: ["ECharts"])
     ],
-    dependencies: [],
     targets: [
-        // Faithful translation of zrender/src/** — keep in sync with upstream.
-        .target(name: "ZRenderKit"),
-        // Faithful translation of echarts/src/** — keep in sync with upstream.
-        .target(name: "EChartsKit", dependencies: ["ZRenderKit"]),
-        // Walks a display list and calls a `SceneCanvas`; records draw lists; sequences input and frames.
-        .target(name: "RenderCore", dependencies: ["ZRenderKit"]),
-        // The painter and the host views of iOS and macOS. Compiles to nothing elsewhere.
-        .target(name: "EChartsApple", dependencies: ["ZRenderKit", "EChartsKit", "RenderCore"]),
+        // The C interface of rust/crates/ffi. The module map names the header there.
+        .systemLibrary(name: "CECharts"),
+        // The API, the views and the painter. Compiles to nothing on other platforms.
+        .target(name: "ECharts", dependencies: ["CECharts"]),
 
-        // Shared ECharts demo definitions (EChartsDemo value type + Demos/<name>.swift registry +
-        // the echarts.js web-pane page builder), used by the gallery apps of all platforms.
-        .target(name: "EChartsDemoCore", dependencies: ["ZRenderKit", "EChartsKit"]),
         // What the gallery apps and tools share: the examples of assets/examples and the engine that runs their
-        // JavaScript against a chart of the Rust core. Compiles to nothing where the core has no Swift API.
+        // JavaScript against a chart of the core.
         .target(name: "GalleryCore", dependencies: ["ECharts"]),
         // iOS ECharts demo gallery — a UIKit app: all examples on one page, and for each its source, which can be
         // edited, next to the chart. Built for the iOS SIMULATOR and staged as a .app by
@@ -69,54 +50,13 @@ let package = Package(
         .executableTarget(
             name: "EChartsDemoGalleryMac", dependencies: ["ECharts", "GalleryCore"], linkerSettings: rustCore
         ),
-
-        // The C interface of rust/crates/ffi. The module map names the header there.
-        .systemLibrary(name: "CECharts"),
-        // The Rust core behind the same kind of view. Compiles to nothing elsewhere.
-        .target(
-            name: "ECharts",
-            dependencies: ["CECharts", "RenderCore", "ZRenderKit", .target(name: "EChartsApple", condition: apple)]
-        ),
-
-        .executableTarget(
-            name: "ChartPerformanceProbe",
-            dependencies: ["EChartsApple", "EChartsKit", "EChartsDemoCore"],
-            path: "Tools/ChartPerformanceProbe"
-        ),
         // The examples without a window: draws the pictures for the first page of the gallery apps, compares with
         // echarts.js, measures, and tries random edits.
         .executableTarget(
             name: "GalleryTool", dependencies: ["ECharts", "GalleryCore"], path: "Tools/GalleryTool", linkerSettings: rustCore
         ),
 
-        .testTarget(
-            name: "ZRenderKitTests",
-            dependencies: ["ZRenderKit", .target(name: "EChartsApple", condition: apple)]
-        ),
-        // The platform-neutral half of a painter: input, frames, scene walking, draw lists.
-        .testTarget(
-            name: "RenderCoreTests",
-            dependencies: ["ZRenderKit", "RenderCore"]
-        ),
-        // The Apple painter, its text metrics and the chart host.
-        .testTarget(
-            name: "EChartsAppleTests",
-            dependencies: ["ZRenderKit", "RenderCore", "EChartsKit", .target(name: "EChartsApple", condition: apple)]
-        ),
-        // Behavioral oracle: ported ECharts unit tests (scale/number) run against
-        // the translated EChartsKit modules. The first oracle for the Phase-5a scale math.
-        .testTarget(
-            name: "EChartsKitTests",
-            dependencies: [
-                "EChartsKit", "ZRenderKit", "EChartsDemoCore", .target(name: "EChartsApple", condition: apple)
-            ]
-        ),
-        // The Rust core through its Swift API. Skipped until `scripts/build-rust-core.sh` has built it.
-        .testTarget(
-            name: "EChartsTests",
-            dependencies: ["ECharts", "GalleryCore", "EChartsKit", "EChartsDemoCore", "RenderCore",
-                           .target(name: "EChartsApple", condition: apple)],
-            linkerSettings: rustCore
-        )
+        // Skipped until `scripts/build-rust-core.sh` has built the core.
+        .testTarget(name: "EChartsTests", dependencies: ["ECharts", "GalleryCore"], linkerSettings: rustCore)
     ]
 )

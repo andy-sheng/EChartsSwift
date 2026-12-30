@@ -1,5 +1,5 @@
 // Replays a draw list on an android.graphics.Canvas. The reference for what each instruction means is
-// Sources/RenderCore/DrawList/DrawListReader.swift, the Swift player — keep the behavior in sync.
+// Sources/ECharts/Painter/DrawListReader.swift, the Swift player — keep the behavior in sync.
 //
 // Android notes, mirrored from the Core Graphics player where the APIs differ:
 //   * `setShadowLayer` follows the current matrix, so the frame-unit shadow is mapped through the

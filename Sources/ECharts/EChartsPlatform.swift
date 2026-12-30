@@ -9,9 +9,7 @@ import Foundation
 #if canImport(QuartzCore)
 import CECharts
 import CoreText
-import EChartsApple
 import QuartzCore
-import ZRenderKit
 
 #if canImport(UIKit)
 import UIKit
@@ -36,7 +34,6 @@ public enum EChartsPlatform {
     }
 
     private static let installed: Void = {
-        installNativeTextMeasure()
         setPlatform()
         // A font that was missing was replaced by another one, and the core keeps the widths that it has measured.
         NotificationCenter.default.addObserver(
@@ -84,7 +81,7 @@ public enum EChartsPlatform {
     }
 
     /// A test replaces it.
-    static var measureWidth: (String, String?) -> Double = { platformApi.measureText($0, $1).width }
+    static var measureWidth: (String, String?) -> Double = measureTextWidth
 
     /// The present time in milliseconds. A test replaces it.
     static var getTime: () -> Double = { CACurrentMediaTime() * 1000 }

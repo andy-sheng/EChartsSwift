@@ -1,4 +1,4 @@
-// Ported from Sources/RenderCore/Host/AnimationLoop.swift — keep in sync
+// Hand-written, not a translation of upstream.
 //
 // zrender's `Animation` expects the *host* to supply the per-frame tick that the browser provides via
 // `requestAnimationFrame` (see Animation.rs `frame`). This file is that platform glue: a small driver

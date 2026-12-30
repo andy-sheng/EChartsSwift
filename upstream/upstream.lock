@@ -1,4 +1,4 @@
-# Pinned upstream sources for the iOS-Chart Swift port.
+# Pinned upstream sources of the port in rust/crates.
 #
 # The Swift translation under Sources/ mirrors these EXACT commits. Every
 # `// Ported from <path> — keep in sync with upstream` header refers to the

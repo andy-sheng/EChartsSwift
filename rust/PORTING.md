@@ -2,7 +2,6 @@
 
 These rules bind all code in `rust/crates`. The general rules of `../CLAUDE.md` hold as well: `upstream/` is read-only,
 names, order and comments (also the Chinese ones) stay as upstream has them, and what is missing gets a precise `// TODO:`.
-`../PORTING.md` is about the Swift core, which stays untouched as a second reference until Rust can replace it.
 
 ## Files
 

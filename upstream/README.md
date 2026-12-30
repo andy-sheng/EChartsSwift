@@ -1,16 +1,16 @@
 # upstream/ — read-only reference checkouts
 
-These are the **exact upstream sources** the Swift port mirrors. They exist so every
-`// Ported from <path> — keep in sync with upstream` header in `Sources/` has a real,
-local file to diff against, and so the golden fixtures can be regenerated from the same
-version that was translated.
+These are the **exact upstream sources** that `rust/crates` mirrors. They exist so every
+`// Ported from <path> — keep in sync with upstream` header there has a real, local file to
+diff against, and so the recordings of `Oracle/` can be made again from the same version
+that was translated.
 
-**Do not edit anything under `upstream/`.** It is reference only and is not part of the
-SwiftPM build (SwiftPM globs `Sources/<target>/**`).
+**Do not edit anything under `upstream/`.** It is reference only and is not part of
+any build.
 
 ## Pinned versions (match the port + golden fixtures)
 
-The single source of truth for *which commit* the Swift port mirrors is
+The single source of truth for *which commit* the port mirrors is
 [`upstream.lock`](./upstream.lock) — exact commit SHAs, consumed by the sync script.
 The checkouts under `upstream/echarts` and `upstream/zrender` are **not committed**
 (see root `.gitignore`); reconstruct them from the lock with `scripts/sync-upstream.sh`.
@@ -31,29 +31,25 @@ scripts/sync-upstream.sh           # clone/fetch each repo to the locked SHA + p
 scripts/sync-upstream.sh --check   # verify working checkouts still match upstream.lock (CI-friendly)
 ```
 
-> Why a lock + script instead of git submodules? The project isn't a git repo yet, and a
+> Why a lock + script instead of git submodules? A
 > submodule cannot carry echarts' prebuilt `dist/echarts.js` (echarts gitignores its own
 > `dist/`), which `Oracle/dump-displaylist.js` needs. The script checks out the exact source
-> SHA *and* pulls the matching prebuilt dist from the npm CDN. Once the project is `git init`-ed,
-> this can be upgraded to submodules if preferred.
+> SHA *and* pulls the matching prebuilt dist from the npm CDN.
 
 ## Path mapping
 
-| upstream | Swift target |
-|----------|--------------|
-| `upstream/zrender/src/core/*.ts` | `Sources/ZRenderKit/Core/*.swift` |
-| `upstream/zrender/src/graphic/*.ts` | `Sources/ZRenderKit/Graphic/*.swift` |
-| `upstream/zrender/src/graphic/shape/*.ts` | `Sources/ZRenderKit/Graphic/Shape/*.swift` |
-| `upstream/zrender/src/{canvas,svg}/Painter.ts` | *not translated* → `Sources/NativePainter/` (fresh CG/CA backend) |
-| `upstream/echarts/src/**` | `Sources/EChartsKit/**` (later phases) |
+| upstream | port |
+|----------|------|
+| `upstream/zrender/src/**/<name>.ts` | `rust/crates/zrender/src/**/<name>.rs` |
+| `upstream/echarts/src/**/<name>.ts` | `rust/crates/echarts/src/**/<name>.rs` |
+| `upstream/zrender/src/canvas/Painter.ts` | *not translated* → `rust/crates/drawlist`, and a player of its draw list for each platform |
 
 ## Re-syncing / bumping upstream
 
 1. Edit [`upstream.lock`](./upstream.lock): set the new commit SHA (+ version) for the repo(s).
 2. `scripts/sync-upstream.sh` — checks out the new SHAs and pulls the matching echarts dist.
-3. Diff to see what changed upstream, then apply the same change to the Swift mirror:
+3. Diff to see what changed upstream, then apply the same change to the port:
    `git -C upstream/zrender diff <old-sha>..<new-sha> -- src/<file>.ts`
-4. Regenerate golden fixtures from the new version:
-   `cd Oracle && ECHARTS_DIST=../upstream/echarts/dist/echarts.js node dump-displaylist.js`
-5. `swift test` must stay green (rebuilt `d` byte-for-byte vs the oracle).
+4. Record again with the scripts of `Oracle/`, see [`Oracle/README.md`](../Oracle/README.md).
+5. `cargo test --workspace` in `rust/` and `scripts/compare-examples.sh` have to pass.
 6. Update the pinned-versions table above (or just point readers at `upstream.lock`).

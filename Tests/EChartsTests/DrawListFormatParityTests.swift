@@ -1,7 +1,7 @@
-// The draw list format of the Rust core against RenderCore's. The readers of every platform replay what
+// The draw list format of the core against that of the Swift API. The readers of every platform replay what
 // rust/crates/drawlist writes, so the opcodes must be the same words with the same numbers.
 
-import RenderCore
+@testable import ECharts
 import XCTest
 
 final class DrawListFormatParityTests: XCTestCase {

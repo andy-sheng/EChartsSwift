@@ -13,10 +13,9 @@ Software Foundation.
 Apache ECharts 6.1.0 - Apache License 2.0
 https://github.com/apache/echarts
 
-Sources/EChartsKit and the ported tests are translated from TypeScript to
-Swift and modified. Each translated file names its upstream source in its
-first line. The demos in Sources/EChartsDemoCore and the data in assets are
-based on the Apache ECharts examples
+rust/crates/echarts is translated from TypeScript to Rust and modified. Each
+translated file names its upstream source in its first line. The examples and
+the data in assets are based on the Apache ECharts examples
 (https://github.com/apache/echarts-examples, Apache License 2.0).
 
 License: licenses/LICENSE-echarts
@@ -33,8 +32,7 @@ ZRender 6.1.0 - BSD 3-Clause License
 https://github.com/ecomfe/zrender
 Copyright (c) 2017, Baidu Inc.
 
-Sources/ZRenderKit is translated from TypeScript to Swift and modified. The
-ZRender demos in Examples/PainterGallery are based on the ZRender test pages.
+rust/crates/zrender is translated from TypeScript to Rust and modified.
 
 License: licenses/LICENSE-zrender
 
@@ -44,11 +42,11 @@ https://github.com/d3/d3
 Copyright 2010-2016 Mike Bostock
 
 Used through Apache ECharts in:
-    Sources/EChartsKit/chart/treemap/treemapLayout.swift
-    Sources/EChartsKit/chart/tree/layoutHelper.swift
-    Sources/EChartsKit/chart/graph/forceHelper.swift
-    Sources/EChartsKit/scale/TimeScale.swift
-    Sources/EChartsKit/util/number.swift
+    rust/crates/echarts/src/chart/treemap/treemapLayout.rs
+    rust/crates/echarts/src/chart/tree/layoutHelper.rs
+    rust/crates/echarts/src/chart/graph/forceHelper.rs
+    rust/crates/echarts/src/scale/Time.rs
+    rust/crates/echarts/src/util/number.rs
 The demo scripts in assets/lib are d3-array, d3-geo and d3-hierarchy,
 Copyright 2020 Mike Bostock.
 
@@ -58,7 +56,7 @@ License: licenses/LICENSE-d3
 tween.js - MIT License
 https://github.com/tweenjs/tween.js
 
-Used through ZRender in Sources/ZRenderKit/Animation/easing.swift.
+Used through ZRender in rust/crates/zrender/src/animation/easing.rs.
 
 License: licenses/LICENSE-tween.js
 
@@ -66,6 +64,6 @@ License: licenses/LICENSE-tween.js
 hilbert - Apache License 2.0
 https://github.com/w8r/hilbert
 
-Used through ZRender in Sources/ZRenderKit/Tool/morphPath.swift.
+Used through ZRender in rust/crates/zrender/src/tool/morphPath.rs.
 
 License: the Apache License 2.0 text in licenses/LICENSE-echarts

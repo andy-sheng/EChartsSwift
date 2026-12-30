@@ -1,6 +1,5 @@
 //! What every host needs between its platform and the core: the animation loop, and the translation of
-//! its input into the event sequence a browser would send. Ported from `Sources/RenderCore/Host`,
-//! which is hand-written, not a translation of upstream.
+//! its input into the event sequence a browser would send. Hand-written, not a translation of upstream.
 
 #[path = "animation_loop.rs"]
 mod animation_loop;

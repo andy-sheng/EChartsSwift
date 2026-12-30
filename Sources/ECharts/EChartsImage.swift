@@ -5,9 +5,7 @@ import Foundation
 #if canImport(QuartzCore)
 import CECharts
 import CoreGraphics
-import EChartsApple
 import ImageIO
-import RenderCore
 
 /// What an image of a chart shows, like the options of `getDataURL` of ECharts
 public struct EChartsImageOptions {
@@ -156,34 +154,13 @@ extension EChartsChart {
 
 /// The picture of a frame that has all its resources
 func drawImage(_ words: UnsafeBufferPointer<UInt32>) -> CGImage? {
-    let reader = makeReader()
+    let reader = DrawListReader()
     do {
-        try reader.load(ContiguousArray(words))
+        try reader.load(Array(words))
         return try reader.picture()
     } catch {
         EChartsPlatform.log("An image could not be drawn: \(error)")
         return nil
-    }
-}
-
-func makeReader() -> DrawListReader<CGRenderer> {
-    let reader = DrawListReader<CGRenderer> { CGRenderer(width: $0, height: $1, dpr: $2) }
-    reader.imageOfURL = { EChartsImages.image($0).map { .image($0) } }
-    return reader
-}
-
-extension DrawListReader where Canvas == CGRenderer {
-
-    /// The last frame with its background
-    func picture() throws -> CGImage? {
-        let color = background?.cgColor
-        let size = CGSize(width: width, height: height)
-        guard let canvas = CGRenderer(size: size, dpr: dpr, prepare: { context, bounds in
-            context.setFillColor(color ?? CGColor(gray: 0, alpha: 0))
-            context.fill(bounds)
-        }) else { return nil }
-        try draw(into: canvas)
-        return canvas.ctx.makeImage()
     }
 }
 

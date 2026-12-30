@@ -18,13 +18,12 @@
  * It loads the *real* zrender from the UMD bundle the .html demos themselves load
  * (`upstream/zrender/dist/zrender.js`), so the recorded numbers are ground truth.
  *
- * Output: Oracle/fixtures/geometry.json   (consumed by Tests/.../GeometryGoldenTests.swift)
+ * Output: Oracle/fixtures/geometry.json   (read by rust/crates/zrender/tests/golden.rs)
  *
  * Usage:
  *   node dump-geometry.js
  *
- * NOTE: this writes ONLY fixtures (test data). It does not touch Sources/. The Swift port
- * is "correct" iff its ported Sector/Circle/Ring/Ellipse/Polygon/BezierCurve reproduce
+ * The port is "correct" iff its Sector/Circle/Ring/Ellipse/Polygon/BezierCurve reproduce
  * these getBoundingRect + contain results.
  */
 
@@ -71,8 +70,8 @@ const zr = loadZRender();
 
 // ---------------------------------------------------------------------------
 // Cases — each mirrors a specific algorithm-class .html demo. `make` returns a
-// constructed zrender shape; `shape` is the literal prop bag the Swift test must
-// reconstruct verbatim into the matching Swift *Shape struct.
+// constructed zrender shape; `shape` is the literal prop bag that the test
+// reconstructs verbatim into the matching shape of the port.
 // ---------------------------------------------------------------------------
 
 const CASES = [

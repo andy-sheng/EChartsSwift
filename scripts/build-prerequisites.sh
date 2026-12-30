@@ -28,16 +28,6 @@ build_rust_core() {
   RUST_CORE="$ROOT/rust/target/$1/release"
 }
 
-# RasterizerPainter, the independent repository of the Metal painter, which Examples/PainterGallery depends on.
-require_rasterizer_painter() {
-  if [ ! -f "$ROOT/RasterizerPainter/Package.swift" ]; then
-    echo "ERROR: the RasterizerPainter repository is missing in $ROOT/RasterizerPainter." >&2
-    echo "       Examples/PainterGallery needs it, see its README.md." >&2
-    echo "       The core package and the ECharts galleries for iOS and macOS build without it." >&2
-    exit 1
-  fi
-}
-
 # The files that the one-page galleries read at run time, for an app that cannot see the source checkout: the demo
 # assets and echarts.js, at their paths in the repository (see GalleryFiles).
 copy_repository() {
