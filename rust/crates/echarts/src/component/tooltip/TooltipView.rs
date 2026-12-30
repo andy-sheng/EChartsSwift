@@ -1121,7 +1121,8 @@ impl TooltipViewState {
         } else if &**self._renderMode.borrow() == "html" && tooltipModel.get("confine").is_nullish() {
             // The HTML of a page may leave the chart. Here the rest would be cut off, so only an explicit `false` lets it.
             let pos = confineTooltipPosition(x, y, content, viewWidth, viewHeight);
-            if pos != [x, y] {
+            // More than what adding and subtracting the size changes
+            if (pos[0] - x).abs() > 1e-6 || (pos[1] - y).abs() > 1e-6 {
                 content.removeArrow();
             }
             x = pos[0];

@@ -349,6 +349,23 @@ fn staysInTheChart() {
     assert!(place[0] == 0.0 && !hasArrow);
 }
 
+/// Whether a tooltip has moved must not depend on how its place is rounded.
+#[test]
+fn aTooltipInTheChartHasItsArrow() {
+    let shown = Shown::new(r#"{"transitionDuration": 0}"#);
+    for i in 0..200 {
+        // Unlike a bar, a symbol is not moved to whole pixels.
+        let max = 40.0 + f64::from(i) / 7.0;
+        let option = format!(r#"{{"yAxis": {{"max": {max}}}, "series": [{{"type": "scatter", "data": [5, 20, 36]}}]}}"#);
+        shown.chart.setOption(parse(&option).unwrap(), SetOptionOpts::default());
+        // As a frame does, for the place of the symbol
+        shown.chart.getZr().storage.getDisplayList(true, false);
+        shown.showTip(1);
+        let hasArrow = tooltipOf(&shown.chart).children().iter().any(|el| el.tf().rotation != 0.0);
+        assert!(hasArrow, "at {:?}, with the maximum {max}", shown.place());
+    }
+}
+
 #[test]
 fn onlyAnEnterableTooltipHasTheMouse() {
     let clicks = |shown: &Shown| {

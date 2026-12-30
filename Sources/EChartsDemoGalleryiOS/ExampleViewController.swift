@@ -22,7 +22,9 @@ final class ExampleViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .medium)
 
     private var native: EChartsView?
-    private var web: WKWebView?
+    private var web: WKWebView? {
+        didSet { letDragsGoBack(web == nil) }
+    }
     /// Runs the source a moment after the last key.
     private var pending: DispatchWorkItem?
     private var lastDuration = 0.0
@@ -174,6 +176,24 @@ final class ExampleViewController: UIViewController {
         let hasTitles = view.bounds.width >= 700
         darkButton.showsTitle = hasTitles
         decalButton.showsTitle = hasTitles
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        letDragsGoBack(web == nil)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        letDragsGoBack(true)
+    }
+
+    /// Since iOS 26, a drag to the right goes back wherever it starts. The native chart keeps the drags that it uses, a web
+    /// view cannot. There only a drag from the edge of the screen goes back.
+    private func letDragsGoBack(_ isAllowed: Bool) {
+        if #available(iOS 26, *) {
+            navigationController?.interactiveContentPopGestureRecognizer?.isEnabled = isAllowed
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
