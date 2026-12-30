@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- For the few examples that show pictures of the web -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- The source of an example may have 30 MB of data. -->
+    <application
+        android:icon="@mipmap/icon"
+        android:label="ECharts Gallery"
+        android:largeHeap="true"
+        android:supportsRtl="false"
+        android:theme="@style/Theme">
+        <profileable android:shell="true" />
+        <!-- The page of an example keeps what was typed and where the chart is, so it is not made again. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|density|fontScale"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

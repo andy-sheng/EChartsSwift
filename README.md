@@ -530,7 +530,7 @@ Up to the release 6.1.0, the package had an engine in Swift with the products `E
 
 ## Examples and development
 
-[assets/examples](assets/examples) has the JavaScript source of 433 examples. Most are the [official ECharts examples](https://echarts.apache.org/examples/en/index.html). The iOS app and the macOS app list them on one page, like the ECharts website. Each example opens with its source, which you can edit: the native chart follows a moment after the last key. The apps can also draw an example with echarts.js, to compare.
+[assets/examples](assets/examples) has the JavaScript source of 433 examples. Most are the [official ECharts examples](https://echarts.apache.org/examples/en/index.html). The apps for iOS, macOS and Android list them on one page, like the ECharts website. Each example opens with its source, which you can edit: the native chart follows a moment after the last key. The apps can also draw an example with echarts.js, to compare.
 
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="The macOS app: all examples on one page, with the chart types in the sidebar">
@@ -557,9 +557,10 @@ scripts/test-ios.sh                     # the UIKit view, in a simulator
 scripts/build-echarts-gallery.sh --release --zip
 scripts/build-echarts-gallery-ios.sh --release
 
-# Android
+# Android; --run installs the example app on the connected device
+scripts/build-echarts-gallery-android.sh --release --run
 scripts/build-android-core.sh
-(cd android && ./gradlew :demo:installDebug :echarts-android:connectedDebugAndroidTest)
+(cd android && ./gradlew test :echarts-android:connectedDebugAndroidTest)
 ```
 
 - [Architecture](docs/ARCHITECTURE.md)

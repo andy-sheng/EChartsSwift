@@ -37,12 +37,12 @@ copy_repository() {
   cp "$ROOT/$file" "$to/$file"
 }
 
-# The pictures of the first page of the galleries, copied to $1. Draws them with Tools/GalleryTool, a macOS tool, if
-# build/gallery-pictures does not have one for each example, or if $2 is 1.
-copy_thumbnails() {
+# The pictures of the first page of the galleries, in build/gallery-pictures. Draws them with Tools/GalleryTool, a macOS
+# tool, if there is not one for each example, or if $1 is 1.
+draw_thumbnails() {
   local thumbs="$ROOT/build/gallery-pictures" tool
   local args=(--package-path "$ROOT" --scratch-path "$ROOT/build/swiftpm-tool" -c release --product GalleryTool)
-  if [ "${2:-0}" = 1 ] || [ ! -f "$thumbs/.complete" ]; then
+  if [ "${1:-0}" = 1 ] || [ ! -f "$thumbs/.complete" ]; then
     build_rust_core
     swift build "${args[@]}"
     tool="$(swift build "${args[@]}" --show-bin-path | tail -1)/GalleryTool"
@@ -52,9 +52,14 @@ copy_thumbnails() {
     "$tool" --list | xargs -n 12 -P 6 "$tool" --render "$thumbs" --width 480
     touch "$thumbs/.complete"
   fi
-  /usr/bin/ditto "$thumbs" "$1"
+  echo "ok      $(ls "$thumbs" | wc -l | tr -d ' ') pictures"
+}
+
+# The same, copied to $1. $2 is the argument of draw_thumbnails.
+copy_thumbnails() {
+  draw_thumbnails "${2:-0}"
+  /usr/bin/ditto "$ROOT/build/gallery-pictures" "$1"
   rm -f "$1/.complete"
-  echo "ok      $(ls "$1" | wc -l | tr -d ' ') pictures"
 }
 
 # Keeps a staging directory inside the repository out of git.

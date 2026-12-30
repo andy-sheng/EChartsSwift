@@ -18,6 +18,8 @@ public enum GalleryFiles {
     }()
 
     static let assets = root.appendingPathComponent("assets", isDirectory: true)
+    /// A file that the gallery apps of all platforms share
+    static func gallery(_ name: String) -> URL { assets.appendingPathComponent("gallery/\(name)") }
     /// The library as the website loads it.
     static let echarts = root.appendingPathComponent("upstream/echarts/dist/echarts.js")
 }

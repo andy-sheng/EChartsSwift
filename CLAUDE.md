@@ -17,9 +17,13 @@ precedence over this summary.
 - `rust/crates`: the core: `jsvalue`, `zrender`, `echarts`, `drawlist` and `ffi`, the interface to the hosts.
 - `Sources/ECharts`: the Swift API of the core, with the view for iOS and macOS. `Painter/` there replays the draw list with
   Core Graphics.
-- `android/`: the Kotlin API with the player for `android.graphics` (`echarts-android`), the Compose wrapper and a demo app.
+- `android/`: the Kotlin API with the player for `android.graphics` (`echarts-android`), the Compose wrapper, a small demo app
+  and `gallery`, the same gallery as on iOS. It runs the examples with QuickJS, which the build script fetches.
 - `assets/examples`: the JavaScript sources of the ECharts examples, which the galleries and `scripts/compare-examples.sh` run.
-- `Sources/GalleryCore`: what the galleries share: the examples, and the JavaScript engine that runs them on the core.
+- `assets/gallery`: what the galleries of all platforms share: the categories, the prelude of the examples and the page for
+  echarts.js.
+- `Sources/GalleryCore`: what the galleries in Swift share: the examples, and the JavaScript engine that runs them on the core.
+  `android/gallery` has the same in Kotlin, file by file. Change both together.
 - `Sources/EChartsDemoGalleryiOS`: iOS Simulator gallery: all examples on one page, with editable sources.
 - `Sources/EChartsDemoGalleryMac`: the same gallery for macOS, in AppKit.
 - `Tools/GalleryTool`: the same examples without a window: pictures, comparison with echarts.js, times, random edits.
@@ -91,7 +95,7 @@ Android:
 
 ```bash
 scripts/build-android-core.sh
-(cd android && ./gradlew test :echarts-android:connectedDebugAndroidTest)    # the second one needs a device
+(cd android && ./gradlew test :echarts-android:connectedDebugAndroidTest :gallery:connectedDebugAndroidTest)    # test needs no device
 ```
 
 During development, run the narrowest relevant test first, then the complete suite before finishing.
@@ -101,11 +105,12 @@ The galleries and the tool, which also build the core, always optimized:
 ```bash
 scripts/build-echarts-gallery.sh        # --zip makes a package for other Macs
 scripts/build-echarts-gallery-ios.sh
+scripts/build-echarts-gallery-android.sh    # --run installs it on the connected device
 swift run GalleryTool --list            # what else it does is at the top of Tools/GalleryTool/main.swift
 ```
 
 These scripts default to Debug so incremental development builds only recompile
-affected files. Pass `--release` for an optimized (`-O`) build that retains file-level incremental
+affected files. For Apple platforms, pass `--release` for an optimized (`-O`) build that retains file-level incremental
 compilation, or `--release-wmo` when maximum whole-module optimization is specifically needed.
 Incremental and WMO Release builds use separate caches so switching modes does not trigger an
 avoidable rebuild. The iOS gallery also uses an isolated `build/swiftpm-ios` scratch directory so

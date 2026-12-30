@@ -1,0 +1,49 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width={{width}}">
+<!-- An example in a page with the real echarts.js, to compare with: the editor of the website puts `myChart` and `app` in
+scope and runs the code, which either only assigns `option`, or drives `myChart` itself. The gallery apps replace what is in
+braces. (The viewport: a phone would lay the page out for 980 points and show it tiny.) -->
+<script>
+var __snapshot = {{isStatic}};
+if (__snapshot) {
+  // WebKit draws no frames for a window that is not on the screen, and ECharts needs them to paint big data in parts.
+  window.requestAnimationFrame = function (frame) {
+    return setTimeout(function () { frame(performance.now()); }, 1);
+  };
+}
+</script>
+<script>{{echarts}}</script>
+</head><body style="margin:0;background:#fff">
+<div id="main" style="width:{{width}}px;height:{{height}}px"></div>
+<script>
+window.__error = '';
+window.addEventListener('error', function (event) { window.__error = String(event.error || event.message); });
+var app = {}, option;
+var myChart = echarts.init(
+  document.getElementById('main'), {{theme}}, { renderer: 'canvas', locale: {{locale}} });
+var __applied = false;
+window.__finished = false;
+myChart.on('finished', function () { window.__finished = true; });
+(function (setOption) {
+  myChart.setOption = function (option, a, b) {
+    __applied = true;
+    window.__finished = false;
+    if (option && typeof option === 'object') {
+      if (__snapshot) { option.animation = false; }
+      if ({{decal}}) { option.aria = { enabled: true, decal: { show: true } }; }
+    }
+    return setOption.call(myChart, option, a, b);
+  };
+})(myChart.setOption);
+if (__snapshot) {
+  window.setInterval = function () { return 0; };
+  // The same numbers each time, as in prelude.js.
+  Math.random = (function (seed) {
+    return function () { return (seed = seed * 16807 % 2147483647) / 2147483647; };
+  })(20090331);
+}
+</script>
+<script>
+{{source}}
+</script>
+<script>if (!__applied && option) { myChart.setOption(option); }</script>
+</body></html>

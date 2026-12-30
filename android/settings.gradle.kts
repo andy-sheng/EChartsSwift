@@ -14,4 +14,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "echarts"
-include(":echarts-android", ":echarts-compose", ":demo")
+include(":echarts-android", ":echarts-compose", ":demo", ":gallery")

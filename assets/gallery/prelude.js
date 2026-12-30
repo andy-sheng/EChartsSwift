@@ -1,18 +1,17 @@
-// ScriptPrelude.swift — what the page of the official editor has and JavaScriptCore has not. Hand-written.
+// What the page of the official editor has and a JavaScript engine alone has not: the prelude of the scripts of the gallery
+// apps, on JavaScriptCore (Sources/GalleryCore) and on QuickJS (android/gallery). Hand-written.
 //
 // `native` holds the functions of `ExampleScript`. echarts.js is evaluated before this: it is only used for its
 // helpers (`echarts.graphic`, `echarts.format`, `echarts.util`, …). Nothing of it lays out or draws a chart.
-
-/// A `Math.random` that gives the same numbers each time, so that two pictures of an example can be compared.
-let seededRandomJS = """
-    (function (seed) { return function () { return (seed = seed * 16807 % 2147483647) / 2147483647; }; })(20090331)
-    """
-
-let scriptPreludeJS = #"""
 (function (global, native) {
   'use strict';
   global.window = global.self = global;
   var random = Math.random;
+  // Gives the same numbers each time, so that two pictures of an example can be compared. (As in page.html.)
+  function seededRandom() {
+    var seed = 20090331;
+    return function () { return (seed = seed * 16807 % 2147483647) / 2147483647; };
+  }
 
   // Console
   function show(value) {
@@ -251,7 +250,7 @@ let scriptPreludeJS = #"""
   /// and `option`. An example that only assigns `option` gets it applied.
   global.__run = function (program, isStatic, over) {
     global.__snapshot = isStatic;
-    Math.random = isStatic ? \#(seededRandomJS) : random;
+    Math.random = isStatic ? seededRandom() : random;
     overrides = isStatic ? Object.assign({ animation: false }, over) : over;
     resizeListeners = [];
     var chart = makeChart();
@@ -262,4 +261,3 @@ let scriptPreludeJS = #"""
   };
   global.__resized = function () { resizeListeners.forEach(function (fn) { fn(); }); };
 })
-"""#

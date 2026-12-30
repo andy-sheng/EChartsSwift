@@ -54,11 +54,12 @@ public final class ExampleScript {
     /// nil if echarts.js, whose helpers the examples use, can not be read.
     public init?() {
         guard let echarts = try? String(contentsOf: GalleryFiles.echarts, encoding: .utf8),
+              let script = try? String(contentsOf: GalleryFiles.gallery("prelude.js"), encoding: .utf8),
               let context = JSContext() else { return nil }
         self.context = context
         self.bridge = ScriptBridge(context)
         context.evaluateScript(echarts, withSourceURL: URL(string: "echarts.js"))
-        let prelude = context.evaluateScript(scriptPreludeJS, withSourceURL: URL(string: "prelude.js"))!
+        let prelude = context.evaluateScript(script, withSourceURL: URL(string: "prelude.js"))!
         bridge.scope {
             _ = bridge.function(prelude.jsValueRef)?.call([context.globalObject.jsValueRef, makeNative()])
         }

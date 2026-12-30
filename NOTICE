@@ -67,3 +67,12 @@ https://github.com/w8r/hilbert
 Used through ZRender in rust/crates/zrender/src/tool/morphPath.rs.
 
 License: the Apache License 2.0 text in licenses/LICENSE-echarts
+
+------------------------------------------------------------------------------
+QuickJS-ng 0.19.0 - MIT License
+https://github.com/quickjs-ng/quickjs
+
+Only in the Android gallery app (android/gallery), where it runs the sources
+of the examples. The libraries do not contain it.
+
+License: licenses/LICENSE-quickjs-ng

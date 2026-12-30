@@ -63,7 +63,8 @@ The hosts, from bottom to top:
   package when a product has unsafe flags.
 - **Kotlin**: `android/echarts-android` (no AndroidX) with the same roles — `Native.kt` over JNI, `DrawListReader.kt`
   on `android.graphics.Canvas`, `EChartsChart.kt`, `EChartsView.kt` in dp. `scripts/build-android-core.sh` builds the
-  `jniLibs`. `android/echarts-compose` wraps the view as `EChart(option = …)`; `android/demo` is a Compose demo app.
+  `jniLibs`. `android/echarts-compose` wraps the view as `EChart(option = …)`; `android/demo` is a small Compose
+  app, and `android/gallery` the one with all examples. Only the gallery has a JavaScript engine, for the sources of the examples.
   The core calls Kotlin by the names of the methods, so the library has rules for R8 (`consumer-rules.pro`).
 - The format constants of both players are tested against `rust/crates/drawlist/src/format.rs`.
 
@@ -158,6 +159,7 @@ An iOS app links the parts of the static library that it needs, about 4.2 MB wit
 | The C interface, input, ownership and disposal | `rust/crates/ffi/tests/{api, host, leaks}.rs` |
 | The Swift API, the painter, the fonts and the views | `Tests/EChartsTests`, with `scripts/test-ios.sh` for UIKit |
 | The Kotlin API, the painter and the view | `test` (on the JVM) and `androidTest` (on a device) of `android/echarts-android` |
+| The 433 examples on Android, for errors and as pictures | `AllExamplesTest` of `android/gallery` |
 
 All 433 examples give the same elements as ECharts, also in the dark theme and after hovering, clicking, scrolling, dragging and
 resizing. With the timers of the examples (`--sweep intervals`) two differ while they morph, `official-scatter-symbol-morph` and

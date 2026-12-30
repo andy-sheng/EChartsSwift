@@ -530,7 +530,7 @@ option 是字典，编译器不会检查拼写错误和值的类型。配置没�
 
 ## 示例与开发
 
-[assets/examples](assets/examples) 中有 433 个示例的 JavaScript 源码，大部分是 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)。iOS 和 macOS 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改源码，停止输入片刻后原生图表随之更新。同一个示例也可以改用 echarts.js 渲染，便于对照。
+[assets/examples](assets/examples) 中有 433 个示例的 JavaScript 源码，大部分是 [ECharts 官方示例](https://echarts.apache.org/examples/zh/index.html)。iOS、macOS 和 Android 示例应用仿照 ECharts 官网，在一页中列出所有示例。点开后可以看到并修改源码，停止输入片刻后原生图表随之更新。同一个示例也可以改用 echarts.js 渲染，便于对照。
 
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="macOS 应用：一页列出所有示例，侧栏为图表分类">
@@ -557,9 +557,10 @@ scripts/test-ios.sh                     # UIKit 视图，在模拟器中运行
 scripts/build-echarts-gallery.sh --release --zip
 scripts/build-echarts-gallery-ios.sh --release
 
-# Android
+# Android；加 --run 会把示例应用装到已连接的设备上
+scripts/build-echarts-gallery-android.sh --release --run
 scripts/build-android-core.sh
-(cd android && ./gradlew :demo:installDebug :echarts-android:connectedDebugAndroidTest)
+(cd android && ./gradlew test :echarts-android:connectedDebugAndroidTest)
 ```
 
 - [架构](docs/ARCHITECTURE.md)
