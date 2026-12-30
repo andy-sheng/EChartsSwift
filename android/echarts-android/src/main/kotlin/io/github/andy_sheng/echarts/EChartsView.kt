@@ -39,6 +39,7 @@ class EChartsView @JvmOverloads constructor(
     var devicePixelRatio: Double? = null
         set(value) {
             field = value
+            setLayerType(if (value == null) LAYER_TYPE_HARDWARE else LAYER_TYPE_NONE, null)
             sizeChart(width, height)
         }
 
@@ -73,7 +74,10 @@ class EChartsView @JvmOverloads constructor(
     )
 
     init {
-        chart.onBitmap = { invalidate() }
+        // The GPU keeps the picture of the view, so a list can move a chart without painting it again. And what a chart
+        // erases with a blend mode is only its own picture, and not what is behind the view.
+        setLayerType(LAYER_TYPE_HARDWARE, null)
+        chart.onFrame = { invalidate() }
         chart.onWantsFrames = { if (it) postFrame() }
         chart.onCursor = { cursor ->
             pointerIcon = PointerIcon.getSystemIcon(
@@ -109,6 +113,8 @@ class EChartsView @JvmOverloads constructor(
     // ------------------------------------------------------------------ View
 
     override fun onDraw(canvas: Canvas) {
+        // On the main thread this only records what the GPU has to paint, which is much faster than to paint a bitmap.
+        if (devicePixelRatio == null && canvas.isHardwareAccelerated) return chart.draw(canvas)
         val bitmap = chart.bitmap ?: return
         if (devicePixelRatio == null) {
             canvas.drawBitmap(bitmap, 0f, 0f, null)

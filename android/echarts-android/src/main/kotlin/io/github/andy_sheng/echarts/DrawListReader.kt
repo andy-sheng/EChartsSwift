@@ -93,17 +93,9 @@ class DrawListReader {
         drawingFrom = resourcesEnd
     }
 
-    /** Draw the last frame, without its background, onto a canvas whose units are those of the chart
-     *  (the caller scales a pixel canvas by [dpr] first). */
-    fun draw(canvas: Canvas) {
-        val state = ReplayState(canvas.matrix())
-        replay(drawing, drawingFrom, drawing.size, canvas, state)
-    }
-
-    private fun Canvas.matrix(): Matrix {
-        @Suppress("DEPRECATION") // software canvases report it; the player only draws on bitmaps
-        return Matrix(matrix)
-    }
+    /** Draw the last frame, without its background, onto a canvas whose units are pixels of the frame. Can be called
+     *  again for the same frame. */
+    fun draw(canvas: Canvas) = replay(drawing, drawingFrom, drawing.size, canvas, dpr.toFloat())
 
     // ------------------------------------------------------------------ Resources
 
@@ -168,9 +160,7 @@ class DrawListReader {
                 val h = float(a[from + 1]).toDouble()
                 val sceneDpr = float(a[from + 2])
                 val bitmap = makeSurface(w * sceneDpr, h * sceneDpr) ?: return
-                val canvas = Canvas(bitmap)
-                canvas.scale(sceneDpr, sceneDpr)
-                replay(a, from + 3, to, canvas, ReplayState(canvas.matrix()))
+                replay(a, from + 3, to, Canvas(bitmap), sceneDpr)
                 images[id] = bitmap
             }
             DrawListFormat.DELETE_IMAGE -> images.remove(id)
@@ -184,9 +174,7 @@ class DrawListReader {
                     // Multiply all pixels by `fade`.
                     Canvas(surface).drawColor(Color.argb((fade * 255).toInt(), 0, 0, 0), PorterDuff.Mode.DST_IN)
                 }
-                val canvas = Canvas(surface)
-                canvas.scale(dpr.toFloat(), dpr.toFloat())
-                replay(a, from + 2, to, canvas, ReplayState(canvas.matrix()))
+                replay(a, from + 2, to, Canvas(surface), dpr.toFloat())
             }
             DrawListFormat.DELETE_SURFACE -> surfaces.remove(id)
             else -> fail(from - 3)
@@ -265,16 +253,21 @@ class DrawListReader {
         var dash: DashPathEffect? = null
     }
 
-    /** The transform of the canvas, tracked for the shadow, which Android maps by the current matrix. */
+    /** The transform from the units of the chart to the pixels of the frame, tracked for the shadow, which Android maps by
+     *  the current matrix, and for a surface. (A canvas of a window does not tell its matrix.) */
     private class ReplayState(val matrix: Matrix) {
         val stack = ArrayList<Matrix>()
         fun save() = stack.add(Matrix(matrix))
         fun restore() = stack.removeLastOrNull()?.let { matrix.set(it) }
     }
 
-    private fun replay(a: IntArray, from: Int, to: Int, canvas: Canvas, state: ReplayState) {
+    /** [canvas] has pixels as units, [scale] of them are one unit of the chart. */
+    private fun replay(a: IntArray, from: Int, to: Int, canvas: Canvas, scale: Float) {
         val i = IntHolder(from)
-        replayLoop(a, i, to, canvas, state)
+        val before = canvas.save()
+        canvas.scale(scale, scale)
+        replayLoop(a, i, to, canvas, ReplayState(Matrix().apply { setScale(scale, scale) }))
+        canvas.restoreToCount(before)
         if (i.value != to) fail(i.value)
     }
 
@@ -591,10 +584,11 @@ class DrawListReader {
                 DrawListFormat.DRAW_SURFACE -> {
                     need(1)
                     val surface = surfaces[a[s]]
-                    if (surface != null) {
+                    val inverse = Matrix()
+                    if (surface != null && state.matrix.invert(inverse)) {
                         // Over the whole frame, in raw pixels, whatever the transform is.
                         canvas.save()
-                        canvas.setMatrix(null)
+                        canvas.concat(inverse)
                         canvas.drawBitmap(surface, 0f, 0f, null)
                         canvas.restore()
                     }

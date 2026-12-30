@@ -23,6 +23,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // The examples of the demo, for WindowInstrumentedTest
+    sourceSets["androidTest"].assets.srcDir("../demo/src/main/assets")
 }
 
 dependencies {

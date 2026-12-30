@@ -290,7 +290,7 @@ class FunctionsInstrumentedTest {
     @Test
     fun theCallbackOfATooltipShowsAContentLater() = withChart {
         var painted = 0
-        onBitmap = { painted += 1 }
+        onFrame = { painted += 1 }
         var given: List<Any?>? = null
         val formatter: EChartsFunction = { arguments ->
             given = arguments

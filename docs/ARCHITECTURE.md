@@ -27,7 +27,8 @@ commands, and pass on input and time.
 - **Drawing goes through the draw list**, not through a callback for each element. So the border between the languages is
   crossed once for a frame, and a new platform needs one small player.
 - **Android draws with the system's Canvas.** There is no second graphics library in the package. `EChartsView` is an ordinary
-  `View` without AndroidX; Compose is an optional module on top of it.
+  `View` without AndroidX; Compose is an optional module on top of it. In a window the player only records what the GPU has to
+  paint; a bitmap is drawn when somebody asks for the pixels.
 - **The port stays comparable with upstream.** Files and names are those of the TypeScript sources. The tests replay cases
   that were recorded from the real ECharts, element by element and frame by frame. See `rust/PORTING.md` and `Oracle/README.md`.
   Where the core does something else on purpose is in `docs/DIFFERENCES.md`.

@@ -30,8 +30,8 @@ class EChartsChart(
     /** `"EN"`, `"ZH"` or a name of [registerLocale], or a map with the texts that differ from the English ones */
     locale: Any? = null,
 ) {
-    /** A new frame is drawn into [bitmap]. The same bitmap is reused between frames. */
-    var onBitmap: ((Bitmap) -> Unit)? = null
+    /** There is a new frame, which [draw] draws and [bitmap] has. */
+    var onFrame: (() -> Unit)? = null
 
     /** The chart starts or stops animating; while true, call [frame] once per display frame. */
     var onWantsFrames: ((Boolean) -> Unit)? = null
@@ -61,9 +61,20 @@ class EChartsChart(
     var wantsFrames = false
         private set
 
-    /** The pixels of the last frame. */
-    var bitmap: Bitmap? = null
-        private set
+    private var pixels: Bitmap? = null
+    private var hasFrame = false
+    private var hasNewPixels = false
+
+    /** The pixels of the last frame, or null before the first one. They are drawn when somebody asks for them, and into the
+     * same bitmap as those before while the size holds. */
+    val bitmap: Bitmap?
+        get() {
+            if (hasNewPixels) {
+                pixels = reader.drawOnto(pixels)
+                hasNewPixels = false
+            }
+            return pixels
+        }
 
     var group: String? = null
         set(value) {
@@ -81,8 +92,9 @@ class EChartsChart(
     private val host = object : ChartHost {
         override fun present(frame: ByteBuffer) {
             reader.load(words(frame))
-            val drawn = render()
-            onBitmap?.invoke(drawn)
+            hasFrame = true
+            hasNewPixels = true
+            onFrame?.invoke()
         }
 
         override fun wantsFrames(wanted: Boolean) {
@@ -455,8 +467,16 @@ class EChartsChart(
 
     // ------------------------------------------------------------------ Frames
 
-    /** Draws the last frame into [bitmap] (reused while the size holds) and returns it. */
-    fun render(): Bitmap = reader.drawOnto(bitmap).also { bitmap = it }
+    /** Draws the last frame, if there is one, on a canvas whose units are pixels. It can be the canvas of a window, which
+     * the GPU paints. */
+    fun draw(canvas: Canvas) {
+        if (hasFrame) reader.drawAll(canvas)
+    }
+
+    private fun DrawListReader.drawAll(canvas: Canvas) {
+        if (background != 0) canvas.drawColor(background)
+        draw(canvas)
+    }
 
     /** The last frame with its background, on [target] if it has the size */
     private fun DrawListReader.drawOnto(target: Bitmap?): Bitmap {
@@ -464,10 +484,8 @@ class EChartsChart(
         val h = (height * dpr).roundToInt().coerceAtLeast(1)
         val bitmap = target?.takeIf { it.width == w && it.height == h }
             ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(background)
-        val canvas = Canvas(bitmap)
-        canvas.scale(dpr.toFloat(), dpr.toFloat())
-        draw(canvas)
+        bitmap.eraseColor(0)
+        drawAll(Canvas(bitmap))
         return bitmap
     }
 

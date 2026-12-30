@@ -3,6 +3,8 @@
     <application
         android:label="ECharts"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- So that simpleperf can look at the release build -->
+        <profileable android:shell="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
