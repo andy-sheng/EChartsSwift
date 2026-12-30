@@ -44,7 +44,7 @@ struct Host {
     /// The id and the content of the data view that is shown
     data_view: RefCell<Option<(f64, Value)>>,
     cancelled: RefCell<Vec<f64>>,
-    reader: Reader,
+    reader: Rc<Reader>,
 }
 
 fn host_of<'a>(ctx: *mut c_void) -> &'a Host {
@@ -191,11 +191,15 @@ unsafe extern "C" fn call(ctx: *mut c_void, id: f64, arguments: EchValue, result
     }
 }
 
-/// Calls a function of the core like a host does. (The results of these tests have no objects with functions.)
+/// Calls a function of the core like a host does. A result with an object that has functions needs the reader of the host.
 fn call_function(function: &Value, arguments: &[Value]) -> Value {
+    read_result(&Reader::default(), function, arguments)
+}
+
+fn read_result(reader: &Reader, function: &Value, arguments: &[Value]) -> Value {
     let number = function.get("$function").as_f64().unwrap_or_else(|| panic!("a function: {function:?}"));
     let arguments = Value::from(arguments.to_vec()).to_json();
-    Reader::default().read(unsafe { ech_function_call(number, json(&arguments)) })
+    reader.read(unsafe { ech_function_call(number, json(&arguments)) })
 }
 
 unsafe extern "C" fn release(ctx: *mut c_void, id: f64) {
@@ -914,6 +918,7 @@ fn during_changes_its_element() {
     let host = Host::default();
     let last: Rc<Cell<f64>> = Rc::default();
     let widest = last.clone();
+    let reader = host.reader.clone();
     host.answers(move |id, arguments| match id {
         21.0 => {
             let shape = obj! { x: 10, y: 10, width: 20, height: 20 };
@@ -928,7 +933,10 @@ fn during_changes_its_element() {
             let api = arguments.at(0);
             let x = call_function(api.get("getTransform"), &["x".into()]).to_number();
             widest.set(x);
-            call_function(api.get("setShape"), &["width".into(), (20.0 + x).into()]);
+            // The setters return the object itself.
+            let api = &read_result(&reader, api.get("setShape"), &["width".into(), (20.0 + x).into()]);
+            let api = &read_result(&reader, api.get("setExtra"), &["seen".into(), x.into()]);
+            assert_eq!(call_function(api.get("getExtra"), &["seen".into()]), x.into());
             assert_eq!(call_function(api.get("getShape"), &["width".into()]), (20.0 + x).into());
             Value::Null
         }

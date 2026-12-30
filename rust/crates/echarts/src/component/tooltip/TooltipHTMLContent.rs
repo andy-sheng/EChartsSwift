@@ -337,6 +337,8 @@ impl TooltipHTMLContent {
         if !self.isStale.replace(false) {
             return;
         }
+        // They stay in the display list until the next frame, where a touch that has just changed the content would find them.
+        self.el.eachChild(|child, _| child.ignore.set(true));
         self.el.removeAll();
         let html = self.innerHTML.borrow();
         if html.is_empty() {

@@ -378,6 +378,27 @@ fn onlyAnEnterableTooltipHasTheMouse() {
     }
 }
 
+/// A finger is down as soon as it is there, without a frame after the `mousemove` that has changed the content.
+#[test]
+fn aTouchReachesWhatIsBelowATooltipWithNewContent() {
+    let shown = Shown::new(r#"{"position": [450, 150], "transitionDuration": 0}"#);
+    let clicked = Rc::new(RefCell::new(Vec::new()));
+    let log = clicked.clone();
+    shown.chart.on("click", Value::Undefined, move |params| log.borrow_mut().push(params.get("dataIndex").to_number()));
+    // Every point of the tooltip, because each of its elements could be in the way
+    for (x, y) in (0..7).flat_map(|i| (0..6).map(move |j| (455.0 + 10.0 * i as f64, 155.0 + 10.0 * j as f64))) {
+        shown.showTip(1);
+        shown.wait(50.0);
+        shown.mouse("mousemove", [x, y]);
+        shown.chart.getZr().handler.dispatch("mousedown", &ZRRawEvent { zrX: x, zrY: y, ..Default::default() });
+        shown.wait(50.0);
+        for name in ["mouseup", "click"] {
+            shown.mouse(name, [x, y]);
+        }
+        assert_eq!(clicked.take(), [2.0], "at {x}, {y}");
+    }
+}
+
 #[test]
 fn aLinkOpens() {
     let shown = Shown::new(r#"{"enterable": true, "position": [10, 10], "formatter": "<a href='https://a.b' target='_blank'>open</a>"}"#);

@@ -268,7 +268,12 @@ impl Callbacks {
                 let name = method.at(0).as_str().unwrap();
                 let given = option(method.at(1), &this);
                 match api.get(name).as_func() {
-                    Some(func) => check(name, &(func.0)(given.as_array().unwrap()), method.at(2)),
+                    Some(func) => {
+                        let result = (func.0)(given.as_array().unwrap());
+                        // A setter returns the object, so that calls can be chained.
+                        let result = if result.strict_eq(api) { Object::from_iter([("$this", true)]).into() } else { result };
+                        check(name, &result, method.at(2));
+                    }
                     None => this.error(format!("function {id}, call {index}: no method {name}")),
                 }
             }

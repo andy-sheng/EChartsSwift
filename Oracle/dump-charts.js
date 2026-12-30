@@ -536,6 +536,7 @@ function session(func) {
                     methods.push(method);
                     const result = api[name](...given);
                     if (result === api) {
+                        method[2] = {$this: true};
                         return recording;
                     }
                     method[2] = name === 'getZr' ? null : plain(result);

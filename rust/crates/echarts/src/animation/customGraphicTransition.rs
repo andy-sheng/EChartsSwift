@@ -291,8 +291,12 @@ thread_local! {
 
 /// What a `during` function gets. Its methods are for the element that the function belongs to.
 ///
-/// (Upstream returns the object itself from the setters, and throws in development if a key is not one of the element.)
+/// (Upstream throws in development if a key is not one of the element.)
 fn createTransitionDuringAPI() -> Value {
+    // upstream: `return this`
+    fn this() -> Value {
+        transitionDuringAPI.with(Value::clone)
+    }
     let method = |call: fn(&El, &Str, Value) -> Value| {
         Value::func(move |args| {
             let key = match args.first() {
@@ -309,24 +313,24 @@ fn createTransitionDuringAPI() -> Value {
         // Usually other props do not need to be changed in animation during.
         setTransform: method(|el, key, val| {
             el.setProp(key, val);
-            Value::Undefined
+            this()
         }),
         getTransform: method(|el, key, _| el.getProp(key)),
         setShape: method(|el, key, val| {
             el.setShapeValue(key.clone(), val);
-            Value::Undefined
+            this()
         }),
         getShape: method(|el, key, _| el.shapeValue(key)),
         setStyle: method(|el, key, val| {
             if !el.isGroup() {
                 el.setStyleValue(key.clone(), val);
             }
-            Value::Undefined
+            this()
         }),
         getStyle: method(|el, key, _| if el.isGroup() { Value::Undefined } else { el.styleValue(key) }),
         setExtra: method(|el, key, val| {
             el.extra.borrow_mut().set(key.clone(), val);
-            Value::Undefined
+            this()
         }),
         getExtra: method(|el, key, _| el.extra.borrow().at(key).clone()),
     }
