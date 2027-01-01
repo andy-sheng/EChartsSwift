@@ -1,19 +1,19 @@
-# EChartsSwift
+# ChartsNative
 
-<img align="right" src="docs/images/echarts-swift-icon.svg" width="108" height="108" alt="EChartsSwift">
+<img align="right" src="docs/images/echarts-swift-icon.svg" width="108" height="108" alt="ChartsNative">
 
 [English](README.md) | 简体中文
 
-[![Version](https://img.shields.io/badge/version-6.1.0-blue)](https://github.com/andy-sheng/EChartsSwift/tags)
+[![Version](https://img.shields.io/badge/version-6.1.0-blue)](https://github.com/andy-sheng/ChartsNative/tags)
 [![Swift](https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white)](https://www.swift.org)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Views%20%7C%20Compose-7F52FF?logo=kotlin&logoColor=white)](android)
 [![Platforms](https://img.shields.io/badge/platforms-iOS%2015%2B%20%7C%20macOS%2012%2B%20%7C%20Android%209%2B-lightgrey)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-EChartsSwift 让 iOS、macOS 和 Android 应用直接使用 [Apache ECharts](https://echarts.apache.org/zh/index.html)。它原样接受 ECharts 的 option，包含全部图表类型和组件，用 Core Graphics 或 `android.graphics` 绘制，不需要 WebView 和 JavaScript。
+ChartsNative 是面向 iOS、macOS 和 Android 的原生图表库。你可以在 Swift 和 Kotlin 中复用 [Apache ECharts](https://echarts.apache.org/zh/index.html) 的 option。它支持 ECharts 的全部图表类型和组件，通过 Core Graphics 或 Android Canvas 绘制，无需 WebView 或 JavaScript 运行时。
 
 <p align="center">
-  <img src="docs/images/gallery-charts.webp" width="100%" alt="EChartsSwift 绘制的 16 个图表，包括堆叠面积图、旭日图、K 线图、关系图、雷达图、桑基图、矩形树图和地图等">
+  <img src="docs/images/gallery-charts.webp" width="100%" alt="ChartsNative 绘制的 16 个图表，包括堆叠面积图、旭日图、K 线图、关系图、雷达图、桑基图、矩形树图和地图等">
 </p>
 
 图表由一个 Rust 内核计算，它移植自 ECharts 6.1 和 ZRender。[示例应用](#示例与开发)里的 433 个示例，每个元素都与 echarts.js 的结果一致。设计和体积见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，有意与 ECharts 不同的地方见 [docs/DIFFERENCES.md](docs/DIFFERENCES.md)。
@@ -40,6 +40,8 @@ EChartsSwift 让 iOS、macOS 和 Android 应用直接使用 [Apache ECharts](htt
 
 ### iOS 和 macOS
 
+如果已在使用 Rust 内核版 EChartsSwift，请按下方示例更新仓库地址和 SwiftPM 的 `package:` 参数。产品名和 `import ECharts` 保持不变。
+
 ```bash
 scripts/build-echarts-xcframework.sh    # build/ECharts.xcframework
 ```
@@ -48,12 +50,12 @@ scripts/build-echarts-xcframework.sh    # build/ECharts.xcframework
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/andy-sheng/EChartsSwift.git", branch: "main")
+    .package(url: "https://github.com/andy-sheng/ChartsNative.git", branch: "main")
 ],
 targets: [
     .binaryTarget(name: "EChartsCore", path: "ECharts.xcframework"),
     .executableTarget(name: "App", dependencies: [
-        .product(name: "ECharts", package: "EChartsSwift"), "EChartsCore"
+        .product(name: "ECharts", package: "ChartsNative"), "EChartsCore"
     ])
 ]
 ```
@@ -83,7 +85,7 @@ dependencies {
 
 主版本号和次版本号与 ECharts 相同，最后一位由 ECharts 的补丁版本和本项目的修订号组成：`ECharts 补丁版本 × 100 + 修订号`。
 
-| EChartsSwift | ECharts | 修订号 |
+| ChartsNative | ECharts | 修订号 |
 |---|---|---|
 | 6.1.0 | 6.1.0 | 0 |
 | 6.1.1 | 6.1.0 | 1 |
@@ -535,9 +537,15 @@ option 是字典，编译器不会检查拼写错误和值的类型。配置没�
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="macOS 应用：一页列出所有示例，侧栏为图表分类">
   <img src="docs/images/gallery-mac-example.webp" width="49%" alt="macOS 应用：示例源码与图表并排显示，深色模式">
+  <br><strong>macOS</strong>
 </p>
 <p align="center">
   <img src="docs/images/gallery-iphone.webp" width="80%" alt="iOS 应用：示例列表，以及两个带源码的示例页">
+  <br><strong>iOS</strong>
+</p>
+<p align="center">
+  <img src="docs/images/gallery-android.webp" width="80%" alt="Android 应用中的饼图示例列表、渐变堆叠面积图和深色模式下的空气质量雷达图">
+  <br><strong>Android</strong>
 </p>
 
 ```bash

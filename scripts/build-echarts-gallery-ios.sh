@@ -144,7 +144,7 @@ cat > "$APP/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>            <string>EChartsDemoGalleryiOS</string>
-    <key>CFBundleDisplayName</key>     <string>ECharts Gallery</string>
+    <key>CFBundleDisplayName</key>     <string>ChartsNative Gallery</string>
     <key>CFBundleExecutable</key>      <string>EChartsDemoGalleryiOS</string>
     <key>CFBundleIdentifier</key>      <string>com.ios-chart.echartskit.EChartsDemoGalleryiOS</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
@@ -203,7 +203,7 @@ if [ -n "$PROFILE" ]; then
   codesign --force --sign "$IDENTITY" --entitlements "$SIGNING/entitlements.plist" "$APP"
   codesign --verify --strict "$APP"
 
-  IPA="$OUT/packages/ECharts-Gallery-iOS.ipa"
+  IPA="$OUT/packages/ChartsNative-Gallery-iOS.ipa"
   mkdir -p "$OUT/packages" "$SIGNING/Payload"
   rm -f "$IPA"
   /usr/bin/ditto "$APP" "$SIGNING/Payload/$(basename "$APP")"

@@ -1,4 +1,4 @@
-// Apache ECharts for Android, over the Rust core. See ../docs/ARCHITECTURE.md.
+// ChartsNative for Android, over the Rust core. See ../docs/ARCHITECTURE.md.
 // Run ../scripts/build-android-core.sh first; it puts libecharts_ffi.so into echarts-android/src/main/jniLibs.
 pluginManagement {
     repositories {
@@ -13,5 +13,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "echarts"
+rootProject.name = "ChartsNative"
 include(":echarts-android", ":echarts-compose", ":demo", ":gallery")

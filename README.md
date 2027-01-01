@@ -1,19 +1,19 @@
-# EChartsSwift
+# ChartsNative
 
-<img align="right" src="docs/images/echarts-swift-icon.svg" width="108" height="108" alt="EChartsSwift">
+<img align="right" src="docs/images/echarts-swift-icon.svg" width="108" height="108" alt="ChartsNative">
 
 English | [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-6.1.0-blue)](https://github.com/andy-sheng/EChartsSwift/tags)
+[![Version](https://img.shields.io/badge/version-6.1.0-blue)](https://github.com/andy-sheng/ChartsNative/tags)
 [![Swift](https://img.shields.io/badge/Swift-5.9%2B-F05138?logo=swift&logoColor=white)](https://www.swift.org)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Views%20%7C%20Compose-7F52FF?logo=kotlin&logoColor=white)](android)
 [![Platforms](https://img.shields.io/badge/platforms-iOS%2015%2B%20%7C%20macOS%2012%2B%20%7C%20Android%209%2B-lightgrey)](docs/ARCHITECTURE.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-EChartsSwift is [Apache ECharts](https://echarts.apache.org/en/index.html) for native apps on iOS, macOS and Android. It takes the options of ECharts as they are, has all of its chart types and components, and draws with Core Graphics or `android.graphics`. It does not need a WebView or JavaScript.
+ChartsNative is a native charting library for iOS, macOS and Android. Reuse your [Apache ECharts](https://echarts.apache.org/en/index.html) options in Swift or Kotlin. ChartsNative supports all ECharts chart types and components and draws with Core Graphics or Android Canvas, without a WebView or JavaScript runtime.
 
 <p align="center">
-  <img src="docs/images/gallery-charts.webp" width="100%" alt="16 charts drawn by EChartsSwift, among them a stacked area chart, a sunburst, a candlestick chart, a graph, a radar chart, a Sankey diagram, a treemap and maps">
+  <img src="docs/images/gallery-charts.webp" width="100%" alt="16 charts drawn by ChartsNative, among them a stacked area chart, a sunburst, a candlestick chart, a graph, a radar chart, a Sankey diagram, a treemap and maps">
 </p>
 
 The charts are computed by one core in Rust, which is a port of ECharts 6.1 and ZRender. All 433 examples of the [gallery](#examples-and-development) give the same elements as in echarts.js. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the design and the sizes, and [docs/DIFFERENCES.md](docs/DIFFERENCES.md) what differs from ECharts on purpose.
@@ -40,6 +40,8 @@ There is no binary release yet. Build the core once from a checkout of this repo
 
 ### iOS and macOS
 
+If you already use the Rust-backed version of EChartsSwift, update the repository URL and the SwiftPM `package:` argument as shown below. The product name and `import ECharts` stay the same.
+
 ```bash
 scripts/build-echarts-xcframework.sh    # build/ECharts.xcframework
 ```
@@ -48,12 +50,12 @@ In Xcode, add this package with its product `ECharts`, and drag `ECharts.xcframe
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/andy-sheng/EChartsSwift.git", branch: "main")
+    .package(url: "https://github.com/andy-sheng/ChartsNative.git", branch: "main")
 ],
 targets: [
     .binaryTarget(name: "EChartsCore", path: "ECharts.xcframework"),
     .executableTarget(name: "App", dependencies: [
-        .product(name: "ECharts", package: "EChartsSwift"), "EChartsCore"
+        .product(name: "ECharts", package: "ChartsNative"), "EChartsCore"
     ])
 ]
 ```
@@ -81,9 +83,9 @@ The view needs Android 9 (API 28) and nothing else, not even AndroidX. It adds 2
 
 ### Versions
 
-The major and minor version match ECharts. The last number combines the ECharts patch version and the EChartsSwift revision: `ECharts patch × 100 + revision`.
+The major and minor version match ECharts. The last number combines the ECharts patch version and the ChartsNative revision: `ECharts patch × 100 + revision`.
 
-| EChartsSwift | ECharts | Revision |
+| ChartsNative | ECharts | Revision |
 |---|---|---|
 | 6.1.0 | 6.1.0 | 0 |
 | 6.1.1 | 6.1.0 | 1 |
@@ -535,9 +537,15 @@ Up to the release 6.1.0, the package had an engine in Swift with the products `E
 <p align="center">
   <img src="docs/images/gallery-mac.webp" width="49%" alt="The macOS app: all examples on one page, with the chart types in the sidebar">
   <img src="docs/images/gallery-mac-example.webp" width="49%" alt="The macOS app: the source of an example next to its chart, in dark mode">
+  <br><strong>macOS</strong>
 </p>
 <p align="center">
   <img src="docs/images/gallery-iphone.webp" width="80%" alt="The iOS app: the page with all examples, and two examples with their source">
+  <br><strong>iOS</strong>
+</p>
+<p align="center">
+  <img src="docs/images/gallery-android.webp" width="80%" alt="Android gallery showing pie chart examples, a gradient stacked area chart and an air quality radar chart in dark mode">
+  <br><strong>Android</strong>
 </p>
 
 ```bash

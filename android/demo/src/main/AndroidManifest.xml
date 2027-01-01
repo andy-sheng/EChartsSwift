@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="ECharts"
+        android:label="ChartsNative"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- So that simpleperf can look at the release build -->
         <profileable android:shell="true" />

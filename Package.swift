@@ -1,7 +1,7 @@
 // swift-tools-version:5.9
 import PackageDescription
 
-// Apache ECharts for iOS and macOS: the Swift API of the core in rust/. See docs/ARCHITECTURE.md.
+// ChartsNative for iOS and macOS: the Swift API of the core in rust/. See docs/ARCHITECTURE.md.
 
 /// On this machine, what uses the target `ECharts` loads the library that `scripts/build-rust-core.sh` builds, when it
 /// starts. It is linked weakly against a list of its functions, so `swift build` and `swift test` work without Rust, and
@@ -21,7 +21,7 @@ let rustCore: [LinkerSetting] = [
 ]
 
 let package = Package(
-    name: "EChartsSwift",
+    name: "ChartsNative",
     platforms: [
         .iOS(.v15),
         .macOS(.v12)

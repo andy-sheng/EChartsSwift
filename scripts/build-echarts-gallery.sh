@@ -69,7 +69,7 @@ BIN="$(swift build "${SWIFT_ARGS[@]}" --show-bin-path | tail -1)/$PRODUCT"
 [ -x "$BIN" ] || { echo "ERROR: built binary not found at $BIN" >&2; exit 1; }
 
 say "3/4  Staging the app into ${OUT#$ROOT/}"
-APP="$OUT/ECharts Gallery.app"
+APP="$OUT/ChartsNative Gallery.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/$PRODUCT"
@@ -86,8 +86,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>            <string>ECharts Gallery</string>
-    <key>CFBundleDisplayName</key>     <string>ECharts Gallery</string>
+    <key>CFBundleName</key>            <string>ChartsNative Gallery</string>
+    <key>CFBundleDisplayName</key>     <string>ChartsNative Gallery</string>
     <key>CFBundleExecutable</key>      <string>$PRODUCT</string>
     <key>CFBundleIdentifier</key>      <string>com.ios-chart.echartskit.$PRODUCT</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
@@ -117,7 +117,7 @@ say "Done — $APP ($(du -sh "$APP" | cut -f1 | tr -d ' '))"
 echo "Launch:  open \"$APP\""
 
 if [ "$ZIP" = 1 ]; then
-  ARCHIVE="$OUT/packages/ECharts-Gallery-macOS-$(lipo -archs "$BIN" | tr ' ' '-').zip"
+  ARCHIVE="$OUT/packages/ChartsNative-Gallery-macOS-$(lipo -archs "$BIN" | tr ' ' '-').zip"
   mkdir -p "$OUT/packages"
   rm -f "$ARCHIVE"
   # ditto keeps the signature and the attributes, which zip does not.

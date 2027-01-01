@@ -129,14 +129,14 @@ func makeMainMenu(_ main: MainWindowController) -> NSMenu {
         item.target = target
         return item
     }
-    _ = add("ECharts Gallery", [
-        item("关于 ECharts Gallery", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+    _ = add("ChartsNative Gallery", [
+        item("关于 ChartsNative Gallery", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
         .separator(),
-        item("隐藏 ECharts Gallery", #selector(NSApplication.hide(_:)), "h"),
+        item("隐藏 ChartsNative Gallery", #selector(NSApplication.hide(_:)), "h"),
         item("隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
         item("全部显示", #selector(NSApplication.unhideAllApplications(_:))),
         .separator(),
-        item("退出 ECharts Gallery", #selector(NSApplication.terminate(_:)), "q"),
+        item("退出 ChartsNative Gallery", #selector(NSApplication.terminate(_:)), "q"),
     ])
     _ = add("编辑", [
         item("撤销", Selector(("undo:")), "z"),

@@ -86,8 +86,8 @@ if [ -n "${ABI:-}" ]; then APK="$ROOT/android/gallery/build/intermediates/apk/$C
 
 if [ "$CONFIG" = "release" ]; then
   mkdir -p "$OUT/packages"
-  cp "$APK" "$OUT/packages/ECharts-Gallery-Android.apk"
-  APK="$OUT/packages/ECharts-Gallery-Android.apk"
+  cp "$APK" "$OUT/packages/ChartsNative-Gallery-Android.apk"
+  APK="$OUT/packages/ChartsNative-Gallery-Android.apk"
 fi
 say "Done — $APK ($(du -h "$APK" | cut -f1 | tr -d ' '))"
 

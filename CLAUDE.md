@@ -1,4 +1,4 @@
-# EChartsSwift Development Guide
+# ChartsNative Development Guide
 
 ## Project purpose
 

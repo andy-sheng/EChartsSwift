@@ -6,7 +6,7 @@
     <!-- The source of an example may have 30 MB of data. -->
     <application
         android:icon="@mipmap/icon"
-        android:label="ECharts Gallery"
+        android:label="ChartsNative Gallery"
         android:largeHeap="true"
         android:supportsRtl="false"
         android:theme="@style/Theme">
